@@ -17,18 +17,24 @@ This site is not affiliated with NICCS.
 - [Harness](https://github.com/ngcc-dev/ngcc-harness) — the build and test tooling
   the reproductions rely on.
 - [“Chinese NGCC Algorithms: The First Week of AI Cryptanalysis”](https://eprint.iacr.org/2026/2266) — IACR Cryptology ePrint Archive, Report 2026/2266.
+- [“NGCC Round 1: Independent Report on the First Two Months of Public Evaluation in the Next Generation Commercial Cryptographic (NGCC) Algorithms Program”](ngcc-dev-tr2.pdf) — Markku-Juhani O. Saarinen and Jintai Ding, Technical Report NGCC-DEV-TR2, 30 November 2026.
 
 ## Citing
 
-To cite this web site:
+To cite the Round 1 technical report:
 
 ```bibtex
-@misc{ngccdev,
-  author       = {Saarinen, Markku-Juhani O.},
-  title        = {{ngcc.dev}: Independent Analysis of the {NGCC} Candidates},
+@techreport{ngccdev-tr2,
+  author       = {Saarinen, Markku-Juhani O. and Ding, Jintai},
+  title        = {{NGCC} Round 1: Independent Report on the First Two Months of
+                  Public Evaluation in the {Next Generation Commercial
+                  Cryptographic (NGCC)} Algorithms Program},
+  institution  = {ngcc.dev},
+  type         = {Technical Report},
+  number       = {NGCC-DEV-TR2},
   year         = {2026},
-  url          = {https://ngcc.dev/},
-  note         = {Accessed <!-- date -->}
+  month        = nov,
+  url          = {https://ngcc.dev/ngcc-dev-tr2.pdf}
 }
 ```
 
@@ -46,10 +52,10 @@ this site:
 }
 ```
 
-The braces around `{ngcc.dev}` and the acronyms stop BibTeX from lowercasing
-them. Load `hyperref` or `url` to make the link clickable. For
-`biblatex`, use `@online` and give the access date as `urldate`. The original
-standard styles (`plain`, `abbrv`, `alpha`, `unsrt`) ignore the `url` field; with
+The braces around the acronyms stop BibTeX from lowercasing them. Load
+`hyperref` or `url` to make the link clickable. For `biblatex`, use `@report`
+for the technical report, and `@online` with the access date as `urldate` for
+a finding. The original standard styles (`plain`, `abbrv`, `alpha`, `unsrt`) ignore the `url` field; with
 those, either use a URL-aware style such as `splncs04` or `IEEEtran`, or move the
 address into `howpublished = {\url{...}}`.
 
