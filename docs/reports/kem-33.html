@@ -204,6 +204,49 @@ cc -std=c99 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections \
 <pre><code class="language-sh">sh kem-33/reproduce_optimized_seed_width.sh
 </code></pre>
 <p>The source certificate checks the specification's λ/8-byte seeds, the reference definition, the fixed 32-byte <code>SEED_BYTES</code> in the four optimized high-level parameter files, and the lines that store <code>seed_dk</code> as the decryption key and initialise the encryption XOF from <code>SEED_BYTES</code> of <code>θ</code>. The 2^256 searches are not run.</p>
+<h2 class="issue-heading" id="kem-33-7-optimized-qube-256-384-and-512-decoding-overruns-stack-arrays-and-fails-honest-decapsulations">kem-33-7: Optimized QUBE-256, -384 and -512 decoding overruns stack arrays and fails honest decapsulations</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Optimized QUBE-256, QUBE-384 and QUBE-512 (<code>qube-3/4/5</code>; the unbuilt <code>qube-6/7/8</code> share the decoder); optimized QUBE-128 and the reference implementation unaffected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>About one honest decapsulation in 11,500, 10,400 and 2,600 fails at QUBE-256, -384 and -512; stack accesses past the decoder's arrays on every decapsulation; no failure-based key recovery attempted</td></tr>
+<tr><th>Credit</th><td>Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance (<code>sigma</code> overrun); syndrome overrun, failure measurements and witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-11-30</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/7ZGS4AEPO4XLVU6LEDVDWPWXVBCP6M4W/">Cao et al.'s PKC Forum post</a></p>
+<p>The optimized Reed–Solomon decoder keeps the error-locator polynomial in <code>uint16_t sigma[1 &lt;&lt; PARAM_FFT]</code> (<code>src/x86/qube-5/reed_solomon.c:1703</code>), and every optimized parameter file sets <code>PARAM_FFT</code> to 4 (<code>parameters.h:58</code>). The Berlekamp–Massey routine <code>compute_elp</code> copies 2δ bytes of <code>sigma</code> and reads and updates its coefficients up to δ (<code>:1509–1546</code>), where the correction capacity δ is 17, 24 and 39 at QUBE-256, -384 and -512. Coefficients past index 15 are therefore other stack data. The root finder reads only 16 coefficients (<code>src/common/fft.c:296</code>), so more than 15 errors are never located. At QUBE-384, <code>compute_syndromes</code> also writes four 256-bit syndrome vectors into the three-vector <code>syndromes256</code> (<code>src/x86/qube-4/reed_solomon.c:1200,1435</code>).</p>
+<p>AddressSanitizer stops on an error-free codeword in all three sets. With the candidate's <code>-O3</code> flags, a single symbol error goes uncorrected at 34 of 66, 58 of 96 and 76 of 142 positions, and δ errors are never corrected. Honest round trips under one key failed 104 times in 1,200,000 at QUBE-256, 46 in 480,000 at QUBE-384 and 92 in 240,000 at QUBE-512, rates near 2^-13.5, 2^-13.3 and 2^-11.3. The specification's Fujisaki–Okamoto argument assumes a failure rate below 2^-λ (§2.3, physical p. 14). A failed decapsulation returns success with the rejection key, so the parties silently disagree. Copies with a 64-entry <code>sigma</code>, <code>PARAM_FFT</code> 6 and one spare syndrome vector corrected δ errors at every position and had no failure in the same round trips.</p>
+<p>Failures depend on the secret key and occur at a rate an observer of honest sessions reaches, but no failure-based key recovery was attempted. The writes past the arrays carry ciphertext-dependent values; their effect on control flow was not examined.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-33/reproduce_opt_rs_decoder.sh
+NGCC_LONG=1 sh kem-33/reproduce_opt_rs_decoder.sh
+</code></pre>
+<p>The script checks the source lines and builds the submitted optimized tree, and a copy with the three fixes, in a temporary directory. For each set it maps the single-error positions, decodes δ random errors and runs an AddressSanitizer build; QUBE-128 and the fixed copies are the controls. It then runs 20,000 honest QUBE-512 round trips in about two minutes. <code>NGCC_LONG=1</code> runs the three full counts above, which take about 7 minutes on 12 cores.</p>
+<h2 class="issue-heading" id="kem-33-8-a-failed-hash-leaves-optimized-qube-384-and-512-encapsulation-with-zero-coins">kem-33-8: A failed hash leaves optimized QUBE-384 and -512 encapsulation with zero coins</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Optimized QUBE-384 and QUBE-512 (<code>qube-4</code>, <code>qube-5</code>; the unbuilt <code>qube-7</code>, <code>qube-8</code> share the code); optimized QUBE-128 and -256 return a mismatched key instead; reference implementation unaffected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one hash allocation fails, encapsulation returns success with zero encryption coins and a shared secret computable from the public key and ciphertext; no remote way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance; witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-11-30</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/7ZGS4AEPO4XLVU6LEDVDWPWXVBCP6M4W/">Cao et al.'s PKC Forum post</a></p>
+<p>The optimized <code>crypto_kem_enc</code> zero-initialises the 96-byte <code>K_theta</code> (<code>src/common/kem.c:131</code>) and fills its first 64 bytes with the SHA3-512 <code>hash_g</code> (<code>:141</code>). It then overwrites the buffer with the contest's <code>pseudohash</code> and ignores its status (<code>:151</code>). The encryption coins <code>theta</code> are bytes 64–95 (<code>:152</code>), the shared secret is the first 64 bytes (<code>:157</code>), and the function returns 0 (<code>:182</code>). At QUBE-384 and -512, <code>pseudohash</code> takes its 768-bit branch, which returns without writing its output when its first <code>malloc</code> fails (<code>lib/api_pkc/auxfunc.c:286–290</code>).</p>
+<p><code>theta</code> is then zero. The ciphertext's <code>u</code> equals that of the zero message encrypted with zero coins. XORing the two <code>v</code> components leaves the codeword of <code>m</code>, which the public decoder inverts. The returned key is <code>hash_g(hash_h(pk), m, salt)</code>. In both sets, failing that allocation once made encapsulation return 0 with exactly this key, computed from <code>pk</code> and <code>ct</code> alone, while the receiver's decapsulation disagreed. At QUBE-128 and -256 the keys are 32 bytes and <code>hash_g</code> fills all of <code>K_theta</code>, so the same failure leaves a secret but mismatched key. The reference implementation checks the hash status.</p>
+<p>The failing allocation is a fixed-size buffer inside the contest's provisional helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-33/reproduce_opt_zero_theta.sh
+</code></pre>
+<p>The script checks the source lines and builds the submitted optimized tree with <code>malloc</code> wrapped to fail exactly the first allocation of the size <code>pseudohash</code> requests. For each set it runs an unfaulted control and a faulted encapsulation, and recomputes the key from <code>pk</code> and <code>ct</code> as above. It takes about a minute.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -175,3 +175,56 @@ sh kem-33/reproduce_optimized_seed_width.sh
 ```
 
 The source certificate checks the specification's λ/8-byte seeds, the reference definition, the fixed 32-byte `SEED_BYTES` in the four optimized high-level parameter files, and the lines that store `seed_dk` as the decryption key and initialise the encryption XOF from `SEED_BYTES` of `θ`. The 2^256 searches are not run.
+
+## kem-33-7: Optimized QUBE-256, -384 and -512 decoding overruns stack arrays and fails honest decapsulations
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized QUBE-256, QUBE-384 and QUBE-512 (`qube-3/4/5`; the unbuilt `qube-6/7/8` share the decoder); optimized QUBE-128 and the reference implementation unaffected
+Discovery: Trivial
+Exploitation: About one honest decapsulation in 11,500, 10,400 and 2,600 fails at QUBE-256, -384 and -512; stack accesses past the decoder's arrays on every decapsulation; no failure-based key recovery attempted
+Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance (`sigma` overrun); syndrome overrun, failure measurements and witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-11-30
+Original source: [Cao et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/7ZGS4AEPO4XLVU6LEDVDWPWXVBCP6M4W/)
+
+The optimized Reed–Solomon decoder keeps the error-locator polynomial in `uint16_t sigma[1 << PARAM_FFT]` (`src/x86/qube-5/reed_solomon.c:1703`), and every optimized parameter file sets `PARAM_FFT` to 4 (`parameters.h:58`). The Berlekamp–Massey routine `compute_elp` copies 2δ bytes of `sigma` and reads and updates its coefficients up to δ (`:1509–1546`), where the correction capacity δ is 17, 24 and 39 at QUBE-256, -384 and -512. Coefficients past index 15 are therefore other stack data. The root finder reads only 16 coefficients (`src/common/fft.c:296`), so more than 15 errors are never located. At QUBE-384, `compute_syndromes` also writes four 256-bit syndrome vectors into the three-vector `syndromes256` (`src/x86/qube-4/reed_solomon.c:1200,1435`).
+
+AddressSanitizer stops on an error-free codeword in all three sets. With the candidate's `-O3` flags, a single symbol error goes uncorrected at 34 of 66, 58 of 96 and 76 of 142 positions, and δ errors are never corrected. Honest round trips under one key failed 104 times in 1,200,000 at QUBE-256, 46 in 480,000 at QUBE-384 and 92 in 240,000 at QUBE-512, rates near 2^-13.5, 2^-13.3 and 2^-11.3. The specification's Fujisaki–Okamoto argument assumes a failure rate below 2^-λ (§2.3, physical p. 14). A failed decapsulation returns success with the rejection key, so the parties silently disagree. Copies with a 64-entry `sigma`, `PARAM_FFT` 6 and one spare syndrome vector corrected δ errors at every position and had no failure in the same round trips.
+
+Failures depend on the secret key and occur at a rate an observer of honest sessions reaches, but no failure-based key recovery was attempted. The writes past the arrays carry ciphertext-dependent values; their effect on control flow was not examined.
+
+### Reproducing
+
+```sh
+sh kem-33/reproduce_opt_rs_decoder.sh
+NGCC_LONG=1 sh kem-33/reproduce_opt_rs_decoder.sh
+```
+
+The script checks the source lines and builds the submitted optimized tree, and a copy with the three fixes, in a temporary directory. For each set it maps the single-error positions, decodes δ random errors and runs an AddressSanitizer build; QUBE-128 and the fixed copies are the controls. It then runs 20,000 honest QUBE-512 round trips in about two minutes. `NGCC_LONG=1` runs the three full counts above, which take about 7 minutes on 12 cores.
+
+## kem-33-8: A failed hash leaves optimized QUBE-384 and -512 encapsulation with zero coins
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized QUBE-384 and QUBE-512 (`qube-4`, `qube-5`; the unbuilt `qube-7`, `qube-8` share the code); optimized QUBE-128 and -256 return a mismatched key instead; reference implementation unaffected
+Discovery: Moderate
+Exploitation: If one hash allocation fails, encapsulation returns success with zero encryption coins and a shared secret computable from the public key and ciphertext; no remote way to force the failure is shown
+Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance; witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-11-30
+Original source: [Cao et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/7ZGS4AEPO4XLVU6LEDVDWPWXVBCP6M4W/)
+
+The optimized `crypto_kem_enc` zero-initialises the 96-byte `K_theta` (`src/common/kem.c:131`) and fills its first 64 bytes with the SHA3-512 `hash_g` (`:141`). It then overwrites the buffer with the contest's `pseudohash` and ignores its status (`:151`). The encryption coins `theta` are bytes 64–95 (`:152`), the shared secret is the first 64 bytes (`:157`), and the function returns 0 (`:182`). At QUBE-384 and -512, `pseudohash` takes its 768-bit branch, which returns without writing its output when its first `malloc` fails (`lib/api_pkc/auxfunc.c:286–290`).
+
+`theta` is then zero. The ciphertext's `u` equals that of the zero message encrypted with zero coins. XORing the two `v` components leaves the codeword of `m`, which the public decoder inverts. The returned key is `hash_g(hash_h(pk), m, salt)`. In both sets, failing that allocation once made encapsulation return 0 with exactly this key, computed from `pk` and `ct` alone, while the receiver's decapsulation disagreed. At QUBE-128 and -256 the keys are 32 bytes and `hash_g` fills all of `K_theta`, so the same failure leaves a secret but mismatched key. The reference implementation checks the hash status.
+
+The failing allocation is a fixed-size buffer inside the contest's provisional helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.
+
+### Reproducing
+
+```sh
+sh kem-33/reproduce_opt_zero_theta.sh
+```
+
+The script checks the source lines and builds the submitted optimized tree with `malloc` wrapped to fail exactly the first allocation of the size `pseudohash` requests. For each set it runs an unfaulted control and a faulted encapsulation, and recomputes the key from `pk` and `ct` as above. It takes about a minute.
