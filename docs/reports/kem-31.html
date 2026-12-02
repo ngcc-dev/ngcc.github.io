@@ -179,6 +179,27 @@ grep -rn 'lucas_sequence(' kem-31/Implementations/Implementations/src/pike/ref/p
 <pre><code class="language-sh">sh kem-31/reproduce_keygen_leak.sh
 </code></pre>
 <p>The witness builds each level of the reference tree with the uniform build's flags and no sanitizer, wraps <code>malloc</code> and <code>free</code> at link time, and counts live blocks after two calls of each operation and one decapsulation of a ciphertext with a flipped byte. A build with the fix leaves nothing live. It also runs the optimized tree at NGCC-1 and takes about 30 seconds.</p>
+<h2 class="issue-heading" id="kem-31-8-key-generation-draws-q-from-a-quarter-of-the-specified-range">kem-31-8: Key generation draws q from a quarter of the specified range</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>QIMEN-PIKE NGCC-1, NGCC-2 and NGCC-3; compressed reference and optimized key generation and the uncompressed reference variant</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>The submitted code has half as many distinct secret degrees as the specification; no security consequence identified</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-02</td></tr>
+</table></div>
+
+<p>Algorithm 7 (physical p. 35) and Algorithm 16 (p. 42) draw <code>q</code> uniformly from <code>{0, …, 2^(a−2) − 1}</code>, repeat until <code>gcd(q(2^(a−2) − q), 2·C·D) = 1</code>, and use <code>q(2^(a−2) − q)</code> as the degree of the secret isogeny. The code sets <code>A = 2^a/4</code> as specified, but draws <code>q</code> from <code>[0, 2^a/16]</code> (<code>pike_compressed.c:122–123,145</code> in the reference and optimized trees; <code>pike.c:103–104,109</code> in the uncompressed variant). The comment above the loop in <code>pike_compressed.c</code> still says <code>[0, TORSION_PLUS_2POWER)</code>. With <code>a</code> = 162, 260 and 514, key generation therefore uses only odd <code>q</code> below 2^158, 2^256 and 2^510.</p>
+<p>Because <code>q</code> and <code>2^(a−2) − q</code> give the same degree, the specified range produces each valid degree twice. The code's range produces each degree once but covers a quarter of the values, so it has about half as many distinct secret degrees, one bit fewer. The submitted key distribution therefore differs from the specified one. No attack is known to benefit from the narrower range.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">make -C kem-31
+python3 kem-31/reproduce_degree_range.py
+</code></pre>
+<p>The script checks both algorithms and the three code paths, then generates 32, 24 and 16 keys at NGCC-1, -2 and -3 with the submitted library and reads <code>q</code> from each secret key. Every <code>q</code> is odd and below 2^(a−4). Under the specified range, all of them would fall there with probability about 2^-64, 2^-48 and 2^-32 respectively.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

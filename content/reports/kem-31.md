@@ -193,3 +193,27 @@ sh kem-31/reproduce_keygen_leak.sh
 ```
 
 The witness builds each level of the reference tree with the uniform build's flags and no sanitizer, wraps `malloc` and `free` at link time, and counts live blocks after two calls of each operation and one decapsulation of a ciphertext with a flipped byte. A build with the fix leaves nothing live. It also runs the optimized tree at NGCC-1 and takes about 30 seconds.
+
+## kem-31-8: Key generation draws q from a quarter of the specified range
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: QIMEN-PIKE NGCC-1, NGCC-2 and NGCC-3; compressed reference and optimized key generation and the uncompressed reference variant
+Discovery: Moderate
+Exploitation: The submitted code has half as many distinct secret degrees as the specification; no security consequence identified
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-02
+
+Algorithm 7 (physical p. 35) and Algorithm 16 (p. 42) draw `q` uniformly from `{0, …, 2^(a−2) − 1}`, repeat until `gcd(q(2^(a−2) − q), 2·C·D) = 1`, and use `q(2^(a−2) − q)` as the degree of the secret isogeny. The code sets `A = 2^a/4` as specified, but draws `q` from `[0, 2^a/16]` (`pike_compressed.c:122–123,145` in the reference and optimized trees; `pike.c:103–104,109` in the uncompressed variant). The comment above the loop in `pike_compressed.c` still says `[0, TORSION_PLUS_2POWER)`. With `a` = 162, 260 and 514, key generation therefore uses only odd `q` below 2^158, 2^256 and 2^510.
+
+Because `q` and `2^(a−2) − q` give the same degree, the specified range produces each valid degree twice. The code's range produces each degree once but covers a quarter of the values, so it has about half as many distinct secret degrees, one bit fewer. The submitted key distribution therefore differs from the specified one. No attack is known to benefit from the narrower range.
+
+### Reproducing
+
+```sh
+make -C kem-31
+python3 kem-31/reproduce_degree_range.py
+```
+
+The script checks both algorithms and the three code paths, then generates 32, 24 and 16 keys at NGCC-1, -2 and -3 with the submitted library and reads `q` from each secret key. Every `q` is odd and below 2^(a−4). Under the specified range, all of them would fall there with probability about 2^-64, 2^-48 and 2^-32 respectively.

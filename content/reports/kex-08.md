@@ -49,8 +49,15 @@ Discovery: Trivial
 Exploitation: At most two candidate private keys per party; shared-secret recovery from a public key requires at most two public-key comparisons and one agreement
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-09-23
+Follow-up source: [NIIKE team's 2026-12-01 PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6D35UWIS4HGND3QFJBNXCDMOLMQYPK2G/)
 
 The lv512 `make_SecretKey` ignores its DRNG argument and copies one of two literal 759-entry secret vectors, selected by a global Boolean that toggles after each call (`NIIKE-lv512/protocols/bundleprotocols_internal.c:53-79`). The optimized helper is byte-identical. Both public-key entry points call this function (`ngccapi/KEX_AlgorithmInstance.c:59-80`). An attacker can precompute the two corresponding public keys and identify the private vector from any honest public key, then run the public agreement algorithm to obtain its shared secret. This is a complete key-space collapse in the submitted lv512 code, not a timing finding; lv128/lv256 use different key-generation helpers. The normal Makefile omits lv512 unless `NGCC_NIIKE_LV512=1`. Full lv512 public-key computation was not run here because the reference implementation estimates roughly a day per KAT record; the witness verifies the exact two-key cycle in the original helper.
+
+The NIIKE team states that the two keys were test code left enabled in both submitted implementations.
+
+### Proposed fixes
+
+The team's response says a corrected version will restore cryptographically secure random sampling in both implementations. This section records the proposal without evaluating it.
 
 ### Reproducing
 
@@ -82,8 +89,15 @@ Discovery: Moderate
 Exploitation: The peer chooses its public key; no secret or computation beyond a public relabelling is needed
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-09-25
+Follow-up source: [NIIKE team's 2026-12-01 PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6D35UWIS4HGND3QFJBNXCDMOLMQYPK2G/)
 
 The group-action design permits a peer to send a public relabelling of the honest party's own key (cycle reversed, `P` and `Q` swapped), producing a repeatable, non-contributory shared secret. Algorithms 5 and 9 do not require peer-key validation, while the specified HKR-CKS-1 model covers only honestly registered keys. A malicious NIKE peer already knows the shared secret, so this witness does not violate that model; it is a security-relevant contributiveness and key-derivation gap for unvalidated keys and is rated Medium, consistently with malicious-key override findings in KEMs. Separately, `kex_derive_ss_a`/`_b` accept all-zero or all-`0xFF` peer-key bytes and return an all-zero secret with success (`ngccapi/KEX_AlgorithmInstance.c:142,157`), an implementation input-validation defect.
+
+The NIIKE team agrees that malformed public keys should be rejected before use.
+
+### Proposed fixes
+
+The team's response proposes checking that the curve is nonsingular and supersingular and that the torsion points lie on it with the required orders, and checking the trace of the endomorphism that the key represents. It says the nonsingularity check alone rejects malformed lv128 keys whose `A24` values are 0 or 1, and suggests that a trusted third party could validate long-lived keys once and certify them. This section records the proposal without evaluating it.
 
 ### Reproducing
 
@@ -101,8 +115,15 @@ Discovery: Trivial
 Exploitation: One malformed peer public key aborts key derivation
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-09-25
+Follow-up source: [NIIKE team's 2026-12-01 PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6D35UWIS4HGND3QFJBNXCDMOLMQYPK2G/)
 
 Peer public keys are not validated before use. An honest key with its `P` and `Q` points swapped reaches the consistency check in `bundleeval_action_stra` (`protocols/bundleprotocols.c:193-213`), which aborts on `assert` in the submitted build; with `NDEBUG` defined the check, and with it the only validation, disappears entirely. A party deriving a key from an attacker-supplied, for example ephemeral, public key can thus be terminated.
+
+The NIIKE team agrees that peer keys should be validated.
+
+### Proposed fixes
+
+The team's response proposes validating peer keys and returning an explicit error when a degenerate arithmetic state is reached. This section records the proposal without evaluating it.
 
 ### Reproducing
 
@@ -120,12 +141,17 @@ Discovery: Moderate
 Exploitation: One crafted peer key per query reveals whether one static exponent is below a chosen threshold; the demonstrated queries expose about 5.8 bits of a uniform lv128 key in expectation; no key recovery
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-10-17
+Follow-up source: [NIIKE team's 2026-12-01 PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6D35UWIS4HGND3QFJBNXCDMOLMQYPK2G/)
 
 An NIIKE public key is a cycle of 13 tuples `(A24, P_s, P_t, Q_s, Q_t)` over F_{p^2}, where `P_s` and `Q_s` generate the two eigenlines used by the forward and backward ℓ_j-isogeny steps. `NIIKE.KeyAgr` (Algorithm 5, §4.3, physical p. 24) and `NIIKE.ModifiedKeyAgr` (Algorithm 9, physical p. 36) take the peer key as given, and the submitted `kex_derive_ss_a`/`_b` only decode it (`ngccapi/KEX_AlgorithmInstance.c:142,157`). In the first of the B = 35 iterations, step `t` for prime ℓ_j goes forward or backward according to `compare_gt(t, s[i])` on the victim's static exponent (`protocols/bundleprotocols.c:53`). The only consistency check is a j-invariant comparison inside `#ifndef NDEBUG` (`protocols/bundleprotocols.c:193–213`), which aborts on `assert` at line 205.
 
 A malicious peer B takes its own honest key and, in every tuple, replaces `P_s` by `P_s + T`, where `T` is the point of order ℓ_j^m in `<Q_s>`. When the victim A derives a key from this crafted key, the hidden component is absorbed if `s_j ≥ m`, and A returns byte-for-byte the honest key `j([s_A][s_B]E_0)`, which B can compute itself. If `s_j < m`, the submitted assert build aborts with SIGABRT, and an NDEBUG build silently returns a different key. Any crash, key-confirmation failure or later MAC failure therefore answers the predicate `[s_j < m]` on A's long-term secret. For the 31 primes dividing p+1 this gives a zero test on every coordinate. On the 3^4 coordinate, orders 3, 9, 27 and 81 separate `s_0 = 0, 1, 2, 3` and `s_0 ≥ 4`; on the 11^2 coordinate, orders 11 and 121 separate `s_3 = 0, 1` and `s_3 ≥ 2`. The oracle exposes the first iteration's clipped exponent `min(s_j, e_j)`, since later iterations start from refreshed points (`R[0].Ps = R[1].Qs`, `protocols/bundleprotocols.c:234`). Secret exponents are uniform on `[0, B·e_j]`, so these queries expose about 5.77 bits of a uniform lv128 key in expectation. The 18 primes dividing p−1 need crafted twist points, which were not built. Extending the construction to them would raise this to about 9.06 bits. That extension is not part of this finding.
 
 On a naturally generated lv128 victim, all 35 crafted queries matched the prediction: the three zero exponents aborted, and every other query returned the honest key exactly. A calibration on chosen exponent vectors reproduced each threshold exactly, and an NDEBUG rebuild gave the same predicate as a silent key mismatch. The specified HKR-CKS-1 experiment (§9.1, Definition 9.1.6, physical p. 55) is passive and uses only honestly generated keys, so this does not contradict the stated theorem. It is nevertheless a stable, secret-dependent reaction oracle on reused static keys through the submitted active API. No path from the leaked bits to key recovery is known, so it is rated Medium. lv256 uses the same `protocols/bundleprotocols.c`, but its group action takes about 10 minutes per operation and was not run.
+
+### Proposed fixes
+
+The team's response proposes validating peer keys, including the trace of the represented endomorphism, and returning an explicit error from a degenerate arithmetic state. This section records the proposal without evaluating it. An explicit error in place of the abort would still answer the predicate `[s_j < m]`; whether the proposed key checks reject these crafted keys was not tested.
 
 ### Reproducing
 

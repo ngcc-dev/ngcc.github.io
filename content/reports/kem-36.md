@@ -301,3 +301,39 @@ Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/arch
 ```sh
 sh kem-36/reproduce_short_ciphertext.sh
 ```
+
+## kem-36-12: Near codewords put the TRIKE decoding failure rate far above its stated bound
+
+Severity: High
+Status: Confirmed
+Layer: Design
+Affected: Submitted TRIKE-2, -5, -7 and -9; the reference and optimized trees share the decoder parameters and threshold rule; measured on the reference decoder
+Discovery: Non-trivial
+Exploitation: At least about 2^5 decoding failures are expected among 2^80 honest TRIKE-2 decapsulations; failure-based key recovery is not demonstrated for the submitted parameters
+Credit: Alessandro Annechini, Alessandro Barenghi and Gerardo Pelosi; measurements on the submitted parameters by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-02
+Original source: [Annechini, Barenghi and Pelosi, "A Key Recovery Attack on TRIKE Based on Decoding Failures", ePrint 2026/2935](https://eprint.iacr.org/2026/2935)
+
+A near codeword of block `b` is `x^a*h_b` in that block and zero elsewhere. Its syndrome `x^a*h_b^2` has weight `d`, not about `d*t`, so an error vector that overlaps one in many positions leaves the bit-flipping counters near zero. The paper bounds the decoding failure rate (DFR) below by `sum_l zeta(l)*eps(l)`, where `zeta(l)` is the probability that an honest error's largest overlap with the `3r` near codewords is `l`, and `eps(l)` is the failure rate at that overlap. Its figures (DFR at least `2^-53.72` at level 1, key recovery with `2^66.7` decryption queries and a `2^65.52` decoding step) are for a later specification revision with smaller blocks and no TRIKE-2, not for the submitted sets.
+
+For the submitted sets, `eps(l)` was measured with the submitted decoder on keys from `kem_keygen`; `zeta(l)`, from the paper's formula, matched the largest overlaps of honest errors from `generate_error_vector`. With 95% lower limits for `eps`:
+
+| Set | Stated DFR (Table 1, p. 10) | Lower bound | Overlaps used |
+|---|---:|---:|---|
+| TRIKE-2 | `2^-128` | `2^-74.8` | 15–17 of `d = 35` |
+| TRIKE-5 | `2^-256` | `2^-128.0` | 24, 26 of 55 |
+| TRIKE-7 | `2^-384` | `2^-222.6` | 38, 42 of 83 |
+| TRIKE-9 | `2^-512` | `2^-269.0` | 45, 50 of 111 |
+
+Smaller overlaps are omitted, so the true rates are higher.
+
+§4.4 (p. 24) makes the PKE `δ`-correct exactly when the DFR is below `δ`. At TRIKE-2, an attacker who encapsulates to the victim's key and observes `2^80` decapsulations expects at least about `2^5` failures, each visible as a wrong key. The paper turns such failures into key recovery from the over-represented distances of a secret block, validated on a toy set. The query count for the submitted TRIKE-2 has not been computed, and at the bound the roughly `2^13` failures of the paper's level-1 estimate would take about `2^88` queries, so this is High rather than Critical. At TRIKE-5, -7 and -9, no failure is expected within `2^80` queries.
+
+### Reproducing
+
+```sh
+sh kem-36/reproduce_near_codeword_dfr.sh
+NGCC_LONG=1 sh kem-36/reproduce_near_codeword_dfr.sh
+```
+
+The default run checks the shared decoder rule, a near codeword's syndrome weight, honest decodings and round trips, and the overlap distribution, then prints the TRIKE-2 bound (about 30 s on 14 cores). `NGCC_LONG=1` adds TRIKE-5, -7 and -9 (about two minutes). It does not attempt key recovery.

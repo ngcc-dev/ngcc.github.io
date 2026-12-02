@@ -206,3 +206,31 @@ In a [2026-11-22 reply](https://list.niccs.org.cn/archives/list/pkcforum@list.ni
 ```sh
 sh sign-08/reproduce_pk_reads.sh
 ```
+
+## sign-08-9: The Gaussian table stores interval masses, so DARTS masks are not uniform on the hyperball
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: DARTS128, DARTS256 and DARTS512 in every submitted tree (one table in all 15 `sampler.c` and 6 `samplerx4.c` copies); measured on reference DARTS128
+Discovery: Moderate
+Exploitation: Honest signatures are publicly distinguishable from the specified signature law; no key-dependent statistic or key recovery is demonstrated for DARTS
+Credit: Jipeng Zhang, Jinan Jiang, Xiapu Luo and Jiaheng Zhang (the interval–point mismatch, in HAETAE); DARTS mapping and measurements by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-02
+Original source: [Zhang, Jiang, Luo and Zhang, passive key recovery from HAETAE, ePrint 2026/3100](https://eprint.iacr.org/2026/3100)
+
+`expandY` must return a mask uniform on the hyperball (physical p. 5). The implementation normalizes discrete Gaussian samples (`polyfix.c:243–286`). Each sample takes an integer part `k` from a 64-entry, 16-bit cumulative table, appends uniform low bits, and accepts with probability `exp(-((k+r)^2 - k^2)/512)`, the point-mass ratio for σ = 16 (`sampler.c:236–300`). That test is correct only if the table holds the point masses `ρ(k)`. The table holds interval masses instead: it fits a half-Gaussian's masses on `[k, k+1)` at σ = 16.0008 within 1.33 units of 2^-16, while the best point-mass fit misses by 86.6. Each coordinate is therefore 0.0074 in statistical distance from the intended half-Gaussian, and the distortion depends on coordinate magnitudes, so normalization does not remove it.
+
+The paper finds the same construction in HAETAE 1.1.2 (p. 8) and recovers complete HAETAE signing keys from about 2^40 honest signatures (Table 2, p. 18). Its estimator needs a secret coordinate equal to the constant 1 and a response coordinate that carries no key (pp. 3–4, 7). DARTS has neither: `s0` is a ternary secret that must be invertible (Algorithm 6, p. 8; `sign.c:65–72`), and every block of `z = y + (-1)^b*c*s` carries the key (`sign.c:201–219`). The published recovery therefore does not transfer as written. The paper's second mechanism, a commitment quantizer that does not commute with negation, does not apply: `Comp_d` commutes with negation on every residue at all three sets.
+
+For a law uniform on a ball, the angle θ of any two coordinates is uniform, so `E[cos 4θ] = 0`. Over 42,000 reference DARTS128 masks the archived table gives +0.00329 (z = 26.4), against +0.00324 predicted from the table. The same build with a point-mass table at the same precision gives −0.00001. On the public `z1` of 14,000 verified signatures the values are +0.00347 (z = 13.1) and −0.00005.
+
+The code therefore does not sample the specified mask law, the deviation reaches published signatures, and the security argument's simulation of accepted responses does not apply as written. The statistic does not depend on the key. No key-dependent statistic was found and no recovery was attempted, so this is rated Medium.
+
+### Reproducing
+
+```sh
+sh sign-08/reproduce_hyperball_table.sh
+```
+
+The script checks the table in all 21 copies and its fit, then builds reference DARTS128 with the archived table and with the point-mass control, and measures masks and signatures (about 30 s on 14 cores). It does not test for key dependence.

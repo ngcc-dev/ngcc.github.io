@@ -298,6 +298,65 @@ python3 kem-36/reproduce_multitarget_bounds.py
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh kem-36/reproduce_short_ciphertext.sh
 </code></pre>
+<h2 class="issue-heading" id="kem-36-12-near-codewords-put-the-trike-decoding-failure-rate-far-above-its-stated-bound">kem-36-12: Near codewords put the TRIKE decoding failure rate far above its stated bound</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Submitted TRIKE-2, -5, -7 and -9; the reference and optimized trees share the decoder parameters and threshold rule; measured on the reference decoder</td></tr>
+<tr><th>Discovery</th><td>Non-trivial</td></tr>
+<tr><th>Exploitation</th><td>At least about 2^5 decoding failures are expected among 2^80 honest TRIKE-2 decapsulations; failure-based key recovery is not demonstrated for the submitted parameters</td></tr>
+<tr><th>Credit</th><td>Alessandro Annechini, Alessandro Barenghi and Gerardo Pelosi; measurements on the submitted parameters by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-02</td></tr>
+</table></div>
+<p>Original source: <a href="https://eprint.iacr.org/2026/2935">Annechini, Barenghi and Pelosi, "A Key Recovery Attack on TRIKE Based on Decoding Failures", ePrint 2026/2935</a></p>
+<p>A near codeword of block <code>b</code> is <code>x^a*h_b</code> in that block and zero elsewhere. Its syndrome <code>x^a*h_b^2</code> has weight <code>d</code>, not about <code>d*t</code>, so an error vector that overlaps one in many positions leaves the bit-flipping counters near zero. The paper bounds the decoding failure rate (DFR) below by <code>sum_l zeta(l)*eps(l)</code>, where <code>zeta(l)</code> is the probability that an honest error's largest overlap with the <code>3r</code> near codewords is <code>l</code>, and <code>eps(l)</code> is the failure rate at that overlap. Its figures (DFR at least <code>2^-53.72</code> at level 1, key recovery with <code>2^66.7</code> decryption queries and a <code>2^65.52</code> decoding step) are for a later specification revision with smaller blocks and no TRIKE-2, not for the submitted sets.</p>
+<p>For the submitted sets, <code>eps(l)</code> was measured with the submitted decoder on keys from <code>kem_keygen</code>; <code>zeta(l)</code>, from the paper's formula, matched the largest overlaps of honest errors from <code>generate_error_vector</code>. With 95% lower limits for <code>eps</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Set</th>
+<th style="text-align: right;">Stated DFR (Table 1, p. 10)</th>
+<th style="text-align: right;">Lower bound</th>
+<th>Overlaps used</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TRIKE-2</td>
+<td style="text-align: right;"><code>2^-128</code></td>
+<td style="text-align: right;"><code>2^-74.8</code></td>
+<td>15–17 of <code>d = 35</code></td>
+</tr>
+<tr>
+<td>TRIKE-5</td>
+<td style="text-align: right;"><code>2^-256</code></td>
+<td style="text-align: right;"><code>2^-128.0</code></td>
+<td>24, 26 of 55</td>
+</tr>
+<tr>
+<td>TRIKE-7</td>
+<td style="text-align: right;"><code>2^-384</code></td>
+<td style="text-align: right;"><code>2^-222.6</code></td>
+<td>38, 42 of 83</td>
+</tr>
+<tr>
+<td>TRIKE-9</td>
+<td style="text-align: right;"><code>2^-512</code></td>
+<td style="text-align: right;"><code>2^-269.0</code></td>
+<td>45, 50 of 111</td>
+</tr>
+</tbody>
+</table></div>
+<p>Smaller overlaps are omitted, so the true rates are higher.</p>
+<p>§4.4 (p. 24) makes the PKE <code>δ</code>-correct exactly when the DFR is below <code>δ</code>. At TRIKE-2, an attacker who encapsulates to the victim's key and observes <code>2^80</code> decapsulations expects at least about <code>2^5</code> failures, each visible as a wrong key. The paper turns such failures into key recovery from the over-represented distances of a secret block, validated on a toy set. The query count for the submitted TRIKE-2 has not been computed, and at the bound the roughly <code>2^13</code> failures of the paper's level-1 estimate would take about <code>2^88</code> queries, so this is High rather than Critical. At TRIKE-5, -7 and -9, no failure is expected within <code>2^80</code> queries.</p>
+<h3 id="reproducing_11">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-36/reproduce_near_codeword_dfr.sh
+NGCC_LONG=1 sh kem-36/reproduce_near_codeword_dfr.sh
+</code></pre>
+<p>The default run checks the shared decoder rule, a near codeword's syndrome weight, honest decodings and round trips, and the overlap distribution, then prints the TRIKE-2 bound (about 30 s on 14 cores). <code>NGCC_LONG=1</code> adds TRIKE-5, -7 and -9 (about two minutes). It does not attempt key recovery.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
