@@ -119,27 +119,44 @@ sh sign-22/reproduce_order_dependent_forgery.sh
 
 The default replay checks the envelope calculation, the frozen public evidence, the recovered public relation, the accepted forgery, and three negative controls. Set `FULL=1` to generate 50,000 chosen-message signatures and repeat the complete recovery; NumPy is required and the regression uses about 2.5 GiB of memory.
 
-## sign-22-5: A valid-bound response can overrun Rhyme-512's encoder table
+## sign-22-5: Valid-bound responses overrun the Rhyme-SHAKE encoder table, so honest signatures fail or crash the signer
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: Reference Rhyme-SHAKE-512 signing
+Affected: Rhyme-SHAKE-128, -256, -384 and -512 signing, reference and optimized implementations; Rhyme-SM3 is not affected
 Discovery: Moderate
-Exploitation: A valid-bound response causes an AddressSanitizer out-of-bounds read; no crash, forgery or secret disclosure was independently demonstrated
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: Between 3.5% and 19% of honest signatures per level fail verification or crash the signer, depending on the build's memory layout; anyone who requests signatures can stop a signing process; no forgery or secret disclosure
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; all-level scope and honest-failure measurements by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
 Date: 2026-10-06
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/J3PZL7SVYFLYJZ75Q5S5Y3ALIC65E5GZ/)
+Follow-up source: [GitHub issue #62](https://github.com/ngcc-dev/ngcc-harness/issues/62)
 
-For the escape-less `z1` row, `encode_z` indexes `es1[hi]` without checking `hi` (`src/encoding.c:130–142`). At this level `B0=916`, `RANS_L1=4`, and `RANS_NZ1=113`. Every coefficient from 892 through 916 is within the allowed bound yet gives `hi≥113`, beyond the 113-entry table. Our native AddressSanitizer test with `z1[0]=916` reaches a global-buffer-overflow read; the `z1[0]=0` control encodes normally. The post reports 10 crashes in 100 honest signing attempts, a frequency we have not repeated. This is an availability and memory-safety defect, not a signature forgery.
+For the escape-less `z1` row, `encode_z` indexes `es1[(v + B0) >> RANS_L1]` without checking the index (`src/encoding.c:138–142`). Signing bounds only |z1| ≤ B0 (`src/sign.c:398–399`), and verification accepts the same range (`:495`). The table has `RANS_NZ1` entries (`encoding.c:28`), fewer than the `((2·B0) >> RANS_L1) + 1` needed at every Rhyme-SHAKE level (`include/params_tables.h`, `include/rans_freqs.h`):
+
+| Level | B0 | Entries | Needed | Coefficients past the table |
+|---|---:|---:|---:|---|
+| Rhyme-SHAKE-128 | 388 | 96 | 98 | 380 and above |
+| Rhyme-SHAKE-256 | 598 | 146 | 150 | 570 and above |
+| Rhyme-SHAKE-384 | 605 | 150 | 152 | 595 and above |
+| Rhyme-SHAKE-512 (RANS_L1 = 4) | 916 | 113 | 115 | 892 and above |
+
+These coefficients are encoded with whatever follows `es1`. Rhyme-SM3 shares the tables, but its B0 values (382, 582, 599 and 903) fit exactly.
+
+That memory decides the outcome. A neighbouring entry with nonzero `x_max` yields a well-formed step for the wrong frequency, and the verifier rejects the signature. A zero `x_max` makes the renormalisation loop in `RansEncPutSymbol` endless (`include/rans_byte.h:267–274`; `RansAssert` is empty). The loop writes backwards from the start of the heap buffer `rtmp` (`encoding.c:102`) until the process faults. AddressSanitizer reports the read past `es1`, then the heap write, then the fault.
+
+With the Makefile flags (GCC 15, `-O3`), one key per level and 200 honest signatures, 10, 38, 8 and 18 signatures failed in the reference trees and 14, 38, 7 and 22 in the optimized trees. Whether the failures were rejections or crashes depended on the driver binary. A copy of `encoding.c` that only counts past-table indices showed that exactly the failing signatures had one. Rhyme-SM3 completed 200 of 200 in all eight trees. A rejected signature carries the same accepted response that a valid one would, so the demonstrated effect is on availability.
+
+Fix: Regenerate `rans_freq_z1` with `((2·B0) >> RANS_L1) + 1` entries at each Rhyme-SHAKE level, and reject larger indices in `encode_z`.
 
 ### Reproducing
 
 ```sh
 sh sign-22/reproduce_encoder_bound.sh
+sh sign-22/reproduce_honest_encoder_failures.sh
 ```
 
-The wrapper builds the submitted encoder with AddressSanitizer, tests the boundary coefficient and the control, and leaves build products in a temporary directory.
+The first script builds the encoder with AddressSanitizer and tests the boundary coefficient and a control. The second checks the table arithmetic for both families and runs 100 honest signatures per Rhyme-SHAKE level beside the counting copy, with Rhyme-SM3-128 and -512 as controls. It takes about 80 seconds; `NGCC_LONG=1` runs both trees and all eight Rhyme-SM3 sets with 200 signatures.
 
 ## sign-22-6: Long messages share an all-zero representative in Rhyme-SM3
 

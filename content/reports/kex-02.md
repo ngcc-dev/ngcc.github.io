@@ -11,8 +11,9 @@ Layer: Implementation
 Affected: Uniform-API reference wrappers, all three parameter sets
 Discovery: Trivial
 Exploitation: Trivial after later long-term-key compromise
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; failure count under the kept key by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
 Date: 2026-09-21
+Follow-up source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 7
 
 The specification requires fresh AFS ephemeral key material for each session and claims completed-session forward secrecy after later compromise of long-term keys.
 
@@ -21,6 +22,8 @@ The uniform wrapper instead generates `seed_e` and calls the ephemeral key gener
 This gives a direct completed-session key-recovery attack. A passive attacker records `m1 = ct_B` and the `ct_A` prefix of `m2`. After the session completes, compromise of the two API long-term secret keys exposes `csk_B` and `csk_A` in their first halves. The attacker decapsulates the recorded ciphertexts to recover `K_B` and `K_A`, then computes the public session KDF `XOF(K_B || K_A)`. The result is the exact erased session key. No cryptanalysis or search is required.
 
 Ephemeral AFS keys must be generated for each protocol execution, kept outside long-term key serialization, and erased when the session completes.
+
+The kept key also removes the premise of the argument against decryption-failure attacks (physical pp. 22 and 25). That argument accepts `δ_AFS = 2^-67.98` for C128 (Table 1, physical p. 17) because each combined key `csk = sk_s + sk_e` serves one session. In the wrapper, every session decapsulates under the same `csk` (`KEX_AlgorithmInstance.c:81`). Its secret and error are sums of two CBD(6) keys. For the nearest-point decoder of `BWcoding.c`, the union over the 240 Voronoi faces then gives 2^-74.4 to 2^-74.2 per decapsulation. That is about 2^5.6 to 2^5.8 failures in 2^80 honest decapsulations under one key. The model's coefficient standard deviation is 157.7, and instrumented reference decryption under a `kex_init_b` key measures 157.0. A peer that runs sessions with the key holder sees each failure, because the returned seed ciphertext decrypts to the key holder's seed only when decapsulation succeeded. Recovering the key from these failures has not been costed. C256 and C512 (2^-122.24 and 2^-124.13 in Table 1) are not affected.
 
 ### Reproducing
 
@@ -38,6 +41,14 @@ ATTACK kex-pfs-recovery AFS_KEX_C128 CONFIRMED recorded m1/m2 plus later API lon
 ATTACK kex-pfs-recovery AFS_KEX_C256 CONFIRMED recorded m1/m2 plus later API long-term-key compromise recovered erased session key 40076703841413297c9105f888a439d48f6015ab23774c9539b3ce6e19eeff5e (static-only control differs)
 ATTACK kex-pfs-recovery AFS_KEX_C512 CONFIRMED recorded m1/m2 plus later API long-term-key compromise recovered erased session key 12033302a024a20f0d4498daafdc87c3c91d7c9b7479be51280d1cacf286a0b9eab8d3593771c3260f60eaf02cdc4101b3828a0e4d9ebc3bbe742aee77830a1f (static-only control differs)
 ```
+
+The failure count uses PQC-X's script, which needs only the standard library and takes about 7 seconds:
+
+```sh
+python3 kex-02/reproduce_natural_failures.py
+```
+
+It computes the C128 failure rate under one composite key from the submitted parameters, noise calls and block code.
 
 ## kex-02-2: Secret-derived decryption coefficients take a sign branch
 

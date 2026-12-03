@@ -95,20 +95,23 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>DARTS-512 AVX2 implementation</td></tr>
+<tr><th>Affected</th><td>DARTS-512 AVX2 implementation, key generation and signing</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
 <tr><th>Exploitation</th><td>At most 2^256 candidate secret samplings and public-key checks, far below the 512-bit claim; the full search was not run</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; key-search extension by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; key-search extension by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; signing-mask scope by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
 <tr><th>Date</th><td>2026-10-06</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PHSEM2FMDUS6IKY4N3GQCIZLFJEWMIVK/">LK-PQC-Hunter's PKC Forum post</a></p>
-<p>DARTS-512 specifies a 64-byte master seed (Table 2, physical p. 13; Algorithm 6, physical p. 8). Its AVX2 key generator creates a 64-byte <code>seed_s</code> and calls <code>polyveckl_ternary_p</code> for all secret polynomials (<code>sign.c:50–65</code>). That sampler calls <code>poly_ternary_p</code>, which invokes <code>stream256_init</code> (<code>poly.c:1368,1388</code>). Source inspection shows that the AVX2 wrapper absorbs only 32 seed bytes (<code>symmetric.h:63–65</code>), whereas the reference sampler absorbs all 64. The packaged certificate does not execute either stream.</p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PHSEM2FMDUS6IKY4N3GQCIZLFJEWMIVK/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/63">GitHub issue #63</a></p>
+<p>DARTS-512 specifies a 64-byte master seed (Table 2, physical p. 13; Algorithm 6, physical p. 8). Its AVX2 key generator creates a 64-byte <code>seed_s</code> and calls <code>polyveckl_ternary_p</code> for all secret polynomials (<code>sign.c:50–65</code>). That sampler calls <code>poly_ternary_p</code>, which invokes <code>stream256_init</code> (<code>poly.c:1368,1388</code>). The AVX2 wrapper absorbs only 32 seed bytes (<code>symmetric.h:63–65</code>), whereas the reference sampler absorbs all 64.</p>
 <p>Consequently, the AVX2 signing polynomials have at most 2^256 possible seed-prefix sources. An attacker can enumerate them, apply the key-generation rejection test, and check the resulting public relation against <code>A0</code> in the public key (<code>sign.c:65–98</code>). A match supplies an equivalent signing secret; the independent signing-randomness key <code>K</code> can be chosen afresh. This is a concrete below-target search bound, not a practical completed search.</p>
+<p>Signing uses the same wrapper. It derives a 64-byte <code>seedbuf</code> from the 64-byte <code>K</code> and μ (<code>sign.c:159–160</code>; Algorithm 7, physical p. 9). The hyperball sampler draws four of the five mask polynomials with a four-way SHAKE256 that absorbs all 64 bytes (<code>polyfix.c:456–460</code>, <code>samplerx4.c:786</code>). The fifth, <code>y2[1]</code>, comes from <code>sample_gauss_N</code> through <code>stream256_init</code> (<code>polyfix.c:461</code>, <code>sampler.c:366</code>). Its Gaussian samples and sign bits therefore depend on <code>seedbuf[0..31]</code> only; the other 32 bytes reach it only through the common radius. This second 256-bit sampler gives no bound below the key search, and no attack through the masks is claimed. At run time, changing seed bytes 32–63 left the output of all 5 secret-polynomial calls in key generation unchanged, and also all 18 <code>y2[1]</code> calls in four signatures. Every such call in the reference changed. The DARTS128 and DARTS256 AVX2 trees truncate the same way, but their specified seed length is 32 bytes. Their keys therefore keep the entropy of their level, and so does <code>y2[1]</code> at DARTS256.</p>
 <h3 id="reproducing_3">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 sign-08/reproduce_secret_seed_width.py
+sh sign-08/reproduce_seed_width_runtime.sh
 </code></pre>
-<p>The certificate checks local submitted source files when present. With <code>--archive DARTS.zip</code>, or when local files are absent, it verifies the official archive's SHA-256 before checking the same source call chain. It does not run a native stream test or enumerate the 2^256 prefixes.</p>
+<p>The certificate checks local submitted source files when present. With <code>--archive DARTS.zip</code>, or when local files are absent, it verifies the official archive's SHA-256 before checking the same source call chain. It does not enumerate the 2^256 prefixes. The runtime script intercepts both samplers during <code>sig_keygen</code> and <code>sig_sign</code> in the three AVX2 and three reference trees, and repeats each call with the upper seed half changed; four signatures per tree must verify. It takes about 10 seconds.</p>
 <h2 class="issue-heading" id="sign-08-5-the-sign-byte-of-one-attempt-is-reused-as-mask-sign-bits-of-the-next">sign-08-5: The sign byte of one attempt is reused as mask sign bits of the next</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
@@ -215,6 +218,27 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh sign-08/reproduce_hyperball_table.sh
 </code></pre>
 <p>The script checks the table in all 21 copies and its fit, then builds reference DARTS128 with the archived table and with the point-mass control, and measures masks and signatures (about 30 s on 14 cores). It does not test for key dependence.</p>
+<h2 class="issue-heading" id="sign-08-10-the-verifiers-norm-test-cannot-fail-so-it-accepts-signatures-longer-than-b">sign-08-10: The verifier&#x27;s norm test cannot fail, so it accepts signatures longer than B&#x27;&#x27;</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>DARTS128, DARTS256 and DARTS512 in all 15 submitted trees by source; acceptance measured on the three reference sets</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A holder of the signing key can issue signatures that the submitted verifier accepts and Algorithm 8 rejects; no forgery without the key is shown</td></tr>
+<tr><th>Credit</th><td>Hugo Louiso and Jintai Ding (PQC-X), with AI assistance; key-holder signatures by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">GitHub issue #64</a>, finding 10</p>
+<p>Algorithm 8 accepts only if ‖z̃‖ &lt; B'' (step 12, physical p. 9), with B'' = 7500, 23000 and 80000 (Table 2, p. 13). <code>crypto_sign_verify</code> rejects when <code>sqnorm2 + polyveck_sqnorm2(&amp;z2) &gt;= B11SQ * LN * LN</code> (<code>sign.c:355</code>; line 380 in the FIPS202 trees). The threshold carries the signer's fixed-point factor LN² = 2^28. But z1 is an integer recomposed without reduction or centring (<code>poly.c:97</code>), and z2 is a difference of residues, so every coefficient is below 2q in magnitude. The left side is therefore at most (k+l)n(2q)² = 1.05·10^14, 1.75·10^14 and 1.39·10^15, against thresholds of 1.51·10^16, 1.42·10^17 and 1.72·10^18. The test cannot fail for any signature that decodes.</p>
+<p>What still bounds z is the decoder. The rANS alphabets limit each coefficient (|z̃1| ≤ 703 at DARTS128), and both streams must fit in 471, 863 or 2649 bytes, which honest signatures nearly fill. With the signing key, a copy of the submitted signer that uses a sparse mask with large spikes produced signatures with ‖z̃‖ = 1.04, 1.01 and 1.07 B'' (centred, as in Algorithm 8). The unmodified verifier accepted them; honest signatures measured 0.81–0.93 B''. A forgery without the key still needs a short vector under these constraints, and none was attempted.</p>
+<p>Fix: centre z1 and z2, and compare the sum with B11SQ without the LN² factor.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-08/reproduce_verify_norm.sh
+</code></pre>
+<p>The script checks the test line in all 15 <code>sign.c</code> files and the recomposition in the reference <code>poly.c</code>. For each reference set it prints the bound against the threshold. It then checks three honest and three key-holder signatures with the unmodified verifier, recomputing ‖z̃‖ with centred coefficients; a changed message must be rejected. It takes about 15 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -253,6 +253,28 @@ grep -n 'BUCKET_SZ\[r\[ctr\]\]' &quot;$d/poly_invq.c&quot;; sed -n '25,31p' &quo
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh kem-39/reproduce_bch_bounds.sh
 </code></pre>
+<h2 class="issue-heading" id="kem-39-10-optimized-weaverkem-avx2-kernels-access-past-stack-arrays-and-clang-weaverkem-256-builds-fail-every-round-trip">kem-39-10: Optimized WeaverKEM AVX2 kernels access past stack arrays, and Clang WeaverKEM-256 builds fail every round trip</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Optimized (AVX2) WeaverKEM-256 (stack write) and WeaverKEM-128 (stack read); optimized WeaverKEM-512 and the reference implementation are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Every WeaverKEM-256 key generation, encapsulation and decapsulation writes 8 zero bytes past a stack array, and a Clang 21.1 build with the tree's CMake flags derives mismatched keys in every honest session; WeaverKEM-128 reads 8 bytes past a stack buffer; no attacker control, disclosure or control-flow effect shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/45">GitHub issue #45</a></p>
+<p><code>poly_compress_pack4x10</code> declares <code>uint16_t v[4]</code> and stores a 16-byte vector into it (<code>Optimized_Implementation/WeaverKEM-256/poly_compress_avx.c:98–99</code>). <code>poly_compress10_avx</code> calls it for every four coefficients (<code>:181</code>) when compressing the public key and the ciphertext (<code>polyvec.c:60, 327</code>). Key generation, encapsulation and the re-encryption in decapsulation therefore each write 8 bytes past <code>v</code>. The extra lanes are zero (<code>:45</code>), and the helper is used only when N = 256 (<code>:170</code>). In WeaverKEM-128, <code>cbd3_avx</code> loads 32 bytes at <code>buf[24·i]</code> for i = 0 to 3 (<code>cbd_avx2.c:111–112</code>) from the 96-byte buffer of <code>poly_getnoise_eta1</code> (<code>poly.c:120</code>). Its last load reads 8 bytes past the buffer, and the permutation discards them.</p>
+<p>The optimized CMake files set <code>-O3 -fomit-frame-pointer -mavx2 -mbmi2 -mpopcnt</code> and do not choose a compiler. With GCC 15.2, WeaverKEM-256 matches the reference in 50 of 50 round trips. Under GCC AddressSanitizer, the first key generation reports the 16-byte stack write, and WeaverKEM-128 reports the 32-byte read. With Clang 21.1 and the same flags, all 50 honest round trips derived different keys at the two ends, while every call returned 0; the public keys also differ from the reference. A Clang build of a copy with <code>v[8]</code> agreed in all 50 round trips and reproduced the reference outputs.</p>
+<p>The written bytes are constants at a fixed offset, and the read bytes do not reach the output. The Clang failure costs correctness and interoperability, but no attacker gains control, hence Low.</p>
+<p>Fix: Declare <code>uint16_t v[8]</code> (or store with <code>_mm_storel_epi64</code>), and pad the eta1 noise buffer by 8 bytes.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-39/reproduce_avx2_stack.sh
+</code></pre>
+<p>The script checks the cited lines and builds the optimized WeaverKEM-128 and -256 trees in a temporary directory. It requires both AddressSanitizer reports, and clean runs of the corrected copies. It then requires 50 of 50 GCC round trips to agree. If an x86 Clang is present, it also requires 50 of 50 failures of the shipped Clang build and none with <code>v[8]</code>. It takes about 70 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

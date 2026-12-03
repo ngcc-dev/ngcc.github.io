@@ -29,3 +29,29 @@ sh hash-16/reproduce_asic_padder.sh
 ```
 
 The witness simulates the three RTL variants with Icarus Verilog and compares them with the reference C build. It needs `iverilog` and `vvp`.
+
+## hash-16-2: Misaligned AVX-512 constant loads crash the optimized LLH-1024 on AVX-512 processors
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: LLH-1024 optimized implementation built without `-DLLH_FORCE_AVX2=1` (the source default; the submitted Makefiles set the flag), on a processor with AVX-512F/DQ/BW/VL; the reference implementation and LLH-256, -512 and -768 are not affected
+Discovery: Trivial
+Exploitation: Valid calls crash: Clang builds on the empty message, GCC builds (from machine code) on messages of 1 to 127 bytes; no memory corruption
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; GCC machine-code analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #42](https://github.com/ngcc-dev/ngcc-harness/issues/42)
+
+`rotl128x4_consts_t` holds `uint64_t counts[8]` and a one-byte mask (`llh_core.c:722–725`), so it is 72 bytes with 8-byte alignment. `ALIGN64` on `SHIFTROWS_AVX512[6]` (`:741`) aligns only the first entry; entries 1 to 5 lie at 8, 16, 24, 32 and 40 modulo 64. `rotl128x4_avx512` loads `rot->counts` with `_mm512_load_si512` (`:865`), which requires 64-byte alignment. GCC and Clang always compile the AVX-512 path (`:26–28`), and `hash_i2` selects it at run time (`:55–75`, `:1691–1699`) unless `LLH_FORCE_AVX2` is set.
+
+A Clang 21 `-O2 -mavx2` build contains 35 `vmovdqa64` loads from `SHIFTROWS_AVX512+0x48` to `+0x168` of a 64-byte-aligned table. An aligned 512-bit load from such an address raises a general-protection fault. GCC 15 uses copied constants for the empty message. For messages of 1 to 127 bytes, however, its out-of-line `avx512_shiftrows_family` helper loads with `vmovdqa64` from the table base plus 72 times the index. The reporters observed SIGSEGV in the Clang build on a Zen 4 processor. The path was not run here; on AVX2 hosts both builds take the AVX2 path and match the reference.
+
+Fix: Declare the struct with `ALIGN64`, or load with `_mm512_loadu_si512`.
+
+### Reproducing
+
+```sh
+sh hash-16/reproduce_avx512_alignment.sh
+```
+
+On any x86-64 host the witness checks the table layout and the Clang machine code. On an AVX-512 host it also runs Clang and GCC builds against the reference, with a `-DLLH_FORCE_AVX2=1` build as a control. It takes about a minute.

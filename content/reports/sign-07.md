@@ -253,10 +253,66 @@ Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/arch
 
 `CS_Verify` allocates `buf = malloc(len + HBYTES)` (`cs.c:157`) and frees it only on the accepting path; its four `return false` exits (decoding failure, the two norm bounds and the challenge mismatch) leak it. At all three levels, 100 rejected verifications of a 28-byte message, by challenge mismatch or by a decoding failure, left 100 blocks of 60, 92 or 156 bytes; 100 accepted ones left none.
 
-The reference `sig_verify` passes the signature to `CS_Verify` without its length. Honest signatures end in unused padding (11, 17 and 23 bytes in the run), so a buffer one byte short of the full length is not over-read, but a buffer one byte shorter than the bytes the rANS fields occupy, declared at that length, is read past its end in `sigDecode` under AddressSanitizer. Callers that pass complete signatures are unaffected by this part.
+The reference `sig_verify` passes the signature to `CS_Verify` without its length. Honest signatures end in unused padding (11, 17 and 23 bytes in the run), so a buffer one byte short of the full length is not over-read, but a buffer one byte shorter than the bytes the rANS fields occupy, declared at that length, is read past its end in `sigDecode` under AddressSanitizer. Callers that pass complete honest signatures are unaffected by this part.
 
 ### Reproducing
 
 ```sh
 sh sign-07/reproduce_verify_memory.sh
 ```
+
+## sign-07-10: The CS-512 module-LWE parameters fall below 512 bits against the dual-hybrid attack
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: CS-512 parameters (Tables 3 and 4) and the security argument of Theorem 4.1; the published compressed key is not affected; CS-128 and CS-256 were not re-estimated
+Discovery: Moderate
+Exploitation: Estimated 2^487.1 (core-SVP) and 2^501.7 (MATZOV) for the MLWE instance the proof relies on; the published key costs 2^602.5 core-SVP, and no key recovery or forgery is shown
+Credit: Sun Shuzhou, with GLM-5.3 assistance; lattice-estimator figures by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [Sun Shuzhou's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/2OEX5VKCOX3NZV2DFKG3DF7B3OA6Z3FC/)
+Follow-up source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 15
+
+Theorem 4.1 (physical p. 30) reduces unforgeability to MLWE, MSIS and BSTMSIS. Section 4.3 and Table 4 (pp. 31, 33) rate the CS-512 MLWE instance at 518.88 bits for the primal attack and 515.67 bits for the plain dual attack, in core-SVP. The instance (Definition 4.1, p. 25; Table 3, p. 24; `CS-512/params.h:56–62`) has n = 512, q = 64513, k = 6 and ℓ = 5, with ternary secret and error; scalarised, it has secret dimension 2560 and 3072 samples. The lattice-estimator's dual-hybrid attack (commit `53da598`) on this instance costs 2^487.1 in ADPS16 core-SVP, the specification's metric (block size 1667). In the default MATZOV gate-count model it costs 2^501.7 (block size 1671). With these parameters, Theorem 4.1 does not support the 512-bit claim.
+
+The public key carries only `b1 = HighBits(b, 32)` (Algorithm 10, p. 19). Recovering the key from it alone adds the remainder `b0` to the error. For that instance the same estimator gives 2^602.5 (dual hybrid) and 2^647.1 (uSVP) in core-SVP. The figure below 512 therefore applies to `b` itself. The proof uses `b`: the secret key holds `b0`, and both signing (Algorithm 11, line 18, p. 20) and the simulator of Lemma 4.3 (pp. 29–30) use it. No way of obtaining `b0` for CS-512 was tried, so no key recovery or forgery is shown. The estimates rely on the dual-attack heuristics the estimator adopts, and block sizes near 1670 are far beyond experiment.
+
+Fix: Choose CS-512 module-LWE parameters whose dual-hybrid estimate exceeds 512 bits in both models.
+
+### Reproducing
+
+Install Martin Albrecht's [lattice-estimator](https://github.com/malb/lattice-estimator) at commit `53da5982597709ba0fdf94ea37a84d822310fd84`, then run with a Python interpreter that provides `sage.all`:
+
+```sh
+LATTICE_ESTIMATOR_PATH=/path/to/lattice-estimator \
+  mamba run -n sage python sign-07/reproduce_mlwe_dual_hybrid.py
+```
+
+The script checks the CS-512 parameters and the estimator commit, and prints the dual-hybrid cost of the Table 4 instance in both models. As a control it prints the core-SVP cost of the published compressed key, which must stay above 512; the block-size cap is raised for the control only. It takes about five minutes.
+
+## sign-07-11: A full-length signature with an oversized rANS count makes verification read past it
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: CS-128, -256 and -512; reference and optimized trees
+Discovery: Trivial
+Exploitation: A signature of exactly SIGNATUREBYTES with a crafted in-band count makes the verifier read past it (811, 1,761 or 2,906 bytes when zeros follow) before rejecting; a signature that ends at a page boundary crashes the verifier; no disclosure shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #60](https://github.com/ngcc-dev/ngcc-harness/issues/60)
+
+Each rANS section of the signature begins with a 2-byte count of its bytes. `sigEncode` bounds the count by the section size (`encodings.c:1472, 1484, 1491`). `sigDecode` copies the count from the signature and passes it to `decode_rans` unchecked (`:1520` or `:1526`, `:1537`, `:1544`). `decode_rans` sets `buf_end = buf + len` (`:1420`), and the decoder keeps reading while its pointer is below that end (`rans.h:145–147`). With a count of 0xFFFF, only the number of symbols stops it.
+
+We set the `z2` count of an honest signature to 0xFFFF, zeroed that section, and gave the decoder a valid initial state. Placed so that it ends at an inaccessible page, the crafted signature crashed `CS_Verify` in all six trees, while the honest signature in the same position verified. With zero-filled memory after it, verification read 811, 1,761 and 2,906 bytes past the signature at CS-128, -256 and -512 and then rejected it. AddressSanitizer reports a heap-buffer-overflow read in `decode_rans` on an exactly sized heap copy. By source, the `z0` and `z1` counts are equally unchecked; only `z2` was exercised. The read length depends on the bytes that follow. The data read only steers the decoder, and the result is a rejection.
+
+Fix: Before decoding, reject any count larger than its section size minus 2 or smaller than 4.
+
+### Reproducing
+
+```sh
+sh sign-07/reproduce_rans_count_overread.sh
+```
+
+The script checks `sigDecode` in all six trees and measures the over-read with a guard page and a binary search on the slack. It requires the honest control to verify, and requires the AddressSanitizer report. It takes about a minute.

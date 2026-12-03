@@ -46,6 +46,27 @@
 <pre><code class="language-sh">sh hash-16/reproduce_asic_padder.sh
 </code></pre>
 <p>The witness simulates the three RTL variants with Icarus Verilog and compares them with the reference C build. It needs <code>iverilog</code> and <code>vvp</code>.</p>
+<h2 class="issue-heading" id="hash-16-2-misaligned-avx-512-constant-loads-crash-the-optimized-llh-1024-on-avx-512-processors">hash-16-2: Misaligned AVX-512 constant loads crash the optimized LLH-1024 on AVX-512 processors</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>LLH-1024 optimized implementation built without <code>-DLLH_FORCE_AVX2=1</code> (the source default; the submitted Makefiles set the flag), on a processor with AVX-512F/DQ/BW/VL; the reference implementation and LLH-256, -512 and -768 are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Valid calls crash: Clang builds on the empty message, GCC builds (from machine code) on messages of 1 to 127 bytes; no memory corruption</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; GCC machine-code analysis by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/42">GitHub issue #42</a></p>
+<p><code>rotl128x4_consts_t</code> holds <code>uint64_t counts[8]</code> and a one-byte mask (<code>llh_core.c:722–725</code>), so it is 72 bytes with 8-byte alignment. <code>ALIGN64</code> on <code>SHIFTROWS_AVX512[6]</code> (<code>:741</code>) aligns only the first entry; entries 1 to 5 lie at 8, 16, 24, 32 and 40 modulo 64. <code>rotl128x4_avx512</code> loads <code>rot-&gt;counts</code> with <code>_mm512_load_si512</code> (<code>:865</code>), which requires 64-byte alignment. GCC and Clang always compile the AVX-512 path (<code>:26–28</code>), and <code>hash_i2</code> selects it at run time (<code>:55–75</code>, <code>:1691–1699</code>) unless <code>LLH_FORCE_AVX2</code> is set.</p>
+<p>A Clang 21 <code>-O2 -mavx2</code> build contains 35 <code>vmovdqa64</code> loads from <code>SHIFTROWS_AVX512+0x48</code> to <code>+0x168</code> of a 64-byte-aligned table. An aligned 512-bit load from such an address raises a general-protection fault. GCC 15 uses copied constants for the empty message. For messages of 1 to 127 bytes, however, its out-of-line <code>avx512_shiftrows_family</code> helper loads with <code>vmovdqa64</code> from the table base plus 72 times the index. The reporters observed SIGSEGV in the Clang build on a Zen 4 processor. The path was not run here; on AVX2 hosts both builds take the AVX2 path and match the reference.</p>
+<p>Fix: Declare the struct with <code>ALIGN64</code>, or load with <code>_mm512_loadu_si512</code>.</p>
+<h3 id="reproducing_1">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-16/reproduce_avx512_alignment.sh
+</code></pre>
+<p>On any x86-64 host the witness checks the table layout and the Clang machine code. On an AVX-512 host it also runs Clang and GCC builds against the reference, with a <code>-DLLH_FORCE_AVX2=1</code> build as a control. It takes about a minute.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

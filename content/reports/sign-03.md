@@ -80,3 +80,57 @@ grep -n 'define WOTS_ZERO_BITS' sign-03/Implementations/Reference_Implementation
 ```
 
 This is a source witness: the encoder, the test and the per-set `zb`. The unchanged chain lengths were observed by calling the archived `chain_lengths` on bit-flipped digests and are not part of the witness.
+
+## sign-03-4: CEDRUS+C-512s grinds the WOTS+C digest to digit sum 1566, not the specified 1565
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: CEDRUS+C-512s, reference and optimized implementations; the other seven sets agree with the specification
+Discovery: Trivial
+Exploitation: A signer or verifier that enforces the specified digit sum does not interoperate with the submitted code at 512s; the rounding alone causes no security loss
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 13
+
+Algorithm 5 grinds a counter until the WOTS+C digits `x_i` of the digest lie in `C_s`, the vectors with `Σ x_i = s`, where `s = ⌊Σ_j (w_j − 1)/2⌋` (line 5, physical p. 23; `C_s` on p. 12). The code instead sums the complements, `csum += wots_w[i] - 1 - msg_base_w[i]` (`wots.c:90`). It requires `csum == WANTED_CHECKSUM` in the signer (`merkle.c:62`) and the verifier (`wots.c:138`), with `WANTED_CHECKSUM = ⌊Σ_j (w_j − 1)/2⌋`. The two conditions agree only when `Σ_j (w_j − 1)` is even. At 512s, 101 chains with w = 32 give 3131, so `WANTED_CHECKSUM` is 1565 (`params-cedrusc-sm3-512s.h:22`) and the code enforces digit sum 1566.
+
+The unmodified 512s build and a copy whose only change is `WANTED_CHECKSUM 1566` (digit sum 1565, as specified) signed with the same key. Each verified its own signature and rejected the other's. The two digit-sum sets are exchanged by `x_i ↦ w_i − 1 − x_i`, so they have the same size, and the grinding cost and one-time security are unchanged.
+
+Fix: compare `Σ x_i` with `s`, or set `WANTED_CHECKSUM` to 1566 at 512s.
+
+### Reproducing
+
+```sh
+sh sign-03/reproduce_digit_sum_512s.sh
+```
+
+The script recomputes both sums for all eight sets in both trees from the headers. It then signs one 512s message with each build from the same seed and cross-verifies. It takes about 90 seconds.
+
+## sign-03-5: The specified OTS verifier omits the zero-bit and digit-sum checks
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: Verifiers written from Algorithm 6 or Construction 1, all eight parameter sets; the submitted verifier is unaffected
+Discovery: Trivial
+Exploitation: From one genuine OTS signature, a geometric mean of about 2^35.4 (160s) to 2^134.7 (512f) hash trials per targeted one-time key and an expected 2^39.3 to 2^144.5, below every claimed level; landing under the signed top-layer leaf adds at most 3 to 8 bits; the forgery was not run
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 14
+
+Algorithm 5 signs only digests with `zb` leading zero bits whose digit vector lies in the constant-sum set `C_s` (lines 5–8, physical p. 23). Constant-sum vectors are incomparable, which is what makes the one-time scheme unforgeable. Algorithm 6 (p. 24) recomputes the digest and digits and walks the chains without either test. So does Ver in Construction 1 (pp. 42–43), which is the object of the security analysis. Algorithm 11 conditions each layer on "ctr_OTS is valid" (lines 5 and 13, p. 30) without defining validity.
+
+A verifier that follows this text accepts a checksum-free Winternitz signature. From one signature with digits `b`, an attacker varies the public counter until the new digits satisfy `x_i ≥ b_i` for every `i`, then advances each chain by `x_i − b_i`. For `b` uniform on `C_s`, the mean log2 trial count is 35.4, 48.9, 57.5, 78.6, 100.4, 115.9, 133.4 and 134.7 for 160s, 160f, 256s, 256f, 384f, 384s, 512s and 512f. The expected trial count, which rare hard vectors dominate, is 2^39.3, 2^51.3, 2^63.5, 2^82.2, 2^107.6, 2^121.2, 2^143.1 and 2^144.5. Both are computed exactly from the submitted chain lengths, against claims of 160 to 512 bits. Applied at the top hypertree layer, with the lower layers chosen freely, reaching the leaf whose signature is known adds at most `floor(h/d)` = 3 to 8 bits.
+
+The submitted `wots_pk_from_sig` tests both conditions (`wots.c:138`), so existing binaries are not affected.
+
+Fix: State both conditions in Algorithm 6, define validity in Algorithm 11 by them, and add them to Ver.
+
+### Reproducing
+
+```sh
+python3 sign-03/reproduce_ots_forgery_cost.py
+```
+
+PQC-X's script reads the chain lengths of every set from both trees and computes the mean log2 trial count exactly. A dynamic program we added computes the expected trial count. It uses only the standard library and takes about two seconds.

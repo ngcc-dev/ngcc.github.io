@@ -307,6 +307,38 @@ grep -n 'sig_sign(\|sig_verify(' $d/CreTAKE-S2K-BiT128-PLAC128/KEX_AlgorithmInst
 grep -n 'C_TILDE_LEN\|C_R_LEN' $d/CreTAKE-S2K-BiT128-PLAC128/cretake_params.h
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="kex-03-13-the-optimized-zen-primitives-write-past-16-byte-protocol-buffers-and-need-32-byte-aligned-messages">kex-03-13: The optimized ZEN primitives write past 16-byte protocol buffers and need 32-byte-aligned messages</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Optimized implementation: the four CreTAKE-128 instances that use ZEN_128 (buffer overruns), and the 12 ZEN-backed instances (alignment; 11 crash)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Honest sessions write 16 bytes past stack arrays, and Clang builds of K2K-ZEN128 and K2S-ZEN128-BiT128 derive mismatched keys in every session; message buffers that are not 32-byte aligned crash the exchange; no attacker control of the written bytes shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; the alignment crash was first reported by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; Clang session failures by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/57">GitHub issue #57</a></p>
+<p>Additional reference: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/NPW7UHH4G3Y5MTSWGK7H6KHPKFFCUIMD/">LK-PQC-Hunter's CreTAKE post of 2026-10-06</a></p>
+<p>In <code>Common/primitives/kem/ZEN_128</code>, <code>poly_bit2byte_pack</code> and <code>poly_byte2bit_unpack</code> always handle 32 bytes (<code>poly.c:845–924</code>), while ZEN-128 messages and the packed <code>f2</code> are 16 bytes. The protocol code calls the PKE functions directly on 16-byte stack arrays:
+- S2S-BiT128-eZEN128: <code>kex_derive_ss_a</code> runs <code>pke_keygen_derand</code> into <code>tsk[TSK_LEN]</code> and <code>pke_dec</code> into <code>k_tilde[16]</code> (<code>KEX_AlgorithmInstance.c:185–195</code>). Both write 16 bytes past the array (<code>poly.c:873</code>, from <code>pke.c:88</code> and <code>:262</code>).
+- S2K-BiT128-ZEN128 does the same (<code>:209–219</code>).
+- K2S-ZEN128-BiT128 writes past <code>k_tilde</code> (<code>:164,179</code>).
+- K2K-ZEN128 writes past <code>m</code> in <code>twokem_dec</code> (<code>twokem.c:117,126</code>).</p>
+<p>The matching <code>pke_enc</code> calls read 16 bytes past their messages. AddressSanitizer reports these on an honest exchange.</p>
+<p>The writes go to fixed offsets and carry message bits and stack contents. GCC 15.2 builds agreed in 20 of 20 sessions. Clang 21 <code>-O3</code> builds of K2K-ZEN128 and K2S-ZEN128-BiT128 derived different keys in 20 of 20; bounding the two loops restored agreement in 20 of 20.</p>
+<p>The ZEN ciphertext codec in all three sets also uses the aligned <code>_mm256_store_si256</code> and <code>_mm256_load_si256</code> on the message buffers (<code>poly.c:1163,1174</code>; ZEN_256 <code>:2214,2225</code>; ZEN_512 <code>:2091,2102</code>). With both message buffers at 16 mod 32, 11 of the 12 ZEN-backed instances died of SIGSEGV; K2K-ZEN128 completed. The submitted test programs allocate 32-byte-aligned buffers.</p>
+<h3 id="reproducing_12">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-03/reproduce_zen_avx2.sh
+NGCC_LONG=1 sh kex-03/reproduce_zen_avx2.sh
+</code></pre>
+<p>The default run checks the cited lines and requires three results:
+- the AddressSanitizer writes in S2S-BiT128-eZEN128 and K2K-ZEN128;
+- Clang key mismatches in 5 K2K-ZEN128 sessions, with bounded-loop and GCC builds as controls;
+- an alignment crash of K2K-ZEN256, with aligned and <code>loadu</code>/<code>storeu</code> builds as controls.</p>
+<p>It takes about 15 seconds. The long run adds 20 Clang K2S sessions and all 12 instances, and takes about a minute.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

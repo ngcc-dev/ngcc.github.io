@@ -401,6 +401,27 @@ LATTICE_ESTIMATOR_PATH=../lattice-estimator python3 sign-15/reproduce_secret_ran
 grep -n 'define QBITS\|define Q ' sign-15/Implementation/Reference_Implementation/lwrdsa512/params.h
 </code></pre>
 <p>This is a source witness: three bytes per candidate against a 25-bit modulus. The coefficient ranges were observed with a driver against the archived code and are not part of the witness.</p>
+<h2 class="issue-heading" id="sign-15-19-every-signing-call-leaks-the-message-buffer">sign-15-19: Every signing call leaks the message buffer</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ATLAS-128, -192, -256 and -512; all eight reference and optimized trees</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Unbounded memory growth in a long-running signer, 48 bytes plus the message length per signature; no disclosure or corruption</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/61">GitHub issue #61</a></p>
+<p><code>sig_sign</code> allocates <code>buf = calloc(CRHBYTES + m_len_bytes, 1)</code> to hash <code>tr ‖ m</code> (<code>SIG_lwrdsa128.c:285</code>; <code>:284</code> in the reference ATLAS-512) and returns without freeing it (<code>:430</code>; <code>:435</code>). <code>sig_verify</code> allocates the same buffer and frees it on both exits (<code>:528</code>, <code>:536</code>). The two function bodies are the same in all eight trees.</p>
+<p>Each tree was built with its Makefile optimisation flags and with the allocator wrapped. In every tree, 100 signatures on a 100-byte message left 100 blocks of 148 bytes, and 100 verifications, accepting and rejecting, left none. The leaked blocks hold the public-key hash and the message, both public.</p>
+<p>Fix: Free <code>buf</code> after the message hash.</p>
+<h3 id="reproducing_18">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-15/reproduce_sign_leak.sh
+</code></pre>
+<p>The script checks the source in all eight trees and counts the blocks left by signing and by verification. It takes about 15 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

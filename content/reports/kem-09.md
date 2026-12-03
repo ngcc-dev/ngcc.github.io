@@ -158,3 +158,31 @@ sh kem-09/reproduce_failure_recovery.sh      # NGCC_LONG=1 adds boosted Cheetah1
 ```
 
 The first script computes the exact noise law and failure rates with and without `e_pk`. The second computes the preselection costs above, including the exact tilted Cheetah128 rate, in under a minute. The third measures the noise of 20,000 Cheetah256 encapsulations through the reference `KEM_Cheetah.c`, then recovers a fresh Cheetah256 secret exactly from 3,000 simulated failures in about 40 seconds; `NGCC_LONG=1` also recovers a Cheetah128 secret from 1,500 boosted failures.
+
+## kem-09-6: Additional CheetahKEM AVX2 code overruns Cheetah128 stack arrays and crashes Clang builds on aligned loads
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Additional (AVX2) implementation: Cheetah128 for the overrun; Cheetah128, -256 and -512 for the aligned loads; additional Cheetah384, the reference and the optimized implementations are not affected
+Discovery: Trivial
+Exploitation: Every Cheetah128 decapsulation writes 256 bytes derived from the owner's public key past a stack array, and key generation reads 256 bytes past one; Clang builds with the makefile flags die with SIGSEGV in about half of process runs; no attacker control, disclosure or changed output shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #48](https://github.com/ngcc-dev/ngcc-harness/issues/48)
+
+Cheetah128 has N = 640 (`Additional_Implementation/Cheetah128/params.h:5`). `encode_13bit_lsb` and `decode_13bit_lsb` nevertheless process 256 coefficients per iteration while `i < 640` (`poly.c:607, 668`). Key generation packs the 640-entry secret `s` (`KEM_Cheetah.c:62, 99`). Its third iteration loads `s[512..767]`, 256 bytes past the array (`poly.c:611`), and writes 211 bytes past the 1040-byte secret field of `sk`, which `kem_keygen` then overwrites with the public key. Decapsulation unpacks the secret into a 640-entry stack array (`KEM_Cheetah.c:179–180`) and stores 128 further coefficients past its end (`poly.c:719–726`). These coefficients are decoded from the public-key copy in `sk`.
+
+The 10-, 11- and 13-bit packing routines of Cheetah128, -256 and -512 read caller polynomials and byte strings with `_mm256_load_si256`; for example Cheetah128 `poly.c:516–523, 611, 674` and Cheetah512 `:557, 611, 655, 718`. Their arguments include unaligned stack arrays and offsets such as `pk + SEED_BYTES`.
+
+The makefile names `/usr/bin/gcc` and sets `-O3 -mavx2 -march=native -fomit-frame-pointer`. With these flags, GCC 15.2 never crashed and matched the reference outputs, and its AddressSanitizer build reports the Cheetah128 read and writes. Clang 21.1 with the same flags died in a `vmovdqa` in 8, 9 and 11 of 20 processes at Cheetah128, -256 and -512, depending on stack placement. Copies using `_mm256_loadu_si256` survived 20 of 20. The overrun writes a fixed amount of public-key-derived data, and no build we tried changed an output, hence Low.
+
+Fix: Load caller data with `_mm256_loadu_si256`, and bound the 256-coefficient loops by `i + 256 <= len`, with a scalar tail for Cheetah128's last 128 coefficients.
+
+### Reproducing
+
+```sh
+sh kem-09/reproduce_additional_avx2.sh
+```
+
+The script checks the cited lines and runs a GCC AddressSanitizer round trip of Cheetah128, with additional Cheetah384 as the clean control. For each affected set it then runs 20 processes each of the GCC and Clang makefile-flag builds and of a Clang copy using unaligned loads. It takes about 95 seconds; the Clang part is skipped without an x86 Clang.

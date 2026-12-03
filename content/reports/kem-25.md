@@ -171,3 +171,92 @@ python3 -c "from math import log2,sqrt,e; print(512*log2(5/16), 64-log2(6), log2
 ```
 
 The values are `log2 ϵ` for NEV-R1 (−859.17), the `log2 qD` at which `6qD·2^-64` reaches 1 (61.42), `log2` of Theorem 10's `H3` term at `2^68` queries (−29.42), and a lower bound on the adversary's advantage (0.134). The statements are on the physical pages cited; nothing is run against the implementation.
+
+## kem-25-5: The submitted NEV-C2 key distributions give a 2^-141.6 failure bound, not the published 2^-162
+
+Severity: Medium
+Status: Confirmed
+Layer: Design
+Affected: NEV-C2 and NEV-C2* as submitted (Table 2; the `PARAMS` 11 and 2 blocks of all 48 `params.h` copies)
+Discovery: Moderate
+Exploitation: None demonstrated; about 2^-61.6 failures are expected among 2^80 honest decapsulations with the submitted distributions, and no failure-based key recovery is shown
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 3
+Follow-up source: [NEV team's PKC Forum post of 2026-10-01](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UZPNPPDYL5APZLO573LFHXX2ZLPVLZDE/)
+
+Table 2 (physical p. 22) assigns `(χf, χg) = (B1, T1/8)` to NEV-C2 and NEV-C2* and states a decryption-failure probability of 2^-162. Table 7 (physical p. 61) bases its failure-attack cost on `p* = 2^-173`. Every submitted `params.h` sets `ETA_F 1` and `ETA_G 8` in the `PARAMS` 11 (NEV-C2) and `PARAMS` 2 (NEV-C2*) blocks (`NEV-C2/params.h:22–23, 137–138`). Key generation draws `f′` and `g` from these selectors (`owpke.c:27,34,106,113`; `sample.c:843–879`).
+
+With this assignment, the union bound of §3.2, eqs. (3)–(6) (physical pp. 17–18), is 2^-141.55 for NEV-C2 when evaluated exactly for each sign vector. For NEV-C2* it is 2^-141.32, taking the compression error of `pack.c` as `r`. With `χf` and `χg` exchanged, the same computation gives 2^-163.10; NEV-C1, as a control, gives 2^-161.22 against a published 2^-160. Instrumented reference decryption of NEV-C2 over 1,024,000 coefficients has an rms noise of 26.25. With the two selectors exchanged it is 24.39.
+
+The rate stays below the 2^-128 target set on physical p. 21, so honest failures remain out of reach within 2^80 queries. PQC-X re-implemented the Table 7 method and obtain about 230 classical bits for the submitted sets, under 256. That figure was not re-derived here.
+
+### Proposed fixes
+
+In their 2026-10-01 post, the NEV team calls the Table 2 assignment a typo, credits Yamin Liu and Tianyuan Xie for reporting it, and says the intended setting is `(T1/8, B1)`. They also say the published failure probability and security estimates already use the intended setting. This section records the proposal without evaluating it.
+
+### Reproducing
+
+```sh
+python3 kem-25/reproduce_failure_rate.py
+```
+
+The script needs NumPy. It checks the selectors in all 48 `params.h` copies, then evaluates the bound for NEV-C1 and for the exchanged NEV-C2 as controls, and for NEV-C2 and NEV-C2* as submitted. It takes about 5 seconds.
+
+## kem-25-6: The KEM API ignores declared input lengths and over-reads short buffers
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 12 NEV parameter sets in the reference, AVX2, AArch64 and NEON implementations; executed in the 24 reference and AVX2 trees
+Discovery: Trivial
+Exploitation: Out-of-bounds read from a caller-supplied short ciphertext or public key; no disclosure shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #54](https://github.com/ngcc-dev/ngcc-harness/issues/54)
+
+`kem_enc` and `kem_dec` never use `pk_len_bytes`, `sk_len_bytes` or `ct_len_bytes` (`kat_test/KEM_AlgorithmInstance.c:52–69`, the same in all 48 trees). They pass the pointers to `kem_cca_enc` and `kem_cca_dec`, which read their inputs at compile-time sizes. Encapsulation hashes `KEM_CCA_PK_BYTES` bytes of the public key (`cca.c:26`), and decapsulation parses the full ciphertext in `ow_pke_dec` (`cca.c:41`).
+
+Under AddressSanitizer, an honest ciphertext in a heap buffer one byte short gave a heap-buffer-overflow read during decapsulation. The read was in the ciphertext parser (`poly_frombytes`, `decode2`, `decode16` or `poly_decompress`; for example reference `pack.c:335` at NEV-C1 and `pack.c:437` at the compressed sets). A public key one byte short gave an out-of-bounds read in the public-key hash during encapsulation. All 12 reference and 12 AVX2 builds behaved this way, and full-length inputs ran cleanly and decapsulated to the encapsulated key. The AArch64 and NEON trees use the same wrapper and were checked in source. Callers that pass complete inputs are unaffected.
+
+### Proposed fixes
+
+The [NEV team's 2026-10-01 post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UZPNPPDYL5APZLO573LFHXX2ZLPVLZDE/) lists among its post-submission corrections exact length checks for public keys, secret keys and ciphertexts in the KEM wrappers, with explicit failure codes and cleared outputs. This section records the proposal without evaluating it.
+
+### Reproducing
+
+```sh
+sh kem-25/reproduce_short_inputs.sh
+```
+
+The script checks all 48 wrappers in source, then builds the 24 x86 trees with AddressSanitizer outside the source tree; full-length inputs are the controls. In the four AVX2 sets that use `poly_bias8_ternary`, `sample.c` is built uninstrumented, so that the separate sampler over-read does not stop key generation first. It takes about 20 seconds.
+
+## kem-25-7: AVX2 key generation over-reads a sampler buffer and relies on an unaligned table being 32-byte aligned
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: AVX2 implementation, all 12 sets (table alignment); NEV-C2, NEV-C3, NEV-C2-c and NEV-C3-c (sampler over-read, also present in the NEON copies)
+Discovery: Trivial
+Exploitation: Honest key generation reads up to 12 bytes past a stack array, and builds that place `NTT_Y` at 16 mod 32 crash in every key generation; no memory corruption or disclosure
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #55](https://github.com/ngcc-dev/ngcc-harness/issues/55)
+
+`poly_bias8_ternary` fills a `3N/8`-byte stack array `buf` (`sample.c:332`). Then, for `i < N/32`, it loads 16 bytes at `buf + 2N/8 + 4i` and uses only the low four (`:352–353`). The last three iterations read 4, 8 and 12 bytes past `buf`. The four sets whose `f` or `g` distribution has parameter 8 run it in every key generation (`params.h`). AddressSanitizer reports the 16-byte read in `kem_keygen` at all four sets; the extra bytes are discarded.
+
+`poly.c` defines the table `NTT_Y` without `ALIGN(32)` (`poly.c:11,13,15,34`) but reads it with the aligned `_mm256_load_si256` (for example `:1048`) in the inversions of key generation. The ABI guarantees it only 16-byte alignment. With the Makefile's flags and KAT program, GCC 15.2 placed `NTT_Y` at 0 mod 32 in all 12 sets. Clang 21 placed it at 16 mod 32 in 9 of 12 (all but NEV-C1, NEV-C1-c and NEV-D1), and each of those programs died of SIGSEGV in `poly_mont2_inverse`. Adding `ALIGN(32)` to `NTT_Y` alone removed every crash.
+
+Neither defect writes memory. The crash is a deterministic denial of service in affected builds, hence Low.
+
+### Proposed fixes
+
+The [NEV team's 2026-10-01 post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UZPNPPDYL5APZLO573LFHXX2ZLPVLZDE/) reports fixing out-of-bounds tail reads in the AVX2 ternary sampler and the alignment of NTT constant tables. This section records the proposal without evaluating it.
+
+### Reproducing
+
+```sh
+sh kem-25/reproduce_avx2_sampler_alignment.sh
+```
+
+The script checks the cited lines and requires the AddressSanitizer read in the four sampler sets, with AVX2 NEV-C1 as a clean control. It then builds all 12 sets with an x86 Clang. Every build with `NTT_Y` at 16 mod 32 must crash, every aligned one must round-trip, and a copy with `ALIGN(32)` must round-trip in all 12. It takes about 40 seconds; without Clang only the first two parts run.

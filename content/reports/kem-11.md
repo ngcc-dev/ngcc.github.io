@@ -8,15 +8,18 @@ Archive: [COMPASS-KEM.zip](https://www.niccs.org.cn/niccs/Proposal/Public-Key%20
 Severity: Critical
 Status: Confirmed
 Layer: Implementation
-Affected: COMPASS-KEM-384 and COMPASS-KEM-512 reference implementations and specification
+Affected: COMPASS-KEM-384 and COMPASS-KEM-512 reference and optimized implementations and specification
 Discovery: Trivial
-Exploitation: Approximately 2^256 key-generation trials
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: Approximately 2^256 key-generation trials; the message and key of one captured ciphertext in at most 2^256 encapsulations
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; encapsulation-side search by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
 Date: 2026-09-21
+Follow-up source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 20
 
 The COMPASS-KEM algorithms define both the initial key-generation seed and the shared key as `n`-bit values. The submitted COMPASS-KEM-384 and COMPASS-KEM-512 implementations instead fix `SYMBYTES` and `SSBYTES` at 32 bytes.
 
 The entire IND-CPA key pair is a deterministic function of one 256-bit `coins` value. There are therefore at most `2^256` generated public keys: enumerate the root, regenerate the public key, and compare it with the target to recover the corresponding secret key. The KEM output independently has at most 256 bits of delivered-key capacity.
+
+Encapsulation has the same width. Algorithm 5 (physical p. 15) draws `m` from `B^(n/8)`, which is 64 bytes for both sets since `n = 512` (Table 1, physical p. 18). The code draws 32 bytes (`kem.c:120`) and derives the key and the coins from `G(m ‖ H(pk))` (`kem.c:87–96`). It also zeroes message coefficients 256 to 511 (`poly.c:349`). A ciphertext is therefore a deterministic function of `pk` and 256 message bits. Re-encrypting candidate messages against a captured ciphertext gives `m` and the shared key in at most 2^256 encapsulations. This needs no decapsulation query and does not depend on the key-generation seed.
 
 This caps both implementations at 256 bits despite their respective 384- and 512-bit classical claims. The specification is internally inconsistent: Algorithm 1 requests an `n`-bit seed, while its implementation notes on physical PDF page 25 say that one could store only a “32-byte core seed” and rerun key generation. The submitted code follows the shorter interpretation.
 
@@ -24,9 +27,10 @@ This caps both implementations at 256 bits despite their respective 384- and 512
 
 ```sh
 python3 security/design_parameter_audit.py --report-id kem-11-1
+sh kem-11/reproduce_encaps_message_search.sh
 ```
 
-The check verifies the source constants and deterministic expansion against physical PDF pages 9, 12, 16, and 25.
+The first check verifies the source constants and deterministic expansion against physical PDF pages 9, 12, 16, and 25. The second checks the cited encapsulation lines in all eight trees. In the reference and optimized builds, it recovers `m` and the key of a ciphertext by re-encryption over the low 10 bits of `m`; COMPASS-KEM-128 and -256 are controls. It takes about 40–80 seconds.
 
 ## kem-11-2: The Biased-MLWR reduction does not instantiate the concrete small-secret sets
 
@@ -103,3 +107,62 @@ sh kem-11/reproduce_short_inputs.sh
 ```
 
 The optimized AddressSanitizer builds use `-mavx2 -mbmi2 -mpopcnt` without the Makefile's `-march=native`.
+
+## kem-11-5: The failure analysis uses the variance of the compression error where its second moment is needed
+
+Severity: Medium
+Status: Confirmed
+Layer: Design
+Affected: COMPASS-KEM-128, -256, -384 and -512 as specified in Table 3 and in the reference and optimized trees
+Discovery: Moderate
+Exploitation: None demonstrated; the corrected rates of 2^-152.1, 2^-148.2, 2^-328.0 and 2^-205.0 keep honest failures far out of reach within 2^80 decapsulations, and no failure-based key recovery is shown
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 2
+
+§2.3.3 (physical pp. 11–12; `poly.c:32–37`, `168–171`) defines `Comp_d(x) = ⌊(x − [x>0])/2^d⌋` and `Decomp_d(y) = y·2^d + 2^(d−1)`. Together they leave an error of mean −1/2. For `d = 2`, its second moment is 1.50 and its variance 1.25. §3.3 (physical p. 19) models `e_t^T r − e_1^T s` as `N(0, n(σ_et²σ_r² + σ_e1²σ_s²))` with these variances. `r` and `s` are centred but the errors are not, so each product has variance `E[e²]·E[r²]`, 1.2 times the value used. The stated model reproduces Table 3 to within 0.5 bits. With the second moment, the same model gives 2^-157.6, 2^-150.4, 2^-336.9 and 2^-207.9.
+
+The exact law of one coefficient gives 2^-152.1, 2^-148.2, 2^-328.0 and 2^-205.0 over the n coefficients that Algorithm 3 decodes, 2^33 to 2^76 times the Table 3 values. At levels 384 and 512 the code's `poly_tomsg` decodes only 256 coefficients, so the rates of the submitted code are one bit lower there, 2^-329.0 and 2^-206.0. This computation takes the terms as independent and uses the decoder window of Algorithm 3 and `poly_tomsg`. Instrumented reference decryption over 512,000 coefficients per level has noise standard deviations of 88.4, 58.5, 111.0 and 111.9. The exact model predicts 88.2, 58.4, 111.3 and 112.4.
+
+For honest ciphertexts the conclusion of §3.3 still holds: failures cannot be exploited within 2^80 decapsulations. The −1/2 mean does, however, shift each coefficient by −1/2 times a signed partial sum of `r`, which the encapsulator knows. PQC-X estimate that selecting on this shift gives a first failure within 2^80 queries after about 2^227 encapsulations at level 256. That estimate is a model, covers one failure only, and does not cost key recovery.
+
+Fix: Use `E[e²]` in §3.3 and restate Table 3.
+
+### Reproducing
+
+```sh
+python3 kem-11/reproduce_failure_rate.py
+```
+
+The script needs NumPy. It computes the error law from Comp/Decomp over Z_q and checks the compression lines. It also checks that `params.h` is identical in both trees. It then prints both Gaussian models and the exact convolution. The convolution is truncated, so the tails are lower bounds. It takes under a second.
+
+## kem-11-6: The dual-hybrid attack puts COMPASS-KEM-384 key recovery below its 384-bit level
+
+Severity: Critical
+Status: Lead
+Layer: Design
+Affected: COMPASS-KEM-384 parameter set (Table 1) and every implementation tree that follows it
+Discovery: Moderate
+Exploitation: Estimated 2^378.8 operations for key recovery (lattice-estimator MATZOV dual hybrid, default gate-count model), with the public-key rounding modelled as independent uniform noise; not executed
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 16
+
+The COMPASS-KEM-384 public key is `t = Comp_2(A·s)`, with module rank 3, ring dimension 512, `q = 7681` and a `CBD(3)` secret (Table 1, physical p. 18; Algorithm 1, p. 13; `COMPASS-KEM-384/params.h` in both trees). `Comp_2` drops two bits (p. 11), so `A·s` differs from the decompressed `4t + 2` by an error on four consecutive values. Section 4.2.1 (p. 22) treats this rounding error as additive noise. Written as LWE in the same way (dimension 1536, 1536 samples), the instance costs 2^378.8 for the dual-hybrid attack in the lattice-estimator's default MATZOV gate-count model (commit `53da598`, block size 1237), including repetition to 99% success. BDD costs 2^393.9 and uSVP 2^398.6. In ADPS16 core-SVP the dual hybrid gives 2^362.6.
+
+The specification's own coded-dual estimate (Table 6, p. 24) is 383.06 bits, below 384. Section 4.2.2 raises it to about 384.75 by crediting the attack's 31% success rate. Only the two-step primal estimate of Table 4 (409.94 bits, p. 23) leaves a margin.
+
+The figure is an estimate, not a run. It relies on the dual-attack heuristics the estimator adopts, and on modelling the deterministic rounding as independent noise, as the specification does. A block size near 1240 is also far beyond any experiment. In the same model COMPASS-KEM-128, -256 and -512 stay above their levels (2^137.9, 2^265.1 and 2^520.0).
+
+Fix: Choose level-3 parameters whose dual-hybrid estimate exceeds 384 bits in the gate-count model.
+
+### Reproducing
+
+Install Martin Albrecht's [lattice-estimator](https://github.com/malb/lattice-estimator) at commit `53da5982597709ba0fdf94ea37a84d822310fd84`, then run with a Python interpreter that provides `sage.all`:
+
+```sh
+LATTICE_ESTIMATOR_PATH=/path/to/lattice-estimator \
+  mamba run -n sage python kem-11/reproduce_dual_hybrid_384.py
+```
+
+The script checks the COMPASS-KEM-384 parameters in both trees and the estimator commit. It prints the MATZOV dual-hybrid and uSVP estimates for COMPASS-KEM-384, and, as a control, the dual-hybrid estimate for COMPASS-KEM-512, which must stay above 512. It takes about five minutes.

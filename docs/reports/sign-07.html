@@ -234,11 +234,56 @@ pdftotext -f 29 -l 30 -layout sign-07/sign-07-spec.pdf - | grep -B1 -A1 'b0'
 </table></div>
 <p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GJYAU25KUS55A23YWEK6BP6HGH4XI76I/">LK-PQC-Hunter's PKC Forum post</a></p>
 <p><code>CS_Verify</code> allocates <code>buf = malloc(len + HBYTES)</code> (<code>cs.c:157</code>) and frees it only on the accepting path; its four <code>return false</code> exits (decoding failure, the two norm bounds and the challenge mismatch) leak it. At all three levels, 100 rejected verifications of a 28-byte message, by challenge mismatch or by a decoding failure, left 100 blocks of 60, 92 or 156 bytes; 100 accepted ones left none.</p>
-<p>The reference <code>sig_verify</code> passes the signature to <code>CS_Verify</code> without its length. Honest signatures end in unused padding (11, 17 and 23 bytes in the run), so a buffer one byte short of the full length is not over-read, but a buffer one byte shorter than the bytes the rANS fields occupy, declared at that length, is read past its end in <code>sigDecode</code> under AddressSanitizer. Callers that pass complete signatures are unaffected by this part.</p>
+<p>The reference <code>sig_verify</code> passes the signature to <code>CS_Verify</code> without its length. Honest signatures end in unused padding (11, 17 and 23 bytes in the run), so a buffer one byte short of the full length is not over-read, but a buffer one byte shorter than the bytes the rANS fields occupy, declared at that length, is read past its end in <code>sigDecode</code> under AddressSanitizer. Callers that pass complete honest signatures are unaffected by this part.</p>
 <h3 id="reproducing_8">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh sign-07/reproduce_verify_memory.sh
 </code></pre>
+<h2 class="issue-heading" id="sign-07-10-the-cs-512-module-lwe-parameters-fall-below-512-bits-against-the-dual-hybrid-attack">sign-07-10: The CS-512 module-LWE parameters fall below 512 bits against the dual-hybrid attack</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>CS-512 parameters (Tables 3 and 4) and the security argument of Theorem 4.1; the published compressed key is not affected; CS-128 and CS-256 were not re-estimated</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Estimated 2^487.1 (core-SVP) and 2^501.7 (MATZOV) for the MLWE instance the proof relies on; the published key costs 2^602.5 core-SVP, and no key recovery or forgery is shown</td></tr>
+<tr><th>Credit</th><td>Sun Shuzhou, with GLM-5.3 assistance; lattice-estimator figures by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/2OEX5VKCOX3NZV2DFKG3DF7B3OA6Z3FC/">Sun Shuzhou's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">GitHub issue #64</a>, finding 15</p>
+<p>Theorem 4.1 (physical p. 30) reduces unforgeability to MLWE, MSIS and BSTMSIS. Section 4.3 and Table 4 (pp. 31, 33) rate the CS-512 MLWE instance at 518.88 bits for the primal attack and 515.67 bits for the plain dual attack, in core-SVP. The instance (Definition 4.1, p. 25; Table 3, p. 24; <code>CS-512/params.h:56–62</code>) has n = 512, q = 64513, k = 6 and ℓ = 5, with ternary secret and error; scalarised, it has secret dimension 2560 and 3072 samples. The lattice-estimator's dual-hybrid attack (commit <code>53da598</code>) on this instance costs 2^487.1 in ADPS16 core-SVP, the specification's metric (block size 1667). In the default MATZOV gate-count model it costs 2^501.7 (block size 1671). With these parameters, Theorem 4.1 does not support the 512-bit claim.</p>
+<p>The public key carries only <code>b1 = HighBits(b, 32)</code> (Algorithm 10, p. 19). Recovering the key from it alone adds the remainder <code>b0</code> to the error. For that instance the same estimator gives 2^602.5 (dual hybrid) and 2^647.1 (uSVP) in core-SVP. The figure below 512 therefore applies to <code>b</code> itself. The proof uses <code>b</code>: the secret key holds <code>b0</code>, and both signing (Algorithm 11, line 18, p. 20) and the simulator of Lemma 4.3 (pp. 29–30) use it. No way of obtaining <code>b0</code> for CS-512 was tried, so no key recovery or forgery is shown. The estimates rely on the dual-attack heuristics the estimator adopts, and block sizes near 1670 are far beyond experiment.</p>
+<p>Fix: Choose CS-512 module-LWE parameters whose dual-hybrid estimate exceeds 512 bits in both models.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<p>Install Martin Albrecht's <a href="https://github.com/malb/lattice-estimator">lattice-estimator</a> at commit <code>53da5982597709ba0fdf94ea37a84d822310fd84</code>, then run with a Python interpreter that provides <code>sage.all</code>:</p>
+<pre><code class="language-sh">LATTICE_ESTIMATOR_PATH=/path/to/lattice-estimator \
+  mamba run -n sage python sign-07/reproduce_mlwe_dual_hybrid.py
+</code></pre>
+<p>The script checks the CS-512 parameters and the estimator commit, and prints the dual-hybrid cost of the Table 4 instance in both models. As a control it prints the core-SVP cost of the published compressed key, which must stay above 512; the block-size cap is raised for the control only. It takes about five minutes.</p>
+<h2 class="issue-heading" id="sign-07-11-a-full-length-signature-with-an-oversized-rans-count-makes-verification-read-past-it">sign-07-11: A full-length signature with an oversized rANS count makes verification read past it</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>CS-128, -256 and -512; reference and optimized trees</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A signature of exactly SIGNATUREBYTES with a crafted in-band count makes the verifier read past it (811, 1,761 or 2,906 bytes when zeros follow) before rejecting; a signature that ends at a page boundary crashes the verifier; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/60">GitHub issue #60</a></p>
+<p>Each rANS section of the signature begins with a 2-byte count of its bytes. <code>sigEncode</code> bounds the count by the section size (<code>encodings.c:1472, 1484, 1491</code>). <code>sigDecode</code> copies the count from the signature and passes it to <code>decode_rans</code> unchecked (<code>:1520</code> or <code>:1526</code>, <code>:1537</code>, <code>:1544</code>). <code>decode_rans</code> sets <code>buf_end = buf + len</code> (<code>:1420</code>), and the decoder keeps reading while its pointer is below that end (<code>rans.h:145–147</code>). With a count of 0xFFFF, only the number of symbols stops it.</p>
+<p>We set the <code>z2</code> count of an honest signature to 0xFFFF, zeroed that section, and gave the decoder a valid initial state. Placed so that it ends at an inaccessible page, the crafted signature crashed <code>CS_Verify</code> in all six trees, while the honest signature in the same position verified. With zero-filled memory after it, verification read 811, 1,761 and 2,906 bytes past the signature at CS-128, -256 and -512 and then rejected it. AddressSanitizer reports a heap-buffer-overflow read in <code>decode_rans</code> on an exactly sized heap copy. By source, the <code>z0</code> and <code>z1</code> counts are equally unchecked; only <code>z2</code> was exercised. The read length depends on the bytes that follow. The data read only steers the decoder, and the result is a rejection.</p>
+<p>Fix: Before decoding, reject any count larger than its section size minus 2 or smaller than 4.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-07/reproduce_rans_count_overread.sh
+</code></pre>
+<p>The script checks <code>sigDecode</code> in all six trees and measures the over-read with a guard page and a binary search on the slack. It requires the honest control to verify, and requires the AddressSanitizer report. It takes about a minute.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -98,6 +98,28 @@ grep -n 'x &lt; 243' &quot;$d/sample.c&quot;; grep -n 'poly_sample_r' &quot;$d/o
 grep -n 'ow_pke_enc_interal(cmp, m, pk, rho)' &quot;$d/ake.c&quot;
 </code></pre>
 <p>This is a source witness: the decrypt-and-verify path, the sampler call and the rejection test.</p>
+<h2 class="issue-heading" id="kex-07-4-avx2-key-generation-over-reads-a-sampler-buffer-and-relies-on-an-unaligned-table-being-32-byte-aligned">kex-07-4: AVX2 key generation over-reads a sampler buffer and relies on an unaligned table being 32-byte aligned</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>AVX2 implementation, all 9 NEV-AKE sets (table alignment); NEV-AKE-C2, -C3, -C2-c and -C3-c (sampler over-read)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Long-term and per-session key generation read up to 12 bytes past a stack array, and builds that place <code>NTT_Y</code> at 16 mod 32 crash in the first key generation; no memory corruption or disclosure</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/55">GitHub issue #55</a></p>
+<p><code>poly_bias8_ternary</code> fills a <code>3N/8</code>-byte stack array <code>buf</code> (<code>sample.c:332</code>). Then, for <code>i &lt; N/32</code>, it loads 16 bytes at <code>buf + 2N/8 + 4i</code> and uses only the low four (<code>:352–353</code>). The last three iterations read 4, 8 and 12 bytes past <code>buf</code>. The four sets whose <code>f</code> or <code>g</code> distribution has parameter 8 run it in long-term key generation (<code>ake.c:110</code>). They also run it in the initiator's ephemeral key generation in every session (<code>ake.c:135</code>). AddressSanitizer reports the 16-byte read in <code>kex_init_a</code> at all four sets; the extra bytes are discarded.</p>
+<p><code>poly.c</code> defines <code>NTT_Y</code> without <code>ALIGN(32)</code> (<code>poly.c:11,13,15,34</code>) but reads it with the aligned <code>_mm256_load_si256</code> (for example <code>:1048</code>) in the inversions of key generation. With the Makefile's flags and KAT program, GCC 15.2 placed <code>NTT_Y</code> at 0 mod 32 in all 9 sets. Clang 21 placed it at 16 mod 32 in 7 of 9 (all but NEV-AKE-C1 and NEV-AKE-C1-c), and each of those programs died of SIGSEGV in <code>poly_mont2_inverse</code> under <code>ake_party_keygen</code>. Adding <code>ALIGN(32)</code> to <code>NTT_Y</code> alone removed every crash.</p>
+<p>Neither defect writes memory. The crash is a deterministic denial of service in affected builds, hence Low.</p>
+<p>Fix: Load four bytes in the sampler tail, and declare <code>NTT_Y</code> with <code>ALIGN(32)</code> or use unaligned loads.</p>
+<h3 id="reproducing_3">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-07/reproduce_avx2_sampler_alignment.sh
+</code></pre>
+<p>The script checks the cited lines and requires the AddressSanitizer read in the four sampler sets, with an AVX2 NEV-AKE-C1 exchange as the clean control. It then builds all 9 sets with an x86 Clang. Every build with <code>NTT_Y</code> at 16 mod 32 must crash, aligned builds must agree, and <code>ALIGN(32)</code> copies must agree in all 9. It takes about 30 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

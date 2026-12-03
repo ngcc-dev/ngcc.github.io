@@ -211,6 +211,49 @@ objdump -dl --no-show-raw-insn /tmp/loong_poly.o |
   grep -E 'poly.c:4[57]( |$)' | sort | uniq -c
 </code></pre>
 <p>The listing shows the conditional jumps of <code>standard_mod</code>. No timing was measured.</p>
+<h2 class="issue-heading" id="kem-18-7-the-failure-analysis-understates-the-compression-errors-so-loong128-and-loong256-fail-at-about-2-92-and-2-84">kem-18-7: The failure analysis understates the compression errors, so Loong128 and Loong256 fail at about 2^-92 and 2^-84</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>Loong128 and Loong256 as specified in Table 2 and in the reference, optimized and additional trees (identical <code>params.h</code>); Loong384 meets its stated rate, and Loong512 is at 2^-212 against a stated 2^-260</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None demonstrated; 2^-11.8 (Loong128) and 2^-4.4 (Loong256) failures are expected among 2^80 honest decapsulations, ciphertext selection is estimated to reach a first failure within 2^80 queries at a cost far below the classical target, and no failure-based key recovery is shown</td></tr>
+<tr><th>Credit</th><td>Hugo Louiso and Jintai Ding (PQC-X), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">GitHub issue #64</a>, finding 1</p>
+<p>The paragraph "Probability of Decryption Failure" of §2.2.3 (physical pp. 19–20) writes each noise entry as <code>⟨r,e1⟩ + ⟨r,e2⟩ − ⟨e3,s⟩ − ⟨e4,s⟩ + e5 + e6</code> and gives all six vectors the variance η/2. Here <code>e2</code> and <code>e4</code> are the compression errors of the public key and of the ciphertext parts. Compress and Decompress (physical p. 7; <code>poly.c:474–485</code>) leave an error uniform on 2^(13−d) values. With three bits dropped (<code>db = du = 10</code> at Loong128 and Loong256), its second moment is 5.5, against η/2 = 2.5 and 2.0. With a product standard deviation of η/2, the specification's closed formula reproduces Table 2 (physical p. 21): 2^-142.5, 2^-161.6, 2^-190.3 and 2^-261.0.</p>
+<p>With the compression-error law of the code, the exact law of one entry fails with probability 2^-99.0 at Loong128 and 2^-92.4 at Loong256. This computation treats the terms as independent, as the specification does. Over the N² entries the rates are 2^-91.8 and 2^-84.4. The same convolution with ψ_η in place of the compression errors gives 2^-142.5 and 2^-158.6, so the gap comes from this one modelling step. Instrumented reference decryption over 432,000 and 537,600 coefficients has noise standard deviations of 216.4 and 183.1. The exact model predicts 216.3 and 183.3, and the specification's model 193.5 and 133.9.</p>
+<p>Theorem 2 (physical p. 26) carries a <code>q_H·δ</code> term. Honest failures stay just out of reach of 2^80 decapsulations. The encapsulator, however, knows <code>r</code>, <code>e3</code>, <code>e5</code> and <code>e6</code>, as well as the +1/2 mean of the public-key compression error. Rough Gaussian-conditional models estimate that selecting ciphertexts on these terms reaches a first failure within 2^80 queries. They put the cost at about 2^85–2^96 encapsulations at Loong256 and 2^95–2^98 at Loong128. No selection was run, and recovering the key from failures has not been costed.</p>
+<p>Fix: Recompute δ with the second moments of the compression errors and retune η, <code>db</code>, <code>du</code> or q.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 kem-18/reproduce_failure_rate.py
+</code></pre>
+<p>The script needs NumPy. It reads <code>params.h</code> from the three trees and checks the compression lines. It then evaluates the specification formula, the exact law with ψ_η errors as a control (which must stay near Table 2), and the exact law with the code's errors. The convolution is truncated, which only drops mass, so the per-entry tails are lower bounds. It takes about 3 seconds; <code>NGCC_LONG=1</code> adds Loong384 and Loong512.</p>
+<h2 class="issue-heading" id="kem-18-8-additional-loong384-and-loong512-encapsulation-reads-one-byte-past-the-public-key">kem-18-8: Additional Loong384 and Loong512 encapsulation reads one byte past the public key</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Additional implementation, Loong384 and Loong512; the reference and optimized trees and additional Loong128 and Loong256 are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Every encapsulation reads one byte past an exactly sized public key and faults when the key ends at a page boundary; no disclosure or output change shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/53">GitHub issue #53</a></p>
+<p><code>decode_11bit_lsb</code> reads each 11-byte group with an 8-byte load at <code>src</code> and a 4-byte load at <code>src + 8</code> (<code>Additional_Implementation/Loong384/poly.c:676–677</code>; Loong512 <code>:811–812</code>). The packed matrix B is the last field of the public key (<code>KEM_Loong.c:127</code>). For its last group, the 4-byte load therefore covers one byte past the key: <code>pk[6444]</code> at Loong384 and <code>pk[10640]</code> at Loong512. That byte reaches only bits that <code>&amp; 0x7FF</code> discards, so decoding is unaffected. Decapsulation re-encrypts with the public-key copy inside the secret key, which other fields follow.</p>
+<p>With the makefile flags (<code>-O3 -march=native -fomit-frame-pointer</code>), encapsulation to an honest key that ends at an inaccessible page dies with SIGSEGV at both sets. With one byte of slack it succeeds, and the reference trees succeed in both placements. GCC AddressSanitizer reports a 4-byte heap read 0 bytes after an exactly sized 6444-byte Loong384 key. It does not flag Loong512, whose 10640-byte key ends on an 8-byte granule.</p>
+<p>Fix: Assemble the last three bytes of each group byte by byte, as <code>encode_11bit_lsb</code> does (<code>:663–669</code>).</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-18/reproduce_additional_pk_overread.sh
+</code></pre>
+<p>For Loong384 and Loong512 the script checks the cited lines and builds the additional and reference trees with the makefile flags. It runs encapsulation with the key ending at an inaccessible page, both exactly and with one byte of slack. It then requires the AddressSanitizer report at Loong384. It takes about 12 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

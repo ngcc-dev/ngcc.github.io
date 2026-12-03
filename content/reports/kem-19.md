@@ -42,21 +42,25 @@ Status: Confirmed
 Layer: Design
 Affected: Lore-L3 and Lore-L4 SHAKE and SM3 reference, AVX and NEON implementations
 Discovery: Trivial
-Exploitation: The 32-byte shared secret directly misses the 384- and 512-bit NGCC output-length targets; offline public-key seed search costs at most 2^256 trials
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: The 32-byte shared secret directly misses the 384- and 512-bit NGCC output-length targets; offline public-key seed search costs at most 2^256 trials, and so does the key of one captured ciphertext, through H(m)
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; encapsulation-side search by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
 Date: 2026-10-06
+Follow-up source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 17
 
 The submitted §3.5 (physical p. 22) openly uses 256-bit SHAKE/SM3 constructions as *temporary references* for the 384- and 512-bit sets. All twelve higher-level source trees fix `LORE_SYMBYTES=32` for hashes, seeds and shared secrets (for example `Implementations and Test_Vectors/Implementations/Reference_Implementation/Lore-SM3/Lore-L4/params.h:18`); encapsulation outputs only that many bytes (the same tree's `kem.c:118–139`, with matching paths in the other trees). The NGCC Submission Requirements §2(2) require the encapsulated key to be at least as long as its security level. Thus both submitted high-level KEM outputs miss a direct call requirement, independent of the lattice estimates.
 
 There is also an offline secret-key ceiling. `crypto_kem_keypair_derand` passes only the first 32 bytes of its 64-byte coins to `indcpa_keypair_derand` (that tree's `kem.c:61–71`); the second half is rejection state. The PKE key generator expands that first half deterministically into the secret and public key (`indcpa.c:363–378`). Enumerating at most `2^256` first-half values and comparing generated public keys recovers a decapsulation secret for a target key. This is a concrete bound, not a completed `2^256` computation. The spec's disclosure of the temporary 256-bit instantiation is noted, but does not change the frozen candidate's targets.
 
+Encapsulation has a third ceiling. Algorithm 17 (physical p. 21) derives `(K̄, r) = G(H(m) ‖ H(pk))` from a λ-bit `m`, but `H` has a 32-byte output, so `K̄` and `r` depend on `m` through 256 bits only (`kem.c:121–126`). `C_u` is computed from `pk` and `r` alone (Algorithm 11, physical p. 20; `indcpa.c:459–491`), and `m` enters only `C_v` (`:509`). An attacker holding `pk` and `c` can therefore guess `h`, derive `(K̄, r) = G(h ‖ H(pk))`, encrypt any message under `r` and compare `C_u` with `c`. The right guess gives `K = KDF(K̄ ‖ H(c))` (`kem.c:132–138`). This costs at most 2^256 trials per ciphertext and needs no decapsulation query. Widening only the seed and `K` would not remove it.
+
 ### Reproducing
 
 ```sh
 python3 kem-19/reproduce_seed_ceiling.py
+sh kem-19/reproduce_message_hash_search.sh
 ```
 
-The certificate checks the twelve affected source trees and both independent 256-bit ceilings; it does not run the exhaustive search.
+The certificate checks the twelve affected source trees and both independent 256-bit ceilings; it does not run the exhaustive search. The second script checks the derivation lines in all twelve trees. In the reference and AVX builds of both backends, it recovers the shared key from `(pk, c)` by searching the low 10 bits of `H(m)`, with the rest given. All 256 guesses one bit away from `H(m)` are rejected, and Lore-L2 serves as a control. It takes 35–70 seconds; `NGCC_LONG=1` searches 16 bits.
 
 ## kem-19-3: BCH decoding timing leaks Lore secret coefficients
 

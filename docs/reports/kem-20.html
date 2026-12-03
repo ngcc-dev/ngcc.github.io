@@ -56,13 +56,14 @@ python3 kem-20/reproduce_rlimit.py
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
 <tr><th>Affected</th><td>All ten MAMBA-Frost and Frost-CC parameter sets; reference, optimized and native implementations</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
-<tr><th>Exploitation</th><td>Local branch trace of the secret matrix's sign pattern on every decapsulation; no key recovery demonstrated</td></tr>
-<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>Local branch trace of the secret matrix's sign pattern on every decapsulation; with the complete pattern the estimated key-recovery cost falls below every level (MATZOV 2^120.4 at Frost-128), but no trace was measured and no key recovered</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; lattice-cost estimate by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-11-15</td></tr>
 </table></div>
-
+<p>Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">GitHub issue #64</a>, finding 21</p>
 <p>Decapsulation unpacks the secret matrix <code>S</code> and sign-extends each coefficient with a branch: <code>if ((S[i] &amp; (1u &lt;&lt; (PARAMS_SECRET_COEFF_BITS - 1u))) != 0u)</code> (<code>Frost/src/kem.c:492–496</code>). The loop runs over all coefficients on every call. <code>kem.c</code> is the same in every tree apart from banner and assertion macros. The specification requires implementations to "avoid secret-dependent branches and secret-dependent memory accesses" (§8.3, p. 20).</p>
-<p>GCC 15.2 keeps the branch at <code>-O1</code>, <code>-O2</code>, <code>-O3</code> and <code>-Os</code>, and the harness-built libraries contain it (<code>test $0x4,%dl; je</code> in Frost-128, <code>test $0x2,%dl; je</code> in Frost-512). A branch-trace observer learns the sign bit of every coefficient. For the sets with coefficients in {−1, 0, 1} that is the exact set of −1 positions; for Frost-128 it is the set of negative coefficients. The pattern is fixed per key, so the observer is local. The resulting loss of lattice security was not quantified and no recovery was attempted.</p>
+<p>GCC 15.2 keeps the branch at <code>-O1</code>, <code>-O2</code>, <code>-O3</code> and <code>-Os</code>, and the harness-built libraries contain it (<code>test $0x4,%dl; je</code> in Frost-128, <code>test $0x2,%dl; je</code> in Frost-512). A branch-trace observer learns the sign bit of every coefficient. For the sets with coefficients in {−1, 0, 1} that is the exact set of −1 positions; for Frost-128 it is the set of negative coefficients. The pattern is fixed per key, so the observer is local.</p>
+<p>With the whole pattern, the public-key instance loses much of its secret. At Frost-256 and Frost-512 (η_s = 1) the −1 entries become known. The remaining 966 and 1,950 coordinates of each column are binary, with about n/4 ones. At Frost-128 (η_s = 2) each entry is confined to {−2, −1} or {0, 1, 2}, and is modelled by the geometric mean of its conditional standard deviations. Table 3 (physical p. 10) uses the lattice-estimator's MATZOV model as its main model. In that model (commit <code>53da598</code>), the dual-hybrid estimate for the public key falls from 2^131.8 to 2^120.4 at Frost-128, from 2^257.1 to 2^179.4 at Frost-256, and from 2^513.2 to 2^350.8 at Frost-512. In ADPS16 core-SVP the figures are 2^96.1, 2^156.5 and 2^332.5. These costs assume a complete, error-free pattern from a channel that was not measured, and none is a practical recovery.</p>
 <p>Constant-time fix (easy, hence Low): sign-extend arithmetically, for example by XOR and subtraction of the sign-bit mask.</p>
 <h3 id="reproducing_1">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
@@ -71,6 +72,11 @@ objdump -d --no-show-raw-insn kem-20/lib/libMAMBA-Frost-128.so |
   awk '/&lt;crypto_kem_dec[^&gt;]*&gt;:/{p=1} p' | grep -A1 'test   $0x4,%dl'
 </code></pre>
 <p>The output shows the test of the coefficient's sign bit followed by a conditional jump inside <code>crypto_kem_dec_Frost128</code>. This is a compiled-branch witness; no timing was measured.</p>
+<p>The lattice estimate needs the lattice-estimator at commit <code>53da5982597709ba0fdf94ea37a84d822310fd84</code> and a Python interpreter that provides <code>sage.all</code>:</p>
+<pre><code class="language-sh">LATTICE_ESTIMATOR_PATH=/path/to/lattice-estimator \
+  mamba run -n sage python kem-20/reproduce_sign_leak_estimate.py
+</code></pre>
+<p>It checks the branch in the source, reproduces the Table 3 public-key figure within half a bit as a control, and prints the estimate with the signs known. Frost-128 takes about a minute; <code>NGCC_LONG=1</code> adds Frost-256 and Frost-512.</p>
 <h2 class="issue-heading" id="kem-20-3-a-failed-xof-makes-the-encapsulated-key-computable-from-the-ciphertext">kem-20-3: A failed XOF makes the encapsulated key computable from the ciphertext</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

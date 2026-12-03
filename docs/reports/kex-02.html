@@ -33,14 +33,15 @@
 <tr><th>Affected</th><td>Uniform-API reference wrappers, all three parameter sets</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
 <tr><th>Exploitation</th><td>Trivial after later long-term-key compromise</td></tr>
-<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; failure count under the kept key by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-09-21</td></tr>
 </table></div>
-
+<p>Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">GitHub issue #64</a>, finding 7</p>
 <p>The specification requires fresh AFS ephemeral key material for each session and claims completed-session forward secrecy after later compromise of long-term keys.</p>
 <p>The uniform wrapper instead generates <code>seed_e</code> and calls the ephemeral key generator inside <code>kex_init_self</code>. It embeds the resulting <code>pk_e/sk_e</code> into the composite public and secret keys returned as the party's long-term material and stores <code>seed_e</code> in the persistent state. Later pass functions reuse that material and never generate a fresh per-session ephemeral key.</p>
 <p>This gives a direct completed-session key-recovery attack. A passive attacker records <code>m1 = ct_B</code> and the <code>ct_A</code> prefix of <code>m2</code>. After the session completes, compromise of the two API long-term secret keys exposes <code>csk_B</code> and <code>csk_A</code> in their first halves. The attacker decapsulates the recorded ciphertexts to recover <code>K_B</code> and <code>K_A</code>, then computes the public session KDF <code>XOF(K_B || K_A)</code>. The result is the exact erased session key. No cryptanalysis or search is required.</p>
 <p>Ephemeral AFS keys must be generated for each protocol execution, kept outside long-term key serialization, and erased when the session completes.</p>
+<p>The kept key also removes the premise of the argument against decryption-failure attacks (physical pp. 22 and 25). That argument accepts <code>δ_AFS = 2^-67.98</code> for C128 (Table 1, physical p. 17) because each combined key <code>csk = sk_s + sk_e</code> serves one session. In the wrapper, every session decapsulates under the same <code>csk</code> (<code>KEX_AlgorithmInstance.c:81</code>). Its secret and error are sums of two CBD(6) keys. For the nearest-point decoder of <code>BWcoding.c</code>, the union over the 240 Voronoi faces then gives 2^-74.4 to 2^-74.2 per decapsulation. That is about 2^5.6 to 2^5.8 failures in 2^80 honest decapsulations under one key. The model's coefficient standard deviation is 157.7, and instrumented reference decryption under a <code>kex_init_b</code> key measures 157.0. A peer that runs sessions with the key holder sees each failure, because the returned seed ciphertext decrypts to the key holder's seed only when decapsulation succeeded. Recovering the key from these failures has not been costed. C256 and C512 (2^-122.24 and 2^-124.13 in Table 1) are not affected.</p>
 <h3 id="reproducing">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">make -C kex-02 exploit
@@ -53,6 +54,10 @@ kex-02/reproduce_pfs_break_c512
 ATTACK kex-pfs-recovery AFS_KEX_C256 CONFIRMED recorded m1/m2 plus later API long-term-key compromise recovered erased session key 40076703841413297c9105f888a439d48f6015ab23774c9539b3ce6e19eeff5e (static-only control differs)
 ATTACK kex-pfs-recovery AFS_KEX_C512 CONFIRMED recorded m1/m2 plus later API long-term-key compromise recovered erased session key 12033302a024a20f0d4498daafdc87c3c91d7c9b7479be51280d1cacf286a0b9eab8d3593771c3260f60eaf02cdc4101b3828a0e4d9ebc3bbe742aee77830a1f (static-only control differs)
 </code></pre>
+<p>The failure count uses PQC-X's script, which needs only the standard library and takes about 7 seconds:</p>
+<pre><code class="language-sh">python3 kex-02/reproduce_natural_failures.py
+</code></pre>
+<p>It computes the C128 failure rate under one composite key from the submitted parameters, noise calls and block code.</p>
 <h2 class="issue-heading" id="kex-02-2-secret-derived-decryption-coefficients-take-a-sign-branch">kex-02-2: Secret-derived decryption coefficients take a sign branch</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

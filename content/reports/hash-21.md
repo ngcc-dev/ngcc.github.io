@@ -119,3 +119,34 @@ Original source: [LK-PQC-Hunter's CryptHash Forum post](https://list.niccs.org.c
 ```sh
 sh hash-21/reproduce_length_wrap.sh
 ```
+
+## hash-21-6: Message words in the shifted-out stage admit second preimages in 2^17 work
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: Neulaser-512, Neulaser-768 and Neulaser-1024; reference and optimized implementations
+Discovery: Moderate
+Exploitation: A same-length second preimage of a given message, with probability about 63% per usable word, for 2^17 half-evaluations of the feedback (about 50 ms) per word
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 18
+
+The state is loaded word by word from `V ‖ K` (`CryptHash_AlgorithmInstance.c:237–250`, reference), so the first stage `s0` of a module holds a message word at the following positions:
+- bytes 56–59 of each 120-byte block at Neulaser-512;
+- bytes 24–27 and 88–91 of each 152-byte block at Neulaser-768;
+- bytes 56–59 and 120–123 of each 184-byte block at Neulaser-1024.
+
+In the first round, `s0` is read only by the local feedback Φ: as `8193·s0` in the linear core, and as input `R3` of `F` (physical pp. 6–7; `:140–149`). It is then shifted out (`:166–169`). The global function reads stages 14, 9, 6 and 1 (physical p. 7). Any other word with the same Φ therefore gives the same state after one round, whatever the chaining value, and so the same digest.
+
+`F` swaps the 16-bit halves of `R0 + R1` and `R2 ⊕ R3` (`:93–102`), so the two halves of `s0` reach separate S-box branches. Because `2^32 ≡ 5 (mod p)`, the carry of the final addition contributes only a multiple of 5. Φ is therefore `f1(high) + f2(low) − 5c (mod p)` with `c ∈ {0, 1}`. A sorted table of the 2^16 low halves and 2^16 lookups find every other preimage of Φ. About one is expected per word, so one exists with probability `1 − 1/e ≈ 63%`.
+
+On 1,000 random 64-byte targets per instance, 651, 622 and 612 usable words had a second preimage. So did all 20 random 512-byte targets per instance. Every replacement gave the target digest under the submitted `CryptHash`. Messages shorter than 60, 28 and 60 bytes respectively contain no usable word. Table 1 (physical p. 5) claims `min{n, v − λ}`-bit second-preimage resistance, which is n bits for short messages.
+
+### Reproducing
+
+```sh
+sh hash-21/reproduce_feedback_second_preimage.sh
+```
+
+The script checks the cited lines in all six trees. It builds a driver around each unmodified source in a temporary directory, and searches 100 random 64-byte targets and five random 512-byte targets per instance, verifying every replacement with `CryptHash`. In the controls, a one-bit change elsewhere changes the digest, and random replacement words never collide. It takes 20–40 seconds; `NGCC_LONG=1` runs 1,000 and 20 targets.

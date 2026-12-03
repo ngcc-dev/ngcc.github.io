@@ -155,6 +155,28 @@ or a failure-oracle key-recovery attack.</p>
 <pre><code class="language-sh">sh kem-13/reproduce_unwritten_kdf.sh
 </code></pre>
 <p>The witness builds reference DKEM-512 with <code>malloc</code> wrapped to fail the KDF's allocation once and checks the encapsulation and invalid-ciphertext decapsulation paths against unfaulted controls.</p>
+<h2 class="issue-heading" id="kem-13-6-avx2-matrix-sampling-reads-past-its-stack-buffer">kem-13-6: AVX2 matrix sampling reads past its stack buffer</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>DKEM-128 and DKEM-256 optimized (AVX2) implementation; DKEM-512 and the reference implementation are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>About 2.5% of 128-level and 10% of 256-level matrix expansions read 4 bytes past a 504-byte stack buffer; the bytes do not affect the output; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/49">GitHub issue #49</a></p>
+<p><code>DKE_gen_matrix</code> squeezes 504 bytes into a stack buffer (<code>random_sampling.c:1411</code>) and passes them to the AVX2 <code>rej_uniform</code> (<code>avx2/rejsample_avx2.c:166</code>). Its eight-candidate loop tests <code>pos + 12 &lt;= buflen</code> but loads 16 bytes (<code>:241–242</code>). When at most 248 of the first 328 candidates are accepted, the loop runs at <code>pos = 492</code> and reads <code>buf[492..507]</code>. Only the first 12 loaded bytes reach the shuffle. This happens for 0.64% of polynomials, 2.5% of 2×2 matrices and 9.8% of 4×4 matrices. <code>kem_keygen</code>, <code>kem_enc</code> and the re-encryption in <code>kem_dec</code> each expand a matrix.</p>
+<p>Built with the <code>build.sh</code> flags under GCC AddressSanitizer, DKEM-128 and DKEM-256 report this 4-byte stack overflow within 400 key generations. A copy with 16 spare bytes in <code>buf</code> is clean and produces the same public keys.</p>
+<p>The tests <code>ctr &lt;= len - 32</code> and <code>ctr &lt;= len - 8</code> are unsigned. When a polynomial needs a second squeeze (0.83% of polynomials), the remaining <code>len</code> is below 32, the tests wrap, and up to 112 further values are stored past <code>len</code>. The AVX2 <code>poly</code> union is aligned to 256 bytes and occupies 768 bytes (<code>poly.h:14–17</code>), so these stores stay inside it and are not read. AddressSanitizer reported no write in 3,000 DKEM-128 round trips.</p>
+<p>Fix: Test <code>pos + 16 &lt;= buflen</code> in the eight-candidate loop, and <code>ctr + 32 &lt;= len</code> and <code>ctr + 8 &lt;= len</code> in both loops.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-13/reproduce_avx2_rej_uniform.sh
+</code></pre>
+<p>For the 128- and 256-bit sets the script checks the cited lines and builds the DKE core of the optimized tree with AddressSanitizer. It runs 400 key generations and requires the 16-byte read past <code>buf</code>. A copy with a 16-byte larger <code>buf</code> must be clean and give the same public keys. It takes about 35 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -124,6 +124,31 @@ python3 hash-21/reproduce_long_second_preimage.py
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh hash-21/reproduce_length_wrap.sh
 </code></pre>
+<h2 class="issue-heading" id="hash-21-6-message-words-in-the-shifted-out-stage-admit-second-preimages-in-217-work">hash-21-6: Message words in the shifted-out stage admit second preimages in 2^17 work</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Neulaser-512, Neulaser-768 and Neulaser-1024; reference and optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A same-length second preimage of a given message, with probability about 63% per usable word, for 2^17 half-evaluations of the feedback (about 50 ms) per word</td></tr>
+<tr><th>Credit</th><td>Hugo Louiso and Jintai Ding (PQC-X), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">GitHub issue #64</a>, finding 18</p>
+<p>The state is loaded word by word from <code>V ‖ K</code> (<code>CryptHash_AlgorithmInstance.c:237–250</code>, reference), so the first stage <code>s0</code> of a module holds a message word at the following positions:
+- bytes 56–59 of each 120-byte block at Neulaser-512;
+- bytes 24–27 and 88–91 of each 152-byte block at Neulaser-768;
+- bytes 56–59 and 120–123 of each 184-byte block at Neulaser-1024.</p>
+<p>In the first round, <code>s0</code> is read only by the local feedback Φ: as <code>8193·s0</code> in the linear core, and as input <code>R3</code> of <code>F</code> (physical pp. 6–7; <code>:140–149</code>). It is then shifted out (<code>:166–169</code>). The global function reads stages 14, 9, 6 and 1 (physical p. 7). Any other word with the same Φ therefore gives the same state after one round, whatever the chaining value, and so the same digest.</p>
+<p><code>F</code> swaps the 16-bit halves of <code>R0 + R1</code> and <code>R2 ⊕ R3</code> (<code>:93–102</code>), so the two halves of <code>s0</code> reach separate S-box branches. Because <code>2^32 ≡ 5 (mod p)</code>, the carry of the final addition contributes only a multiple of 5. Φ is therefore <code>f1(high) + f2(low) − 5c (mod p)</code> with <code>c ∈ {0, 1}</code>. A sorted table of the 2^16 low halves and 2^16 lookups find every other preimage of Φ. About one is expected per word, so one exists with probability <code>1 − 1/e ≈ 63%</code>.</p>
+<p>On 1,000 random 64-byte targets per instance, 651, 622 and 612 usable words had a second preimage. So did all 20 random 512-byte targets per instance. Every replacement gave the target digest under the submitted <code>CryptHash</code>. Messages shorter than 60, 28 and 60 bytes respectively contain no usable word. Table 1 (physical p. 5) claims <code>min{n, v − λ}</code>-bit second-preimage resistance, which is n bits for short messages.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-21/reproduce_feedback_second_preimage.sh
+</code></pre>
+<p>The script checks the cited lines in all six trees. It builds a driver around each unmodified source in a temporary directory, and searches 100 random 64-byte targets and five random 512-byte targets per instance, verifying every replacement with <code>CryptHash</code>. In the controls, a one-bit change elsewhere changes the digest, and random replacement words never collide. It takes 20–40 seconds; <code>NGCC_LONG=1</code> runs 1,000 and 20 targets.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

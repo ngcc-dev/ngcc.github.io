@@ -366,6 +366,23 @@ arisen under concurrency; rate it when it does.
 State in the entry which calls must run at the same time, which inputs the
 attacker supplies, the measured rate, and the single-thread control.
 
+## Negative length arguments
+
+Lengths belong in `size_t`. Where an API declares a length as a signed `int`,
+any negative value breaks once it is cast to `size_t`, whatever the
+implementation then does with it. The defect is in the interface, not the
+candidate's code, and is out of scope. Do not file a crash, an unbounded
+write or a wrong output whose only trigger is a negative length argument;
+record it in the harvest note instead. Precedents: the XRH, Thunder-XOF and
+Wish references (2026-11-17), and XRH again (issue #44, 2026-12-03).
+
+This rule does not cover:
+
+- non-negative lengths that are too short, too long or unsupported, which are
+  rated by their consequence (a short-buffer over-read stays Low);
+- negative or wrapped values that the implementation computes itself from
+  valid inputs, such as a bit length that overflows for a long message.
+
 ## Side-channel severity
 
 For timing, cache, branch, division, power, or address-trace findings, answer

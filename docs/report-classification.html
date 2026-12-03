@@ -343,6 +343,21 @@ the unmodified API do at the shipped flags, without a sanitizer:</p>
 arisen under concurrency; rate it when it does.</p>
 <p>State in the entry which calls must run at the same time, which inputs the
 attacker supplies, the measured rate, and the single-thread control.</p>
+<h2 id="negative-length-arguments">Negative length arguments</h2>
+<p>Lengths belong in <code>size_t</code>. Where an API declares a length as a signed <code>int</code>,
+any negative value breaks once it is cast to <code>size_t</code>, whatever the
+implementation then does with it. The defect is in the interface, not the
+candidate's code, and is out of scope. Do not file a crash, an unbounded
+write or a wrong output whose only trigger is a negative length argument;
+record it in the harvest note instead. Precedents: the XRH, Thunder-XOF and
+Wish references (2026-11-17), and XRH again (issue #44, 2026-12-03).</p>
+<p>This rule does not cover:</p>
+<ul>
+<li>non-negative lengths that are too short, too long or unsupported, which are
+  rated by their consequence (a short-buffer over-read stays Low);</li>
+<li>negative or wrapped values that the implementation computes itself from
+  valid inputs, such as a bit length that overflows for a long message.</li>
+</ul>
 <h2 id="side-channel-severity">Side-channel severity</h2>
 <p>For timing, cache, branch, division, power, or address-trace findings, answer
 these questions in order:</p>
@@ -519,7 +534,7 @@ with the same external dimensions and parameters. A finding that disappears
 solely on that replacement is not publishable.</p>
 </main>
 <footer class="site-footer">
-<p>Updated 2026-12-02 02:41:13 UTC · Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+<p>Updated 2026-12-03 08:49:16 UTC · Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
 <p>Submissions are welcome via <a href="https://github.com/ngcc-dev/ngcc-harness/issues">GitHub issues</a>.</p>
 </footer>
 </body>

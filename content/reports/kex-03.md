@@ -362,3 +362,43 @@ grep -n 'C_TILDE_LEN\|C_R_LEN' $d/CreTAKE-S2K-BiT128-PLAC128/cretake_params.h
 ```
 
 This is a source witness.
+
+## kex-03-13: The optimized ZEN primitives write past 16-byte protocol buffers and need 32-byte-aligned messages
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized implementation: the four CreTAKE-128 instances that use ZEN_128 (buffer overruns), and the 12 ZEN-backed instances (alignment; 11 crash)
+Discovery: Trivial
+Exploitation: Honest sessions write 16 bytes past stack arrays, and Clang builds of K2K-ZEN128 and K2S-ZEN128-BiT128 derive mismatched keys in every session; message buffers that are not 32-byte aligned crash the exchange; no attacker control of the written bytes shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; the alignment crash was first reported by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; Clang session failures by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #57](https://github.com/ngcc-dev/ngcc-harness/issues/57)
+
+Additional reference: [LK-PQC-Hunter's CreTAKE post of 2026-10-06](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/NPW7UHH4G3Y5MTSWGK7H6KHPKFFCUIMD/)
+
+In `Common/primitives/kem/ZEN_128`, `poly_bit2byte_pack` and `poly_byte2bit_unpack` always handle 32 bytes (`poly.c:845–924`), while ZEN-128 messages and the packed `f2` are 16 bytes. The protocol code calls the PKE functions directly on 16-byte stack arrays:
+- S2S-BiT128-eZEN128: `kex_derive_ss_a` runs `pke_keygen_derand` into `tsk[TSK_LEN]` and `pke_dec` into `k_tilde[16]` (`KEX_AlgorithmInstance.c:185–195`). Both write 16 bytes past the array (`poly.c:873`, from `pke.c:88` and `:262`).
+- S2K-BiT128-ZEN128 does the same (`:209–219`).
+- K2S-ZEN128-BiT128 writes past `k_tilde` (`:164,179`).
+- K2K-ZEN128 writes past `m` in `twokem_dec` (`twokem.c:117,126`).
+
+The matching `pke_enc` calls read 16 bytes past their messages. AddressSanitizer reports these on an honest exchange.
+
+The writes go to fixed offsets and carry message bits and stack contents. GCC 15.2 builds agreed in 20 of 20 sessions. Clang 21 `-O3` builds of K2K-ZEN128 and K2S-ZEN128-BiT128 derived different keys in 20 of 20; bounding the two loops restored agreement in 20 of 20.
+
+The ZEN ciphertext codec in all three sets also uses the aligned `_mm256_store_si256` and `_mm256_load_si256` on the message buffers (`poly.c:1163,1174`; ZEN_256 `:2214,2225`; ZEN_512 `:2091,2102`). With both message buffers at 16 mod 32, 11 of the 12 ZEN-backed instances died of SIGSEGV; K2K-ZEN128 completed. The submitted test programs allocate 32-byte-aligned buffers.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_zen_avx2.sh
+NGCC_LONG=1 sh kex-03/reproduce_zen_avx2.sh
+```
+
+The default run checks the cited lines and requires three results:
+- the AddressSanitizer writes in S2S-BiT128-eZEN128 and K2K-ZEN128;
+- Clang key mismatches in 5 K2K-ZEN128 sessions, with bounded-loop and GCC builds as controls;
+- an alignment crash of K2K-ZEN256, with aligned and `loadu`/`storeu` builds as controls.
+
+It takes about 15 seconds. The long run adds 20 Clang K2S sessions and all 12 instances, and takes about a minute.

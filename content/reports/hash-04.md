@@ -78,6 +78,8 @@ For a uniformly sampled 512-bit input to CHAMP-512, this gives a preimage in `2^
 
 Follow-up: [Freeman Slaughter, *CHAMPing at the Bit*](https://eprint.iacr.org/2026/2713), Theorem 3, gives a linear-arithmetic-time decoder for every main-generator message of at most 42 bits at CHAMP-512 or 84 bits at CHAMP-1024. The digest is inverted to its matrix, lifted to the unique small integer matrix, and peeled one generator at a time using disjoint first-column slope intervals. This is a stronger result for these very short inputs; it does not change the arbitrary-length scope or costs above.
 
+Follow-up: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance ([GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 19), note that the lift covers most longer inputs and short windows inside known messages. Every input stays in the lift regime only up to 59 and 117 bits, where the all-zeros product leaves it, but random inputs grow more slowly. Through the submitted libraries, the decoder recovered 100 of 100 random 80-bit inputs at CHAMP-512 and 100 of 100 random 160-bit inputs at CHAMP-1024, and about half at 100 and 200 bits. With a known prefix and suffix, `M(prefix)^-1 T M(suffix)^-1` isolates an unknown window; 80- and 160-bit windows in random 1,000–1,999-bit messages were recovered in 20 of 20 trials. The costs and scope above are unchanged.
+
 ### Reproducing
 
 The quick target uses 32-bit inputs; the full target repeats the submitted 40-bit experiment. Both generate and verify targets through the submitted C libraries and include a changed-input control:
@@ -85,7 +87,10 @@ The quick target uses 32-bit inputs; the full target repeats the submitted 40-bi
 ```sh
 make -C hash-04 reproduce
 make -C hash-04 reproduce-full
+python3 hash-04/reproduce_lift_window.py
 ```
+
+The last command builds both reference libraries in a temporary directory and decodes random inputs and windows from their digests, with all-zeros and changed-bit controls; it takes about a second.
 
 ## hash-04-4: Unsupported digest lengths cause full-size writes
 

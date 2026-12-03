@@ -445,3 +445,29 @@ grep -n 'define QBITS\|define Q ' sign-15/Implementation/Reference_Implementatio
 ```
 
 This is a source witness: three bytes per candidate against a 25-bit modulus. The coefficient ranges were observed with a driver against the archived code and are not part of the witness.
+
+## sign-15-19: Every signing call leaks the message buffer
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: ATLAS-128, -192, -256 and -512; all eight reference and optimized trees
+Discovery: Trivial
+Exploitation: Unbounded memory growth in a long-running signer, 48 bytes plus the message length per signature; no disclosure or corruption
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #61](https://github.com/ngcc-dev/ngcc-harness/issues/61)
+
+`sig_sign` allocates `buf = calloc(CRHBYTES + m_len_bytes, 1)` to hash `tr ‖ m` (`SIG_lwrdsa128.c:285`; `:284` in the reference ATLAS-512) and returns without freeing it (`:430`; `:435`). `sig_verify` allocates the same buffer and frees it on both exits (`:528`, `:536`). The two function bodies are the same in all eight trees.
+
+Each tree was built with its Makefile optimisation flags and with the allocator wrapped. In every tree, 100 signatures on a 100-byte message left 100 blocks of 148 bytes, and 100 verifications, accepting and rejecting, left none. The leaked blocks hold the public-key hash and the message, both public.
+
+Fix: Free `buf` after the message hash.
+
+### Reproducing
+
+```sh
+sh sign-15/reproduce_sign_leak.sh
+```
+
+The script checks the source in all eight trees and counts the blocks left by signing and by verification. It takes about 15 seconds.

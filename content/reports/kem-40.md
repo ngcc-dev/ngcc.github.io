@@ -162,3 +162,30 @@ Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/arch
 ```sh
 sh kem-40/reproduce_short_pk.sh
 ```
+
+## kem-40-8: The overflow locator accepts false matches, which puts the estimated failure rate above 2^-λ
+
+Severity: Medium
+Status: Confirmed
+Layer: Design
+Affected: YuanYang.KEM-512, -1024 and -2048 as specified (Algorithm 6); all six submitted `kem.c` files use the same test
+Discovery: Moderate
+Exploitation: Estimated failure rates of about 2^-112.8, 2^-237.1 and 2^-472.9 in the specification's noise model, taking the overflow and the false shift as independent; above its own 2^-λ criterion at every level; about 2^-32.8 failures expected in 2^80 decapsulations at the 128-bit level; no failure-based attack shown
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 8
+
+When one coefficient of the decryption value overflows, ErrCorrection must find its position j modulo d/2. Algorithm 6 (physical p. 11) keeps every shift i with ⟨u, f̄X^i⟩ = Hamming(u), where f̄ = f^-1 mod (p, 2) and u is the high half of f̄X^j. It adds every such shift to the correction. The equality holds whenever the support of u lies inside that of f̄X^i, so this is a containment test, whereas Algorithm 5 tests equality of the high halves. The submitted code applies the same test and ORs the passing indices (`kem.c:216–220`). Section 5.5 (physical pp. 17–18) counts only double overflows.
+
+A coefficient of f is odd with probability exactly 1/2 under the CDT tables, so f̄ is uniform over odd-weight vectors. Summed over shifts, a wrong shift passes with probability 2^-49.0, 2^-102.2 and 2^-208.4; the chain formula behind these values was checked exhaustively at 16 bits. Under the exact law of the tables, one coefficient overflows with probability 2^-72.7, 2^-144.9 and 2^-275.5. Taking the two events as independent, the failure rate is about 2^-112.8, 2^-237.1 and 2^-472.9. That is 17.7 to 58.6 bits above Table 1 (physical p. 8), and above the 2^-λ that the design rationale promises (physical pp. 6–7). The events are not exactly independent, since the shift test depends on the parities of f and the overflow on its magnitudes, so these rates are estimates; the joint probability was not computed. About 2^-41 of 512-bit keys have a false shift. Such a key fails on about 2^-71.7 of honest ciphertexts, but it cannot be recognised.
+
+Fix: also require the high half of f̄X^i to have weight Hamming(u), which turns the test into an equality; these weights are a sliding-window count precomputed from the key.
+
+### Reproducing
+
+```sh
+sh kem-40/reproduce_overflow_locator_code.sh
+python3 kem-40/reproduce_overflow_locator.py
+```
+
+The first script builds the submitted YuanYang.KEM-512 decryption. It constructs a valid key whose f̄ has a false shift for an overflow at position 5, then decrypts a crafted single-overflow ciphertext at each of the 256 positions. At every position, the index the code applies equals the OR of the shifts that pass the containment test. Position 5 is corrected at 133, 250 positions are corrected correctly (control), and Algorithm 5's equality test accepts only 5. The second, PQC-X's script, recomputes the probabilities from the sources. Each runs in a few seconds.

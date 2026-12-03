@@ -136,6 +136,28 @@
 d=&quot;kem-14/Implementations and Test_Vectors/Implementations/Reference_Implementation/DTRU-768&quot;; sed -n '106,113p' &quot;$d/coding.c&quot;; sed -n '154,160p' &quot;$d/poly.c&quot;
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="kem-14-6-performance-optimized-dtru-avx2-code-writes-a-polynomial-past-a-stack-array-and-reads-past-the-public-key">kem-14-6: Performance-optimized DTRU AVX2 code writes a polynomial past a stack array and reads past the public key</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Performance-optimized DTRU-2048 (NGCC API) and DTRU-1536 (the tree's <code>kem.c</code> API only) for the overrun; performance-optimized DTRU-Light for the public-key read; the reference, resource-optimized and other performance-optimized sets are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Every DTRU-2048 encapsulation and decapsulation reads 4096 bytes past two stack polynomials and writes 4096 bytes past a third; DTRU-Light encapsulation reads 6 bytes past an exactly sized public key and faults when it ends at a page boundary; no attacker control, disclosure or changed output shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/50">GitHub issue #50</a></p>
+<p><code>poly_add_avx2</code> adds 128 coefficients per iteration but runs <code>DTRU_N/8/8</code> iterations (<code>performance-optimized/DTRU-2048/poly.c:103</code>; likewise DTRU-1536), twice the polynomial length. The neighbouring <code>poly_reduce_avx2</code> uses <code>DTRU_N/8/16</code> (<code>:21</code>). <code>pke_enc_avx2</code> calls it as <code>poly_add_avx2(&amp;sigma, &amp;hr, &amp;e)</code> on stack polynomials (<code>dtru.c:82, 92</code>). Every DTRU-2048 encapsulation, and the re-encryption in every decapsulation (<code>KEM_AlgorithmInstance.c:95, 134</code>), therefore reads 4096 bytes past <code>hr</code> and <code>e</code> and writes their sums past <code>sigma</code>. The DTRU-1536 NGCC wrapper calls the scalar <code>pke_enc</code>; there the overrun is reached only through the tree's <code>kem_enc_avx2</code> and <code>kem_dec_avx2</code> (<code>kem.c:199, 235</code>).</p>
+<p>DTRU-Light's <code>unpack_pk_avx</code> loads 16 bytes at <code>a + 20i + 10</code> (<code>pack.c:238</code>). For i = 31 this reads 6 bytes past the 640-byte public key on every encapsulation (<code>dtru.c:48</code>). A comment at <code>pack.c:236–237</code> notes the possible over-read.</p>
+<p>Under GCC AddressSanitizer, a DTRU-2048 encapsulation reports 32-byte writes past <code>sigma</code> and reads past <code>hr</code> and <code>e</code>; with the bound <code>DTRU_N/8/16</code> it is clean. With the Makefile flags, GCC and Clang builds produce the same outputs as the reference and the corrected copy, because the overrun lands in the not-yet-written <code>c</code>. A DTRU-Light encapsulation of an exactly sized key that ends at an inaccessible page dies with SIGSEGV; with 6 bytes of slack it succeeds. The overrun has a fixed size, its values come from the encryptor's own polynomials, and no build we tried changed an output, hence Low.</p>
+<p>Fix: Loop to <code>DTRU_N/8/16</code> in <code>poly_add_avx2</code>, and decode the last 10 public-key bytes from a padded copy.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-14/reproduce_avx2_overruns.sh
+</code></pre>
+<p>The script checks the cited lines and runs DTRU-2048 with AddressSanitizer, both as shipped and with the corrected bound. It compares their outputs with the Makefile flags over 20 round trips. It also runs DTRU-1536's own <code>test_kem.c</code> under AddressSanitizer, and places a DTRU-Light key at a page end. It takes about 60 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

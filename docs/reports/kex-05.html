@@ -262,6 +262,28 @@ grep -n 'BUCKET_SZ\[r\[ctr\]\]' &quot;$d/poly_invq.c&quot;; grep -n 'polyvec_inv
 <pre><code class="language-sh">sed -n '33,64p' &quot;kex-05/Implementations and Test_Vectors/Implementations/Reference_Implementation/LoomKEX-128/loom/loom.c&quot;
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="kex-05-11-optimized-loomkex-256-compression-writes-past-a-stack-array-and-loomkex-128-noise-sampling-reads-past-one">kex-05-11: Optimized LoomKEX-256 compression writes past a stack array, and LoomKEX-128 noise sampling reads past one</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>LoomKEX-256 (compression) and LoomKEX-128 (noise sampling) optimized AVX2 implementation; LoomKEX-512 and the reference trees are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Every LoomKEX-256 pass 1 writes 8 zero bytes past a stack array, and every LoomKEX-128 session reads 8 bytes past one; a Clang build of the LoomKEX-256 KEM fails every honest handshake; no attacker control or disclosure shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/58">GitHub issue #58</a></p>
+<p><code>poly_compress_pack4x10</code> declares <code>uint16_t v[4]</code> and stores a 16-byte vector into it (<code>kem/avx2/poly_compress_avx.c:119–120</code>). At LoomKEX-256 (n = 256) it packs every four coefficients of the ephemeral public key in pass 1 (<code>kem/polyvec.c:60</code>). The upper eight bytes are zero (<code>compress7681_quant4_d10</code>, <code>:53–66</code>) and land on whatever follows <code>v</code> in the frame. At LoomKEX-128, <code>cbd3_avx</code> loads 32 bytes at <code>buf[24*i]</code> for i = 0 to 3 (<code>kem/avx2/cbd_avx2.c:112</code>) from the 96-byte buffer of <code>poly_getnoise_eta1</code> (<code>kem/poly.c:123</code>). The last load reads 8 bytes past the buffer, and the following permutation discards them.</p>
+<p>The test build uses the submitted CMake KAT configuration (<code>-O3 -mavx2 -mbmi2 -mpopcnt -mfma</code>, <code>WEAVER_USE_AVX_COMPRESS</code>, <code>WEAVER_USE_AVX_CBD</code>) with AddressSanitizer. In it, one honest session reports a 16-byte stack write in <code>poly_compress_pack4x10</code> at LoomKEX-256 and a 32-byte stack read in <code>cbd3_avx</code> at LoomKEX-128. GCC builds complete 20 of 20 handshakes at all three levels.</p>
+<p>With the LoomKEX-256 KEM and wrapper built by Clang 21 at the same flags, all 20 honest handshakes failed in pass 3. Rigid decapsulation of the responder's ciphertext fails, and <code>crypto_loom_auth_init</code> returns −3 (<code>loom/loom.c:416–419</code>). The same build with only <code>v</code> widened to eight elements completed all 20. The submitted signer sources do not compile with Clang, so this check builds them with GCC.</p>
+<p>Fix: Store with <code>_mm_storel_epi64</code>, as <code>poly_compress_pack4x6</code> does (<code>:322</code>), and load only 24 bytes in the last <code>cbd3_avx</code> iteration.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-05/reproduce_avx2_stack_overflow.sh
+</code></pre>
+<p>The script requires both AddressSanitizer reports. If an x86-64 Clang is present, it also requires 0 of 20 Clang handshakes to complete, and 20 of 20 with <code>v</code> widened. It takes about 25 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

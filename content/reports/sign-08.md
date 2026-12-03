@@ -87,24 +87,28 @@ python3 sign-08/reproduce_expanda_mismatch.py
 Severity: Critical
 Status: Confirmed
 Layer: Implementation
-Affected: DARTS-512 AVX2 implementation
+Affected: DARTS-512 AVX2 implementation, key generation and signing
 Discovery: Moderate
 Exploitation: At most 2^256 candidate secret samplings and public-key checks, far below the 512-bit claim; the full search was not run
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; key-search extension by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; key-search extension by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; signing-mask scope by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
 Date: 2026-10-06
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PHSEM2FMDUS6IKY4N3GQCIZLFJEWMIVK/)
+Follow-up source: [GitHub issue #63](https://github.com/ngcc-dev/ngcc-harness/issues/63)
 
-DARTS-512 specifies a 64-byte master seed (Table 2, physical p. 13; Algorithm 6, physical p. 8). Its AVX2 key generator creates a 64-byte `seed_s` and calls `polyveckl_ternary_p` for all secret polynomials (`sign.c:50–65`). That sampler calls `poly_ternary_p`, which invokes `stream256_init` (`poly.c:1368,1388`). Source inspection shows that the AVX2 wrapper absorbs only 32 seed bytes (`symmetric.h:63–65`), whereas the reference sampler absorbs all 64. The packaged certificate does not execute either stream.
+DARTS-512 specifies a 64-byte master seed (Table 2, physical p. 13; Algorithm 6, physical p. 8). Its AVX2 key generator creates a 64-byte `seed_s` and calls `polyveckl_ternary_p` for all secret polynomials (`sign.c:50–65`). That sampler calls `poly_ternary_p`, which invokes `stream256_init` (`poly.c:1368,1388`). The AVX2 wrapper absorbs only 32 seed bytes (`symmetric.h:63–65`), whereas the reference sampler absorbs all 64.
 
 Consequently, the AVX2 signing polynomials have at most 2^256 possible seed-prefix sources. An attacker can enumerate them, apply the key-generation rejection test, and check the resulting public relation against `A0` in the public key (`sign.c:65–98`). A match supplies an equivalent signing secret; the independent signing-randomness key `K` can be chosen afresh. This is a concrete below-target search bound, not a practical completed search.
+
+Signing uses the same wrapper. It derives a 64-byte `seedbuf` from the 64-byte `K` and μ (`sign.c:159–160`; Algorithm 7, physical p. 9). The hyperball sampler draws four of the five mask polynomials with a four-way SHAKE256 that absorbs all 64 bytes (`polyfix.c:456–460`, `samplerx4.c:786`). The fifth, `y2[1]`, comes from `sample_gauss_N` through `stream256_init` (`polyfix.c:461`, `sampler.c:366`). Its Gaussian samples and sign bits therefore depend on `seedbuf[0..31]` only; the other 32 bytes reach it only through the common radius. This second 256-bit sampler gives no bound below the key search, and no attack through the masks is claimed. At run time, changing seed bytes 32–63 left the output of all 5 secret-polynomial calls in key generation unchanged, and also all 18 `y2[1]` calls in four signatures. Every such call in the reference changed. The DARTS128 and DARTS256 AVX2 trees truncate the same way, but their specified seed length is 32 bytes. Their keys therefore keep the entropy of their level, and so does `y2[1]` at DARTS256.
 
 ### Reproducing
 
 ```sh
 python3 sign-08/reproduce_secret_seed_width.py
+sh sign-08/reproduce_seed_width_runtime.sh
 ```
 
-The certificate checks local submitted source files when present. With `--archive DARTS.zip`, or when local files are absent, it verifies the official archive's SHA-256 before checking the same source call chain. It does not run a native stream test or enumerate the 2^256 prefixes.
+The certificate checks local submitted source files when present. With `--archive DARTS.zip`, or when local files are absent, it verifies the official archive's SHA-256 before checking the same source call chain. It does not enumerate the 2^256 prefixes. The runtime script intercepts both samplers during `sig_keygen` and `sig_sign` in the three AVX2 and three reference trees, and repeats each call with the upper seed half changed; four signatures per tree must verify. It takes about 10 seconds.
 
 ## sign-08-5: The sign byte of one attempt is reused as mask sign bits of the next
 
@@ -234,3 +238,29 @@ sh sign-08/reproduce_hyperball_table.sh
 ```
 
 The script checks the table in all 21 copies and its fit, then builds reference DARTS128 with the archived table and with the point-mass control, and measures masks and signatures (about 30 s on 14 cores). It does not test for key dependence.
+
+## sign-08-10: The verifier's norm test cannot fail, so it accepts signatures longer than B''
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: DARTS128, DARTS256 and DARTS512 in all 15 submitted trees by source; acceptance measured on the three reference sets
+Discovery: Moderate
+Exploitation: A holder of the signing key can issue signatures that the submitted verifier accepts and Algorithm 8 rejects; no forgery without the key is shown
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance; key-holder signatures by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 10
+
+Algorithm 8 accepts only if ‖z̃‖ < B'' (step 12, physical p. 9), with B'' = 7500, 23000 and 80000 (Table 2, p. 13). `crypto_sign_verify` rejects when `sqnorm2 + polyveck_sqnorm2(&z2) >= B11SQ * LN * LN` (`sign.c:355`; line 380 in the FIPS202 trees). The threshold carries the signer's fixed-point factor LN² = 2^28. But z1 is an integer recomposed without reduction or centring (`poly.c:97`), and z2 is a difference of residues, so every coefficient is below 2q in magnitude. The left side is therefore at most (k+l)n(2q)² = 1.05·10^14, 1.75·10^14 and 1.39·10^15, against thresholds of 1.51·10^16, 1.42·10^17 and 1.72·10^18. The test cannot fail for any signature that decodes.
+
+What still bounds z is the decoder. The rANS alphabets limit each coefficient (|z̃1| ≤ 703 at DARTS128), and both streams must fit in 471, 863 or 2649 bytes, which honest signatures nearly fill. With the signing key, a copy of the submitted signer that uses a sparse mask with large spikes produced signatures with ‖z̃‖ = 1.04, 1.01 and 1.07 B'' (centred, as in Algorithm 8). The unmodified verifier accepted them; honest signatures measured 0.81–0.93 B''. A forgery without the key still needs a short vector under these constraints, and none was attempted.
+
+Fix: centre z1 and z2, and compare the sum with B11SQ without the LN² factor.
+
+### Reproducing
+
+```sh
+sh sign-08/reproduce_verify_norm.sh
+```
+
+The script checks the test line in all 15 `sign.c` files and the recomposition in the reference `poly.c`. For each reference set it prints the bound against the threshold. It then checks three honest and three key-holder signatures with the unmodified verifier, recomputing ‖z̃‖ with centred coefficients; a changed message must be rejected. It takes about 15 seconds.

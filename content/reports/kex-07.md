@@ -90,3 +90,31 @@ grep -n 'ow_pke_enc_interal(cmp, m, pk, rho)' "$d/ake.c"
 ```
 
 This is a source witness: the decrypt-and-verify path, the sampler call and the rejection test.
+
+## kex-07-4: AVX2 key generation over-reads a sampler buffer and relies on an unaligned table being 32-byte aligned
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: AVX2 implementation, all 9 NEV-AKE sets (table alignment); NEV-AKE-C2, -C3, -C2-c and -C3-c (sampler over-read)
+Discovery: Trivial
+Exploitation: Long-term and per-session key generation read up to 12 bytes past a stack array, and builds that place `NTT_Y` at 16 mod 32 crash in the first key generation; no memory corruption or disclosure
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #55](https://github.com/ngcc-dev/ngcc-harness/issues/55)
+
+`poly_bias8_ternary` fills a `3N/8`-byte stack array `buf` (`sample.c:332`). Then, for `i < N/32`, it loads 16 bytes at `buf + 2N/8 + 4i` and uses only the low four (`:352–353`). The last three iterations read 4, 8 and 12 bytes past `buf`. The four sets whose `f` or `g` distribution has parameter 8 run it in long-term key generation (`ake.c:110`). They also run it in the initiator's ephemeral key generation in every session (`ake.c:135`). AddressSanitizer reports the 16-byte read in `kex_init_a` at all four sets; the extra bytes are discarded.
+
+`poly.c` defines `NTT_Y` without `ALIGN(32)` (`poly.c:11,13,15,34`) but reads it with the aligned `_mm256_load_si256` (for example `:1048`) in the inversions of key generation. With the Makefile's flags and KAT program, GCC 15.2 placed `NTT_Y` at 0 mod 32 in all 9 sets. Clang 21 placed it at 16 mod 32 in 7 of 9 (all but NEV-AKE-C1 and NEV-AKE-C1-c), and each of those programs died of SIGSEGV in `poly_mont2_inverse` under `ake_party_keygen`. Adding `ALIGN(32)` to `NTT_Y` alone removed every crash.
+
+Neither defect writes memory. The crash is a deterministic denial of service in affected builds, hence Low.
+
+Fix: Load four bytes in the sampler tail, and declare `NTT_Y` with `ALIGN(32)` or use unaligned loads.
+
+### Reproducing
+
+```sh
+sh kex-07/reproduce_avx2_sampler_alignment.sh
+```
+
+The script checks the cited lines and requires the AddressSanitizer read in the four sampler sets, with an AVX2 NEV-AKE-C1 exchange as the clean control. It then builds all 9 sets with an x86 Clang. Every build with `NTT_Y` at 16 mod 32 must crash, aligned builds must agree, and `ALIGN(32)` copies must agree in all 9. It takes about 30 seconds.

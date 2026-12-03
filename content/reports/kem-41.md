@@ -149,3 +149,88 @@ python3 kem-41/reproduce_failure_search.py
 ```
 
 The script needs NumPy and about 1 GB of memory and runs in about two minutes. It is an independent implementation that confirms the post's arithmetic in the post's model. The post's archive, `Zen-computation.zip`, was not downloaded or run.
+
+## kem-41-5: Compress rounds five residues one step lower than Section 2.3 specifies
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: ZEN_128, ZEN_256 and ZEN_512; all submitted trees (reference, AVX2, ARMv7, ARMv8, Cortex-M3/M4 and FPGA software) use the same map
+Discovery: Trivial
+Exploitation: An implementation written from the specification fails the submitted KATs and derives a different shared key from the submitted code on almost every encapsulation; no key, message or secret is exposed
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 12
+
+Section 2.3 (physical p. 8) defines `Compress_{q,Mc}(a) = Round↓(Mc·a/q) mod Mc` with `Round↓(t) = ⌊t + 1/2⌋`; ciphertexts use `Mc = 256` and `q = 769`. The reference `poly_compress` computes `((a << 8) + 384) * 10908 >> 23` (`poly.c:590–593` in ZEN_128; the constants are 2727 and 21 at ZEN_256). This is a multiply-and-shift approximation of the exact quotient, which the comment above it still gives. Over all 769 residues the two differ only at a = 371, 374, 377, 380 and 383, where the code returns 123–127 and the specification 124–128. Decompress agrees with the specification.
+
+A ciphertext avoids those residues with probability (764/769)^n: 3.5% at ZEN_128 and under 0.2% at the other sets. A build whose `poly_compress` divides exactly, with everything else unchanged, changed all 10 KAT ciphertexts of each set, and none of its KAT digests matched `kat.sha256`; the unmodified build matched. Over 200 seeds per set, its ciphertexts differed from the submitted code's in 194, 200 and 200 cases. Decapsulating the other build's ciphertexts gave a different shared key in exactly those cases, while each build agreed with itself. The rounding has no security effect.
+
+Fix: divide exactly, as the comment does, in every tree, and regenerate the KATs; or specify the implemented map.
+
+### Reproducing
+
+```sh
+sh kem-41/reproduce_compress_rounding.sh
+```
+
+The script compares both maps on every residue. For each reference set it then builds the unmodified tree and the exactly rounding copy, compares the canonical KAT digests with `kem-41/kat.sha256`, and cross-decapsulates 200 encapsulations each way. It takes about 25 seconds.
+
+## kem-41-6: With a Z-shaped basis profile the primal attack puts ZEN-512 below its 512-bit level
+
+Severity: Critical
+Status: Lead
+Layer: Design
+Affected: ZEN-512 and ZEN-512-backup parameters (n = 2048, q = 769); all implementation trees
+Discovery: Moderate
+Exploitation: Estimated 2^497.1 (ZGSA shape) and 2^508.6 (CN11 simulator) operations for key recovery by primal BDD in the lattice-estimator's MATZOV gate-count model; its default GSA shape gives 2^530.5; not executed
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 4
+
+ZEN-512 key recovery is an NTRU instance: `h = g·f^-1` modulo `x^2048+1` and `q = 769`. Each coefficient of `f` and `g` is +1 or −1 with probability 3/32 each (Table 3, physical p. 25; in `ZEN_512`: `pke.c:28,55`, `poly.c:640–646` and `sample.c:35`). Section 5.5 (p. 23) costs it with the lattice estimator. Table 1 (p. 24) gives 526.2 bits in ADPS16 core-SVP, the model the specification treats as conservative, and 530.5 bits in MATZOV. The estimator at commit `53da598` reproduces both figures with its default GSA shape once its block-size cap of 1754 is raised; that commit differs from the cited `3e48ef4` only in packaging. At that optimum the GSA line ends about 2.5 bits below 1. A reduced basis of this q-ary lattice instead keeps flat runs at q and at 1, a Z-shape.
+
+With the estimator's Z-shape models, the primal BDD attack costs 2^492.6 in core-SVP and 2^497.1 in MATZOV under ZGSA (block sizes 1681 and 1656). ZGSA is the shape of the estimator's own NTRU core-SVP mode. Under the CN11 BKZ simulator the attack costs 2^504.7 and 2^508.6. The uSVP variant is costlier under both shapes.
+
+These are estimates. The margins below 512 (3.4 to 15 bits in MATZOV) are within the spread of the cost models, and block sizes near 1700 are far beyond any experiment. The submitters checked the Z-shape on BKZ runs up to dimension 256 only; those runs were not repeated. ZEN-256 falls below its level only in core-SVP, and ZEN-128 is not affected.
+
+Fix: Choose ZEN-512 parameters whose primal estimate exceeds 512 bits under a Z-shape model.
+
+### Reproducing
+
+Install Martin Albrecht's [lattice-estimator](https://github.com/malb/lattice-estimator) at commit `53da5982597709ba0fdf94ea37a84d822310fd84`, then run with a Python interpreter that provides `sage.all`:
+
+```sh
+LATTICE_ESTIMATOR_PATH=/path/to/lattice-estimator \
+  mamba run -n sage python kem-41/reproduce_zshape_estimate.py
+```
+
+The script checks the ZEN-512 parameters and sampler in the source, and the estimator commit. It raises the block-size cap in its own process only. It then prints the MATZOV primal BDD cost under GSA (the control, which must stay above 512), ZGSA and CN11. It takes about 20 seconds.
+
+## kem-41-7: AVX2 ciphertext packing requires 32-byte-aligned caller buffers, and ZEN-128 key generation reads past a stack array
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: x86AVX2 ZEN_128, ZEN_256 and ZEN_512 (alignment); x86AVX2 ZEN_128 (over-read); the reference implementation is not affected
+Discovery: Trivial
+Exploitation: `kem_enc` and `kem_dec` crash on a ciphertext buffer that is not 32-byte aligned; key generation reads 256 bytes past a stack array; no memory corruption or disclosure
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #57](https://github.com/ngcc-dev/ngcc-harness/issues/57)
+
+`poly_ciphertext_pack` and `poly_ciphertext_unpack` store and load the ciphertext with `_mm256_store_si256` and `_mm256_load_si256`, which require 32-byte alignment (`poly.c:1163,1174` in ZEN_128, `:2214,2225` in ZEN_256, `:2091,2102` in ZEN_512). `pke_enc` and `pke_dec` apply them to the `ct` buffer that the caller passes to `kem_enc` and `kem_dec` (`pke.c:148,163`). The API places no alignment requirement on `ct`; the submitted KAT program allocates it with `posix_memalign(…, 32, …)` (`KAT_KEM.c:37`). With the Makefile flags under GCC 15.2, and with Clang 21, a ciphertext buffer at 16 or 1 mod 32 made `kem_enc` die of SIGSEGV at all three levels. Decapsulating a valid ciphertext from such a buffer also killed `kem_dec`. With unaligned loads and stores both calls round-trip.
+
+In ZEN_128, `poly_bit2byte_pack` always converts 256 coefficients into 32 bytes (`poly.c:845–880`), but key generation passes it the 128-coefficient array `f2` (`pke.c:24,88`). AddressSanitizer reports 32-byte reads past `f2` (`poly.c:860–861`). The 16 extra output bytes land in secret-key bytes that `kem_keygen` then overwrites with the public key (`KEM_AlgorithmInstance.c:87–92`). The corresponding accesses in encryption and decryption stay inside the wrappers' 48- and 32-byte buffers, so round trips are correct.
+
+The demonstrated effects are a crash of valid calls and a discarded over-read, hence Low.
+
+Fix: Use `_mm256_loadu_si256` and `_mm256_storeu_si256` on caller buffers, and bound the bit loops to `n/8` bytes.
+
+### Reproducing
+
+```sh
+sh kem-41/reproduce_avx2_alignment.sh
+```
+
+The script checks the cited lines and builds the three AVX2 trees with the Makefile flags outside the source tree. It requires a crash in `kem_enc` and in `kem_dec` at offset 16, with an aligned buffer and a `loadu`/`storeu` copy as controls. A ZEN_128 AddressSanitizer build must report the `f2` read, with ZEN_256 as a clean control. It takes about 20 seconds.

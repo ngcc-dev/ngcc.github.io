@@ -116,25 +116,72 @@ pages 29 and 50–51 and the source root constant.</p>
 <pre><code class="language-sh">sh sign-22/reproduce_order_dependent_forgery.sh
 </code></pre>
 <p>The default replay checks the envelope calculation, the frozen public evidence, the recovered public relation, the accepted forgery, and three negative controls. Set <code>FULL=1</code> to generate 50,000 chosen-message signatures and repeat the complete recovery; NumPy is required and the regression uses about 2.5 GiB of memory.</p>
-<h2 class="issue-heading" id="sign-22-5-a-valid-bound-response-can-overrun-rhyme-512s-encoder-table">sign-22-5: A valid-bound response can overrun Rhyme-512&#x27;s encoder table</h2>
+<h2 class="issue-heading" id="sign-22-5-valid-bound-responses-overrun-the-rhyme-shake-encoder-table-so-honest-signatures-fail-or-crash-the-signer">sign-22-5: Valid-bound responses overrun the Rhyme-SHAKE encoder table, so honest signatures fail or crash the signer</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>Reference Rhyme-SHAKE-512 signing</td></tr>
+<tr><th>Affected</th><td>Rhyme-SHAKE-128, -256, -384 and -512 signing, reference and optimized implementations; Rhyme-SM3 is not affected</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
-<tr><th>Exploitation</th><td>A valid-bound response causes an AddressSanitizer out-of-bounds read; no crash, forgery or secret disclosure was independently demonstrated</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
+<tr><th>Exploitation</th><td>Between 3.5% and 19% of honest signatures per level fail verification or crash the signer, depending on the build's memory layout; anyone who requests signatures can stop a signing process; no forgery or secret disclosure</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; all-level scope and honest-failure measurements by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
 <tr><th>Date</th><td>2026-10-06</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/J3PZL7SVYFLYJZ75Q5S5Y3ALIC65E5GZ/">LK-PQC-Hunter's PKC Forum post</a></p>
-<p>For the escape-less <code>z1</code> row, <code>encode_z</code> indexes <code>es1[hi]</code> without checking <code>hi</code> (<code>src/encoding.c:130–142</code>). At this level <code>B0=916</code>, <code>RANS_L1=4</code>, and <code>RANS_NZ1=113</code>. Every coefficient from 892 through 916 is within the allowed bound yet gives <code>hi≥113</code>, beyond the 113-entry table. Our native AddressSanitizer test with <code>z1[0]=916</code> reaches a global-buffer-overflow read; the <code>z1[0]=0</code> control encodes normally. The post reports 10 crashes in 100 honest signing attempts, a frequency we have not repeated. This is an availability and memory-safety defect, not a signature forgery.</p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/J3PZL7SVYFLYJZ75Q5S5Y3ALIC65E5GZ/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/62">GitHub issue #62</a></p>
+<p>For the escape-less <code>z1</code> row, <code>encode_z</code> indexes <code>es1[(v + B0) &gt;&gt; RANS_L1]</code> without checking the index (<code>src/encoding.c:138–142</code>). Signing bounds only |z1| ≤ B0 (<code>src/sign.c:398–399</code>), and verification accepts the same range (<code>:495</code>). The table has <code>RANS_NZ1</code> entries (<code>encoding.c:28</code>), fewer than the <code>((2·B0) &gt;&gt; RANS_L1) + 1</code> needed at every Rhyme-SHAKE level (<code>include/params_tables.h</code>, <code>include/rans_freqs.h</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Level</th>
+<th style="text-align: right;">B0</th>
+<th style="text-align: right;">Entries</th>
+<th style="text-align: right;">Needed</th>
+<th>Coefficients past the table</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rhyme-SHAKE-128</td>
+<td style="text-align: right;">388</td>
+<td style="text-align: right;">96</td>
+<td style="text-align: right;">98</td>
+<td>380 and above</td>
+</tr>
+<tr>
+<td>Rhyme-SHAKE-256</td>
+<td style="text-align: right;">598</td>
+<td style="text-align: right;">146</td>
+<td style="text-align: right;">150</td>
+<td>570 and above</td>
+</tr>
+<tr>
+<td>Rhyme-SHAKE-384</td>
+<td style="text-align: right;">605</td>
+<td style="text-align: right;">150</td>
+<td style="text-align: right;">152</td>
+<td>595 and above</td>
+</tr>
+<tr>
+<td>Rhyme-SHAKE-512 (RANS_L1 = 4)</td>
+<td style="text-align: right;">916</td>
+<td style="text-align: right;">113</td>
+<td style="text-align: right;">115</td>
+<td>892 and above</td>
+</tr>
+</tbody>
+</table></div>
+<p>These coefficients are encoded with whatever follows <code>es1</code>. Rhyme-SM3 shares the tables, but its B0 values (382, 582, 599 and 903) fit exactly.</p>
+<p>That memory decides the outcome. A neighbouring entry with nonzero <code>x_max</code> yields a well-formed step for the wrong frequency, and the verifier rejects the signature. A zero <code>x_max</code> makes the renormalisation loop in <code>RansEncPutSymbol</code> endless (<code>include/rans_byte.h:267–274</code>; <code>RansAssert</code> is empty). The loop writes backwards from the start of the heap buffer <code>rtmp</code> (<code>encoding.c:102</code>) until the process faults. AddressSanitizer reports the read past <code>es1</code>, then the heap write, then the fault.</p>
+<p>With the Makefile flags (GCC 15, <code>-O3</code>), one key per level and 200 honest signatures, 10, 38, 8 and 18 signatures failed in the reference trees and 14, 38, 7 and 22 in the optimized trees. Whether the failures were rejections or crashes depended on the driver binary. A copy of <code>encoding.c</code> that only counts past-table indices showed that exactly the failing signatures had one. Rhyme-SM3 completed 200 of 200 in all eight trees. A rejected signature carries the same accepted response that a valid one would, so the demonstrated effect is on availability.</p>
+<p>Fix: Regenerate <code>rans_freq_z1</code> with <code>((2·B0) &gt;&gt; RANS_L1) + 1</code> entries at each Rhyme-SHAKE level, and reject larger indices in <code>encode_z</code>.</p>
 <h3 id="reproducing_4">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh sign-22/reproduce_encoder_bound.sh
+sh sign-22/reproduce_honest_encoder_failures.sh
 </code></pre>
-<p>The wrapper builds the submitted encoder with AddressSanitizer, tests the boundary coefficient and the control, and leaves build products in a temporary directory.</p>
+<p>The first script builds the encoder with AddressSanitizer and tests the boundary coefficient and a control. The second checks the table arithmetic for both families and runs 100 honest signatures per Rhyme-SHAKE level beside the counting copy, with Rhyme-SM3-128 and -512 as controls. It takes about 80 seconds; <code>NGCC_LONG=1</code> runs both trees and all eight Rhyme-SM3 sets with 200 signatures.</p>
 <h2 class="issue-heading" id="sign-22-6-long-messages-share-an-all-zero-representative-in-rhyme-sm3">sign-22-6: Long messages share an all-zero representative in Rhyme-SM3</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

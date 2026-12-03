@@ -143,3 +143,29 @@ sed -n '292,321p' "hash-19/MoFang/Implementations/Reference_Implementation/MoFan
 ```
 
 This is a source witness.
+
+## hash-19-6: Rotations by zero shift by 64, giving wrong digests that expose message words in Clang builds
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: MoFang-256, -512, -768, -1024, -256-XOF and -768-XOF reference implementations and the scalar MoFang-256, -512 and -256-XOF optimized implementations, built by Clang 21.1.8 at `-O2` or above; GCC 15 builds and the SSE2 optimized trees are not affected; other compiler versions were not tested
+Discovery: Moderate
+Exploitation: Clang 21.1.8 builds of the nine scalar trees return wrong digests; in the three scalar optimized trees, 64 (MoFang-256, -256-XOF) or 192 (MoFang-512) digest bits are XORs of words of the last message block
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; message-word analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-03
+Original source: [GitHub issue #43](https://github.com/ngcc-dev/ngcc-harness/issues/43)
+
+`rotl(x, shift)` returns `(x << shift) | (x >> (64 - shift))`, at reference `CryptHash_AlgorithmInstance.c:54` for MoFang-256 and -512 and optimized `:59–60`; the other scalar sources are the same. The rotation tables contain zeros: `rhoy0[0][0]`, `rhoy1[0][0]`, `rhok[0][1][1]` and `rhok[1][2][0]` (reference MoFang-512 `:19–44`). ShiftRows and the key expansion (`:121,128,143,156`) therefore shift a 64-bit word by 64 in every round, which is undefined in C.
+
+Clang 21.1.8 at `-O2`, with the harness defaults, and with the ICCS guide's performance flags fails to reproduce the KAT_2_12 vectors in all nine scalar trees. GCC 15, and Clang at `-O0` and `-O1`, reproduce them. The SSE2 trees use `_mm_srli_epi64`, which defines a shift by 64. In Clang builds of the optimized MoFang-256, -512 and -256-XOF, the rounds no longer reach the zero-rotation words. Digest words 0, 4 and 6 (those in the digest) then equal word w XOR word w + 9 of the last padded 1152-bit block, whatever the earlier blocks. This held in 192 of 192 one-block checks and 600 of 600 multi-block checks for MoFang-512. The digest thus reveals message bits, and only 320 of MoFang-512's digest bits depend on earlier blocks (192 of MoFang-256's). A generic collision search on those bits would cost about 2^160 (2^96); it was not run. Masking both shift counts with `& 63` restores the vectors.
+
+Fix: mask the shift counts in `rotl`, or special-case a zero rotation.
+
+### Reproducing
+
+```sh
+sh hash-19/reproduce_rotate_zero.sh
+```
+
+The witness needs an x86-64 Clang. For all twelve trees it builds with GCC and with Clang `-O2`, generates KAT_2_12 files with the submitted generator, compares them with `kat.sha256`, and tests the digest-word relation. The SSE2 trees and masked-`rotl` copies are the controls. It takes about 20 seconds.

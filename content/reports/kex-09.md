@@ -119,3 +119,31 @@ pdftotext -f 8 -l 8 -layout kex-09/kex-09-spec.pdf - | grep -n -A1 'After output
 ```
 
 This is a source witness.
+
+## kex-09-5: Optimized TriQ-KEX-256 hashes the wrong ciphertext lengths into the rejection key and reads past the stack
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: TriQ-KEX-256 optimized implementation, every KEM decapsulation; the reference trees and the other optimized levels are not affected
+Discovery: Trivial
+Exploitation: Every decapsulation reads 120 bytes past a stack object into the rejection-key hash, and keys derived from rejected ciphertexts differ from the reference; no disclosure shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #59](https://github.com/ngcc-dev/ngcc-harness/issues/59)
+
+The specification computes the rejection key as `K̄ ← J_KEM(H_KEM(ek_KEM) ‖ σ ‖ c_KEM)` over the whole ciphertext (physical p. 6). The optimized TriQ-KEX-256 `hash_j` passes `u` with `VEC_N1N2_SIZE_BYTES` (6144) and `v` with `VEC_N_SIZE_BYTES` (6296) (`src/common/symmetric.c:121–122`). The other seven trees pass `VEC_N_SIZE_BYTES` for `u` and `VEC_N1N2_SIZE_BYTES` for `v`. The hash input therefore omits the last 152 bytes of `u`. Starting at `v`, it copies 6144 bytes of `v`, the 32-byte salt, and 120 bytes past the end of the stack `c_kem_t` (`kem.c:143`). `crypto_kem_dec` computes this hash on every call (`kem.c:168`), which the wrapper reaches in pass 2 and in `kex_derive_ss_a` (`KEX_AlgorithmInstance.c:406,459`).
+
+Built with the Makefile flags (GCC 15, `-O3`), the reference and optimized trees derive the same session key in an honest handshake. With one byte of `ct_a` flipped at each of three positions, so that the responder uses the rejection key, all three keys differed between the trees. A copy of the optimized `symmetric.c` with the two lengths swapped back matched the reference. AddressSanitizer reports a 6296-byte stack read in `hash_j` that overflows `c_kem_t`.
+
+Honest sessions are unaffected, because the honest path masks the rejection key out. The over-read bytes enter a hash that also takes the secret σ, and no disclosure follows.
+
+Fix: Pass `VEC_N_SIZE_BYTES` for `u` and `VEC_N1N2_SIZE_BYTES` for `v`, as the other trees do.
+
+### Reproducing
+
+```sh
+sh kex-09/reproduce_hash_j_lengths.sh
+```
+
+The script checks the argument order in all eight trees. It compares the honest and rejection keys of the reference, the optimized build and the corrected copy, and requires the AddressSanitizer read. It takes about 10 seconds.

@@ -120,6 +120,28 @@ python3 kex-09/reproduce_copied_key_uks.py
 pdftotext -f 8 -l 8 -layout kex-09/kex-09-spec.pdf - | grep -n -A1 'After outputting SK'
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="kex-09-5-optimized-triq-kex-256-hashes-the-wrong-ciphertext-lengths-into-the-rejection-key-and-reads-past-the-stack">kex-09-5: Optimized TriQ-KEX-256 hashes the wrong ciphertext lengths into the rejection key and reads past the stack</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>TriQ-KEX-256 optimized implementation, every KEM decapsulation; the reference trees and the other optimized levels are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Every decapsulation reads 120 bytes past a stack object into the rejection-key hash, and keys derived from rejected ciphertexts differ from the reference; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/59">GitHub issue #59</a></p>
+<p>The specification computes the rejection key as <code>K̄ ← J_KEM(H_KEM(ek_KEM) ‖ σ ‖ c_KEM)</code> over the whole ciphertext (physical p. 6). The optimized TriQ-KEX-256 <code>hash_j</code> passes <code>u</code> with <code>VEC_N1N2_SIZE_BYTES</code> (6144) and <code>v</code> with <code>VEC_N_SIZE_BYTES</code> (6296) (<code>src/common/symmetric.c:121–122</code>). The other seven trees pass <code>VEC_N_SIZE_BYTES</code> for <code>u</code> and <code>VEC_N1N2_SIZE_BYTES</code> for <code>v</code>. The hash input therefore omits the last 152 bytes of <code>u</code>. Starting at <code>v</code>, it copies 6144 bytes of <code>v</code>, the 32-byte salt, and 120 bytes past the end of the stack <code>c_kem_t</code> (<code>kem.c:143</code>). <code>crypto_kem_dec</code> computes this hash on every call (<code>kem.c:168</code>), which the wrapper reaches in pass 2 and in <code>kex_derive_ss_a</code> (<code>KEX_AlgorithmInstance.c:406,459</code>).</p>
+<p>Built with the Makefile flags (GCC 15, <code>-O3</code>), the reference and optimized trees derive the same session key in an honest handshake. With one byte of <code>ct_a</code> flipped at each of three positions, so that the responder uses the rejection key, all three keys differed between the trees. A copy of the optimized <code>symmetric.c</code> with the two lengths swapped back matched the reference. AddressSanitizer reports a 6296-byte stack read in <code>hash_j</code> that overflows <code>c_kem_t</code>.</p>
+<p>Honest sessions are unaffected, because the honest path masks the rejection key out. The over-read bytes enter a hash that also takes the secret σ, and no disclosure follows.</p>
+<p>Fix: Pass <code>VEC_N_SIZE_BYTES</code> for <code>u</code> and <code>VEC_N1N2_SIZE_BYTES</code> for <code>v</code>, as the other trees do.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-09/reproduce_hash_j_lengths.sh
+</code></pre>
+<p>The script checks the argument order in all eight trees. It compares the honest and rejection keys of the reference, the optimized build and the corrected copy, and requires the AddressSanitizer read. It takes about 10 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

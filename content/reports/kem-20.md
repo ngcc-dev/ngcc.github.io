@@ -40,13 +40,16 @@ Status: Confirmed
 Layer: Side-channel
 Affected: All ten MAMBA-Frost and Frost-CC parameter sets; reference, optimized and native implementations
 Discovery: Trivial
-Exploitation: Local branch trace of the secret matrix's sign pattern on every decapsulation; no key recovery demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: Local branch trace of the secret matrix's sign pattern on every decapsulation; with the complete pattern the estimated key-recovery cost falls below every level (MATZOV 2^120.4 at Frost-128), but no trace was measured and no key recovered
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; lattice-cost estimate by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
 Date: 2026-11-15
+Follow-up source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 21
 
 Decapsulation unpacks the secret matrix `S` and sign-extends each coefficient with a branch: `if ((S[i] & (1u << (PARAMS_SECRET_COEFF_BITS - 1u))) != 0u)` (`Frost/src/kem.c:492–496`). The loop runs over all coefficients on every call. `kem.c` is the same in every tree apart from banner and assertion macros. The specification requires implementations to "avoid secret-dependent branches and secret-dependent memory accesses" (§8.3, p. 20).
 
-GCC 15.2 keeps the branch at `-O1`, `-O2`, `-O3` and `-Os`, and the harness-built libraries contain it (`test $0x4,%dl; je` in Frost-128, `test $0x2,%dl; je` in Frost-512). A branch-trace observer learns the sign bit of every coefficient. For the sets with coefficients in {−1, 0, 1} that is the exact set of −1 positions; for Frost-128 it is the set of negative coefficients. The pattern is fixed per key, so the observer is local. The resulting loss of lattice security was not quantified and no recovery was attempted.
+GCC 15.2 keeps the branch at `-O1`, `-O2`, `-O3` and `-Os`, and the harness-built libraries contain it (`test $0x4,%dl; je` in Frost-128, `test $0x2,%dl; je` in Frost-512). A branch-trace observer learns the sign bit of every coefficient. For the sets with coefficients in {−1, 0, 1} that is the exact set of −1 positions; for Frost-128 it is the set of negative coefficients. The pattern is fixed per key, so the observer is local.
+
+With the whole pattern, the public-key instance loses much of its secret. At Frost-256 and Frost-512 (η_s = 1) the −1 entries become known. The remaining 966 and 1,950 coordinates of each column are binary, with about n/4 ones. At Frost-128 (η_s = 2) each entry is confined to {−2, −1} or {0, 1, 2}, and is modelled by the geometric mean of its conditional standard deviations. Table 3 (physical p. 10) uses the lattice-estimator's MATZOV model as its main model. In that model (commit `53da598`), the dual-hybrid estimate for the public key falls from 2^131.8 to 2^120.4 at Frost-128, from 2^257.1 to 2^179.4 at Frost-256, and from 2^513.2 to 2^350.8 at Frost-512. In ADPS16 core-SVP the figures are 2^96.1, 2^156.5 and 2^332.5. These costs assume a complete, error-free pattern from a channel that was not measured, and none is a practical recovery.
 
 Constant-time fix (easy, hence Low): sign-extend arithmetically, for example by XOR and subtraction of the sign-bit mask.
 
@@ -59,6 +62,15 @@ objdump -d --no-show-raw-insn kem-20/lib/libMAMBA-Frost-128.so |
 ```
 
 The output shows the test of the coefficient's sign bit followed by a conditional jump inside `crypto_kem_dec_Frost128`. This is a compiled-branch witness; no timing was measured.
+
+The lattice estimate needs the lattice-estimator at commit `53da5982597709ba0fdf94ea37a84d822310fd84` and a Python interpreter that provides `sage.all`:
+
+```sh
+LATTICE_ESTIMATOR_PATH=/path/to/lattice-estimator \
+  mamba run -n sage python kem-20/reproduce_sign_leak_estimate.py
+```
+
+It checks the branch in the source, reproduces the Table 3 public-key figure within half a bit as a control, and prints the estimate with the signs known. Frost-128 takes about a minute; `NGCC_LONG=1` adds Frost-256 and Frost-512.
 
 ## kem-20-3: A failed XOF makes the encapsulated key computable from the ciphertext
 

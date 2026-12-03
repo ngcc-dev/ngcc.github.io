@@ -273,3 +273,31 @@ All six `kem_dec` wrappers discard `ct_len_bytes`. An honest ciphertext in a hea
 ```sh
 sh kem-39/reproduce_bch_bounds.sh
 ```
+
+## kem-39-10: Optimized WeaverKEM AVX2 kernels access past stack arrays, and Clang WeaverKEM-256 builds fail every round trip
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized (AVX2) WeaverKEM-256 (stack write) and WeaverKEM-128 (stack read); optimized WeaverKEM-512 and the reference implementation are not affected
+Discovery: Trivial
+Exploitation: Every WeaverKEM-256 key generation, encapsulation and decapsulation writes 8 zero bytes past a stack array, and a Clang 21.1 build with the tree's CMake flags derives mismatched keys in every honest session; WeaverKEM-128 reads 8 bytes past a stack buffer; no attacker control, disclosure or control-flow effect shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #45](https://github.com/ngcc-dev/ngcc-harness/issues/45)
+
+`poly_compress_pack4x10` declares `uint16_t v[4]` and stores a 16-byte vector into it (`Optimized_Implementation/WeaverKEM-256/poly_compress_avx.c:98–99`). `poly_compress10_avx` calls it for every four coefficients (`:181`) when compressing the public key and the ciphertext (`polyvec.c:60, 327`). Key generation, encapsulation and the re-encryption in decapsulation therefore each write 8 bytes past `v`. The extra lanes are zero (`:45`), and the helper is used only when N = 256 (`:170`). In WeaverKEM-128, `cbd3_avx` loads 32 bytes at `buf[24·i]` for i = 0 to 3 (`cbd_avx2.c:111–112`) from the 96-byte buffer of `poly_getnoise_eta1` (`poly.c:120`). Its last load reads 8 bytes past the buffer, and the permutation discards them.
+
+The optimized CMake files set `-O3 -fomit-frame-pointer -mavx2 -mbmi2 -mpopcnt` and do not choose a compiler. With GCC 15.2, WeaverKEM-256 matches the reference in 50 of 50 round trips. Under GCC AddressSanitizer, the first key generation reports the 16-byte stack write, and WeaverKEM-128 reports the 32-byte read. With Clang 21.1 and the same flags, all 50 honest round trips derived different keys at the two ends, while every call returned 0; the public keys also differ from the reference. A Clang build of a copy with `v[8]` agreed in all 50 round trips and reproduced the reference outputs.
+
+The written bytes are constants at a fixed offset, and the read bytes do not reach the output. The Clang failure costs correctness and interoperability, but no attacker gains control, hence Low.
+
+Fix: Declare `uint16_t v[8]` (or store with `_mm_storel_epi64`), and pad the eta1 noise buffer by 8 bytes.
+
+### Reproducing
+
+```sh
+sh kem-39/reproduce_avx2_stack.sh
+```
+
+The script checks the cited lines and builds the optimized WeaverKEM-128 and -256 trees in a temporary directory. It requires both AddressSanitizer reports, and clean runs of the corrected copies. It then requires 50 of 50 GCC round trips to agree. If an x86 Clang is present, it also requires 50 of 50 failures of the shipped Clang build and none with `v[8]`. It takes about 70 seconds.

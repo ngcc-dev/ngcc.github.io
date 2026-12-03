@@ -158,3 +158,31 @@ sh kem-13/reproduce_unwritten_kdf.sh
 ```
 
 The witness builds reference DKEM-512 with `malloc` wrapped to fail the KDF's allocation once and checks the encapsulation and invalid-ciphertext decapsulation paths against unfaulted controls.
+
+## kem-13-6: AVX2 matrix sampling reads past its stack buffer
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: DKEM-128 and DKEM-256 optimized (AVX2) implementation; DKEM-512 and the reference implementation are not affected
+Discovery: Trivial
+Exploitation: About 2.5% of 128-level and 10% of 256-level matrix expansions read 4 bytes past a 504-byte stack buffer; the bytes do not affect the output; no disclosure shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #49](https://github.com/ngcc-dev/ngcc-harness/issues/49)
+
+`DKE_gen_matrix` squeezes 504 bytes into a stack buffer (`random_sampling.c:1411`) and passes them to the AVX2 `rej_uniform` (`avx2/rejsample_avx2.c:166`). Its eight-candidate loop tests `pos + 12 <= buflen` but loads 16 bytes (`:241–242`). When at most 248 of the first 328 candidates are accepted, the loop runs at `pos = 492` and reads `buf[492..507]`. Only the first 12 loaded bytes reach the shuffle. This happens for 0.64% of polynomials, 2.5% of 2×2 matrices and 9.8% of 4×4 matrices. `kem_keygen`, `kem_enc` and the re-encryption in `kem_dec` each expand a matrix.
+
+Built with the `build.sh` flags under GCC AddressSanitizer, DKEM-128 and DKEM-256 report this 4-byte stack overflow within 400 key generations. A copy with 16 spare bytes in `buf` is clean and produces the same public keys.
+
+The tests `ctr <= len - 32` and `ctr <= len - 8` are unsigned. When a polynomial needs a second squeeze (0.83% of polynomials), the remaining `len` is below 32, the tests wrap, and up to 112 further values are stored past `len`. The AVX2 `poly` union is aligned to 256 bytes and occupies 768 bytes (`poly.h:14–17`), so these stores stay inside it and are not read. AddressSanitizer reported no write in 3,000 DKEM-128 round trips.
+
+Fix: Test `pos + 16 <= buflen` in the eight-candidate loop, and `ctr + 32 <= len` and `ctr + 8 <= len` in both loops.
+
+### Reproducing
+
+```sh
+sh kem-13/reproduce_avx2_rej_uniform.sh
+```
+
+For the 128- and 256-bit sets the script checks the cited lines and builds the DKE core of the optimized tree with AddressSanitizer. It runs 400 key generations and requires the 16-byte read past `buf`. A copy with a 16-byte larger `buf` must be clean and give the same public keys. It takes about 35 seconds.

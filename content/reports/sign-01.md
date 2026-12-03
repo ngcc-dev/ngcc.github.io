@@ -359,3 +359,29 @@ Built with the candidate's AVX2 flags, signing with an exactly sized secret key 
 ```sh
 sh sign-01/reproduce_avx2_sk_overread.sh
 ```
+
+## sign-01-13: AVX2 key generation writes past exactly sized keys, and its NTT tables are not 32-byte aligned
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Aigis-Sig+ I, II and III AVX2 implementation; the NEON tree compiles the same packing code (not run); the reference and AArch64 trees are not affected
+Discovery: Trivial
+Exploitation: Every AVX2 key generation writes 4 zero bytes past the public key (I, II) and 2 or 6 past the secret key (I/II, III); some Clang builds crash in key generation; no attacker control or disclosure shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #46](https://github.com/ngcc-dev/ngcc-harness/issues/46)
+
+The AVX2 `polyt1_pack` stores 32 bytes per step while advancing 28 bytes (`poly.c:1504`, sets I and II). `polyt0_pack` stores 32 bytes per step while advancing 30 bytes (`:1811`, I and II) or 26 (`:1724`, III). The `[POLT1_SIZE_PACKED + 7]` parameter declarations (`:1448`, `:1673`) reserve nothing at the call site. The last `t1` polynomial ends the public key (`packing.c:29`), and the last `t0` polynomial ends the secret key (`:82`), so `sig_keygen` writes past both. With the candidate's flags (GCC 15, `-O3 -march=native`) and 64 bytes of slack, key generation changed 4 bytes past `pk` and 2 past `sk` at sets I and II, and 6 past `sk` at set III. The bytes were zero, and signing and verification still succeeded. AddressSanitizer reports the 32-byte heap writes with exactly sized keys. With glibc's allocator the bytes fall into chunk padding; in a stack, static or packed buffer they overwrite the next object.
+
+Separately, `zetas_avx` and `zetas_inv_avx` (`ntt.c:9,11`) have no `ALIGN(32)` but are read with `_mm256_load_si256` (`:24`, `:453`). GCC aligns these large arrays anyway. Clang 21 at `-O2 -mavx2` placed `zetas_avx` at 16 mod 32 in some links, and key generation then died with SIGSEGV; a copy with both tables aligned ran. Which set is affected depends on the link layout.
+
+Fix: Store the last vector of each polynomial through a 32-byte temporary and copy only the valid bytes, as the 9-bit `polyt1_pack` branch does (`poly.c:1589`), and declare both tables `ALIGN(32)`.
+
+### Reproducing
+
+```sh
+sh sign-01/reproduce_avx2_keygen_overflow.sh
+```
+
+The script counts the bytes that key generation changes in 64 bytes of slack, with a sign-and-verify control. It requires AddressSanitizer writes with exactly sized keys. If an x86-64 Clang is present, it checks that a misaligned `zetas_avx` crashes while an aligned copy does not. It takes about 20 seconds.

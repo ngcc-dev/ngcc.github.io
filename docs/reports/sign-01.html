@@ -316,6 +316,27 @@ the corresponding reference source constants and message-hash data flow.</p>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh sign-01/reproduce_avx2_sk_overread.sh
 </code></pre>
+<h2 class="issue-heading" id="sign-01-13-avx2-key-generation-writes-past-exactly-sized-keys-and-its-ntt-tables-are-not-32-byte-aligned">sign-01-13: AVX2 key generation writes past exactly sized keys, and its NTT tables are not 32-byte aligned</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Aigis-Sig+ I, II and III AVX2 implementation; the NEON tree compiles the same packing code (not run); the reference and AArch64 trees are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Every AVX2 key generation writes 4 zero bytes past the public key (I, II) and 2 or 6 past the secret key (I/II, III); some Clang builds crash in key generation; no attacker control or disclosure shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/46">GitHub issue #46</a></p>
+<p>The AVX2 <code>polyt1_pack</code> stores 32 bytes per step while advancing 28 bytes (<code>poly.c:1504</code>, sets I and II). <code>polyt0_pack</code> stores 32 bytes per step while advancing 30 bytes (<code>:1811</code>, I and II) or 26 (<code>:1724</code>, III). The <code>[POLT1_SIZE_PACKED + 7]</code> parameter declarations (<code>:1448</code>, <code>:1673</code>) reserve nothing at the call site. The last <code>t1</code> polynomial ends the public key (<code>packing.c:29</code>), and the last <code>t0</code> polynomial ends the secret key (<code>:82</code>), so <code>sig_keygen</code> writes past both. With the candidate's flags (GCC 15, <code>-O3 -march=native</code>) and 64 bytes of slack, key generation changed 4 bytes past <code>pk</code> and 2 past <code>sk</code> at sets I and II, and 6 past <code>sk</code> at set III. The bytes were zero, and signing and verification still succeeded. AddressSanitizer reports the 32-byte heap writes with exactly sized keys. With glibc's allocator the bytes fall into chunk padding; in a stack, static or packed buffer they overwrite the next object.</p>
+<p>Separately, <code>zetas_avx</code> and <code>zetas_inv_avx</code> (<code>ntt.c:9,11</code>) have no <code>ALIGN(32)</code> but are read with <code>_mm256_load_si256</code> (<code>:24</code>, <code>:453</code>). GCC aligns these large arrays anyway. Clang 21 at <code>-O2 -mavx2</code> placed <code>zetas_avx</code> at 16 mod 32 in some links, and key generation then died with SIGSEGV; a copy with both tables aligned ran. Which set is affected depends on the link layout.</p>
+<p>Fix: Store the last vector of each polynomial through a 32-byte temporary and copy only the valid bytes, as the 9-bit <code>polyt1_pack</code> branch does (<code>poly.c:1589</code>), and declare both tables <code>ALIGN(32)</code>.</p>
+<h3 id="reproducing_12">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-01/reproduce_avx2_keygen_overflow.sh
+</code></pre>
+<p>The script counts the bytes that key generation changes in 64 bytes of slack, with a sign-and-verify control. It requires AddressSanitizer writes with exactly sized keys. If an x86-64 Clang is present, it checks that a misaligned <code>zetas_avx</code> crashes while an aligned copy does not. It takes about 20 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

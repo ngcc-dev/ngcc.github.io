@@ -171,6 +171,75 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">python3 -c &quot;from math import log2,sqrt,e; print(512*log2(5/16), 64-log2(6), log2(1.5*sqrt((2**68+1)/2**128)), (1/e-(3/4)**8)/2)&quot;
 </code></pre>
 <p>The values are <code>log2 ϵ</code> for NEV-R1 (−859.17), the <code>log2 qD</code> at which <code>6qD·2^-64</code> reaches 1 (61.42), <code>log2</code> of Theorem 10's <code>H3</code> term at <code>2^68</code> queries (−29.42), and a lower bound on the adversary's advantage (0.134). The statements are on the physical pages cited; nothing is run against the implementation.</p>
+<h2 class="issue-heading" id="kem-25-5-the-submitted-nev-c2-key-distributions-give-a-2-1416-failure-bound-not-the-published-2-162">kem-25-5: The submitted NEV-C2 key distributions give a 2^-141.6 failure bound, not the published 2^-162</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>NEV-C2 and NEV-C2* as submitted (Table 2; the <code>PARAMS</code> 11 and 2 blocks of all 48 <code>params.h</code> copies)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None demonstrated; about 2^-61.6 failures are expected among 2^80 honest decapsulations with the submitted distributions, and no failure-based key recovery is shown</td></tr>
+<tr><th>Credit</th><td>Hugo Louiso and Jintai Ding (PQC-X), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">GitHub issue #64</a>, finding 3
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UZPNPPDYL5APZLO573LFHXX2ZLPVLZDE/">NEV team's PKC Forum post of 2026-10-01</a></p>
+<p>Table 2 (physical p. 22) assigns <code>(χf, χg) = (B1, T1/8)</code> to NEV-C2 and NEV-C2<em> and states a decryption-failure probability of 2^-162. Table 7 (physical p. 61) bases its failure-attack cost on <code>p* = 2^-173</code>. Every submitted <code>params.h</code> sets <code>ETA_F 1</code> and <code>ETA_G 8</code> in the <code>PARAMS</code> 11 (NEV-C2) and <code>PARAMS</code> 2 (NEV-C2</em>) blocks (<code>NEV-C2/params.h:22–23, 137–138</code>). Key generation draws <code>f′</code> and <code>g</code> from these selectors (<code>owpke.c:27,34,106,113</code>; <code>sample.c:843–879</code>).</p>
+<p>With this assignment, the union bound of §3.2, eqs. (3)–(6) (physical pp. 17–18), is 2^-141.55 for NEV-C2 when evaluated exactly for each sign vector. For NEV-C2* it is 2^-141.32, taking the compression error of <code>pack.c</code> as <code>r</code>. With <code>χf</code> and <code>χg</code> exchanged, the same computation gives 2^-163.10; NEV-C1, as a control, gives 2^-161.22 against a published 2^-160. Instrumented reference decryption of NEV-C2 over 1,024,000 coefficients has an rms noise of 26.25. With the two selectors exchanged it is 24.39.</p>
+<p>The rate stays below the 2^-128 target set on physical p. 21, so honest failures remain out of reach within 2^80 queries. PQC-X re-implemented the Table 7 method and obtain about 230 classical bits for the submitted sets, under 256. That figure was not re-derived here.</p>
+<h3 id="proposed-fixes_1">Proposed fixes</h3>
+<p>In their 2026-10-01 post, the NEV team calls the Table 2 assignment a typo, credits Yamin Liu and Tianyuan Xie for reporting it, and says the intended setting is <code>(T1/8, B1)</code>. They also say the published failure probability and security estimates already use the intended setting. This section records the proposal without evaluating it.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 kem-25/reproduce_failure_rate.py
+</code></pre>
+<p>The script needs NumPy. It checks the selectors in all 48 <code>params.h</code> copies, then evaluates the bound for NEV-C1 and for the exchanged NEV-C2 as controls, and for NEV-C2 and NEV-C2* as submitted. It takes about 5 seconds.</p>
+<h2 class="issue-heading" id="kem-25-6-the-kem-api-ignores-declared-input-lengths-and-over-reads-short-buffers">kem-25-6: The KEM API ignores declared input lengths and over-reads short buffers</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All 12 NEV parameter sets in the reference, AVX2, AArch64 and NEON implementations; executed in the 24 reference and AVX2 trees</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Out-of-bounds read from a caller-supplied short ciphertext or public key; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/54">GitHub issue #54</a></p>
+<p><code>kem_enc</code> and <code>kem_dec</code> never use <code>pk_len_bytes</code>, <code>sk_len_bytes</code> or <code>ct_len_bytes</code> (<code>kat_test/KEM_AlgorithmInstance.c:52–69</code>, the same in all 48 trees). They pass the pointers to <code>kem_cca_enc</code> and <code>kem_cca_dec</code>, which read their inputs at compile-time sizes. Encapsulation hashes <code>KEM_CCA_PK_BYTES</code> bytes of the public key (<code>cca.c:26</code>), and decapsulation parses the full ciphertext in <code>ow_pke_dec</code> (<code>cca.c:41</code>).</p>
+<p>Under AddressSanitizer, an honest ciphertext in a heap buffer one byte short gave a heap-buffer-overflow read during decapsulation. The read was in the ciphertext parser (<code>poly_frombytes</code>, <code>decode2</code>, <code>decode16</code> or <code>poly_decompress</code>; for example reference <code>pack.c:335</code> at NEV-C1 and <code>pack.c:437</code> at the compressed sets). A public key one byte short gave an out-of-bounds read in the public-key hash during encapsulation. All 12 reference and 12 AVX2 builds behaved this way, and full-length inputs ran cleanly and decapsulated to the encapsulated key. The AArch64 and NEON trees use the same wrapper and were checked in source. Callers that pass complete inputs are unaffected.</p>
+<h3 id="proposed-fixes_2">Proposed fixes</h3>
+<p>The <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UZPNPPDYL5APZLO573LFHXX2ZLPVLZDE/">NEV team's 2026-10-01 post</a> lists among its post-submission corrections exact length checks for public keys, secret keys and ciphertexts in the KEM wrappers, with explicit failure codes and cleared outputs. This section records the proposal without evaluating it.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-25/reproduce_short_inputs.sh
+</code></pre>
+<p>The script checks all 48 wrappers in source, then builds the 24 x86 trees with AddressSanitizer outside the source tree; full-length inputs are the controls. In the four AVX2 sets that use <code>poly_bias8_ternary</code>, <code>sample.c</code> is built uninstrumented, so that the separate sampler over-read does not stop key generation first. It takes about 20 seconds.</p>
+<h2 class="issue-heading" id="kem-25-7-avx2-key-generation-over-reads-a-sampler-buffer-and-relies-on-an-unaligned-table-being-32-byte-aligned">kem-25-7: AVX2 key generation over-reads a sampler buffer and relies on an unaligned table being 32-byte aligned</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>AVX2 implementation, all 12 sets (table alignment); NEV-C2, NEV-C3, NEV-C2-c and NEV-C3-c (sampler over-read, also present in the NEON copies)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Honest key generation reads up to 12 bytes past a stack array, and builds that place <code>NTT_Y</code> at 16 mod 32 crash in every key generation; no memory corruption or disclosure</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-03</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/55">GitHub issue #55</a></p>
+<p><code>poly_bias8_ternary</code> fills a <code>3N/8</code>-byte stack array <code>buf</code> (<code>sample.c:332</code>). Then, for <code>i &lt; N/32</code>, it loads 16 bytes at <code>buf + 2N/8 + 4i</code> and uses only the low four (<code>:352–353</code>). The last three iterations read 4, 8 and 12 bytes past <code>buf</code>. The four sets whose <code>f</code> or <code>g</code> distribution has parameter 8 run it in every key generation (<code>params.h</code>). AddressSanitizer reports the 16-byte read in <code>kem_keygen</code> at all four sets; the extra bytes are discarded.</p>
+<p><code>poly.c</code> defines the table <code>NTT_Y</code> without <code>ALIGN(32)</code> (<code>poly.c:11,13,15,34</code>) but reads it with the aligned <code>_mm256_load_si256</code> (for example <code>:1048</code>) in the inversions of key generation. The ABI guarantees it only 16-byte alignment. With the Makefile's flags and KAT program, GCC 15.2 placed <code>NTT_Y</code> at 0 mod 32 in all 12 sets. Clang 21 placed it at 16 mod 32 in 9 of 12 (all but NEV-C1, NEV-C1-c and NEV-D1), and each of those programs died of SIGSEGV in <code>poly_mont2_inverse</code>. Adding <code>ALIGN(32)</code> to <code>NTT_Y</code> alone removed every crash.</p>
+<p>Neither defect writes memory. The crash is a deterministic denial of service in affected builds, hence Low.</p>
+<h3 id="proposed-fixes_3">Proposed fixes</h3>
+<p>The <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UZPNPPDYL5APZLO573LFHXX2ZLPVLZDE/">NEV team's 2026-10-01 post</a> reports fixing out-of-bounds tail reads in the AVX2 ternary sampler and the alignment of NTT constant tables. This section records the proposal without evaluating it.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-25/reproduce_avx2_sampler_alignment.sh
+</code></pre>
+<p>The script checks the cited lines and requires the AddressSanitizer read in the four sampler sets, with AVX2 NEV-C1 as a clean control. It then builds all 12 sets with an x86 Clang. Every build with <code>NTT_Y</code> at 16 mod 32 must crash, every aligned one must round-trip, and a copy with <code>ALIGN(32)</code> must round-trip in all 12. It takes about 40 seconds; without Clang only the first two parts run.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

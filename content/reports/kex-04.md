@@ -132,3 +132,31 @@ python3 kex-04/reproduce_reflection_and_alias.py
 ```
 
 On all three prebuilt DKEX libraries, the script requires the relayed exchange to complete with equal keys while the two parties name different peers. As a control, it requires pass 3 to reject when Eve's certificate carries her own independently generated key. It runs in under a second and also prints the separate reflection verdict for kex-04-4.
+
+## kex-04-6: AVX2 matrix sampling reads past its stack buffer
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: DKEX-128 and DKEX-256 optimized (AVX2) implementation; DKEX-512 and the reference implementation are not affected
+Discovery: Trivial
+Exploitation: About 2.5% of 128-level and 10% of 256-level matrix expansions read 4 bytes past a 504-byte stack buffer; the bytes do not affect the output; no disclosure shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #49](https://github.com/ngcc-dev/ngcc-harness/issues/49)
+
+`DKE_gen_matrix` squeezes 504 bytes into a stack buffer (`random_sampling.c:1411`) and passes them to the AVX2 `rej_uniform` (`avx2/rejsample_avx2.c:166`). Its eight-candidate loop tests `pos + 12 <= buflen` but loads 16 bytes (`:241–242`). When at most 248 of the first 328 candidates are accepted, the loop runs at `pos = 492` and reads `buf[492..507]`. Only the first 12 loaded bytes reach the shuffle. This happens for 0.64% of polynomials, 2.5% of 2×2 matrices and 9.8% of 4×4 matrices. Every DKE key generation and encapsulation in the protocol (`adkex_derand.c:60, 83`) expands a matrix.
+
+Built with the `build.sh` flags under GCC AddressSanitizer, DKEX-128 and DKEX-256 report this 4-byte stack overflow within 400 key generations. A copy with 16 spare bytes in `buf` is clean and produces the same public keys.
+
+The tests `ctr <= len - 32` and `ctr <= len - 8` are unsigned. When a polynomial needs a second squeeze (0.83% of polynomials), the remaining `len` is below 32, the tests wrap, and up to 112 further values are stored past `len`. The AVX2 `poly` union is aligned to 256 bytes and occupies 768 bytes (`poly.h:14–17`), so these stores stay inside it and are not read. AddressSanitizer reported no write in 3,000 round trips of the identical DKEM code.
+
+Fix: Test `pos + 16 <= buflen` in the eight-candidate loop, and `ctr + 32 <= len` and `ctr + 8 <= len` in both loops.
+
+### Reproducing
+
+```sh
+sh kex-04/reproduce_avx2_rej_uniform.sh
+```
+
+For the 128- and 256-bit sets the script checks the cited lines and builds the DKE core of the optimized tree with AddressSanitizer. It runs 400 key generations and requires the 16-byte read past `buf`. A copy with a 16-byte larger `buf` must be clean and give the same public keys. The script calls `DKE_CPA_keygen_derand`; the KEX wrappers are not built. It takes about 35 seconds.

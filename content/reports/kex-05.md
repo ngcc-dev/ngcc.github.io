@@ -293,3 +293,31 @@ sed -n '33,64p' "kex-05/Implementations and Test_Vectors/Implementations/Referen
 ```
 
 This is a source witness.
+
+## kex-05-11: Optimized LoomKEX-256 compression writes past a stack array, and LoomKEX-128 noise sampling reads past one
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: LoomKEX-256 (compression) and LoomKEX-128 (noise sampling) optimized AVX2 implementation; LoomKEX-512 and the reference trees are not affected
+Discovery: Trivial
+Exploitation: Every LoomKEX-256 pass 1 writes 8 zero bytes past a stack array, and every LoomKEX-128 session reads 8 bytes past one; a Clang build of the LoomKEX-256 KEM fails every honest handshake; no attacker control or disclosure shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-03
+Original source: [GitHub issue #58](https://github.com/ngcc-dev/ngcc-harness/issues/58)
+
+`poly_compress_pack4x10` declares `uint16_t v[4]` and stores a 16-byte vector into it (`kem/avx2/poly_compress_avx.c:119–120`). At LoomKEX-256 (n = 256) it packs every four coefficients of the ephemeral public key in pass 1 (`kem/polyvec.c:60`). The upper eight bytes are zero (`compress7681_quant4_d10`, `:53–66`) and land on whatever follows `v` in the frame. At LoomKEX-128, `cbd3_avx` loads 32 bytes at `buf[24*i]` for i = 0 to 3 (`kem/avx2/cbd_avx2.c:112`) from the 96-byte buffer of `poly_getnoise_eta1` (`kem/poly.c:123`). The last load reads 8 bytes past the buffer, and the following permutation discards them.
+
+The test build uses the submitted CMake KAT configuration (`-O3 -mavx2 -mbmi2 -mpopcnt -mfma`, `WEAVER_USE_AVX_COMPRESS`, `WEAVER_USE_AVX_CBD`) with AddressSanitizer. In it, one honest session reports a 16-byte stack write in `poly_compress_pack4x10` at LoomKEX-256 and a 32-byte stack read in `cbd3_avx` at LoomKEX-128. GCC builds complete 20 of 20 handshakes at all three levels.
+
+With the LoomKEX-256 KEM and wrapper built by Clang 21 at the same flags, all 20 honest handshakes failed in pass 3. Rigid decapsulation of the responder's ciphertext fails, and `crypto_loom_auth_init` returns −3 (`loom/loom.c:416–419`). The same build with only `v` widened to eight elements completed all 20. The submitted signer sources do not compile with Clang, so this check builds them with GCC.
+
+Fix: Store with `_mm_storel_epi64`, as `poly_compress_pack4x6` does (`:322`), and load only 24 bytes in the last `cbd3_avx` iteration.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_avx2_stack_overflow.sh
+```
+
+The script requires both AddressSanitizer reports. If an x86-64 Clang is present, it also requires 0 of 20 Clang handshakes to complete, and 20 of 20 with `v` widened. It takes about 25 seconds.
