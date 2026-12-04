@@ -402,3 +402,36 @@ The default run checks the cited lines and requires three results:
 - an alignment crash of K2K-ZEN256, with aligned and `loadu`/`storeu` builds as controls.
 
 It takes about 15 seconds. The long run adds 20 Clang K2S sessions and all 12 instances, and takes about a minute.
+
+## kex-03-14: K2K-PLAC512 decryption reduces modulo q incompletely, reads `llr_table[-1]` and silently fails honest sessions
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: CreTAKE-K2K-PLAC512 and -PLAC512Star, reference and optimized trees; silent failures measured in reference K2K-PLAC512 builds that link `fips202.c`
+Discovery: Moderate
+Exploitation: About one honest K2K-PLAC512 session in 200 silently derives mismatched keys, with a trigger that depends on the initiator's secrets; no failure-based key recovery attempted
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-04
+Original source: [GitHub issue #73](https://github.com/ngcc-dev/ngcc-harness/issues/73)
+
+Figure 8 (physical p. 14) decrypts with `c_m ← v − u − u′ ∈ R_q`. `twopke_dec` reduces both products to `[0, q)`, then adds `q` at most once to `v.coeffs[i] - subar_i - suprime_i` (`twopke.c:142–143`, PLAC512Star `:136–137`, in both trees), although the difference reaches `−2q + 2`. `Decode_m` absorbs every resulting negative value but one. A difference of −321 (−961 at `q = 769`) leaves `centered = -RATIO`, which the strict `< -RATIO` test misses, so `llr_table[-1]` is read instead of the last entry (`POLARLAC-512/poly.c:366–369`, optimized `:545–548`; Star `:339–342`, `:530–533`).
+
+When all primitive sources are linked, `KeccakF_RoundConstants` precedes `llr_table`, and the read returns `0x8000000080008008`. Polar decoding then fails, re-encryption selects the rejection key, and `kex_derive_ss_a` still returns 0. With GCC and Clang `-O2`:
+- 43 of 10,000 honest sessions disagreed, as did 1,045 of 192,000 GCC sessions under 24 fixed key pairs: about `2^-7.5`, against the `2^-175` bound in §3.2.3 (physical p. 16);
+- every session that read index −1 failed, and canonical reduction removed all failures.
+
+The trigger needs the residues of the long-term and ephemeral secret products to sum to `v_i + 321` where the decryption noise sits on the decision boundary. A responder who knows `m` and all coins cannot evaluate this, so each failure is a secret-dependent reaction. Per-key failure rates were not distinguishable.
+
+The submitted Makefiles link the primitive as a static archive without `fips202.o`. There the preceding 8 bytes were 0 or `0x0000007400000074`, and 10,000 sessions agreed. The optimized trees read index −1 in 2 of 10,000 sessions without failing, and PLAC512Star never did. Malformed responder messages reach the read before authentication in all four trees, and are then rejected.
+
+Fix: `hatm[i] = rl_kem_mod_q((int32_t)v.coeffs[i] - subar_i - suprime_i);` in the four `twopke.c` files.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_twopke_reduction.sh
+NGCC_LONG=1 sh kex-03/reproduce_twopke_reduction.sh
+```
+
+The script checks the cited lines and builds temporary copies, with canonical-reduction copies as controls. It requires silent mismatches in 1,000 honest K2K-PLAC512 reference sessions under GCC and Clang. It also requires AddressSanitizer reports of `llr_table[-1]` for an honest session, and for malformed messages in all four trees. It takes about 20 seconds; `NGCC_LONG=1` runs 10,000 sessions per compiler in about 70 seconds.

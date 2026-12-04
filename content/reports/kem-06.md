@@ -8,12 +8,13 @@ Archive: [BRA.zip](https://www.niccs.org.cn/niccs/Proposal/Public-Key%20Cryptogr
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: BRA-128 and BRA-256 reference decapsulation from remote ciphertexts; the same unchecked routine is present in BRA-512
+Affected: BRA-128, -256 and -512 reference and optimized decapsulation from remote ciphertexts
 Discovery: Moderate
-Exploitation: Random malformed ciphertexts reliably crash BRA-128 and BRA-256; attacker-controlled memory corruption beyond termination is not demonstrated
-Credit: Dariia Porechna ([@dariolina](https://github.com/dariolina)); remote-ciphertext extension independently reported by Zhenyu Xiong and Mingsheng Wang
+Exploitation: Random malformed ciphertexts reliably crash BRA-128 and BRA-256, and a ciphertext computed from the public key crashes all three sets; attacker-controlled memory corruption beyond termination is not demonstrated
+Credit: Dariia Porechna ([@dariolina](https://github.com/dariolina)); remote-ciphertext extension independently reported by Zhenyu Xiong and Mingsheng Wang; public-key-derived ciphertext and BRA-512 extension by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
 Date: 2026-09-22
 Original source: [ngcc-dev/ngcc-harness PR #6](https://github.com/ngcc-dev/ngcc-harness/pull/6)
+Follow-up source: [GitHub issue #72](https://github.com/ngcc-dev/ngcc-harness/issues/72)
 
 After an honest BRA-128 key generation, encapsulation, and decapsulation, changing secret-key byte 0 and decapsulating the otherwise honest ciphertext reaches an unchecked bound in the augmented-Gabidulin decoder. `rbc_qpoly_left_div2` initializes a signed counter to `k-1`, decrements it once per division iteration without checking for exhaustion, and passes it as the unsigned `p2_degree` argument to `rbc_qpoly_mul2`. The latter checks the polynomials' stored degrees, not the explicit iteration bounds it actually uses.
 
@@ -21,16 +22,19 @@ AddressSanitizer consequently reports a heap-buffer-overflow when `rbc_qpoly_mul
 
 The original deterministic witness reaches the bug after one-byte secret-key corruption. [Xiong and Wang, ePrint 2026/2232, 2026-09-28 revision, §6.5](https://eprint.iacr.org/archive/2026/2232/1790581014.pdf) further show that an ordinary remote adversary can reach the same decoder failure with ciphertext input alone: 30/30 random malformed ciphertexts crashed each of BRA-128 and BRA-256, while BRA-512 and all BRQC controls did not crash. We reproduced the quick ciphertext-only experiment. This upgrades the issue from a corrupted-key robustness defect to remotely reachable unsafe decapsulation. It demonstrates reliable denial of service and an attacker-influenced out-of-bounds read, but not memory disclosure, key recovery, confidentiality loss, or control-flow exploitation. Under the classification policy, that demonstrated termination-only impact is Low.
 
-The decoder must reject an exhausted or negative division bound and validate the explicit multiplication degrees against both input and output allocations.
+A ciphertext with `u = 0`, a zero salt, `v[j] = 0` for `j < k` and `v[j] = c·A(g[j])` for `j ≥ k`, where `A` annihilates the first `k` entries of the public `g`, makes the decoder input independent of the secret key and leaves `V1_result` a constant. Each quotient term then has degree `k`, one more than the counter allows, so `rbc_qpoly_mul2` truncates it, the remainder never shrinks, and the counter wraps. GCC and Clang builds of all six BRA trees with the Makefile flags die, with SIGSEGV or, in the GCC reference builds of BRA-128 and -256, with SIGABRT from stack-smash detection. The random-ciphertext crashes have a second cause. `rbc_elt_inv(b_lead_coeff_inv, b_lead_coeff_inv)` (`qpoly.c:577`) is called in place, and `rbc_elt_inv` overwrites its input on the first iteration (`rbc_elt.c:286–295`). The inverse is therefore wrong for every element other than 0 and 1, and a non-monic divisor's leading term never cancels. Honest decoding had a monic divisor in 100 of 100 round trips at BRA-128 and BRA-512. With only that call fixed, 0 of 20 random BRA-128 and BRA-256 ciphertexts crashed, against 20 of 20 unfixed, while the public-key-derived ciphertext still crashes.
+
+The decoder must reject an exhausted or negative division bound, validate the explicit multiplication degrees against both input and output allocations, and must not call `rbc_elt_inv` in place.
 
 ### Reproducing
 
 ```sh
 make -C kem-06 exploit
 sh kem-06/reproduce_ciphertext_crash.sh
+sh kem-06/reproduce_decoder_crash.sh
 ```
 
-The first target completes an honest round trip, then repeats decapsulation after changing only secret-key byte 0 and requires ASan to identify the unchecked q-polynomial access. Its narrow sanitizer ignore-list excludes a separate pre-decoder stack-redzone access in the submitted field multiplier so that the decoder witness can be reached; no decoder code is modified. The second command fetches the pinned public artifact and runs short random-ciphertext trials against all three unmodified BRA reference sets, with BRA-512 as the non-crashing control.
+The first target completes an honest round trip, then repeats decapsulation after changing only secret-key byte 0 and requires ASan to identify the unchecked q-polynomial access. Its narrow sanitizer ignore-list excludes a separate pre-decoder stack-redzone access in the submitted field multiplier so that the decoder witness can be reached; no decoder code is modified. The second command fetches the pinned public artifact and runs short random-ciphertext trials against all three unmodified BRA reference sets, with BRA-512 as the non-crashing control. The third command builds all six trees with their Makefile flags and checks an honest round trip. It requires the public-key-derived ciphertext to kill decapsulation, while a copy of `qpoly.c` whose division stops at a negative counter returns normally.
 
 ## kem-06-2: Reference field multiplication touches one limb past its output
 

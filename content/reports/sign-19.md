@@ -193,3 +193,31 @@ python3 sign-19/reproduce_sm3_fixed_point.py
 ```
 
 The witness checks the sixteen source trees, checks an independent SM3 against the standard test vectors, and confirms that `E_B^-1(0)` is a fixed point for 64 padding-compatible blocks and that the forged input reduces to one compression call on the seed. It then runs both attacks on a Davies–Meyer hash with a 20-bit state and the same layout. The fixed-point attack forges four of 64 signed inputs with distinct `R` at about the expected 2^20/64 trials each. The hourglass attack merges 16 long signed inputs into one state and forges three of them, each keeping its `R`, public key, length and counter.
+
+## sign-19-9: Four AVX2 "s" parameter headers set the wrong GWOTS checksum width
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Phoenix-SHAKE-128s, Phoenix-SHAKE-256s, Phoenix-SM3-192s and Phoenix-SM3-256s, AVX2 implementations only
+Discovery: Trivial
+Exploitation: From the same seed the AVX2 builds derive a public key different from the reference and the submitted KATs, and the implementations reject each other's signatures; no forgery follows
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-04
+Original source: [GitHub issue #74](https://github.com/ngcc-dev/ngcc-harness/issues/74)
+
+Specification Table 3 (physical p. 40) gives every "s" profile one 5-bit checksum-offset chain and a 32-value window: [870, 901] for 128s, [1473, 1504] for 192s, and [2077, 2108] for 256s. The reference headers match it (`SPX_GWOTS_CHECKSUM_W 32`, for example `Reference_Implementation/Phoenix-SHAKE-128s/params/params-phoenix-shake-128s.h:65`). Four AVX2 headers set the width to 1 (`Phoenix-SHAKE-128s-avx2/params/params-phoenix-shake-128s.h:60–61`) or 16 (SHAKE-256s, lines 60–61; SM3-192s and SM3-256s, lines 63–64). The window macros follow the width, so AVX2 accepts only checksum 886 at 128s and 16-value windows at the others. Key generation runs the checksum chain to W − 1 steps (`gwotsx4.c:48–54,83`, `gwotsx1.c:39–45,65`), which is zero steps at 128s.
+
+With the official DRNG and KAT records 0–9, the reference SHAKE-128s and SHAKE-256s builds reproduce all ten submitted keys and signatures. The AVX2 builds keep `PK.seed` but derive a different `PK.root` for every record, and each implementation rejects every signature of the other (GCC 15.2 and Clang 21.1.8). Setting only the two header lines to 32 and 5 restores all ten KAT public keys, and the patched SHAKE-256s AVX2 signatures then equal the KAT signatures byte for byte. At SM3-192s and SM3-256s, the AVX2 `PK.root` likewise changes with the header value.
+
+The narrower windows do not weaken GWOTS+C. Advancing a message chain lowers the checksum and its offset digit, so the antichain argument of Proposition 3.1 (physical p. 18) holds for any window as wide as its offset chain, including W = 1. Only signing pays: about 311 counter trials per 128s layer instead of 10, and 32 instead of 16 at the others. Total signing time does not change measurably.
+
+Fix: Set `SPX_GWOTS_CHECKSUM_W 32` and `SPX_GWOTS_CHECKSUM_LOGW 5` in the four AVX2 headers.
+
+### Reproducing
+
+```sh
+python3 -B sign-19/reproduce_gwots_checksum_w.py
+```
+
+The script checks the cited lines. In a temporary directory it builds the reference, the AVX2 tree, and an AVX2 copy with only the width corrected. On KAT record 0, the reference must reproduce the submitted key and signature, and the corrected copy the submitted key. The AVX2 build must derive another `PK.root` and fail cross-verification in both directions. It takes about 20 seconds.

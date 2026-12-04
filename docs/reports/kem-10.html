@@ -24,22 +24,24 @@
 <tr><th>Performance</th><td><a href="../performance/x86_1/kem-10.html">x86_1</a> · <a href="../performance/arm_1/kem-10.html">arm_1</a></td></tr>
 </table></div>
 
-<h2 class="issue-heading issue-heading-first" id="kem-10-1-malformed-ciphertexts-crash-the-reference-decapsulator">kem-10-1: Malformed ciphertexts crash the reference decapsulator</h2>
+<h2 class="issue-heading issue-heading-first" id="kem-10-1-malformed-ciphertexts-crash-the-c-multi-ur-ag-decapsulator">kem-10-1: Malformed ciphertexts crash the C-Multi-UR-AG decapsulator</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
-<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>All three reference parameter sets</td></tr>
+<tr><th>Affected</th><td>All three parameter sets, reference and optimized trees</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
 <tr><th>Exploitation</th><td>Unauthenticated decapsulation request causes process termination; key recovery not demonstrated</td></tr>
-<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; optimized trees reported by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
 <tr><th>Date</th><td>2026-09-23</td></tr>
 </table></div>
-
+<p>Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/72">GitHub issue #72</a></p>
 <p>Additional reference: <a href="https://eprint.iacr.org/archive/2026/2232/1790581014.pdf">Xiong and Wang, ePrint 2026/2232, 2026-09-28 revision, §17</a></p>
 <p>The shipped C-Multi-UR-AG decapsulator does not safely reject malformed ciphertexts. With an honestly generated key, an all-zero ciphertext triggers stack-smash detection in CMultiURAG-128 and a segmentation fault in CMultiURAG-512. A sampled single-bit change to an honest ciphertext segfaults in CMultiURAG-256. All three unmodified reference libraries pass their honest KATs. These are attacker-controlled, fixed-length ciphertexts, not truncated buffers or corrupted secret keys.</p>
 <p>For the 128-bit instance, a debugger places the stack-smash in <code>rbc_elt_mul</code>, called from <code>rbc_qpoly_mul2</code> through <code>rbc_qpoly_left_div2</code> and the augmented-Gabidulin decoder. In <code>src/qpoly.c</code>, <code>rbc_qpoly_left_div2</code> decrements its signed iteration bound without checking exhaustion and passes that value as an unsigned degree to <code>rbc_qpoly_mul2</code>, whose loop uses it to index polynomial coefficients. This is a concrete unsafe decoder path; the observed effect is process termination. No secret disclosure, shared-secret recovery, or arbitrary-code execution is established.</p>
+<p>The optimized trees fail the same way. With an honest key, the all-zero ciphertext kills CMultiURAG-128 and -512 decapsulation with SIGSEGV, and 5 of 5 random full-length ciphertexts kill CMultiURAG-256; honest ciphertexts decapsulate. A copy of <code>qpoly.c</code> whose division loop also stops at a negative counter returns normally in all three. The CMultiURAG-256 random-ciphertext crash comes from the in-place call <code>rbc_elt_inv(b_lead_coeff_inv, b_lead_coeff_inv)</code> (<code>qpoly.c:577</code>), which gives a wrong inverse for a non-monic leading coefficient. With that call fixed, 0 of 10 random reference ciphertexts crash, against 10 of 10 unfixed.</p>
+<p>Reclassified from High to Low on 2026-12-04, on the maintainer's ruling. The demonstrated effect is process termination, and High requires attacker-controlled memory corruption with credible impact beyond termination (<code>security/REPORT_CLASSIFICATION.md</code>, High).</p>
 <p>Decapsulation must validate decoder bounds and return a defined rejection result on malformed ciphertexts. Merely replacing a process crash with the same unchecked polynomial access is insufficient.</p>
 <h3 id="reproducing">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
@@ -49,7 +51,7 @@ security/ngcc_security kem-10/lib/libCMultiURAG-128.so kem-zero
 security/ngcc_security kem-10/lib/libCMultiURAG-256.so kem-ciphertext-flip
 security/ngcc_security kem-10/lib/libCMultiURAG-512.so kem-zero
 </code></pre>
-<p>Each command runs in its own process because the attack input terminates that process. The 128-bit and 512-bit zero-ciphertext cases, and the 256-bit mutation, reproduced locally; <code>make -C kem-10 test</code> passed all three honest-input KAT sets.</p>
+<p>Each command runs in its own process because the attack input terminates that process. The 128-bit and 512-bit zero-ciphertext cases, and the 256-bit mutation, reproduced locally; <code>make -C kem-10 test</code> passed all three honest-input KAT sets. <code>sh kem-10/reproduce_decoder_crash.sh</code> builds the three optimized trees and requires the same crashes, with a bounded-division copy as the control.</p>
 <h2 class="issue-heading" id="kem-10-2-secret-derived-decoder-pivots-select-memory-addresses">kem-10-2: Secret-derived decoder pivots select memory addresses</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

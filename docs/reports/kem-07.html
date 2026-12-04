@@ -129,6 +129,28 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh kem-07/reproduce_zero_coins.sh
 </code></pre>
 <p>The witness wraps <code>malloc</code> to fail exactly the targeted allocation and runs each case with an unfaulted control.</p>
+<h2 class="issue-heading" id="kem-07-6-a-ciphertext-computed-from-the-public-key-drives-the-brqc-decoder-out-of-bounds">kem-07-6: A ciphertext computed from the public key drives the BRQC decoder out of bounds</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>BRQC-128, -256 and -512, reference and optimized trees</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>One full-length ciphertext computed from the public key terminates the decapsulating process; heap reads and writes past an allocation precede the fault, with no effect beyond termination demonstrated</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-04</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/72">GitHub issue #72</a></p>
+<p>The decoder ends with <code>rbc_qpoly_left_div2(qtmp3, qtmp2, qtmp1, V1_result, t, gc.k)</code> (<code>src/gabidulin.c:272</code>). That routine starts a signed step counter at <code>k − 1</code> whatever the divisor's degree (<code>src/qpoly.c:579</code>), and loops while the remainder's degree is at least the divisor's (<code>:580</code>). It passes the counter to <code>rbc_qpoly_mul2</code> as the unsigned bound <code>p2_degree</code> (<code>:595</code>), which indexes <code>p2-&gt;values[j]</code> and <code>o-&gt;values[j]</code> up to that bound without checking the allocations (<code>:457–465</code>). The specification's decoder returns ⊥ when the quotient fails its degree check (physical p. 12, Algorithm 1, steps 4–8), but the code has no failure exit.</p>
+<p>A sender who knows only <code>pk</code> sets <code>u = 0</code> and a zero salt, so the decoder input <code>v − u·y</code> is <code>v</code> for every secret key. Let <code>A</code> be the annihilator of <code>g[0..k−1]</code>. The sender sets <code>v[j] = 0</code> for <code>j &lt; k</code> and <code>v[j] = c·A(g[j])</code> otherwise, for any nonzero <code>c</code>. The first interpolation step clears every later discrepancy, so <code>V1_result</code> stays the constant <code>c⁻¹</code>, and <code>A</code>, of degree <code>k</code>, is divided by a constant. Each quotient term has degree <code>k</code>, <code>rbc_qpoly_mul2</code> truncates it at <code>k − 1</code>, and the remainder never shrinks. After <code>k</code> steps the counter wraps to <code>2^32 − 1</code>.</p>
+<p>GCC and Clang builds of all six trees with the Makefile flags die with SIGSEGV. AddressSanitizer reports heap-buffer-overflow reads and writes at <code>qpoly.c:464</code>, just past the 976-byte buffer allocated at <code>qpoly.c:567</code> (BRQC-128). Honest ciphertexts decapsulate normally, and 0 of 20 random full-length BRQC-128 ciphertexts crashed. <code>c = 1</code> crashes too, so the in-place <code>rbc_elt_inv</code> call at <code>qpoly.c:577</code>, which gives a wrong inverse for every element other than 0 and 1, plays no part.</p>
+<p>Fix: Stop the division when the counter is exhausted or the remainder does not shrink, return a decoding failure into the implicit-rejection path, and call <code>rbc_elt_inv</code> with distinct arguments.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-07/reproduce_decoder_crash.sh
+</code></pre>
+<p>The witness builds each tree with its Makefile flags and checks an honest round trip. It then decapsulates the public-key-derived ciphertext in a child process and requires a fatal signal. A copy of <code>qpoly.c</code> whose loop also stops at a negative counter must return normally. It takes about 40 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -339,6 +339,32 @@ NGCC_LONG=1 sh kex-03/reproduce_zen_avx2.sh
 - Clang key mismatches in 5 K2K-ZEN128 sessions, with bounded-loop and GCC builds as controls;
 - an alignment crash of K2K-ZEN256, with aligned and <code>loadu</code>/<code>storeu</code> builds as controls.</p>
 <p>It takes about 15 seconds. The long run adds 20 Clang K2S sessions and all 12 instances, and takes about a minute.</p>
+<h2 class="issue-heading" id="kex-03-14-k2k-plac512-decryption-reduces-modulo-q-incompletely-reads-llr_table-1-and-silently-fails-honest-sessions">kex-03-14: K2K-PLAC512 decryption reduces modulo q incompletely, reads `llr_table[-1]` and silently fails honest sessions</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>CreTAKE-K2K-PLAC512 and -PLAC512Star, reference and optimized trees; silent failures measured in reference K2K-PLAC512 builds that link <code>fips202.c</code></td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>About one honest K2K-PLAC512 session in 200 silently derives mismatched keys, with a trigger that depends on the initiator's secrets; no failure-based key recovery attempted</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-04</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/73">GitHub issue #73</a></p>
+<p>Figure 8 (physical p. 14) decrypts with <code>c_m ← v − u − u′ ∈ R_q</code>. <code>twopke_dec</code> reduces both products to <code>[0, q)</code>, then adds <code>q</code> at most once to <code>v.coeffs[i] - subar_i - suprime_i</code> (<code>twopke.c:142–143</code>, PLAC512Star <code>:136–137</code>, in both trees), although the difference reaches <code>−2q + 2</code>. <code>Decode_m</code> absorbs every resulting negative value but one. A difference of −321 (−961 at <code>q = 769</code>) leaves <code>centered = -RATIO</code>, which the strict <code>&lt; -RATIO</code> test misses, so <code>llr_table[-1]</code> is read instead of the last entry (<code>POLARLAC-512/poly.c:366–369</code>, optimized <code>:545–548</code>; Star <code>:339–342</code>, <code>:530–533</code>).</p>
+<p>When all primitive sources are linked, <code>KeccakF_RoundConstants</code> precedes <code>llr_table</code>, and the read returns <code>0x8000000080008008</code>. Polar decoding then fails, re-encryption selects the rejection key, and <code>kex_derive_ss_a</code> still returns 0. With GCC and Clang <code>-O2</code>:
+- 43 of 10,000 honest sessions disagreed, as did 1,045 of 192,000 GCC sessions under 24 fixed key pairs: about <code>2^-7.5</code>, against the <code>2^-175</code> bound in §3.2.3 (physical p. 16);
+- every session that read index −1 failed, and canonical reduction removed all failures.</p>
+<p>The trigger needs the residues of the long-term and ephemeral secret products to sum to <code>v_i + 321</code> where the decryption noise sits on the decision boundary. A responder who knows <code>m</code> and all coins cannot evaluate this, so each failure is a secret-dependent reaction. Per-key failure rates were not distinguishable.</p>
+<p>The submitted Makefiles link the primitive as a static archive without <code>fips202.o</code>. There the preceding 8 bytes were 0 or <code>0x0000007400000074</code>, and 10,000 sessions agreed. The optimized trees read index −1 in 2 of 10,000 sessions without failing, and PLAC512Star never did. Malformed responder messages reach the read before authentication in all four trees, and are then rejected.</p>
+<p>Fix: <code>hatm[i] = rl_kem_mod_q((int32_t)v.coeffs[i] - subar_i - suprime_i);</code> in the four <code>twopke.c</code> files.</p>
+<h3 id="reproducing_13">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-03/reproduce_twopke_reduction.sh
+NGCC_LONG=1 sh kex-03/reproduce_twopke_reduction.sh
+</code></pre>
+<p>The script checks the cited lines and builds temporary copies, with canonical-reduction copies as controls. It requires silent mismatches in 1,000 honest K2K-PLAC512 reference sessions under GCC and Clang. It also requires AddressSanitizer reports of <code>llr_table[-1]</code> for an honest session, and for malformed messages in all four trees. It takes about 20 seconds; <code>NGCC_LONG=1</code> runs 10,000 sessions per compiler in about 70 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

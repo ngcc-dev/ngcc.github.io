@@ -129,3 +129,31 @@ sh kem-07/reproduce_zero_coins.sh
 ```
 
 The witness wraps `malloc` to fail exactly the targeted allocation and runs each case with an unfaulted control.
+
+## kem-07-6: A ciphertext computed from the public key drives the BRQC decoder out of bounds
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: BRQC-128, -256 and -512, reference and optimized trees
+Discovery: Moderate
+Exploitation: One full-length ciphertext computed from the public key terminates the decapsulating process; heap reads and writes past an allocation precede the fault, with no effect beyond termination demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-04
+Original source: [GitHub issue #72](https://github.com/ngcc-dev/ngcc-harness/issues/72)
+
+The decoder ends with `rbc_qpoly_left_div2(qtmp3, qtmp2, qtmp1, V1_result, t, gc.k)` (`src/gabidulin.c:272`). That routine starts a signed step counter at `k − 1` whatever the divisor's degree (`src/qpoly.c:579`), and loops while the remainder's degree is at least the divisor's (`:580`). It passes the counter to `rbc_qpoly_mul2` as the unsigned bound `p2_degree` (`:595`), which indexes `p2->values[j]` and `o->values[j]` up to that bound without checking the allocations (`:457–465`). The specification's decoder returns ⊥ when the quotient fails its degree check (physical p. 12, Algorithm 1, steps 4–8), but the code has no failure exit.
+
+A sender who knows only `pk` sets `u = 0` and a zero salt, so the decoder input `v − u·y` is `v` for every secret key. Let `A` be the annihilator of `g[0..k−1]`. The sender sets `v[j] = 0` for `j < k` and `v[j] = c·A(g[j])` otherwise, for any nonzero `c`. The first interpolation step clears every later discrepancy, so `V1_result` stays the constant `c⁻¹`, and `A`, of degree `k`, is divided by a constant. Each quotient term has degree `k`, `rbc_qpoly_mul2` truncates it at `k − 1`, and the remainder never shrinks. After `k` steps the counter wraps to `2^32 − 1`.
+
+GCC and Clang builds of all six trees with the Makefile flags die with SIGSEGV. AddressSanitizer reports heap-buffer-overflow reads and writes at `qpoly.c:464`, just past the 976-byte buffer allocated at `qpoly.c:567` (BRQC-128). Honest ciphertexts decapsulate normally, and 0 of 20 random full-length BRQC-128 ciphertexts crashed. `c = 1` crashes too, so the in-place `rbc_elt_inv` call at `qpoly.c:577`, which gives a wrong inverse for every element other than 0 and 1, plays no part.
+
+Fix: Stop the division when the counter is exhausted or the remainder does not shrink, return a decoding failure into the implicit-rejection path, and call `rbc_elt_inv` with distinct arguments.
+
+### Reproducing
+
+```sh
+sh kem-07/reproduce_decoder_crash.sh
+```
+
+The witness builds each tree with its Makefile flags and checks an honest round trip. It then decapsulates the public-key-derived ciphertext in a child process and requires a fatal signal. A copy of `qpoly.c` whose loop also stops at a negative counter must return normally. It takes about 40 seconds.

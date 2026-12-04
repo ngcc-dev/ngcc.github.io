@@ -3,22 +3,27 @@ Candidate: C-Multi-UR-AG
 Family: Code-based (rank metric)
 Archive: [C-Multi-UR-AG.zip](https://www.niccs.org.cn/niccs/Proposal/Public-Key%20Cryptographic%20Algorithms/Round%201%20candidates/C-Multi-UR-AG.zip) (SHA-256: `c41e372a55e1dd4aa0e30c6b53d9d7b4f9cd1d7ae431763535e1e61097445e2c`)
 
-## kem-10-1: Malformed ciphertexts crash the reference decapsulator
+## kem-10-1: Malformed ciphertexts crash the C-Multi-UR-AG decapsulator
 
-Severity: High
+Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: All three reference parameter sets
+Affected: All three parameter sets, reference and optimized trees
 Discovery: Trivial
 Exploitation: Unauthenticated decapsulation request causes process termination; key recovery not demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; optimized trees reported by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
 Date: 2026-09-23
+Follow-up source: [GitHub issue #72](https://github.com/ngcc-dev/ngcc-harness/issues/72)
 
 Additional reference: [Xiong and Wang, ePrint 2026/2232, 2026-09-28 revision, §17](https://eprint.iacr.org/archive/2026/2232/1790581014.pdf)
 
 The shipped C-Multi-UR-AG decapsulator does not safely reject malformed ciphertexts. With an honestly generated key, an all-zero ciphertext triggers stack-smash detection in CMultiURAG-128 and a segmentation fault in CMultiURAG-512. A sampled single-bit change to an honest ciphertext segfaults in CMultiURAG-256. All three unmodified reference libraries pass their honest KATs. These are attacker-controlled, fixed-length ciphertexts, not truncated buffers or corrupted secret keys.
 
 For the 128-bit instance, a debugger places the stack-smash in `rbc_elt_mul`, called from `rbc_qpoly_mul2` through `rbc_qpoly_left_div2` and the augmented-Gabidulin decoder. In `src/qpoly.c`, `rbc_qpoly_left_div2` decrements its signed iteration bound without checking exhaustion and passes that value as an unsigned degree to `rbc_qpoly_mul2`, whose loop uses it to index polynomial coefficients. This is a concrete unsafe decoder path; the observed effect is process termination. No secret disclosure, shared-secret recovery, or arbitrary-code execution is established.
+
+The optimized trees fail the same way. With an honest key, the all-zero ciphertext kills CMultiURAG-128 and -512 decapsulation with SIGSEGV, and 5 of 5 random full-length ciphertexts kill CMultiURAG-256; honest ciphertexts decapsulate. A copy of `qpoly.c` whose division loop also stops at a negative counter returns normally in all three. The CMultiURAG-256 random-ciphertext crash comes from the in-place call `rbc_elt_inv(b_lead_coeff_inv, b_lead_coeff_inv)` (`qpoly.c:577`), which gives a wrong inverse for a non-monic leading coefficient. With that call fixed, 0 of 10 random reference ciphertexts crash, against 10 of 10 unfixed.
+
+Reclassified from High to Low on 2026-12-04, on the maintainer's ruling. The demonstrated effect is process termination, and High requires attacker-controlled memory corruption with credible impact beyond termination (`security/REPORT_CLASSIFICATION.md`, High).
 
 Decapsulation must validate decoder bounds and return a defined rejection result on malformed ciphertexts. Merely replacing a process crash with the same unchecked polynomial access is insufficient.
 
@@ -32,7 +37,7 @@ security/ngcc_security kem-10/lib/libCMultiURAG-256.so kem-ciphertext-flip
 security/ngcc_security kem-10/lib/libCMultiURAG-512.so kem-zero
 ```
 
-Each command runs in its own process because the attack input terminates that process. The 128-bit and 512-bit zero-ciphertext cases, and the 256-bit mutation, reproduced locally; `make -C kem-10 test` passed all three honest-input KAT sets.
+Each command runs in its own process because the attack input terminates that process. The 128-bit and 512-bit zero-ciphertext cases, and the 256-bit mutation, reproduced locally; `make -C kem-10 test` passed all three honest-input KAT sets. `sh kem-10/reproduce_decoder_crash.sh` builds the three optimized trees and requires the same crashes, with a bounded-division copy as the control.
 
 ## kem-10-2: Secret-derived decoder pivots select memory addresses
 
