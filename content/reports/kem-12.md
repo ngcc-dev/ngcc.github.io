@@ -89,3 +89,32 @@ sh kem-12/reproduce_s_branch.sh
 ```
 
 The witness builds `ctl_encrypt_3329` from the archived reference and optimized CTL-3329-2048 trees and counts executed instructions under `valgrind --tool=callgrind` for `s` of weight 0 and 2048. It requires the reference count to grow by more than 50%, the optimized count to stay within 1%, and both trees to return the same ciphertext. It exits 77 without `gcc` or `valgrind`.
+
+## kem-12-4: The printed key sampler rejected every tested draw, and the code compiles out its test and uses other α values
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: CTL_128, CTL_256 and CTL_512 as specified (Algorithm 7, Table 1); the reference and optimized code do not follow Algorithm 7
+Discovery: Moderate
+Exploitation: None; an implementation that follows Algorithm 7 accepted no draw in 600 trials and would not return a key in practice, and the submitted keys come from an unspecified sampler with larger coefficients than Table 1 assumes; no security consequence shown
+Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance; acceptance-test measurements by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-04
+Original source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 9
+
+Algorithm 7 (Sampler_fg, physical pp. 43–44) draws the squared embedding magnitudes of f̃ and g̃ independently and uniformly in [r², R²] (step 3a), with r = (α/3 + 2/(3α))·√q. Step 5 rounds f̃ and g̃ to f and g. Step 6 restarts unless |φ_i(f)|² + |φ_i(g)|² lies in [q/α², α²q] for every i. Before rounding, that sum is at least 2r², which is 1.84q at CTL_128 and 1.81q at CTL_256, above the upper bounds of 1.37q and 1.51q; at CTL_512 it is 1.78q, below the bound of 1.96q. Rounding moves the magnitudes, so this alone does not decide step 6. In 200 runs of steps 3–6 per set, as printed, no draw passed. On average 25, 61 and 235 of the 256, 512 and 1,024 embeddings were within the bounds, and the best draw had 39, 82 and 266. If the embeddings passed independently at these rates, a draw would pass with probability about 2^-855, 2^-1576 and 2^-2174. That is an estimate, not a proof, since rounding correlates the embeddings, but an implementation that follows the algorithm would not return a key in practice.
+
+The submitted `keygen.c` instead draws the joint magnitude |φ_i(f)|² + |φ_i(g)|² uniformly in [r², R²] and splits it by an angle (reference CTL-257-512 `keygen.c:10991–10993`). All six trees set `CTL_ENFORCE_EMBED_CHECK` to 0 (`:28–29`), which compiles out the step 6 test (`:11010–11014`). With the test compiled in, including the code's own n/6 rounding slack, 2,000 of 2,000 sampled pairs failed it at each set, while the shipped builds generate keys. `keygen_solve_alpha`, documented as a bisection, returns 1.18 for n = 512 and 1.23 otherwise (`:11653–11663`), against α = 1.17, 1.23 and 1.40 in Table 1 (physical p. 27).
+
+The submitted keys therefore come from a sampler that the specification does not describe. Their coefficients have standard deviation 0.58, 0.69 and 0.97, against Table 1's σ_f of 0.48, 0.47 and 0.64. With the official keys, PQC-X compute failure rates of about 2^-145, 2^-145 and 2^-180 for the worst key, against 2^-196, 2^-308 and 2^-426.1 in Table 1. Those remain out of reach within 2^80 decapsulations, and no security consequence is shown, hence Low.
+
+Fix: Specify the joint draw that the code uses, replace step 6 by a test that rounded keys can meet or remove it, and align Table 1's α and σ_f with the code.
+
+### Reproducing
+
+```sh
+sh kem-12/reproduce_sampler_acceptance.sh
+python3 kem-12/reproduce_sampler_acceptance.py
+```
+
+The first script checks the sampler, the disabled test and the α selection in all six trees. It builds each reference set as shipped, and with the test compiled into an instrumented copy of `keygen.c`. Key generation must succeed in the shipped build, and none of 2,000 pairs may pass the test. It needs GMP and libquadmath and takes about 30 seconds. The second script runs steps 3–6 as printed 200 times per set with NumPy, and prints the radii, the bounds and the standard deviations. It takes under a second.

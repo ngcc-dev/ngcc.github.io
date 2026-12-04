@@ -169,3 +169,59 @@ sh sign-13/reproduce_verify_leak.sh
 ```
 
 The script checks the early return in all 16 trees, then builds the six affected reference sets and GreatWall512f with `sign-13/reproduce_verify_leak.c` and measures the heap growth per call with `mallinfo2` for the five inputs. It needs libcrypto and runs in about 3 minutes, so `tools/reproduce.sh` runs it only for `sign-13` or with `NGCC_SLOW=1`. GreatWall512s signs too slowly for a routine run and is checked by source only.
+
+## sign-13-7: Optimized GreatWall512 PRG copies 32-byte-aligned keys into a buffer that malloc aligns only to 16 bytes
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: GreatWall512f and GreatWall512s optimized implementation; crashes shown with GCC 15.2 and Clang 21.1 on glibc 2.43, other toolchains not tested; the other optimized sets and the reference implementation are not affected
+Discovery: Trivial
+Exploitation: Honest signing, and verification of an honest signature, died with SIGSEGV in every run we made; no memory corruption or disclosure
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; verification and Clang crashes by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-04
+Original source: [GitHub issue #67](https://github.com/ngcc-dev/ngcc-harness/issues/67)
+
+At `SECURITY_PARAM == 512`, the optimized `prgs.h` builds the tree and VOLE PRGs from SHAKE. `prg_tree_gen` and `prg_vole_gen` copy each key into a scratch array from `malloc` (`prgs.h:38–53`, allocation at `:44`, copy at `:47`). The key type `block_secpar` is `block512`, two `__m256i` (`block.h:367`, `block_impl.h:18–21`). Compilers therefore copy it with aligned 256-bit stores, while glibc's `malloc` guarantees only 16-byte alignment. The tree PRG expands the commitment tree in signing and reconstructs it in verification (`vector_com.c:80`). Elsewhere the tree allocates these types with `aligned_alloc(alignof(block_secpar), …)`, for example at `vector_com.c:566`.
+
+The builds used the Makefile flags (`-O3 -march=x86-64 -mavx2 -maes -mpclmul -mtune=native -flto -fomit-frame-pointer -std=c11`); GCC 15 also needs `-Wno-error=implicit-function-declaration`. GCC 15.2 and Clang 21.1 builds of both sets completed key generation and then died in the first `sig_sign`. The fault is a `vmovdqa` or `vmovaps` store to an address at 16 mod 32, in all four heap layouts tried per build (glibc 2.43). A copy that uses `aligned_alloc(32, …)` at line 44 signed and verified in every layout. A signature from that copy killed the unmodified verifier in `batch_vector_verify`. The other optimized sets compile the AES branch of `prgs.h`, the reference trees use `uint64_t` blocks, and the reference GreatWall512f signed and verified.
+
+Whether a run crashes depends on where `malloc` places the buffer, and the submitted benchmark log records completed GreatWall512 runs. The stored bytes are the honest keys and the effect is termination, hence Low.
+
+Fix: Allocate `keys` with `aligned_alloc(alignof(block_secpar), …)`, as elsewhere in the tree.
+
+### Reproducing
+
+```sh
+sh sign-13/reproduce_opt512_prg_alignment.sh
+```
+
+The script checks the cited lines. It builds both sets with GCC and, if one is present, an x86-64 Clang, alongside `aligned_alloc` copies. Each unmodified build must crash in at least one of four heap layouts, and each copy must sign and verify in all four. A signature from the copy must crash the unmodified GCC verifier. It takes about 80 seconds.
+
+## sign-13-8: Optimized GreatWall128 field arithmetic reads and writes 8 bytes past 24-byte operands
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: GreatWall128f and GreatWall128s optimized implementation; the other optimized sets and the reference implementation are not affected
+Discovery: Trivial
+Exploitation: Every key generation and signing reads 8 bytes past, and writes 8 zero bytes past, stack field elements; no output change, attacker control or disclosure shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-04
+Original source: [GitHub issue #68](https://github.com/ngcc-dev/ngcc-harness/issues/68)
+
+A GF(2^137) element `block137` is `uint64_t data[3]`, 24 bytes (`block.h:10–13`). `block137_sqr` and `block137_mul` hand their operands to the carry-less routines as two `__m128i`, 32 bytes (`block_impl.h:290–300`). `sqr137` loads `a[1]` (`:273`), and `clmul_schoolbook137` loads `a[1]` and `b[1]` (`:206`). Each reads 8 bytes past its operand, of which only the low halves are used. `reduce_clmul137` stores `out[1] = _mm_set_epi64x(0, …)` (`:258`), writing 8 zero bytes past the result. The file is identical in all eight optimized trees, but `block137` is used only at the 128-bit level. There, the two inversions of `faest_compute_witness` (`faest.c:144,157`) run `block137_pow_bin` (`block_impl.h:313–333`) on stack locals. The witness is computed in key generation and in every signing, not in verification.
+
+GCC 15.2 AddressSanitizer builds with the Makefile flags report 16-byte stack-buffer-overflow reads in `sqr137` and `clmul_schoolbook137`, and writes in `reduce_clmul137`. They fall on the `result`, `base` and `tmp` locals of `block137_pow_bin`. Both sets report them under `sig_keygen` and `sig_sign`, and none under `sig_verify`. A copy with `block137` padded to four words is clean. Uninstrumented GCC builds with the Makefile flags produce `KAT_SIG` output byte-identical to the reference implementation for all 10 records at both sets. In a GCC object, each `block137` local of `block137_pow_bin` occupies a 32-byte slot, so the extra bytes fall into padding. Clang 21.1 does not link these trees with the Makefile flags (`_bswap64`, `aes_impl.h:110`).
+
+The written bytes are zeros at a fixed offset and no output changed, hence Low.
+
+Fix: Pad `block137` to four words, or go through 32-byte local copies as `block263_sqr` does.
+
+### Reproducing
+
+```sh
+sh sign-13/reproduce_opt128_block137_overrun.sh
+```
+
+The script checks the cited lines and builds GreatWall128f and GreatWall128s with GCC AddressSanitizer. It requires the read in `sqr137` and the write in `reduce_clmul137` under key generation and signing, with a padded-`block137` copy as a clean control. It then requires the `KAT_SIG` output of uninstrumented builds to equal the reference implementation's. It takes about 90 seconds.

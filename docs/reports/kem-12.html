@@ -93,6 +93,29 @@ reference constants.</p>
 <pre><code class="language-sh">sh kem-12/reproduce_s_branch.sh
 </code></pre>
 <p>The witness builds <code>ctl_encrypt_3329</code> from the archived reference and optimized CTL-3329-2048 trees and counts executed instructions under <code>valgrind --tool=callgrind</code> for <code>s</code> of weight 0 and 2048. It requires the reference count to grow by more than 50%, the optimized count to stay within 1%, and both trees to return the same ciphertext. It exits 77 without <code>gcc</code> or <code>valgrind</code>.</p>
+<h2 class="issue-heading" id="kem-12-4-the-printed-key-sampler-rejected-every-tested-draw-and-the-code-compiles-out-its-test-and-uses-other-values">kem-12-4: The printed key sampler rejected every tested draw, and the code compiles out its test and uses other α values</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>CTL_128, CTL_256 and CTL_512 as specified (Algorithm 7, Table 1); the reference and optimized code do not follow Algorithm 7</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None; an implementation that follows Algorithm 7 accepted no draw in 600 trials and would not return a key in practice, and the submitted keys come from an unspecified sampler with larger coefficients than Table 1 assumes; no security consequence shown</td></tr>
+<tr><th>Credit</th><td>Hugo Louiso and Jintai Ding (PQC-X), with AI assistance; acceptance-test measurements by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-04</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">GitHub issue #64</a>, finding 9</p>
+<p>Algorithm 7 (Sampler_fg, physical pp. 43–44) draws the squared embedding magnitudes of f̃ and g̃ independently and uniformly in [r², R²] (step 3a), with r = (α/3 + 2/(3α))·√q. Step 5 rounds f̃ and g̃ to f and g. Step 6 restarts unless |φ_i(f)|² + |φ_i(g)|² lies in [q/α², α²q] for every i. Before rounding, that sum is at least 2r², which is 1.84q at CTL_128 and 1.81q at CTL_256, above the upper bounds of 1.37q and 1.51q; at CTL_512 it is 1.78q, below the bound of 1.96q. Rounding moves the magnitudes, so this alone does not decide step 6. In 200 runs of steps 3–6 per set, as printed, no draw passed. On average 25, 61 and 235 of the 256, 512 and 1,024 embeddings were within the bounds, and the best draw had 39, 82 and 266. If the embeddings passed independently at these rates, a draw would pass with probability about 2^-855, 2^-1576 and 2^-2174. That is an estimate, not a proof, since rounding correlates the embeddings, but an implementation that follows the algorithm would not return a key in practice.</p>
+<p>The submitted <code>keygen.c</code> instead draws the joint magnitude |φ_i(f)|² + |φ_i(g)|² uniformly in [r², R²] and splits it by an angle (reference CTL-257-512 <code>keygen.c:10991–10993</code>). All six trees set <code>CTL_ENFORCE_EMBED_CHECK</code> to 0 (<code>:28–29</code>), which compiles out the step 6 test (<code>:11010–11014</code>). With the test compiled in, including the code's own n/6 rounding slack, 2,000 of 2,000 sampled pairs failed it at each set, while the shipped builds generate keys. <code>keygen_solve_alpha</code>, documented as a bisection, returns 1.18 for n = 512 and 1.23 otherwise (<code>:11653–11663</code>), against α = 1.17, 1.23 and 1.40 in Table 1 (physical p. 27).</p>
+<p>The submitted keys therefore come from a sampler that the specification does not describe. Their coefficients have standard deviation 0.58, 0.69 and 0.97, against Table 1's σ_f of 0.48, 0.47 and 0.64. With the official keys, PQC-X compute failure rates of about 2^-145, 2^-145 and 2^-180 for the worst key, against 2^-196, 2^-308 and 2^-426.1 in Table 1. Those remain out of reach within 2^80 decapsulations, and no security consequence is shown, hence Low.</p>
+<p>Fix: Specify the joint draw that the code uses, replace step 6 by a test that rounded keys can meet or remove it, and align Table 1's α and σ_f with the code.</p>
+<h3 id="reproducing_3">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-12/reproduce_sampler_acceptance.sh
+python3 kem-12/reproduce_sampler_acceptance.py
+</code></pre>
+<p>The first script checks the sampler, the disabled test and the α selection in all six trees. It builds each reference set as shipped, and with the test compiled into an instrumented copy of <code>keygen.c</code>. Key generation must succeed in the shipped build, and none of 2,000 pairs may pass the test. It needs GMP and libquadmath and takes about 30 seconds. The second script runs steps 3–6 as printed 200 times per set with NumPy, and prints the radii, the bounds and the standard deviations. It takes under a second.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

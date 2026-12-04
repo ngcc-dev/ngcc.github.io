@@ -3,18 +3,25 @@ Candidate: SQIsignTriangle
 Family: Isogeny/quaternion signature
 Archive: [SQIsignTriangle.zip](https://www.niccs.org.cn/niccs/Proposal/Public-Key%20Cryptographic%20Algorithms/Round%201%20candidates/SQIsignTriangle.zip) (SHA-256: `f4afa484e450e2adf4b5f9c867fb199d0d0e22d66a3eafbc8c4738744fb62c58`)
 
-## sign-27-1: An all-zero signature aborts the verifier process
+## sign-27-1: Malformed signatures abort or hang the verifier
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: All four submitted reference levels; independently rerun on SQIsignTriangle_lvl1
+Affected: All four parameter sets, reference and optimized implementations; the abort needs assertions, the hang occurs in the submitted Release build
 Discovery: Trivial
-Exploitation: Remote denial of service where untrusted signatures reach an unisolated verifier; no forgery or key recovery shown
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: One unauthenticated signature aborts a verifier built with assertions or keeps the submitted release verifier in an endless loop; no forgery or key recovery shown
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; singular-curve and release-build extension by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
 Date: 2026-09-23
+Follow-up source: [GitHub issue #71](https://github.com/ngcc-dev/ngcc-harness/issues/71)
 
-The submitted verifier passes attacker-controlled encoded signature data to `compressed_aux_basis_from_bytes`, which asserts that the decoded exponent `e_rsp` is in range. An all-zero signature fails that assertion and calls `abort()` instead of returning invalid-signature status. The existing bounded security sweep recorded the same assertion in all four levels. Rebuilding level 1 from source reproduced exit code 134; its honest KAT passes. This is a process-availability flaw only, and the result with assertions disabled has not been established.
+The verifier decodes the whole signature, including the auxiliary basis, before `new_protocols_verify` checks anything (`sqisign.c:75–78`, `encode_verification.c:284–297`). `compressed_aux_basis_from_bytes` checks two decoded values only with `assert`. One is the response exponent `e_rsp` (`encode_verification.c:216`). The other is the auxiliary curve coefficient `E_aux_A` (lines 219–220), which `ec_curve_verify_A` rejects only when it is 2 or −2, the singular Montgomery curves (`ec.c:168–181`). An all-zero signature fails the first assertion and `E_aux_A = ±2` fails the second, so a verifier built with assertions, such as the harness build, calls `abort()`.
+
+The submitted `build.sh` and `CMakeLists.txt` select CMake's Release type, which compiles every source with `-O3 -DNDEBUG`. That build rejects the all-zero signature. With `E_aux_A = ±2`, however, decoding continues into `ec_curve_to_basis_2f_to_hint` (`basis.c:292–335`). Since ±2 lies in F_p, it is a square in F_{p^2}, so `find_nqr_factor` (`basis.c:172–233`) searches for z = 1 + ib with A^2(z−1) − z^2 a non-square. For A^2 = 4, this value is −(z−2)^2 = (i(z−2))^2, a square for every b, so the loop at lines 189–217 never ends.
+
+We built copies of all eight trees with their own CMake files. Honest signatures verified within 1.3 s, and a changed message was rejected. The same signatures with `E_aux_A` set to 2 or −2 were still running when stopped after 20–60 s, and after 300 s at level 6, where the honest call took 0.92 s. A debugger placed the loop in `find_nqr_factor`. With assertions, all eight trees aborted at line 220. A single signature thus terminates the verifier or occupies a core indefinitely.
+
+Fix: Return an error from signature decoding for an out-of-range `e_rsp` or a singular `E_aux_A`, and bound the search loop.
 
 ### Reproducing
 
@@ -22,9 +29,10 @@ The submitted verifier passes attacker-controlled encoded signature data to `com
 make -C sign-27 lib/libSQIsignTriangle_lvl1.so
 make -C security ngcc_security
 security/ngcc_security sign-27/lib/libSQIsignTriangle_lvl1.so sig-zero
+sh sign-27/reproduce_singular_aux_curve.sh
 ```
 
-The last command intentionally aborts with `encode_verification.c:216` and exit status 134. `make -C sign-27 test-SQIsignTriangle_lvl1` is the passing honest-signature control.
+The third command intentionally aborts with `encode_verification.c:216` and exit status 134; `make -C sign-27 test-SQIsignTriangle_lvl1` is the honest control. The script builds a copy of the level-1 reference tree with its CMake files, once as Release and once with assertions, and links a driver in place of `KAT_SIG.c`. It requires the honest and changed-message results, `-DNDEBUG` in the Release compile commands, the abort at line 220, and a Release call still running after 10 s. It takes about 45 seconds. `NGCC_LONG=1` covers all eight trees in about 6.5 minutes.
 
 ## sign-27-2: Triangle prime sizing relies on the former square-root attack cost
 
@@ -43,6 +51,8 @@ Section 5.3 selects `p` by requiring `p^1/2 > 2^λ` and states that the One Endo
 [Mamah's concrete analysis](https://eprint.iacr.org/2026/1821) evaluates the **exact** submitted Level-1 prime `p = 5·2^248-1`. With at most `2^80` stored entries it estimates `2^[138.78,143.51]` gates for the full attack. The same table estimates the old square-root HyperSolver attack at `2^143` gates on that prime, equal to the usual AES-128 key-search reference when both sides are counted in elementary gates. Thus the submitted prime already had essentially no margin under the old estimate, while the new estimate gains between zero and about 4.2 bits. Its interval straddles the target, but its midpoint, about `2^141.1`, is below it. This supplies a quantified candidate-specific route and therefore a **Critical Lead**, but not a confirmed break.
 
 Publication update: [ePrint 2026/1821](https://eprint.iacr.org/2026/1821) was revised on 2026-10-30. Its [revised Table 4](https://eprint.iacr.asia/2026/1821.pdf) retains the `2^[138.78,143.51]` gate interval and `2^143` HyperSolver comparator for this exact prime. The paper says other running-time estimates were adjusted; those revised calculations have not been separately reproduced here. This finding remains Critical / Lead.
+
+[HyperSolver, ePrint 2026/1823](https://eprint.iacr.org/2026/1823), revised on 2026-12-03, gives its own figure for this prime: `2^126.28` to `2^126.78` Fp multiplications. The square-root attack alone therefore falls below `2^143` gates if an Fp multiplication can be built from fewer than `2^16.22` gates.
 
 [SQIsign v3](https://sqisign.org/spec/sqisign-20260901.pdf) now uses approximately 326-, 505- and 669-bit primes for 128-, 192- and 256-bit targets. This is independent parameter-selection evidence, not an attack threshold for SQIsignTriangle. The 160-, 256- and 512-bit profiles use the same superseded sizing rule, but Mamah's practical-memory study does not give candidate-specific below-target costs for them. No full-size key recovery or forgery was run.
 

@@ -189,7 +189,7 @@ Table 2 (physical p. 22) assigns `(χf, χg) = (B1, T1/8)` to NEV-C2 and NEV-C2*
 
 With this assignment, the union bound of §3.2, eqs. (3)–(6) (physical pp. 17–18), is 2^-141.55 for NEV-C2 when evaluated exactly for each sign vector. For NEV-C2* it is 2^-141.32, taking the compression error of `pack.c` as `r`. With `χf` and `χg` exchanged, the same computation gives 2^-163.10; NEV-C1, as a control, gives 2^-161.22 against a published 2^-160. Instrumented reference decryption of NEV-C2 over 1,024,000 coefficients has an rms noise of 26.25. With the two selectors exchanged it is 24.39.
 
-The rate stays below the 2^-128 target set on physical p. 21, so honest failures remain out of reach within 2^80 queries. PQC-X re-implemented the Table 7 method and obtain about 230 classical bits for the submitted sets, under 256. That figure was not re-derived here.
+The rate stays below the 2^-128 target set on physical p. 21, so honest failures remain out of reach within 2^80 queries. PQC-X re-implemented the Table 7 method and obtain about 230 classical bits for the submitted sets, under 256. Table 7 prices triggering one decryption failure within 2^80 queries, not key recovery, and that figure was not re-derived here.
 
 ### Proposed fixes
 

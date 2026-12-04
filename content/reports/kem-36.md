@@ -313,6 +313,7 @@ Exploitation: At least about 2^5 decoding failures are expected among 2^80 hones
 Credit: Alessandro Annechini, Alessandro Barenghi and Gerardo Pelosi; measurements on the submitted parameters by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-12-02
 Original source: [Annechini, Barenghi and Pelosi, "A Key Recovery Attack on TRIKE Based on Decoding Failures", ePrint 2026/2935](https://eprint.iacr.org/2026/2935)
+Follow-up source: [Annechini's 2026-12-03 PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/SAI6NGLGSBQSJEXQH5RFABTT4SGXQRFP/); [TRIKE team's 2026-12-04 response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/YRGLDAH5T32L6W72MXYD5N46QEBBBJ2E/)
 
 A near codeword of block `b` is `x^a*h_b` in that block and zero elsewhere. Its syndrome `x^a*h_b^2` has weight `d`, not about `d*t`, so an error vector that overlaps one in many positions leaves the bit-flipping counters near zero. The paper bounds the decoding failure rate (DFR) below by `sum_l zeta(l)*eps(l)`, where `zeta(l)` is the probability that an honest error's largest overlap with the `3r` near codewords is `l`, and `eps(l)` is the failure rate at that overlap. Its figures (DFR at least `2^-53.72` at level 1, key recovery with `2^66.7` decryption queries and a `2^65.52` decoding step) are for a later specification revision with smaller blocks and no TRIKE-2, not for the submitted sets.
 
@@ -328,6 +329,8 @@ For the submitted sets, `eps(l)` was measured with the submitted decoder on keys
 Smaller overlaps are omitted, so the true rates are higher.
 
 §4.4 (p. 24) makes the PKE `δ`-correct exactly when the DFR is below `δ`. At TRIKE-2, an attacker who encapsulates to the victim's key and observes `2^80` decapsulations expects at least about `2^5` failures, each visible as a wrong key. The paper turns such failures into key recovery from the over-represented distances of a secret block, validated on a toy set. The query count for the submitted TRIKE-2 has not been computed, and at the bound the roughly `2^13` failures of the paper's level-1 estimate would take about `2^88` queries, so this is High rather than Critical. At TRIKE-5, -7 and -9, no failure is expected within `2^80` queries.
+
+Follow-up response: the authors summarised the paper in the PKC Forum, quoting `2^66.9` decryption queries for its TRIKE-1 where the PDF gives `2^66.7`. The [TRIKE team's 2026-12-04 response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/YRGLDAH5T32L6W72MXYD5N46QEBBBJ2E/) acknowledges that near codewords raise the DFR above the bounds its IND-CCA analysis assumes. The team plans to revise the decoder and to include near codewords in its DFR analysis and parameter design.
 
 ### Reproducing
 

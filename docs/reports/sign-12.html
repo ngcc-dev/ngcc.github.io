@@ -176,6 +176,28 @@ separate all-level submitted-implementation validation.</p>
 sed -n '104,134p' &quot;$d/galas/gf2n.c&quot;; grep -n 'gf_mul\|gf_sqr\|gf_inv' &quot;$d/galas/owf.c&quot;
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="sign-12-6-optimized-galas-512-signing-and-verification-overflow-the-default-stack-in-clang-builds">sign-12-6: Optimized Galas-512 signing and verification overflow the default stack in Clang builds</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Galas-512F and Galas-512S optimized implementation built with Clang 21.1; the tested GCC 15.2 build and the reference implementation are not affected; other compiler versions were not tested</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>The first Galas-512F or Galas-512S signing or verification in a process dies with SIGSEGV under the default 8 MiB stack limit; no memory corruption or disclosure shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-04</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/66">GitHub issue #66</a></p>
+<p>The optimized implementation keeps the Frobenius images of each Gala map in a function-local static <code>n × n</code> table of field elements. <code>gala_map_coeffs_frob</code> initialises it from a lambda that builds a local <code>std::array</code> and returns it by value (<code>galas_qs_gadgets.hpp:412–427</code>). At <code>n = 512</code> that array is 512 · 512 · 64 bytes = 16 MiB. <code>owf_constraints</code> requests the three tables (<code>owf_proof.inc:787–789</code>) in both signing and verification (<code>faest.inc:133,292</code>). The eight optimized directories are identical. The tree has no NGCC <code>sig_*</code> wrapper; its entry points are the C++ templates <code>faest_sign</code> and <code>faest_verify</code>.</p>
+<p>Built by Clang 21.1 with the <code>meson.build</code> options (<code>-O3 -std=c++23 -flto -march=x86-64 -mavx2 -maes -mpclmul -mtune=native -fomit-frame-pointer</code>), each Galas-512 initialiser reserves 16,777,240 bytes of stack. Under an 8 MiB stack limit, Galas-512F and Galas-512S signing died with SIGSEGV in the first initialiser. So did a fresh process verifying an honest Galas-512F signature. With a 32 MiB limit, both sets signed, verified, and rejected a modified signature. GCC 15.2 with the same options reserved no frame of 1 MiB or more, and its Galas-512F and Galas-512S builds ran under 8 MiB. The Galas-384 initialisers take 7,077,952 bytes under Clang and also ran under 8 MiB, as did the reference Galas-512F and Galas-512S.</p>
+<p>The table holds public constants and the overrun ends in a fault, hence Low.</p>
+<p>Fix: Build the table in place, for example in heap storage allocated on first use, instead of returning it by value.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-12/reproduce_opt_stack_frame.sh
+</code></pre>
+<p>The script checks the cited lines, builds the optimized tree with an x86-64 Clang and the meson options, and requires a 16 MiB frame in each Galas-512 initialiser. Under 8 MiB, signing at both sets and verification at Galas-512F must die with SIGSEGV, while Galas-512F at 64 MiB and Galas-256F at 8 MiB must pass. It takes about 75 seconds. <code>NGCC_LONG=1</code> adds the Galas-512S control and a GCC build.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

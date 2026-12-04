@@ -162,3 +162,26 @@ NGCC_LONG=1 python3 kex-08/reproduce_exponent_reaction_oracle.py
 ```
 
 The script checks the unguarded decode and the debug-only consistency check in the source, generates a victim and a peer with the submitted lv128 library, and uses Sage to craft 35 malformed peer keys from the honest peer key. It runs one natural victim on all 31 p+1 primes and the 9, 27, 81 and 121 thresholds, then a chosen-exponent calibration of the 3^4 and 11^2 thresholds. Controls are honest agreement in both directions and the exact honest key on every non-reacting query. It takes about 50 seconds on 28 cores (about 6 CPU-minutes) and exits 77 without Sage. `NGCC_LONG=1` adds three more natural victims and repeats everything on an NDEBUG build made in a temporary directory.
+
+## kex-08-6: Prime sizing assumes a superseded square-root isogeny cost
+
+Severity: High
+Status: Lead
+Layer: Design
+Affected: NIIKE-lv128 has a well-supported path to a below-target attack; NIIKE-lv128 and -lv256 use the superseded prime-sizing rationale
+Discovery: Moderate
+Exploitation: Published analysis of a nearby prime indicates a serious lv128 shortfall, but no candidate-specific below-target cost or full-size key recovery has been established
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; underlying algorithm by Benjamin Wesolowski
+Date: 2026-12-04
+
+§9.2 (physical p. 57) notes that, by [Wes22], finding an ideal class that connects two O-oriented curves is equivalent to finding any isogeny between the underlying curves. It therefore sizes `p` against generic isogeny attacks, "limiting that p ≳ 2^2λ" (Table 9.1). That is the square-root cost of finding an isogeny path. [Wesolowski, ePrint 2026/1486](https://eprint.iacr.org/2026/1486) solves the underlying endomorphism-ring problem in `p^(1/3+o(1))` time and memory. [Ouyang, Wei and Xu](https://arxiv.org/abs/2610.21488) proved the smoothness property that the algorithm uses.
+
+The lv128 prime (reference `gf/fp.c:9`, optimized `gf/fp255.S:38`) has `log2 p = 254.39`. That is just below Table 9.1's own bound of 256 bits, and §5.5 (physical p. 36) prints 248. [Mamah's concrete analysis](https://eprint.iacr.org/2026/1821) estimates `2^[138.78,143.51]` gates for the 250.3-bit SQIsign Level-I prime with at most `2^80` stored entries. Scaling only the attack's dominant fixed-memory square-root term adds about `(254.39-250.32)/2 = 2.0` bits, which suggests `2^[140.8,145.5]` gates. This is context rather than a candidate-specific estimate. It does not recompute the smoothness or root-finding factors for NIIKE's prime, its midpoint is near the roughly `2^143`-gate AES-128 reference, and its interval crosses that reference. The square-root attack itself remains at that reference: [HyperSolver, ePrint 2026/1823](https://eprint.iacr.org/2026/1823), revised 2026-12-03, gives `2^126.28` to `2^126.78` Fp multiplications for the 250.3-bit prime.
+
+[SQIsign v3](https://sqisign.org/spec/sqisign-20260901.pdf) uses about 326-, 505- and 669-bit primes for 128-, 192- and 256-bit targets. The 511-bit lv256 prime follows the same superseded rule, but no candidate-specific below-target cost is asserted for it here. lv512 uses a prime of about 16,393 bits, sized by the class-group discriminant instead. No full-size key recovery was run.
+
+Fix: Size `p` against the `p^(1/3)` endomorphism-ring attack with a concrete cost model, as current isogeny parameter sets do.
+
+### Reproducing
+
+Compare §9.2 and Table 9.1 of `kex-08-spec.pdf` with the cited papers. `python3 -c "from math import log2; print(log2(0x53d1c0debdc0c1ba3edd760148d21a078008f642a9f26f65995c4d86fc6efff7))"` prints the size of the lv128 prime, 254.39 bits.

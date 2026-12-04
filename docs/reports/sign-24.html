@@ -151,6 +151,33 @@ sed -n '184,201p' &quot;$d/sig_core.c&quot;; sed -n '116,124p' &quot;$d/rsencode
 <pre><code class="language-sh">sh sign-24/reproduce_thread_race.sh
 </code></pre>
 <p>The witness checks the static workspaces in all six trees, builds the reference Sigurd-128 in a temporary directory with the Makefile's <code>CFLAGS</code>, and prints failed and total honest verifications for one thread and for four threads. The count varies between runs. It then builds the optimized Sigurd-128 with the Makefile's <code>OPT_CFLAGS</code> (skipped without AVX2) and runs 32 child processes in which, for 500 rounds, three threads verify the genuine message and a fourth verifies the same signature on the message with one bit flipped; it prints how often the altered message was accepted, the single-thread controls and how many children aborted or segfaulted. In one run, 89 of 15,565 altered verifications were accepted and 2 of the 32 children aborted. The whole witness takes under a minute.</p>
+<h2 class="issue-heading" id="sign-24-7-rejected-signatures-leave-verifier-threads-unjoined-leaking-their-stacks-and-crashing-the-verifier-under-load">sign-24-7: Rejected signatures leave verifier threads unjoined, leaking their stacks and crashing the verifier under load</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Sigurd-128 and Sigurd-512 optimized implementation (leak at both, crash shown at Sigurd-128); Sigurd-256 optimized and the reference trees verify without threads</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Each rejected signature that fails a Merkle group leaves one (Sigurd-128) or up to seven (Sigurd-512) 8 MiB thread stacks mapped, and under CPU load a Sigurd-128 worker that outlives the call crashes the process; no wrong verdict seen</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; plain-build crashes by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-04</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/65">GitHub issue #65</a></p>
+<p><code>Commitment_Open_Verifier_Raw</code> starts one thread per Merkle group, 2 at Sigurd-128 and 8 at Sigurd-512. Each thread gets a pointer into the local arrays <code>tasks[]</code> and <code>w_encoded_open[]</code> (Sigurd-128 <code>sig_core.c:1635,1637,1675,1696</code>; Sigurd-512 <code>:1532,1534,1571,1592</code>). The join loop returns 0 at the first failed group without joining the later threads (<code>:1714–1724</code>; Sigurd-512 <code>:1610–1620</code>). Those threads keep their stacks mapped for the life of the process. They can still read <code>tasks[]</code>, and write <code>tasks[i].success</code>, after the frame that holds them has returned. A full-length signature whose opened values are altered fails group 0, since no challenge hashes those values. At Sigurd-128, a genuine signature checked against another message also leaks a thread every time.</p>
+<p>With the Makefile's <code>OPT_CFLAGS</code> under GCC 15.2 and Clang 21.1:
+- Each rejected Sigurd-128 verification added one 8 MiB stack to VmSize, and each Sigurd-512 verification with all opened values altered added seven. Resident memory grew 8–24 KiB per stack, and genuine verifications added nothing.
+- Under an address-space limit of VmSize + 1 GiB, 200 rejections left no room for a 256 MiB allocation that had succeeded before. Sigurd itself then verifies the groups inline (<code>:1700–1703</code>) and stays correct.
+- With the CPUs loaded, 19 and 20 of 20 processes in two GCC runs died of SIGSEGV in an unjoined worker thread. Each process verified the altered signature 30 times and cleared a local array after every call. With the genuine signature, none died.
+- AddressSanitizer with <code>detect_stack_use_after_return=1</code> reports a stack-use-after-return on <code>tasks</code>.</p>
+<p>No verdict changed in 2,000 interleaved rounds per compiler. No crash was seen at Sigurd-512, whose threads finished before the call returned. The stray write is a 4-byte 0 or 1 into reused stack, and no effect beyond the crash was shown.</p>
+<p>Fix: join every launched thread before testing any <code>tasks[i].success</code>.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-24/reproduce_unjoined_threads.sh
+NGCC_LONG=1 sh sign-24/reproduce_unjoined_threads.sh
+</code></pre>
+<p>The witness checks the join loop in both trees and builds them with the Makefile's <code>OPT_CFLAGS</code>. It compares the VmSize growth of genuine and rejected verifications, and shows an address-space limit being exhausted. It also prints the AddressSanitizer report for information. It takes about 30 seconds. <code>NGCC_LONG=1</code> adds the crash step, which loads every CPU, uses a genuine-signature control, and counts worker-thread crashes; their number depends on scheduling.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

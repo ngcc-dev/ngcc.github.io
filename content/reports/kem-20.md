@@ -51,7 +51,7 @@ GCC 15.2 keeps the branch at `-O1`, `-O2`, `-O3` and `-Os`, and the harness-buil
 
 With the whole pattern, the public-key instance loses much of its secret. At Frost-256 and Frost-512 (η_s = 1) the −1 entries become known. The remaining 966 and 1,950 coordinates of each column are binary, with about n/4 ones. At Frost-128 (η_s = 2) each entry is confined to {−2, −1} or {0, 1, 2}, and is modelled by the geometric mean of its conditional standard deviations. Table 3 (physical p. 10) uses the lattice-estimator's MATZOV model as its main model. In that model (commit `53da598`), the dual-hybrid estimate for the public key falls from 2^131.8 to 2^120.4 at Frost-128, from 2^257.1 to 2^179.4 at Frost-256, and from 2^513.2 to 2^350.8 at Frost-512. In ADPS16 core-SVP the figures are 2^96.1, 2^156.5 and 2^332.5. These costs assume a complete, error-free pattern from a channel that was not measured, and none is a practical recovery.
 
-Constant-time fix (easy, hence Low): sign-extend arithmetically, for example by XOR and subtraction of the sign-bit mask.
+Fix: sign-extend arithmetically, for example by XOR and subtraction of the sign-bit mask. The entry is Low because no channel was measured and this local change removes the branch.
 
 ### Reproducing
 

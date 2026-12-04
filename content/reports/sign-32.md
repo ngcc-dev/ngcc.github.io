@@ -41,30 +41,34 @@ tools/ngcc_attack sig-accept-all sign-32/lib/libUVW-128.so
 `tools/reproduce.sh` runs this together with the other supported runtime
 witnesses and their controls. See `tools/README.md`.
 
-## sign-32-2: An all-zero signature crashes two verifier instances
+## sign-32-2: Malformed signature headers crash the verifier or make it read past the signature
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: UVW-128 and UVW-256 reference implementations
+Affected: UVW-128, -256 and -512, reference and optimized implementations
 Discovery: Trivial
-Exploitation: Unauthenticated denial of service
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: An all-zero signature crashes the verifier; a full-length signature with an oversized length field makes it read up to 23,343 bytes past the signature before rejecting it, or crash if the signature ends at an unmapped page; no disclosure shown
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; root-cause and six-tree extension by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
 Date: 2026-09-21
+Follow-up source: [GitHub issue #69](https://github.com/ngcc-dev/ngcc-harness/issues/69)
 
-Direct verifier calls with a correctly sized all-zero signature crash the UVW-128 and UVW-256 implementations while deserializing or processing the malformed response. Signature verification is normally exposed to unauthenticated input, so this is a remotely triggerable denial of service independent of the universal-forgery return-value error in `sign-32-1`.
+A UVW signature starts with a 12-byte header that repeats the six parameters `lambda`, `n`, `k`, `k1`, `k2` and `w` as 16-bit fields. `sig_verify` ignores both length arguments and calls `deserialize_sn`, which uses `lambda` and `k` from this header as copy lengths (`SIG_AlgorithmInstance.c:94–106` in all six trees). It copies `lambda/8` bytes into `r` (line 98), and `8·alloc` bytes into each half of `e` (lines 102 and 104), where `vf3_init` sets `alloc = 1 + (k − 1)/64` (`fq_arithmetic/vf3.c:47`). The header is compared with the public key's parameters only afterwards, in `uvw_verify` (`uvw.c:508`).
 
-The unconditional-success wrapper hides ordinary nonzero verification results, but it cannot make a memory fault safe. Verification must validate every decoded length, index, and object before use and return rejection for malformed encodings.
+With 16-bit fields, the copies reach 24,587 bytes from the start of a signature of 1,244, 2,444 or 4,956 bytes. We set only `lambda`, or only `k`, to 0xffff in an otherwise well-formed signature and built all six trees with the Makefile flags. Every tree crashed when the signature ended at an unmapped page. With zero bytes after it, verification completed and `uvw_verify` rejected the signature at the parameter comparison. With both fields set, UVW-128 read exactly 23,343 bytes past the signature. AddressSanitizer reports 8,191- and 8,192-byte reads past an exactly sized heap copy in `deserialize_sn`. The bytes read are discarded with the rejection.
+
+An all-zero signature has `k = 0`. `vf3_init` then computes `(size_t)0 − 1`, so `calloc` fails for 2^58 words, and the copy to the null pointer crashes all six trees with SIGSEGV. This happens while decoding, before the public key is used. By source, `deserialize_pk` trusts the public-key header in the same way; that path was not exercised.
+
+Fix: Reject a public key or signature whose length or header differs from the instance parameters before decoding it.
 
 ### Reproducing
 
-Run either affected instance through the guarded verifier driver:
-
 ```sh
 tools/ngcc_attack sig-accept-all sign-32/lib/libUVW-128.so
+sh sign-32/reproduce_header_overread.sh
 ```
 
-Its verdict records `all-zero signature CRASHED the verifier` instead of a normal rejection. UVW-512 did not reproduce this crash and is not included in this finding.
+The first command records `all-zero signature CRASHED the verifier`. The script builds a driver against each of the six trees with its Makefile flags. A header with a changed `w`, which sets no length, is the control: it completes at the page boundary and is rejected. The script requires the two faults, the rejections when zero bytes follow, the all-zero crash and, where available, the AddressSanitizer reads. `uvw_verify` is wrapped at link time only to record the decision that `sig_verify` discards. It takes about 100 seconds. `NGCC_LONG=1` adds an honest UVW-128 signature, which takes about one more minute.
 
 ## sign-32-3: Pair-correlated signatures recover an equivalent UVW-128 or UVW-256 signing key
 

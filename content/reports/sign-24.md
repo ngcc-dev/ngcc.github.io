@@ -156,3 +156,36 @@ sh sign-24/reproduce_thread_race.sh
 ```
 
 The witness checks the static workspaces in all six trees, builds the reference Sigurd-128 in a temporary directory with the Makefile's `CFLAGS`, and prints failed and total honest verifications for one thread and for four threads. The count varies between runs. It then builds the optimized Sigurd-128 with the Makefile's `OPT_CFLAGS` (skipped without AVX2) and runs 32 child processes in which, for 500 rounds, three threads verify the genuine message and a fourth verifies the same signature on the message with one bit flipped; it prints how often the altered message was accepted, the single-thread controls and how many children aborted or segfaulted. In one run, 89 of 15,565 altered verifications were accepted and 2 of the 32 children aborted. The whole witness takes under a minute.
+
+## sign-24-7: Rejected signatures leave verifier threads unjoined, leaking their stacks and crashing the verifier under load
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Sigurd-128 and Sigurd-512 optimized implementation (leak at both, crash shown at Sigurd-128); Sigurd-256 optimized and the reference trees verify without threads
+Discovery: Trivial
+Exploitation: Each rejected signature that fails a Merkle group leaves one (Sigurd-128) or up to seven (Sigurd-512) 8 MiB thread stacks mapped, and under CPU load a Sigurd-128 worker that outlives the call crashes the process; no wrong verdict seen
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; plain-build crashes by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-04
+Original source: [GitHub issue #65](https://github.com/ngcc-dev/ngcc-harness/issues/65)
+
+`Commitment_Open_Verifier_Raw` starts one thread per Merkle group, 2 at Sigurd-128 and 8 at Sigurd-512. Each thread gets a pointer into the local arrays `tasks[]` and `w_encoded_open[]` (Sigurd-128 `sig_core.c:1635,1637,1675,1696`; Sigurd-512 `:1532,1534,1571,1592`). The join loop returns 0 at the first failed group without joining the later threads (`:1714–1724`; Sigurd-512 `:1610–1620`). Those threads keep their stacks mapped for the life of the process. They can still read `tasks[]`, and write `tasks[i].success`, after the frame that holds them has returned. A full-length signature whose opened values are altered fails group 0, since no challenge hashes those values. At Sigurd-128, a genuine signature checked against another message also leaks a thread every time.
+
+With the Makefile's `OPT_CFLAGS` under GCC 15.2 and Clang 21.1:
+- Each rejected Sigurd-128 verification added one 8 MiB stack to VmSize, and each Sigurd-512 verification with all opened values altered added seven. Resident memory grew 8–24 KiB per stack, and genuine verifications added nothing.
+- Under an address-space limit of VmSize + 1 GiB, 200 rejections left no room for a 256 MiB allocation that had succeeded before. Sigurd itself then verifies the groups inline (`:1700–1703`) and stays correct.
+- With the CPUs loaded, 19 and 20 of 20 processes in two GCC runs died of SIGSEGV in an unjoined worker thread. Each process verified the altered signature 30 times and cleared a local array after every call. With the genuine signature, none died.
+- AddressSanitizer with `detect_stack_use_after_return=1` reports a stack-use-after-return on `tasks`.
+
+No verdict changed in 2,000 interleaved rounds per compiler. No crash was seen at Sigurd-512, whose threads finished before the call returned. The stray write is a 4-byte 0 or 1 into reused stack, and no effect beyond the crash was shown.
+
+Fix: join every launched thread before testing any `tasks[i].success`.
+
+### Reproducing
+
+```sh
+sh sign-24/reproduce_unjoined_threads.sh
+NGCC_LONG=1 sh sign-24/reproduce_unjoined_threads.sh
+```
+
+The witness checks the join loop in both trees and builds them with the Makefile's `OPT_CFLAGS`. It compares the VmSize growth of genuine and rejected verifications, and shows an address-space limit being exhausted. It also prints the AddressSanitizer report for information. It takes about 30 seconds. `NGCC_LONG=1` adds the crash step, which loads every CPU, uses a genuine-signature control, and counts worker-thread crashes; their number depends on scheduling.
