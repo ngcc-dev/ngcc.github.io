@@ -120,6 +120,51 @@ grep -n 'ow_pke_enc_interal(cmp, m, pk, rho)' &quot;$d/ake.c&quot;
 <pre><code class="language-sh">sh kex-07/reproduce_avx2_sampler_alignment.sh
 </code></pre>
 <p>The script checks the cited lines and requires the AddressSanitizer read in the four sampler sets, with an AVX2 NEV-AKE-C1 exchange as the clean control. It then builds all 9 sets with an x86 Clang. Every build with <code>NTT_Y</code> at 16 mod 32 must crash, aligned builds must agree, and <code>ALIGN(32)</code> copies must agree in all 9. It takes about 30 seconds.</p>
+<h2 class="issue-heading" id="kex-07-5-the-submitted-nev-ake-c2-key-distributions-give-a-2-1416-failure-bound-not-the-published-2-162">kex-07-5: The submitted NEV-AKE-C2 key distributions give a 2^-141.6 failure bound, not the published 2^-162</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>NEV-AKE-C2 and NEV-AKE-C2* as submitted (Table 2; the <code>PARAMS</code> 8 and 2 blocks of all 18 <code>params.h</code> copies, reference and AVX2)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None demonstrated; about 2^-61.6 failures are expected among 2^80 decryptions under one long-term key with the submitted distributions, and no failure-based key recovery is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/82">GitHub issue #82</a></p>
+<p>Table 2 (physical p. 28) assigns <code>(χf, χg) = (B1, T1/8)</code> to NEV-AKE-C2<em>, and the text on physical p. 27 gives NEV-AKE-C2 the same parameters, with a decryption-failure probability of 2^-162. Table 7 (physical p. 57) bases its failure-attack cost for NEV-AKE-C2 on <code>p* = 2^-173</code>. Every submitted <code>params.h</code> sets <code>ETA_F 1</code> and <code>ETA_G 8</code> in the <code>PARAMS</code> 8 (NEV-AKE-C2) and <code>PARAMS</code> 2 (NEV-AKE-C2</em>) blocks (<code>NEV-AKE-C2/params.h:23–24, 101–102</code>). Key generation draws <code>f′</code> and <code>g</code> from these selectors (<code>owpke.c:27,34,106,113</code>; <code>sample.c:843–879</code>). That applies to the long-term key (<code>ake.c:110</code>) and to the initiator's per-session key (<code>owkem.c:25,32</code>).</p>
+<p>With this assignment, the union bound of §4.2, eqs. (3)–(6) (physical pp. 24–25), evaluated exactly for each sign vector, is 2^-141.55 for NEV-AKE-C2. For NEV-AKE-C2*, taking the compression error of <code>pack.c</code> as <code>r</code>, it is 2^-141.32. With <code>χf</code> and <code>χg</code> exchanged, the same computation gives 2^-163.10. As a control, NEV-AKE-C1 gives 2^-161.22, against a published 2^-160.</p>
+<p>The rate stays below the 2^-128 target set on physical p. 27, so honest failures remain out of reach within 2^80 queries. Table 7's failure-attack cost was not recomputed for the submitted distributions.</p>
+<p>Fix: Exchange the two selectors in the <code>PARAMS</code> 2 and 8 blocks and regenerate the C2 KATs, or restate the C2 rows of Tables 2 and 7 for <code>(B1, T1/8)</code>.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 kex-07/reproduce_failure_rate.py
+</code></pre>
+<p>The script needs NumPy. It checks the selectors in all 18 <code>params.h</code> copies, the Makefile parameter numbers and the sampler mapping. It then evaluates the bound for NEV-AKE-C1 and for NEV-AKE-C2 with the selectors exchanged, as controls, and for NEV-AKE-C2 and NEV-AKE-C2* as submitted. It takes about 5 seconds.</p>
+<h2 class="issue-heading" id="kex-07-6-avx2-nev-ake-r3-multiplies-unreduced-ephemeral-kem-operands-so-16-bit-lane-sums-wrap-in-about-one-honest-session-in-2000">kex-07-6: AVX2 NEV-AKE-R3 multiplies unreduced ephemeral-KEM operands, so 16-bit lane sums wrap in about one honest session in 2,000</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>AVX2 NEV-AKE-R3 (<code>PARAMS</code> 6, q = 1409, 32 slots per NTT lane); the reference implementation and the other eight sets are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>About one honest AVX2 session in 2,050 derives mismatched keys with every call reporting success; the trigger depends only on the public <code>pk~</code> or <code>ct~</code> or on the initiator's per-session <code>sk~</code>, so no long-term secret is involved</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/77">GitHub issue #77</a></p>
+<p>For <code>PARAM_N / NTT_DIM == 32</code>, the AVX2 <code>poly_mont_mul</code> (<code>poly.c:2393</code>, through <code>mont_mul16</code>, <code>mont_mul8</code> and <code>mont_mul4</code>) is a Karatsuba multiplication. Its all-sum path adds the 32 coefficients of one NTT lane with 16-bit additions. Unpacked coefficients lie in [0, 1408], so that sum can reach 45,056. When q = 1409, <code>owpke.c:146–148</code> and <code>:172–175</code> reduce the operands first, but <code>ow_kem_enc_internal</code> and <code>ow_kem_dec</code> do not (<code>owkem.c:49–57</code>, <code>:73–75</code>). Their operands are the initiator's ephemeral <code>pk~</code> (at the responder, <code>ake.c:167</code>), and the initiator's ephemeral <code>sk~</code> and the returned <code>ct~</code> (<code>ake.c:206</code>). A lane sum above 32,767 wraps, and 2^16 is not a multiple of q.</p>
+<p>The builds used the Makefile flags under GCC 15.2; Clang 21, with <code>NTT_Y</code> aligned, gave identical keys. 157 of 322,000 honest AVX2 sessions derived different keys, with all calls succeeding. Each failing session had a lane sum above 32,767 in <code>pk~</code>, <code>ct~</code> or <code>sk~</code>, and one of 158 such sessions still agreed. Reference sessions never failed, and neither did AVX2 sessions with the <code>owpke.c</code> guards copied into <code>owkem.c</code>. Mixed reference/AVX2 pairs failed when the AVX2 party multiplied the overflowing operand.</p>
+<p>The trigger is a public message or a key used for one session, so a failure reveals nothing about long-term secrets. An active attacker can force a mismatch through <code>pk~</code> or <code>ct~</code>, but modifying any message already does that.</p>
+<p>Fix: Copy the two <code>PARAM_Q == 1409 &amp;&amp; PARAM_N / NTT_DIM == 32</code> guards from <code>owpke.c</code> into <code>owkem.c</code>.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-07/reproduce_owkem_overflow.sh
+NGCC_LONG=1 sh kex-07/reproduce_owkem_overflow.sh
+</code></pre>
+<p>The script checks the cited lines and builds the AVX2 tree, an AVX2 copy with the guards, and the reference. Three pinned sessions, one per operand, must fail only in the unmodified AVX2 build. In 10,000 sessions every AVX2 failure must have a lane sum above 32,767, with none in the controls. It takes about 45 seconds; the long run adds 56,000 sessions.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

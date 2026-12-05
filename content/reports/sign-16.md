@@ -161,3 +161,31 @@ sed -n '93p' "$d/sign_ring.c"; sed -n '87p' "$d/parameters.h"; sed -n '93p' "$d/
 ```
 
 This is a source witness.
+
+## sign-16-7: The samplers apply the key-decoding map Dec_b to the XOF fields, which the specified D_A, D_y and D_s do not
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Octarine-128, -256 and -512; reference, optimized and additional implementations
+Discovery: Trivial
+Exploitation: A signer or verifier that samples `A` as Section 4 specifies derives a different matrix and does not interoperate in either direction; no forgery and no change of distribution
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-05
+Original source: [GitHub issue #89](https://github.com/ngcc-dev/ngcc-harness/issues/89)
+
+Section 4 expands `A` from `B_(i,j′) = XOF_A(ρ, i, j′; 768)` and sets `α_(i,j) = B[3j″] + B[3j″+1]·2^8 + B[3j″+2]·2^16`, a coefficient of `Z_q` with `q = 2^24` (physical p. 19). The map `Dec_b(u) = 2^(b−1) − 1 − u` is defined only for unpacking serialised keys and signatures (physical p. 21).
+
+The code samples through its unpacking routines. `poly_uniform_public_x4` hands each XOF stream to `subpoly_unpack` (`arith/uniform.c:35–38`), whose 24-bit case stores `0x7fffff − x` (`arith/packing.c:528`); `y` and `s1` are unpacked the same way (`arith/uniform.c:68–71, 95`; `arith/packing.c:11`). The XOF inputs, lengths and bit order otherwise follow the text. As `2^23 − 1 − α ≡ α (mod 2^24)` has no solution, every coefficient of `A` differs. On streams built from the specification's `AOX1` encoding, none of the 1,024, 2,048 and 5,120 coefficients at the three levels agrees with `α`, and all agree with `Dec_24(α)`. A build whose `D_A` follows Section 4 accepts its own signatures, but it rejects every submitted signature and the submitted verifier rejects all of its signatures.
+
+For `y` and `s1` the printed fields `ξ` and `σ` lie in `[0, 2γ1)` and `[0, 2η)`, while the text states `[−γ1, γ1 − 1]` and `[−η, η − 1]` (physical p. 20); about half of the fields fall outside, and no map is given. The code's map is `Dec_b`. Because `Dec_b` is a bijection on `b`-bit values, the code's `A`, `y` and `s1` have the specified uniform distributions, and there is no security consequence.
+
+Fix: write the Section 4 coefficients as `Dec_b` of the fields, for example `α_(i,j) = Dec_24(…)`, as the code and KATs do.
+
+### Reproducing
+
+```sh
+sh sign-16/reproduce_sampler_map.sh
+```
+
+The witness compares the unmodified samplers with the Section 4 formulas on XOF streams built from the specification text, then exchanges signatures between the submitted build and a build whose `D_A` follows Section 4. A build with the same replacement but the code's map is the control. About 30 seconds.

@@ -70,3 +70,29 @@ sh hash-07/reproduce_digest_length.sh
 ```
 
 The driver never writes out of bounds itself; it measures the write extent inside a larger buffer.
+
+## hash-07-3: Theorem 2's indifferentiability bound does not hold for Dragon-XOF-256 and -384, whose squeezing rate exceeds the capacity
+
+Severity: Low
+Status: Proof gap
+Layer: Design
+Affected: Theorem 2 as applied to Dragon-XOF-256 and Dragon-XOF-384, and the reference XOF code of the x86 and ARM trees, which follows the mode; Dragon-XOF-512 and the fixed-output instances are not affected
+Discovery: Moderate
+Exploitation: A generic distinguisher beats the printed bound, but needs about 2^319 (XOF-256) and 2^447 (XOF-384) queries for advantage 1/2, above the claimed levels; no attack below a claimed level is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-05
+Original source: [GitHub issue #87](https://github.com/ngcc-dev/ngcc-harness/issues/87)
+
+Theorem 2 (§4.1.3, physical p. 21), cited from [GHJ+25], bounds the indifferentiability advantage by `1/2^c + (4c+2)Q²/2^b + (12Q+14Q²)/2^c + 5Q log2 Q/2^(b−c)`, assuming only `c ≥ 3` and `Q ≥ 8`. The squeezing rate `r'` does not appear. Fig. 1 (physical p. 5) outputs `Z[i] = right_r'(X)` and then sets `X ← P(X) ⊕ (0^r ‖ right_c(X))`. With `(c, r') = (576, 1280)` and `(832, 1152)` (Table 6, physical p. 13), each output block contains the whole capacity, and only `b − r'` = 320 or 448 state bits `H` stay hidden. The next block is `right_r'(P(H ‖ Z[i])) ⊕ (0^(r'−c) ‖ right_c(Z[i]))`, as in the reference code (`CryptHash_AlgorithmInstance.c:109–114, 221–242`).
+
+A distinguisher makes one construction query on a random one-block message, and `Q − 1` permutation queries on guesses `H ‖ Z[1]`. It predicts `Z[2]` with probability about `(Q−1)/2^(b−r')`, while in the ideal world it succeeds with probability at most `Q/2^|M| + Q/2^r'`. At `Q = 2^128` its advantage is at least 2^−192.0 (XOF-256) and 2^−320.0 (XOF-384), against printed bounds of 2^−316.2 and 2^−572.2. The bound fails for every `Q` from 8 up to 2^252.2 and 2^380.2 respectively. The XOFs' only indifferentiability argument thus does not cover these parameters, although the distinguisher stays 64 bits above each claimed level. In Dragon-XOF-512 (`r' < c`), 576 bits stay hidden, and guessing them stays below the printed bound.
+
+Fix: Restrict Theorem 2 to `r' ≤ c`, or prove a bound with a `Q/2^(b−r')`-type term for `r' > c`.
+
+### Reproducing
+
+```sh
+sh hash-07/reproduce_xof_squeeze_bound.sh
+```
+
+For each XOF in both reference trees, the witness links the unmodified code and rebuilds the one-block absorption state, checked against `Z[1]`. It predicts `Z[2]` and `Z[3]` from the published blocks and the hidden bits, with one flipped hidden bit as the control. It then evaluates the printed bound against the distinguisher. It takes about five seconds.

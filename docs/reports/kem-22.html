@@ -49,6 +49,28 @@ gcc -O2 -DRRLWR_SECURITY_LEVEL=256 -I&quot;$D&quot; -I&quot;$D/utils&quot; -I&qu
 &quot;$T/repro&quot;
 </code></pre>
 <p>The program prints <code>CONFIRMED</code> only when the official decapsulator returns a different secret for the pinned honest encapsulation. It does not estimate the failure rate.</p>
+<h2 class="issue-heading" id="kem-22-2-the-samplers-apply-the-key-decoding-map-dec_b-to-the-xof-fields-which-the-specified-d_a-and-d_s-do-not">kem-22-2: The samplers apply the key-decoding map Dec_b to the XOF fields, which the specified D_A and D_s do not</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Mithril-128, -256 and -512; reference, optimized and additional implementations</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>An implementation that samples <code>A</code> as Section 4 specifies derives a different public key; its ciphertexts are implicitly rejected by the submitted decapsulation, and the reverse; no security consequence</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/89">GitHub issue #89</a></p>
+<p>Section 4 expands each <code>A_i</code> from the 208-byte stream <code>B_i = XOF_A(seedA, i, 0)</code> and sets <code>α_(i,j) = B_i[13j : 13(j+1)]</code>, a coefficient of <code>Z_q</code> with <code>q = 2^13</code>. <code>D_s</code> takes <code>σ_(i,j) = B[θ(in+j) : θ(in+j+1)]</code> from one stream <code>XOF_S(seed_s, 0, 0)</code> and states that the coefficients are uniform on <code>[−η, η − 1]</code>, <code>η = 2</code> (physical p. 23). The map <code>Dec_b(u) = 2^(b−1) − 1 − u</code> is defined only for unpacking serialised keys, ciphertexts and messages (physical pp. 23–24).</p>
+<p>The code samples <code>A</code>, <code>s</code> and <code>s′</code> through <code>poly_unpack</code> (<code>arith/uniform.c:21, 53</code>), whose 13-bit and 2-bit cases store <code>(4095 − c) mod 2^13</code> and <code>(1 − c) mod q</code> (<code>arith/packing.c:115–122, 65–68</code>). The XOF inputs and bit order otherwise follow the text. Every coefficient of <code>A</code> therefore differs: on streams built from the specification's <code>AMX1</code> encoding, none of the 640, 1,152 and 2,176 coefficients at the three levels agrees with <code>α</code>, and all agree with <code>Dec_13(α)</code>. A build whose <code>D_A</code> follows Section 4 round-trips with itself but agrees with the submitted build on no shared secret in either direction, and <code>kem_dec</code> reports success through implicit rejection.</p>
+<p>The printed 2-bit field <code>σ</code> lies in <code>[0, 3]</code>, outside the stated range for half the coefficients, and no map is given. Reading it as a two's-complement value in <code>[−2, 1]</code> also differs from the code in every coefficient and fails to interoperate in the same way. Because <code>Dec_b</code> is a bijection, the code's <code>A</code>, <code>s</code> and <code>s′</code> have the specified distributions, and there is no security consequence.</p>
+<p>Fix: write the Section 4 coefficients as <code>Dec_b</code> of the fields, as the code and KATs do.</p>
+<h3 id="reproducing_1">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-22/reproduce_sampler_map.sh
+</code></pre>
+<p>The witness compares the unmodified samplers with the Section 4 formulas on XOF streams built from the specification text, then cross-decapsulates between the submitted build and builds whose <code>D_A</code> or <code>D_s</code> follows Section 4. A build with the same replacements but the code's map is the control. About 30 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

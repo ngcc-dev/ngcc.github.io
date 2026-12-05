@@ -435,3 +435,34 @@ NGCC_LONG=1 sh kex-03/reproduce_twopke_reduction.sh
 ```
 
 The script checks the cited lines and builds temporary copies, with canonical-reduction copies as controls. It requires silent mismatches in 1,000 honest K2K-PLAC512 reference sessions under GCC and Clang. It also requires AddressSanitizer reports of `llr_table[-1]` for an honest session, and for malformed messages in all four trees. It takes about 20 seconds; `NGCC_LONG=1` runs 10,000 sessions per compiler in about 70 seconds.
+
+## kex-03-15: The embedded ZEN-256 inverse NTT wraps 16-bit sums and silently fails honest CreTAKE sessions
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: The four CreTAKE256 instances that use ZEN_256 (K2K-ZEN256, K2S-ZEN256-BiT256, S2K-BiT256-ZEN256, S2S-BiT256-eZEN256): reference self-sessions and reference/optimized pairs; measured on K2K-ZEN256, the others by source
+Discovery: Moderate
+Exploitation: About one honest reference K2K-ZEN256 session in 170,000 derives mismatched keys with every call reporting success, some through decryption under a long-term key; reference and optimized parties disagree in about one session in 870; no key recovery attempted
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-05
+Original source: [GitHub issue #76](https://github.com/ngcc-dev/ngcc-harness/issues/76)
+
+`Common/primitives/kem/ZEN_256` in both trees is the ZEN-256 code. Its `base_mul` returns sums of up to twelve unreduced Montgomery products (`ntt.c:198`). `poly_intt` adds them through seven butterfly levels in `int16_t` (`ntt.c:95–96`), and the optimized `ntt.S` does the same. A sum outside [−32768, 32767] wraps and moves a ciphertext coefficient by about q/5. K2K-ZEN256 encrypts three times per session (`KEX_AlgorithmInstance.c:132,162,166`; `twokem.c:77,88,118,122`):
+- `ct_j` and `c1` through the FO KEM, under the parties' long-term keys;
+- `c2` through bare `pke_enc`, under the initiator's ephemeral key.
+
+The builds used the Makefile flags with GCC 15.2; Clang 21 gave identical keys in 140,000 sessions. 10 of 1.68 million honest reference sessions derived different keys, with every call returning success. Each traced to a wrapped ciphertext that did not decrypt even with exact arithmetic: `c2` in 6, `c1` (the initiator's long-term key) in 2, and `ct_j` (the responder's long-term key) in 2. In 140,000 sessions per pairing, reference/optimized pairs disagreed in 161 and 163 sessions, and reference/exact-arithmetic pairs in 160 and 162. Optimized and exact self-sessions never disagreed.
+
+Whether a wrapped `c1` or `ct_j` decrypts depends on the recipient's long-term secret key, which the sender cannot evaluate, so a failed session is a secret-dependent reaction. No failure-based key recovery was attempted.
+
+Fix: Reduce the `base_mul` outputs, and reduce inside `poly_intt`, in both `ZEN_256` copies.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_zen256_intt.sh
+NGCC_LONG=1 sh kex-03/reproduce_zen256_intt.sh
+```
+
+The script checks the cited lines and builds K2K-ZEN256 from both trees, and from a reference copy with exact `poly_intt` sums. Three pinned honest reference sessions, failing through `c2`, `c1` and `ct_j`, must derive different keys while the exact copy agrees. 1,000 sessions per pairing must show cross-build disagreement, and none in the exact or optimized self-pairs. It takes about 20 seconds; the long run adds 1.4 million reference sessions, about 3 minutes.

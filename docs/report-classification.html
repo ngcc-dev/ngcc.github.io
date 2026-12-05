@@ -343,6 +343,12 @@ the unmodified API do at the shipped flags, without a sanitizer:</p>
 arisen under concurrency; rate it when it does.</p>
 <p>State in the entry which calls must run at the same time, which inputs the
 attacker supplies, the measured rate, and the single-thread control.</p>
+<p>The ICCS <code>drng.c</code> is itself not thread-safe: simultaneous <code>get_random_number</code>
+calls on one context can return identical output. It stands in for a perfect
+DRBG, so measure concurrency with its calls serialised, for example by a
+mutex around <code>get_random_number</code>, and count only the candidate's own shared
+state. Results that depend on the unserialised placeholder are not
+candidate findings.</p>
 <h2 id="negative-length-arguments">Negative length arguments</h2>
 <p>Lengths belong in <code>size_t</code>. Where an API declares a length as a signed <code>int</code>,
 any negative value breaks once it is cast to <code>size_t</code>, whatever the
@@ -534,7 +540,7 @@ with the same external dimensions and parameters. A finding that disappears
 solely on that replacement is not publishable.</p>
 </main>
 <footer class="site-footer">
-<p>Updated 2026-12-04 05:21:23 UTC · Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+<p>Updated 2026-12-05 10:42:16 UTC · Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
 <p>Submissions are welcome via <a href="https://github.com/ngcc-dev/ngcc-harness/issues">GitHub issues</a>.</p>
 </footer>
 </body>

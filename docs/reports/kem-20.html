@@ -104,6 +104,28 @@ objdump -d --no-show-raw-insn kem-20/lib/libMAMBA-Frost-128.so |
 <pre><code class="language-sh">sh kem-20/reproduce_xof_zero_secret.sh
 </code></pre>
 <p>The witness wraps <code>malloc</code> to fail exactly the targeted allocation by its size and order and compares the returned key with the attacker's value.</p>
+<h2 class="issue-heading" id="kem-20-4-s-r-u-and-v-are-filled-and-serialised-column-by-column-against-the-specified-row-major-order">kem-20-4: S, R, U and V are filled and serialised column by column against the specified row-major order</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All ten MAMBA-Frost instances (Frost-128 to Frost-512, Frost-CC-128 to Frost-CC-512); reference and optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>An implementation that follows the specified matrix order derives a different public key from the same seed, and the submitted decapsulation implicitly rejects its ciphertexts; no security consequence</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/83">GitHub issue #83</a></p>
+<p>The specification defines <code>S ∈ Z^(n×ℓr)</code>, <code>R ∈ Z^(m×ℓs)</code>, <code>U ∈ Z^(n×ℓs)</code> and <code>V ∈ Z^(ℓr×ℓs)</code> (§2.1, physical p. 7). Section 9 serialises matrices "in row-major order unless stated otherwise" (physical p. 22), §9.6 fills the CBD draws into <code>S</code> and <code>R</code> "in increasing row-major order" (physical p. 24); nothing states otherwise. Section 9.9 requires sampling and packing to match the reference output (physical p. 26).</p>
+<p>The code stores all four transposed. Draw <code>t</code> of <code>XOF(0x5F ‖ seedSE)</code> becomes <code>S[t mod n][t div n]</code>: <code>kem.c:248–256</code> fills the array in draw order and the product <code>A·S</code> reads it as <code>s[k*PARAMS_N + j]</code> (<code>frost_macrify_reference.c:118</code>). <code>R</code> is filled the same way (<code>kem.c:358–366</code>). <code>U = AᵀR</code> and <code>V = B̂ᵀR + Encode(M)</code> are stored at <code>out[k*PARAMS_N + i]</code> and <code>out[k*PARAMS_NBAR_R + i]</code> (<code>frost_macrify_reference.c:194–196, 262–264, 302–307</code>) and packed in that order (<code>kem.c:385, 406</code>). Only <code>B</code> is row-major.</p>
+<p>A public key rebuilt from the key-generation draws with an independent <code>A·S</code> equals the library's key when <code>S</code> is filled column-major and never when it is filled row-major. Ciphertexts rebuilt from the same coins in the specified order, or with only one of <code>R</code>, <code>U</code>, <code>V</code> in that order, decapsulate to a different key in every trial; the code-order rebuild equals the library ciphertext. From the same seed the packed <code>S</code> in the secret key is the same byte string under both readings. The CBD draws and dithers are independent and identically distributed, so the order changes no distribution.</p>
+<p>Fix: state in §9 and §9.6 that the draws fill <code>Sᵀ</code> and <code>Rᵀ</code> row by row and that <code>U</code>, <code>V</code> and <code>S</code> are serialised as <code>Uᵀ</code>, <code>Vᵀ</code> and <code>Sᵀ</code>.</p>
+<h3 id="reproducing_3">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-20/reproduce_matrix_order.sh
+</code></pre>
+<p>The witness includes the unmodified core of each reference tree, rebuilds the public key and ciphertext in both orders with its own expansion of <code>A</code>, and decapsulates them with <code>crypto_kem_dec</code>; the code-order rebuilds are the controls. About a minute; <code>NGCC_LONG=1</code> adds the optimized trees.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

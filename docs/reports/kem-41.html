@@ -212,6 +212,32 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh kem-41/reproduce_avx2_alignment.sh
 </code></pre>
 <p>The script checks the cited lines and builds the three AVX2 trees with the Makefile flags outside the source tree. It requires a crash in <code>kem_enc</code> and in <code>kem_dec</code> at offset 16, with an aligned buffer and a <code>loadu</code>/<code>storeu</code> copy as controls. A ZEN_128 AddressSanitizer build must report the <code>f2</code> read, with ZEN_256 as a clean control. It takes about 20 seconds.</p>
+<h2 class="issue-heading" id="kem-41-8-zen-256s-inverse-ntt-wraps-16-bit-sums-and-some-honest-encapsulations-cannot-be-decapsulated">kem-41-8: ZEN-256&#x27;s inverse NTT wraps 16-bit sums, and some honest encapsulations cannot be decapsulated</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ZEN_256 reference (by source also its Cortex-M4 <code>ref</code> and FPGA-software copies) and, more rarely, x86AVX2 ciphertexts; ZEN_128 and ZEN_512 showed no wrap; ARMv7, ARMv8 and Cortex-M3 not checked</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>About one honest reference encapsulation in 1,800 gives a ciphertext that a conforming decapsulator rejects, and about one in 500,000 fails in the reference itself with <code>kem_dec</code> returning 0; whether it fails depends on the secret key; no key recovery attempted</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; self-failure rate and key dependence by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/76">GitHub issue #76</a></p>
+<p><code>base_mul</code> returns sums of up to twelve Montgomery products without reduction (<code>ntt.c:114–199</code>, for example <code>:198</code>). <code>poly_intt</code> then adds them through seven butterfly levels in <code>int16_t</code> (<code>ntt.c:87–99</code>, stores at <code>:95–96</code>). Encryption and decryption call it right after <code>poly_basemul_ntt</code> (<code>pke.c:105–106</code>, <code>:133–134</code>), and the AVX2 code has the same structure (<code>poly.c:26–361</code>, <code>ntt.S:869</code>). A sum outside [−32768, 32767] wraps. Since 2^16 is not a multiple of q = 769, the wrap moves one ciphertext coefficient by about q/5.</p>
+<p>GCC 15.2 and Clang 21 builds with the Makefile flags gave identical results. We compared them with a copy that replaces out-of-range sums by their residues:
+- 15,705 of 28 million reference encryptions under 56 keys wrapped (2^-10.8). In 280,000 honest KEM trials, the reference and the exact copy each rejected the other's ciphertext in 153.
+- 55 of the 28 million did not decrypt even with exact arithmetic: 8 of 15,519 with one wrap, and 45 of 182 with two. The reference re-encrypts to the same ciphertext, so these are its own failures, about 2^-19 per encapsulation. Table 2 (physical p. 24) gives log2(DFR) = −175.1 and counts a single failure as a successful attack.
+- AVX2 ciphertexts differed from exact arithmetic in 7 of 280,000 trials, without self-failures, and 220 wraps during decryption never changed the message.</p>
+<p>Whether a perturbed ciphertext decrypts depends on the secret key, which the encapsulator cannot evaluate, so each failure is a secret-dependent reaction. An encapsulator can also search messages offline for double wraps. No failure-based key recovery was attempted.</p>
+<p>Fix: Reduce the <code>base_mul</code> outputs, as ZEN_512 does, and reduce within <code>poly_intt</code> and its AVX2 counterpart.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-41/reproduce_intt_overflow.sh
+NGCC_LONG=1 sh kem-41/reproduce_intt_overflow.sh
+</code></pre>
+<p>The script checks the cited lines and builds the reference (with GCC and, if present, Clang), the AVX2 tree and an exact copy. Three pinned seeds must make <code>kem_dec</code> return 0 with a different key in both reference builds while the exact copy round-trips them. 3,000 trials must show mutual rejection between the reference and the exact copy. It takes about 15 seconds; the long run adds 2 million encapsulations, about 2 minutes.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

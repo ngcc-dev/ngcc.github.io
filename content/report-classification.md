@@ -366,6 +366,13 @@ arisen under concurrency; rate it when it does.
 State in the entry which calls must run at the same time, which inputs the
 attacker supplies, the measured rate, and the single-thread control.
 
+The ICCS `drng.c` is itself not thread-safe: simultaneous `get_random_number`
+calls on one context can return identical output. It stands in for a perfect
+DRBG, so measure concurrency with its calls serialised, for example by a
+mutex around `get_random_number`, and count only the candidate's own shared
+state. Results that depend on the unserialised placeholder are not
+candidate findings.
+
 ## Negative length arguments
 
 Lengths belong in `size_t`. Where an API declares a length as a signed `int`,

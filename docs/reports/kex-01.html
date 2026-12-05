@@ -134,6 +134,50 @@ python3 kex-01/reproduce_identity_alias.py
 <pre><code class="language-sh">sh kex-01/reproduce_avx2_rej_uniform.sh
 </code></pre>
 <p>For the 128- and 256-bit sets the script checks the cited lines and builds the DKE core of the optimized tree with AddressSanitizer. It runs 400 key generations and requires the 16-byte read past <code>buf</code>. A copy with a 16-byte larger <code>buf</code> must be clean and give the same public keys. The script calls <code>DKE_CPA_keygen_derand</code>, which <code>DKE_CCA_keygen_derand</code> uses; the KEX wrappers are not built. It takes about 35 seconds.</p>
+<h2 class="issue-heading" id="kex-01-6-adkex-512-returns-an-unwritten-session-key-buffer-when-its-kdf-fails">kex-01-6: ADKEX-512 returns an unwritten session-key buffer when its KDF fails</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ADKEX-512 reference, optimized and AArch64 NEON implementations (identical source); ADKEX-128 and ADKEX-256 are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one allocation inside the KDF fails, <code>kex_derive_ss_a</code> or <code>kex_derive_ss_b</code> returns 0 with a 64-byte key equal to the caller's prior buffer contents; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/85">GitHub issue #85</a></p>
+<p>At ADKEX-512 the session-key KDF is the contest's <code>pseudoXOF</code> (<code>ADKEX_parameters.h:85–89</code>), which returns an error without writing its output when either of its two allocations fails (<code>auxfunc.c:486–498</code>). <code>ADKEX_derive_ss_a</code> and <code>ADKEX_derive_ss_b</code> are <code>void</code> and discard that status (<code>adkex_derand.c:99, 108</code>). <code>kex_derive_ss_a</code> and <code>kex_derive_ss_b</code> then set the key length to 64 bytes and return 0 (<code>KEX_AlgorithmInstance.c:131–133, 147–149</code>). ADKEX-128 and ADKEX-256 use a 256-bit <code>sm3hash</code>, which does not allocate.</p>
+<p>Failing the KDF's 196-byte message copy or its 95-byte output buffer once made both calls return 0 with the caller's buffer unchanged, for buffers pre-filled with <code>0xA5</code> and with zeros. Unfaulted controls agreed between the two parties and differed from the pre-fill. Both allocations have fixed sizes and are inside the contest helper. The returned value is not computed by ADKEX: it is whatever the caller's buffer held, which an outsider can predict only if the caller cleared or reused that buffer.</p>
+<p>The transcript hash (<code>adkex_derand.c:25</code>) drops the same status. Its failure leaves <code>T</code> unwritten, but the session key then still depends on <code>ss_e</code> and <code>ss_s</code>, so by source the effect is a key mismatch.</p>
+<p>Fix: Return the <code>pseudoXOF</code> status from <code>adkex_transcript</code>, <code>ADKEX_derive_ss_a</code> and <code>ADKEX_derive_ss_b</code>, clear the output on failure, and return an error from <code>kex_generate_pass2_msg_b</code> and <code>kex_derive_ss_*</code>.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-01/reproduce_kdf_alloc_failure.sh
+</code></pre>
+<p>The witness checks the cited lines in the three ADKEX-512 trees, builds the reference with the Makefile's sources and <code>malloc</code> wrapped, fails each KDF allocation once, and compares with unfaulted controls. ADKEX-128, whose <code>kex_derive_ss_b</code> makes no allocation, is the negative control. It takes about 5 seconds.</p>
+<h2 class="issue-heading" id="kex-01-7-initiator-state-is-not-erased-after-key-derivation-although-figure-1-requires-it">kex-01-7: Initiator state is not erased after key derivation, although Figure 1 requires it</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ADKEX-128, ADKEX-256 and ADKEX-512; reference, optimized and AArch64 NEON KEX wrappers (identical source)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>The retained state re-derives the session key for a party that can later read the initiator's memory; no disclosure channel is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/86">GitHub issue #86</a></p>
+<p>Figure 1 ends the initiator's run with "erase sk_e, m1" (physical p. 24), and Section 5.3 says the ephemeral key "is discarded upon protocol completion" (physical p. 43). The security model's StateReveal returns a session's state only "if the session sid is not completed" (physical p. 31). Algorithm 20, <code>derive_ss_a</code> (physical p. 23), has no erase step, and the code follows it.</p>
+<p><code>kex_derive_ss_a</code> passes <code>sta</code> to <code>ADKEX_derive_ss_a</code>, which reads it through a <code>const</code> pointer and clears only its local KDF input (<code>adkex_derand.c:83–102</code>); the wrapper then returns 0 (<code>KEX_AlgorithmInstance.c:120–134</code>). No ADKEX source clears <code>sta</code>. After a completed exchange, <code>st_A = sk_e ‖ ss_s ‖ m1</code> (3,232, 6,336 and 13,376 bytes at the three levels) is unchanged, and with the public <code>m2</code> and <code>pk_B</code> it re-derives the session key. The responder's <code>st_B = ss_e ‖ ss_s ‖ T</code>, which is the KDF input itself, is likewise left in place by <code>kex_derive_ss_b</code> (<code>adkex_derand.c:104–109</code>); Figure 1 has no erase step for it.</p>
+<p>This is a deviation of the code from a stated requirement. It gives a network attacker nothing, and a caller that clears <code>sta</code> itself after derivation is not affected.</p>
+<p>Fix: Clear at least <code>sk_e</code> and <code>m1</code> in <code>sta</code> at the end of <code>kex_derive_ss_a</code> with a wipe the compiler cannot remove, and add the erase step to Algorithm 20.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-01/reproduce_state_erasure.sh
+</code></pre>
+<p>The witness checks the cited source in every tree and the Figure 1 text, builds each reference level, and runs eight honest sessions through the KEX API. In each, <code>st_A</code> is unchanged by <code>kex_derive_ss_a</code> and a later copy re-derives the key; zeroing <code>sk_e</code> and <code>m1</code> in the copy, as Figure 1 requires, is the control. It takes about 10 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

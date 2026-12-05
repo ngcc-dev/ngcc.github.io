@@ -55,6 +55,33 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh kem-35/reproduce_partial_key_recovery.sh
 </code></pre>
 <p>It fetches and hash-checks the pinned artifact and validates its recorded 12,743/13,024 recovery. Set <code>NGCC_SLOW=1</code> to rerun the roughly 26-minute AVX2/AES-NI experiment.</p>
+<h2 class="issue-heading" id="kem-35-2-sm3-family-hash-failures-give-a-fixed-key-pair-or-a-public-shared-secret">kem-35-2: SM3-family hash failures give a fixed key pair or a public shared secret</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SM3 family at all five levels: reference implementation (key generation, encapsulation, decapsulation) and AVX2 optimized implementation (encapsulation, decapsulation); AES and SHAKE families are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation fails, key generation returns a fixed key pair whose secret anyone can compute, or encapsulation or decapsulation returns a shared secret computable from the ciphertext or all zero; every call returns 0; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/80">GitHub issue #80</a></p>
+<p>The SM3 adapters <code>scloudplus_F</code>, <code>scloudplus_G</code>, <code>scloudplus_H</code> and <code>scloudplus_K</code> return <code>void</code> and zero their output when the SM3 pseudoXOF or pseudohash fails (<code>common/hash_sm3_portable.c:328–368</code>, <code>avx2/hash_sm3_avx2.c:367–407</code>). Key generation, encapsulation and decapsulation still return 0 (<code>common/pke.c:67–76</code>, <code>common/kem.c:73–79, 106–117</code>). Three failures matter:</p>
+<ul>
+<li><code>F(alpha)</code> in key generation. Its only allocation is the helper's message buffer (<code>ref/sm3_reference.c:487</code>, 69–133 bytes). <code>seedA ‖ r1 ‖ r2</code> becomes zero, so every such call returns the same key pair.</li>
+<li><code>G(m ‖ H(pk))</code> in encapsulation, again only the helper's buffer. The coins and key-confirmation value become zero, and the shared secret is <code>K(0^h ‖ ct)</code>.</li>
+<li><code>K</code> in encapsulation or decapsulation. Its labelled input of <code>1 + h + |ct|</code> bytes (6,225–48,449) exceeds a 512-byte stack buffer, so the adapter allocates it (<code>common/hash_sm3_portable.c:66–72</code>, <code>avx2/hash_sm3_avx2.c:89–95</code>). On failure the shared secret is zero, in decapsulation for any ciphertext.</li>
+</ul>
+<p>Byte-aligned AVX2 pseudoXOF calls allocate nothing (<code>avx2/sm3_avx2.c:1048–1080</code>), so only <code>K</code> applies there, as it does by source in the AArch64 SM3 build (not run). At every level, two faulted key generations from different seeds gave identical keys, and a third decapsulated an honest sender's key to them; the <code>G</code> and <code>K</code> faults gave the predicted keys. Unfaulted controls did neither.</p>
+<p>All sizes are fixed by the parameter set. The <code>F</code> and <code>G</code> allocations are inside the contest helper (<code>ref/sm3_reference.c</code> copies <code>auxfunc.c</code>); the <code>K</code> allocation is Scloud+'s own but exposes only the failing call's key.</p>
+<p>Fix: Propagate the status of F, G, H, K and the sampler's squeeze (<code>common/sample.c:97</code>) as errors; <code>K</code>'s fixed-size input needs no allocation.</p>
+<h3 id="reproducing_1">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-35/reproduce_sm3_alloc_failure.sh
+</code></pre>
+<p>The witness checks the cited lines, builds the reference sets with the Makefile's sources and the AVX2 sets with the CMake flags, fails one allocation of a chosen size, and compares each call with an unfaulted control. It takes about 75 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

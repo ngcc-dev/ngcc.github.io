@@ -142,6 +142,50 @@ pdftotext -f 8 -l 8 -layout kex-09/kex-09-spec.pdf - | grep -n -A1 'After output
 <pre><code class="language-sh">sh kex-09/reproduce_hash_j_lengths.sh
 </code></pre>
 <p>The script checks the argument order in all eight trees. It compares the honest and rejection keys of the reference, the optimized build and the corrected copy, and requires the AddressSanitizer read. It takes about 10 seconds.</p>
+<h2 class="issue-heading" id="kex-09-6-a-reflected-initiator-ciphertext-cancels-two-session-key-terms-when-the-peer-key-is-the-initiators-own">kex-09-6: A reflected initiator ciphertext cancels two session-key terms when the peer key is the initiator&#x27;s own</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>TriQ-KEX-128, TriQ-KEX-256, TriQ-KEX-384 and TriQ-KEX-512, reference and optimized, when an initiator runs a session whose peer public key is its own: a self-session, or two endpoints that share one static key pair</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>One altered second message against the unmodified libraries gives an initiator session with no matching session whose key a keyless attacker computes; no break is claimed for a model that excludes self-sessions</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/78">GitHub issue #78</a></p>
+<p>The session key is <code>SK = G_{K_A'}(ST) ⊕ G_{K_B'}(ST) ⊕ G_{K_T'}(ST)</code> with <code>K_X' = KDF(s, K_X)</code> and one public salt <code>s</code> (Fig. 1, physical p. 5; §III-G, p. 8). The three terms share one PRF, one label and one transcript (<code>KEX_AlgorithmInstance.c:282–291</code> at TriQ-KEX-128), so equal <code>K_A</code> and <code>K_B</code> cancel.</p>
+<p>When the initiator's peer key is its own, <code>CT_A</code> is a ciphertext to the initiator's own static key. An attacker with no key material intercepts <code>M1</code> and replies with <code>CT_B := CT_A</code> and a <code>CT_T</code> that it encapsulated to <code>ek_T</code> itself. <code>kex_derive_ss_a</code> checks only lengths and the role labels (<code>:451–455</code>) before decapsulating <code>CT_B</code> with the initiator's static key (<code>:457</code>), which gives <code>K_B = K_A</code>. The session key is then <code>G_{KDF(s, K_T)}(ST)</code>, which the attacker computes from public values and its own <code>K_T</code>, and the initiator returns success. No responder session has this transcript, and no secret was revealed. The responder role is not affected, because it encapsulates a fresh <code>CT_B</code>.</p>
+<p>The specification claims CK+ security by instantiating the FSXY theorem (Theorem V.1, p. 11) and defines <code>U_A</code> and <code>U_B</code> as "role labels for the initiator and responder" (p. 4). It does not say whether a party may run a session with its own key, and the API accepts one: an honest self-session completes with agreeing keys. That is why the rating is High rather than Critical.</p>
+<p>Fix: Separate the three <code>G_FSXY</code> terms by domain, for example with one label per term, or derive <code>SK</code> with one PRF call keyed by all three intermediate keys.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-09/reproduce_self_reflection.sh
+</code></pre>
+<p>The script runs three seeds on each reference tree and on optimized TriQ-KEX-128. It requires each reflected session's key to equal both the attacker's §III-G computation and the library's responder derivation with <code>K_A = K_B = 0</code>. Reflection against a distinct peer, and a fresh attacker <code>CT_B</code>, must give other keys; honest exchanges and self-sessions must agree. It takes about 40 seconds.</p>
+<h2 class="issue-heading" id="kex-09-7-a-failed-allocation-in-static-key-generation-returns-success-with-a-publicly-computable-key-pair">kex-09-7: A failed allocation in static key generation returns success with a publicly computable key pair</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>TriQ-KEX-128, TriQ-KEX-256, TriQ-KEX-384 and TriQ-KEX-512, reference and optimized; the candidate's own failing allocation is in the reference trees and optimized TriQ-KEX-384 and -512, while optimized TriQ-KEX-128 and -256 fail open only through the contest helper</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation fails during <code>kex_init_a</code> or <code>kex_init_b</code>, the call returns success with a static key pair whose decapsulation key anyone can compute, and anyone can then act as that party; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/79">GitHub issue #79</a></p>
+<p><code>crypto_kem_keypair</code> draws <code>seed_kem</code> with <code>prng_get_bytes</code> (<code>src/common/kem.c:46</code>) and returns 0 unconditionally (<code>:70</code>). Its stream function <code>aux_xof_stream</code> returns <code>void</code> (<code>src/common/symmetric.c:25–45</code>). It writes zeros to the output when the <code>malloc</code> of its stream buffer fails (<code>:28–33</code>) or when the contest <code>pseudoXOF</code> reports an error (<code>:36–38</code>), which happens when that helper cannot allocate its 101-byte input buffer (<code>auxfunc.c:486–490</code>) or its output buffer (<code>:493</code>). The checks on <code>crypto_kem_keypair</code> in <code>kex_init_a</code> and <code>kex_init_b</code> (<code>KEX_AlgorithmInstance.c:320, 336</code> at TriQ-KEX-128) never fire, and the call returns 0 with the key pair for <code>seed_kem = 0</code>, one fixed key pair per level. Optimized TriQ-KEX-128 and -256 keep the stream buffer on the stack (<code>symmetric.c:28</code>), so only a <code>pseudoXOF</code> failure reaches the zeroing (<code>:30–32</code>).</p>
+<p>With the unmodified sources and Makefile flags, failing the first or second allocation in <code>kex_init_a</code>'s key generation made two key generations from different DRBG seeds return the same key, in all eight trees. That key equalled <code>KeyGen(seed_kem = 0)</code> computed from public inputs, and an attacker holding only its decapsulation key completed a session as A with an honest responder that derived the same key. A passive eavesdropper learns no session key from this key alone.</p>
+<p>The requests have fixed sizes, so the attacker does not choose when they fail, but the exposed key is long-term. High applies to the six trees with the candidate's own allocation; optimized TriQ-KEX-128 and -256 alone would be Medium.</p>
+<p>Fix: Return a status from <code>aux_xof_stream</code> through <code>prng_get_bytes</code>, <code>xof_get_bytes</code> and <code>crypto_kem_keypair</code>, and clear the partial key on failure.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-09/reproduce_keygen_alloc_failure.sh
+</code></pre>
+<p>For each of the eight trees, the script fails the first or second allocation inside <code>kex_init_a</code>'s key generation and prints the failing site. An unfaulted control must give distinct keys and no attacker session. It takes about 40 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

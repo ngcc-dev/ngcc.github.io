@@ -116,18 +116,19 @@ Status: Confirmed
 Layer: Implementation
 Affected: SQIsign2D-push Levels 1–4 (byte-identical `sqisign.c`); concurrent key generation tested at Level 1
 Discovery: Moderate
-Exploitation: In about 2% of concurrent `sig_keygen` pairs in one process, both callers received the same public key and only one caller's secret key signed for it, so that caller can sign, under the other's public key, messages the other never signed; single-threaded, valid keys are only refused
+Exploitation: In about 1% of concurrent `sig_keygen` pairs in one process (9 of 840, with the ICCS DRBG serialised), both callers received the same public key and only one caller's secret key signed for it, so that caller can sign, under the other's public key, messages the other never signed; single-threaded, valid keys are only refused
 Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; concurrent key-generation analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-12-04
 Original source: [GitHub issue #70](https://github.com/ngcc-dev/ngcc-harness/issues/70)
 
 `sqisign_signature` never decodes `sk`. It looks the bytes up in a static 16-entry registry and fails on a miss (`sqisign.c:172–173,587–590`), and `sig_sign` then returns −3 (`SIG_AlgorithmInstance.c:67–69`). `sqisign_keypair` generates each key into a registry slot and records its encoding (`sqisign.c:561–568`). When all slots are used, the oldest is overwritten (`:281–288`). At all four levels, a valid key stopped signing after 16 later key generations and in a fresh process; regenerating the same key bytes there restored it. The unused `secret_key_decode` (`:496–550`) rebuilt a different secret ideal and transporter at Levels 1–3, and signing with its output did not finish within 60–90 seconds.
 
-Key generation marks its slot occupied only after encoding (`:291,568`), so a concurrent call takes the same slot. Both calls then write one `secret_key_t`, and each copies its public curve from it (`keygen.c:184`). We ran 600 Level-1 trials of two simultaneous `sig_keygen` calls, each in a fresh process:
-- 14 gave both callers one public key for which only one caller's secret key produced verifying signatures; over four runs this happened in 20 of 1,090 trials;
-- 296 gave both callers one key whose signatures did not verify, and 87 did not finish within 60 seconds.
+Key generation marks its slot occupied only after encoding (`:291,568`), so a concurrent call takes the same slot. Both calls then write one `secret_key_t`, and each copies its public curve from it (`keygen.c:184`). The ICCS DRBG is itself not thread-safe and stands in for a perfect DRBG, so its `get_random_number` was serialised and only the candidate's state was shared. We then ran 840 Level-1 trials of two simultaneous `sig_keygen` calls, each in a fresh process:
+- 419 gave both callers the same public key;
+- in 9 of these, only one caller's secret key produced verifying signatures under it;
+- 148 did not finish within 8 seconds, and many shared keys produced signatures that did not verify.
 
-Sequential pairs gave distinct working keys. A patched copy with one slot per call gave no shared key and no refusal in 880 trials, although its concurrent keys still mostly failed to verify.
+Without serialising the DRBG, the cross-key outcome occurred in 20 of 1,090 trials over four runs. Sequential pairs gave distinct working keys. A patched copy with one slot per call gave no shared key and no refusal in 880 trials, although its concurrent keys still mostly failed to verify.
 
 If callers A and B receive the same public key and only B's secret key works, B can sign messages that A never signed, and they verify under A's public key. That forgery is the High consequence under the concurrent-calls rule, and it needs no attacker input to key generation. The registry defect without concurrency would be Low.
 
@@ -142,4 +143,4 @@ sh sign-26/reproduce_secret_key_registry.sh
 NGCC_LONG=1 sh sign-26/reproduce_secret_key_registry.sh
 ```
 
-The script builds Levels 1–3 with the submitted flags and checks eviction, a fresh process and same-key regeneration. It then repeats concurrent Level-1 key generations, with a sequential control, until a shared key appears; that takes 90 seconds to a few minutes. `NGCC_LONG=1` adds Level 4 and the one-slot-per-call control, about 13 minutes in all.
+The script builds Levels 1–3 with the submitted flags, with the ICCS DRBG serialised, and checks eviction, a fresh process and same-key regeneration. It then repeats concurrent Level-1 key generations, with a sequential control, until a shared key appears; that takes 90 seconds to a few minutes. A fixed run of 840 pairs takes about four minutes. `NGCC_LONG=1` adds Level 4 and the one-slot-per-call control, about 13 minutes in all.

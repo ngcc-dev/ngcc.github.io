@@ -93,9 +93,10 @@ Status: Confirmed
 Layer: Implementation
 Affected: Facto-DSA-128, -256 and -512 reference implementations (executed); the optimized and resource-constrained implementations contain the same signing path (source)
 Discovery: Moderate
-Exploitation: Secret-dependent signature distribution measured with the signer's secret map; no key recovery or forgery demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: Secret-dependent signature distribution measured with the signer's secret map; signing time selects signatures that satisfy one secret form; no key recovery or forgery demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; signing-time report by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-10-17
+Follow-up source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/FTBQYEBKL4OYS2SFURXOVHRSRGMU3T7G/)
 
 Algorithm 10 (physical p. 12) completes a target, factors it into `A0·Y0` and then searches rescalings `lambda` in `F_q^*` (lines 17–19) before triangular inversion of `Q(X) = W`. Section 1.4.4 d) (p. 13) leaves the rescaling order as an "implementation rescaling schedule", and the signing-success analysis (p. 19) assumes the full set `Lambda = F_q^*`. Write `XY = S z` for a signature `z`, where `S` is the secret `2n x 2n` map. The reference signer builds `b` from `poly_one` times monic factors (`SIG_AlgorithmInstance.c:1071`), so `Y0` is monic. It sets `Y = scale^-1 · b` (`:1835`) and tries `scale = 1` first, before any random scale (`:2023–2024`). Whenever that first attempt succeeds, `Y_{n-1} = (S z)_{2n-1} = 1` exactly. A uniform preimage would make this value uniform on `F_q^*`, that is equal to 1 with probability `1/(q-1) = 1.5e-5`.
 
@@ -105,6 +106,8 @@ Through the public signing API, `(S z)_{2n-1} = 1` held in 6.5% of 2,000 Facto-D
 
 The measurement uses the secret key as a test statistic. No public-only extraction or key-recovery route is known: recovering the fixed row from a few per cent of inliers is a noisy hyperplane problem, and the character leak is a hidden-linear-form problem with no known efficient solver. The specification's Assumption 1 (p. 22) states hardness given a signing-preimage oracle, so this contradicts no stated theorem; it shows that the oracle discloses deterministic secret structure. The same code paths appear in the optimized and resource-constrained implementations, which were not executed.
 
+Extended on 2026-12-05: signing time reveals which signatures satisfy `(S z)_(2n−1) = 1`. Section 3.3 (physical p. 36) states that the implementations are not constant time. That form holds when the first rescaling, `scale = 1` (`SIG_AlgorithmInstance.c:2022–2024`), succeeds, and that attempt returns early. We signed 20,000 distinct messages with fresh DRBG seeds (GCC 15.2, Makefile flags). The form held for 7.8% of all signatures, but for 78 of the fastest 200 (binomial z = 16.4). Under Clang 21.1 the figures were 7.8% and 34 of the fastest 100. A timing observer can thus select a subset rich in signatures that fix one secret row of `S`. Recovering that row from the noisy subset was not attempted. The poster's cross-key timing differences used a fixed DRBG seed.
+
 ### Reproducing
 
 ```sh
@@ -112,6 +115,12 @@ python3 sign-10/reproduce_signature_leak.py
 ```
 
 The script checks the five source patterns in all nine trees, then signs 2,000, 300 and 60 messages through `sign-10/lib/libFacto-DSA-*.so` and evaluates the secret forms (about 15 seconds). Its controls are honest verification, rejection of mutated signatures and changed messages, an unrelated key's secret forms and a random public form; `NGCC_LONG=1` signs 8,000, 1,000 and 300 messages.
+
+```sh
+sh sign-10/reproduce_signing_timing.sh
+```
+
+This script builds Facto-DSA-128 reference with the Makefile flags and times 20,000 verified signatures. It compares the rate of `(S z)_19 = 1` among the fastest 1% with the overall rate, and takes about 30 seconds; `NGCC_LONG=1` uses 60,000 signatures.
 
 ## sign-10-5: The hash-to-field input uses a per-level label and a block counter that the specification does not have
 
@@ -138,3 +147,36 @@ grep -n '"FDSA-H' "sign-10/Implementations and Test_Vectors/Implementations"/*/*
 ```
 
 This is a source witness.
+
+## sign-10-6: Concurrent key generations share a static randomness pool and can give two callers one key pair
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: Facto-DSA-128 reference and optimized implementations (one key pair returned to two callers); Facto-DSA-256 optimized (partial sharing); all nine trees keep the pool (source)
+Discovery: Moderate
+Exploitation: When threads of one process generate keys at the same time on busy CPUs, about 1% of Facto-DSA-128 caller pairs receive the same key pair, so each caller can sign under the other's public key
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; concurrent key-generation analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-05
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/FTBQYEBKL4OYS2SFURXOVHRSRGMU3T7G/)
+
+All key-generation and signing randomness passes through the file-scope buffer `rnd_pool[4096]` and its index `rnd_pool_pos` (`Reference_Implementation/Facto-DSA-128/SIG_AlgorithmInstance.c:103–104`; 512 bytes in the resource-constrained trees). `sig_keygen` and `sig_sign` set the index to the end on entry (`:1891`, `:1976`). `random_byte_pooled` refills the whole buffer from the DRBG at the end, and otherwise returns `rnd_pool[rnd_pool_pos++]` without a lock (`:216–226`). Key generation draws `S`, `T`, `Q` and `R` through it (`:1910–1923`), and one Facto-DSA-128 key uses one buffer fill. Concurrent callers therefore read overlapping bytes.
+
+In each trial, four threads called `sig_keygen` at once in a fresh process, built with the Makefile flags. The ICCS DRBG, which is itself not thread-safe, was serialised so that only the candidate's state was shared. With more runnable threads than CPUs:
+- 14–19 of 1,824 reference pairs (GCC 15.2, Clang 21.1), and 11–20 optimized pairs, received the same key pair;
+- a signature made with one caller's secret key, on a message the other never signed, then verified under the other's public key;
+- a further 13–28% of reference pairs shared over half of the 1,547 secret-key words.
+
+Sequential calls, and a copy with a per-thread pool, shared at most 115 words and no key, and every key signed and verified for itself. Optimized Facto-DSA-256 pairs shared up to 1,180 of 5,831 words, the reference-256 and resource trees showed little or no sharing, and -512 was not run.
+
+The ICCS API does not promise thread safety, and the single-threaded game is unaffected. No attacker input is needed: the second caller only has to generate a key in the same process at the same time. Concurrent signing also shares the pool, but all 14,400 concurrent signatures verified.
+
+Fix: Keep the pool in per-call or per-thread storage, and serialise access to the DRBG.
+
+### Reproducing
+
+```sh
+sh sign-10/reproduce_concurrent_keygen.sh
+```
+
+The script checks the pool declarations in all nine trees and builds Facto-DSA-128 reference with the Makefile flags. It runs about 300 four-thread trials, several processes at once, with sequential and per-thread-pool controls. It takes about 10 seconds; `NGCC_LONG=1` runs 1,500 trials.

@@ -77,6 +77,27 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforu
 <pre><code class="language-sh">sh hash-07/reproduce_digest_length.sh
 </code></pre>
 <p>The driver never writes out of bounds itself; it measures the write extent inside a larger buffer.</p>
+<h2 class="issue-heading" id="hash-07-3-theorem-2s-indifferentiability-bound-does-not-hold-for-dragon-xof-256-and-384-whose-squeezing-rate-exceeds-the-capacity">hash-07-3: Theorem 2&#x27;s indifferentiability bound does not hold for Dragon-XOF-256 and -384, whose squeezing rate exceeds the capacity</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>Theorem 2 as applied to Dragon-XOF-256 and Dragon-XOF-384, and the reference XOF code of the x86 and ARM trees, which follows the mode; Dragon-XOF-512 and the fixed-output instances are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A generic distinguisher beats the printed bound, but needs about 2^319 (XOF-256) and 2^447 (XOF-384) queries for advantage 1/2, above the claimed levels; no attack below a claimed level is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/87">GitHub issue #87</a></p>
+<p>Theorem 2 (§4.1.3, physical p. 21), cited from [GHJ+25], bounds the indifferentiability advantage by <code>1/2^c + (4c+2)Q²/2^b + (12Q+14Q²)/2^c + 5Q log2 Q/2^(b−c)</code>, assuming only <code>c ≥ 3</code> and <code>Q ≥ 8</code>. The squeezing rate <code>r'</code> does not appear. Fig. 1 (physical p. 5) outputs <code>Z[i] = right_r'(X)</code> and then sets <code>X ← P(X) ⊕ (0^r ‖ right_c(X))</code>. With <code>(c, r') = (576, 1280)</code> and <code>(832, 1152)</code> (Table 6, physical p. 13), each output block contains the whole capacity, and only <code>b − r'</code> = 320 or 448 state bits <code>H</code> stay hidden. The next block is <code>right_r'(P(H ‖ Z[i])) ⊕ (0^(r'−c) ‖ right_c(Z[i]))</code>, as in the reference code (<code>CryptHash_AlgorithmInstance.c:109–114, 221–242</code>).</p>
+<p>A distinguisher makes one construction query on a random one-block message, and <code>Q − 1</code> permutation queries on guesses <code>H ‖ Z[1]</code>. It predicts <code>Z[2]</code> with probability about <code>(Q−1)/2^(b−r')</code>, while in the ideal world it succeeds with probability at most <code>Q/2^|M| + Q/2^r'</code>. At <code>Q = 2^128</code> its advantage is at least 2^−192.0 (XOF-256) and 2^−320.0 (XOF-384), against printed bounds of 2^−316.2 and 2^−572.2. The bound fails for every <code>Q</code> from 8 up to 2^252.2 and 2^380.2 respectively. The XOFs' only indifferentiability argument thus does not cover these parameters, although the distinguisher stays 64 bits above each claimed level. In Dragon-XOF-512 (<code>r' &lt; c</code>), 576 bits stay hidden, and guessing them stays below the printed bound.</p>
+<p>Fix: Restrict Theorem 2 to <code>r' ≤ c</code>, or prove a bound with a <code>Q/2^(b−r')</code>-type term for <code>r' &gt; c</code>.</p>
+<h3 id="reproducing_2">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-07/reproduce_xof_squeeze_bound.sh
+</code></pre>
+<p>For each XOF in both reference trees, the witness links the unmodified code and rebuilds the one-block absorption state, checked against <code>Z[1]</code>. It predicts <code>Z[2]</code> and <code>Z[3]</code> from the published blocks and the hidden bits, with one flipped hidden bit as the control. It then evaluates the printed bound against the distinguisher. It takes about five seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

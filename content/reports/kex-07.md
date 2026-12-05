@@ -118,3 +118,60 @@ sh kex-07/reproduce_avx2_sampler_alignment.sh
 ```
 
 The script checks the cited lines and requires the AddressSanitizer read in the four sampler sets, with an AVX2 NEV-AKE-C1 exchange as the clean control. It then builds all 9 sets with an x86 Clang. Every build with `NTT_Y` at 16 mod 32 must crash, aligned builds must agree, and `ALIGN(32)` copies must agree in all 9. It takes about 30 seconds.
+
+## kex-07-5: The submitted NEV-AKE-C2 key distributions give a 2^-141.6 failure bound, not the published 2^-162
+
+Severity: Medium
+Status: Confirmed
+Layer: Design
+Affected: NEV-AKE-C2 and NEV-AKE-C2* as submitted (Table 2; the `PARAMS` 8 and 2 blocks of all 18 `params.h` copies, reference and AVX2)
+Discovery: Moderate
+Exploitation: None demonstrated; about 2^-61.6 failures are expected among 2^80 decryptions under one long-term key with the submitted distributions, and no failure-based key recovery is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-05
+Original source: [GitHub issue #82](https://github.com/ngcc-dev/ngcc-harness/issues/82)
+
+Table 2 (physical p. 28) assigns `(χf, χg) = (B1, T1/8)` to NEV-AKE-C2*, and the text on physical p. 27 gives NEV-AKE-C2 the same parameters, with a decryption-failure probability of 2^-162. Table 7 (physical p. 57) bases its failure-attack cost for NEV-AKE-C2 on `p* = 2^-173`. Every submitted `params.h` sets `ETA_F 1` and `ETA_G 8` in the `PARAMS` 8 (NEV-AKE-C2) and `PARAMS` 2 (NEV-AKE-C2*) blocks (`NEV-AKE-C2/params.h:23–24, 101–102`). Key generation draws `f′` and `g` from these selectors (`owpke.c:27,34,106,113`; `sample.c:843–879`). That applies to the long-term key (`ake.c:110`) and to the initiator's per-session key (`owkem.c:25,32`).
+
+With this assignment, the union bound of §4.2, eqs. (3)–(6) (physical pp. 24–25), evaluated exactly for each sign vector, is 2^-141.55 for NEV-AKE-C2. For NEV-AKE-C2*, taking the compression error of `pack.c` as `r`, it is 2^-141.32. With `χf` and `χg` exchanged, the same computation gives 2^-163.10. As a control, NEV-AKE-C1 gives 2^-161.22, against a published 2^-160.
+
+The rate stays below the 2^-128 target set on physical p. 27, so honest failures remain out of reach within 2^80 queries. Table 7's failure-attack cost was not recomputed for the submitted distributions.
+
+Fix: Exchange the two selectors in the `PARAMS` 2 and 8 blocks and regenerate the C2 KATs, or restate the C2 rows of Tables 2 and 7 for `(B1, T1/8)`.
+
+### Reproducing
+
+```sh
+python3 kex-07/reproduce_failure_rate.py
+```
+
+The script needs NumPy. It checks the selectors in all 18 `params.h` copies, the Makefile parameter numbers and the sampler mapping. It then evaluates the bound for NEV-AKE-C1 and for NEV-AKE-C2 with the selectors exchanged, as controls, and for NEV-AKE-C2 and NEV-AKE-C2* as submitted. It takes about 5 seconds.
+
+## kex-07-6: AVX2 NEV-AKE-R3 multiplies unreduced ephemeral-KEM operands, so 16-bit lane sums wrap in about one honest session in 2,000
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: AVX2 NEV-AKE-R3 (`PARAMS` 6, q = 1409, 32 slots per NTT lane); the reference implementation and the other eight sets are not affected
+Discovery: Moderate
+Exploitation: About one honest AVX2 session in 2,050 derives mismatched keys with every call reporting success; the trigger depends only on the public `pk~` or `ct~` or on the initiator's per-session `sk~`, so no long-term secret is involved
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-05
+Original source: [GitHub issue #77](https://github.com/ngcc-dev/ngcc-harness/issues/77)
+
+For `PARAM_N / NTT_DIM == 32`, the AVX2 `poly_mont_mul` (`poly.c:2393`, through `mont_mul16`, `mont_mul8` and `mont_mul4`) is a Karatsuba multiplication. Its all-sum path adds the 32 coefficients of one NTT lane with 16-bit additions. Unpacked coefficients lie in [0, 1408], so that sum can reach 45,056. When q = 1409, `owpke.c:146–148` and `:172–175` reduce the operands first, but `ow_kem_enc_internal` and `ow_kem_dec` do not (`owkem.c:49–57`, `:73–75`). Their operands are the initiator's ephemeral `pk~` (at the responder, `ake.c:167`), and the initiator's ephemeral `sk~` and the returned `ct~` (`ake.c:206`). A lane sum above 32,767 wraps, and 2^16 is not a multiple of q.
+
+The builds used the Makefile flags under GCC 15.2; Clang 21, with `NTT_Y` aligned, gave identical keys. 157 of 322,000 honest AVX2 sessions derived different keys, with all calls succeeding. Each failing session had a lane sum above 32,767 in `pk~`, `ct~` or `sk~`, and one of 158 such sessions still agreed. Reference sessions never failed, and neither did AVX2 sessions with the `owpke.c` guards copied into `owkem.c`. Mixed reference/AVX2 pairs failed when the AVX2 party multiplied the overflowing operand.
+
+The trigger is a public message or a key used for one session, so a failure reveals nothing about long-term secrets. An active attacker can force a mismatch through `pk~` or `ct~`, but modifying any message already does that.
+
+Fix: Copy the two `PARAM_Q == 1409 && PARAM_N / NTT_DIM == 32` guards from `owpke.c` into `owkem.c`.
+
+### Reproducing
+
+```sh
+sh kex-07/reproduce_owkem_overflow.sh
+NGCC_LONG=1 sh kex-07/reproduce_owkem_overflow.sh
+```
+
+The script checks the cited lines and builds the AVX2 tree, an AVX2 copy with the guards, and the reference. Three pinned sessions, one per operand, must fail only in the unmodified AVX2 build. In 10,000 sessions every AVX2 failure must have a lane sum above 32,767, with none in the controls. It takes about 45 seconds; the long run adds 56,000 sessions.

@@ -87,3 +87,31 @@ grep -rn --include=KEM_AlgorithmInstance.c -B3 'return KEM_API_DECAP_FAILURE' \
 ```
 
 This is a source witness. The listing shows the select followed by the failure return in `kem_dec`.
+
+## kem-08-4: BW-KEM-c128 draws the encryption error e1 from B6, while Fig. 2 and the stated failure rate use B5
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: BW-KEM-c128 in all six C128 trees (reference, performance- and resource-optimized AVX2, ARM reference, m4fspeed, m4fstack); C256 and C512 are not affected
+Discovery: Moderate
+Exploitation: None; c128 ciphertexts differ from those of Fig. 2, and by the method that reproduces Table 2 the submitted code fails at 2^-127.5 rather than 2^-138.3, so about 2^-47.5 failures are expected in 2^80 decapsulations
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-05
+Original source: [GitHub issue #88](https://github.com/ngcc-dev/ngcc-harness/issues/88)
+
+BW-PKE.Enc draws both encryption errors from one distribution, `(e1, e2) ∼ β^l_η2 × β_η2` (Fig. 2, line 3, physical p. 15). Corollary 1 (physical p. 23) and the variance `σ² = lNσ1²(σ1² + σ2² + σεu²)` of §5.2 (physical p. 26) also take `e1` from `B_η2`. For c128, Table 2 (physical p. 28) gives `(ηs, ηe, ηct) = (6, 6, 5)` and `δ = 2^-138.14`. The C128 `params.h` sets `KYBER_ETA1` to 6 and `KYBER_ETA2` to 5 (`params.h:53–55, 88–89`). `indcpa_enc` draws `e1` with `poly_getnoise_eta1`, from `B6`, and `e2` from `B5` (`indcpa.c:278–279`, reference C128). The other five C128 trees make the same call. The C256 and C512 trees draw `e1` with `poly_getnoise_eta2`, and there the two parameters are equal.
+
+We rebuilt 6,000 reference c128 ciphertexts under three keys from the library's own primitives. Drawing `e1` with the `η1` sampler reproduced every `u`, and drawing it with Fig. 2's `η2` sampler reproduced none. `v` matched under both, and every ciphertext decrypted correctly.
+
+Under the specification's model, a Chernoff bound reproduces Table 2 for c128, c256, c384 and c512 within 0.4 bits. With `e1 ∼ B6` it gives 2^-127.49 for c128, against 2^-138.27 with `B5`; the exact tail of the same model is 2^-134.03, against 2^-144.87. The specification sets no numeric failure target, and failures remain out of reach within 2^80 decapsulations.
+
+Fix: Draw `e1` with `poly_getnoise_eta2` in every C128 tree and regenerate the KATs, or specify `e1 ∼ B_ηe` in Fig. 2 and Corollary 1 and restate δ.
+
+### Reproducing
+
+```sh
+sh kem-08/reproduce_e1_distribution.sh
+```
+
+The script checks the cited calls in all six C128 trees and the C256 and C512 controls. It then builds the reference C128 tree with a driver that rebuilds each ciphertext's `u` under both hypotheses; the code's choice must match every `u`, and Fig. 2's none. Finally it evaluates the failure model, with c256, c384 and c512 as Table 2 controls. It takes about 20 seconds and needs NumPy.

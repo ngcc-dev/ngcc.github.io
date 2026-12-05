@@ -59,23 +59,26 @@ The archive is self-consistent and no confidentiality break is asserted. The Low
 python3 security/rbg_protocol_dependency.py --report-id kem-23-2
 ```
 
-## kem-23-3: Short ciphertexts reach Mito's fixed-offset parser
+## kem-23-3: The KEM API ignores declared input lengths and over-reads short buffers
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: All nine Mito parameter sets, reference and optimized decapsulation
+Affected: All nine Mito parameter sets, reference and optimized encapsulation and decapsulation
 Discovery: Trivial
-Exploitation: A caller-supplied short ciphertext buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated
-Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang (Shanghai AI Lab; AI-assisted discovery, human verified)
+Exploitation: A caller-supplied short ciphertext or public-key buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated
+Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang (Shanghai AI Lab; AI-assisted discovery, human verified); public-key extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-08
 Original source: [Yan, Cao, Tong and Zhang's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/767XHHZ62MOHOCT2V6HBJT43R6FTXOZV/)
+Follow-up source: [GitHub issue #84](https://github.com/ngcc-dev/ngcc-harness/issues/84)
 
 All 18 `kem_dec` wrappers discard `ct_len_bytes` and pass only `ct` to `crypto_kem_dec` (`KEM_AlgorithmInstance.c:60–66`). Its parser copies the vectors and the 32-byte salt at fixed offsets (`parsing.c:63–69`), so a genuinely short buffer is read beyond its end before any check. With a heap copy one byte shorter than the ciphertext, passed with its true length, AddressSanitizer reports a heap-buffer-overflow read in the salt copy in all nine sets of both implementation families. Honest round trips through exact-size buffers raise no report.
 
 The authors' analysis (§4.1.4) also describes recovering the adjacent byte with up to 256 decapsulation queries when that byte is stable and key equality is observable. That extension is not reproduced here, so no memory disclosure is claimed. Extended buffers are ignored past the fixed length; that alias alone is not a finding for a fixed-size ciphertext domain.
 
-The wrapper should reject any `ct_len_bytes` other than `CIPHERTEXT_BYTES` before reading the ciphertext.
+Extended on 2026-12-05: encapsulation has the same defect for the public key. The 18 `kem_enc` wrappers name `pk_len_bytes` only in their signature and pass `pk` alone to `crypto_kem_enc` (`KEM_AlgorithmInstance.c:50–58`). That function hashes `PUBLIC_KEY_BYTES` bytes of it (`mito_kem.c:88`, `symmetric.c:88–90`) and parses it again at full length (`mito_kem.c:91`). We passed a heap copy one byte shorter than the public key, with its true length. AddressSanitizer reports a read of the full public-key length ending 0 bytes after the buffer, in `pseudohash_512` called from `hash_h`, in all nine sets of both implementation families. Full-length controls are clean and round-trip. Without a sanitizer `kem_enc` returns 0, and whether the two parties' keys agree depends on the byte past the buffer. Callers that always pass the advertised public-key size are unaffected.
+
+The wrappers should reject any `ct_len_bytes` other than `CIPHERTEXT_BYTES`, and any `pk_len_bytes` other than `PUBLIC_KEY_BYTES`, before reading the buffer.
 
 ### Reproducing
 
@@ -84,6 +87,12 @@ python3 kem-23/reproduce_short_ciphertext.py
 ```
 
 The script checks the original archive against the SHA-256 above, fetching it if absent, and compiles each reference and optimized tree with AddressSanitizer, this repository's unmodified API shim and a small driver in a temporary directory. For each build it requires a clean honest round trip and a heap-buffer-overflow read in `mito_c_kem_from_string` for the one-byte-short buffer. It takes about 40 seconds and exits 77 if the compiler cannot build with AddressSanitizer.
+
+```sh
+sh kem-23/reproduce_short_public_key.sh
+```
+
+This witness checks that each `kem_enc` body uses `pk_len_bytes` only in its signature, and builds all 18 trees with AddressSanitizer in parallel. It requires a clean full-length round trip, and a full-length read in `hash_h` past a one-byte-short public-key copy. It takes about 11 seconds and exits 77 without AddressSanitizer.
 
 ## kem-23-4: The implicit-rejection key hashes uninitialised stack bytes
 
@@ -108,23 +117,31 @@ sh kem-23/reproduce_reject_key_stack.sh
 
 The witness checks `hash_j` in all 18 trees and, for each reference set, requires the hashed buffer to be longer than the bytes written into it. It also decapsulates one invalid ciphertext twice over different stack contents and reports how many sets returned two different keys; that count is informative, since it depends on the compiler's stack layout.
 
-## kem-23-5: A failed hash gives an all-zero encapsulated key
+## kem-23-5: Failed hash or seeding allocations give an all-zero encapsulated key or a publicly computable key pair
 
 Severity: Medium
 Status: Confirmed
 Layer: Implementation
 Affected: All nine Mito parameter sets, reference and optimized implementations
 Discovery: Moderate
-Exploitation: If one hash allocation fails, encapsulation returns success with an all-zero shared secret and all-zero encryption coins; no remote way to force the failure is shown
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: If one helper allocation fails, encapsulation returns success with an all-zero key or with coins an attacker can recompute, or key generation returns a working key pair whose decapsulation key anyone can compute; no remote way to force the failure is shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; witness and the `hash_i` and coin-seeding paths by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; key-generation seeding path by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-16
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/LEER3FLCOUBX4KTTDL73CCQPAZDYHIGI/)
+Follow-up source: [GitHub issue #81](https://github.com/ngcc-dev/ngcc-harness/issues/81)
 
 `crypto_kem_enc` zero-initialises `K_theta` (`mito_kem.c:81`) and fills it with `hash_g` (`:89`), a `void` wrapper around the contest's `pseudohash` (`symmetric.c:106`). The helper returns an error without writing its output when its internal allocation fails. Encapsulation then encrypts with `theta = 0` (`:90–91`), copies the zero key into `ss` (`:94`) and returns 0 (`:96`).
 
 In all 18 trees, failing that allocation once made encapsulation return 0 with a shared secret equal to the 64 zero bytes an attacker predicts. The receiver's decapsulation disagrees, so the exposure is limited to the encapsulator's copy of the key and anything it protects. A failure of the same hash during decapsulation leads to re-encryption mismatch and implicit rejection, and does not expose a key.
 
 The failing allocation is a fixed-size buffer inside the contest helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.
+
+Extended on 2026-12-05: key generation and the encryption coins drop the same statuses. `xof_init` is a `void` wrapper around `init_random_number` (`symmetric.c:50–52`). `SM3_DRNG_Instantiate` clears the context before allocating its 64-byte seed buffer, and returns without seeding it if that allocation fails (`drng.c:243–249`). Three failures matter:
+- **First allocation of `crypto_kem_keypair`** (`mito_kem.c:41`): `seed_pke` and `σ` come from the all-zero state, so every such key pair is the same fixed value.
+- **Any allocation inside `hash_i`** (`mito_pke.c:36`): `keypair_seed` keeps its zero initialiser (`mito_pke.c:24`), and the stored `seed_dk` is 64 zero bytes.
+- **Coin seeding in `mito_pke_encrypt`** (`mito_pke.c:87`): `r`, `t` and `e` come from the all-zero state. An attacker decodes `m` from the public key and ciphertext and recomputes the encapsulator's key, while the receiver rejects.
+
+In the first two cases `kem_keygen` returns 0 and the owner decapsulates normally, but anyone can compute the decapsulation key and read every later session sent to that public key. Every failing allocation is a fixed-size buffer in `drng.c` or `auxfunc.c`, so the entry stays Medium although two paths expose a long-term key.
 
 Reclassified from High to Medium on 2026-11-23. Anyone can exploit the faulted result from public data, but the failing allocation is a fixed-size buffer inside the contest's provisional helper, which a replacement need not have, and the attacker cannot cause the failure.
 
@@ -135,6 +152,12 @@ sh kem-23/reproduce_zero_encaps_key.sh
 ```
 
 The witness wraps `malloc` to fail exactly the allocation of the size `hash_g` requests and runs an unfaulted control for each set.
+
+```sh
+sh kem-23/reproduce_public_keygen_key.sh
+```
+
+The second witness fails, in turn, the DRBG seed buffer at key generation, the first `pseudohash` buffer in `hash_i`, and the DRBG seed buffer of the coin expansion, in all 18 trees. It requires the public-data attacker key to match in each faulted case and in no unfaulted control. It builds the trees in parallel and takes about 25 seconds.
 
 ## kem-23-6: The declared hash output lengths fit neither the encapsulation algorithm nor the submitted code
 

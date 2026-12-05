@@ -103,3 +103,31 @@ sh kem-20/reproduce_xof_zero_secret.sh
 ```
 
 The witness wraps `malloc` to fail exactly the targeted allocation by its size and order and compares the returned key with the attacker's value.
+
+## kem-20-4: S, R, U and V are filled and serialised column by column against the specified row-major order
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All ten MAMBA-Frost instances (Frost-128 to Frost-512, Frost-CC-128 to Frost-CC-512); reference and optimized implementations
+Discovery: Moderate
+Exploitation: An implementation that follows the specified matrix order derives a different public key from the same seed, and the submitted decapsulation implicitly rejects its ciphertexts; no security consequence
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-05
+Original source: [GitHub issue #83](https://github.com/ngcc-dev/ngcc-harness/issues/83)
+
+The specification defines `S ∈ Z^(n×ℓr)`, `R ∈ Z^(m×ℓs)`, `U ∈ Z^(n×ℓs)` and `V ∈ Z^(ℓr×ℓs)` (§2.1, physical p. 7). Section 9 serialises matrices "in row-major order unless stated otherwise" (physical p. 22), §9.6 fills the CBD draws into `S` and `R` "in increasing row-major order" (physical p. 24); nothing states otherwise. Section 9.9 requires sampling and packing to match the reference output (physical p. 26).
+
+The code stores all four transposed. Draw `t` of `XOF(0x5F ‖ seedSE)` becomes `S[t mod n][t div n]`: `kem.c:248–256` fills the array in draw order and the product `A·S` reads it as `s[k*PARAMS_N + j]` (`frost_macrify_reference.c:118`). `R` is filled the same way (`kem.c:358–366`). `U = AᵀR` and `V = B̂ᵀR + Encode(M)` are stored at `out[k*PARAMS_N + i]` and `out[k*PARAMS_NBAR_R + i]` (`frost_macrify_reference.c:194–196, 262–264, 302–307`) and packed in that order (`kem.c:385, 406`). Only `B` is row-major.
+
+A public key rebuilt from the key-generation draws with an independent `A·S` equals the library's key when `S` is filled column-major and never when it is filled row-major. Ciphertexts rebuilt from the same coins in the specified order, or with only one of `R`, `U`, `V` in that order, decapsulate to a different key in every trial; the code-order rebuild equals the library ciphertext. From the same seed the packed `S` in the secret key is the same byte string under both readings. The CBD draws and dithers are independent and identically distributed, so the order changes no distribution.
+
+Fix: state in §9 and §9.6 that the draws fill `Sᵀ` and `Rᵀ` row by row and that `U`, `V` and `S` are serialised as `Uᵀ`, `Vᵀ` and `Sᵀ`.
+
+### Reproducing
+
+```sh
+sh kem-20/reproduce_matrix_order.sh
+```
+
+The witness includes the unmodified core of each reference tree, rebuilds the public key and ciphertext in both orders with its own expansion of `A`, and decapsulates them with `crypto_kem_dec`; the code-order rebuilds are the controls. About a minute; `NGCC_LONG=1` adds the optimized trees.

@@ -95,6 +95,28 @@ grep -n '_pext_u64' &quot;$d/performance-optimized/BW_KEM_C256_AVX2/BWcoding.c&q
   kem-08/Implementations/Reference_Implementation/BW_KEM_C128
 </code></pre>
 <p>This is a source witness. The listing shows the select followed by the failure return in <code>kem_dec</code>.</p>
+<h2 class="issue-heading" id="kem-08-4-bw-kem-c128-draws-the-encryption-error-e1-from-b6-while-fig-2-and-the-stated-failure-rate-use-b5">kem-08-4: BW-KEM-c128 draws the encryption error e1 from B6, while Fig. 2 and the stated failure rate use B5</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>BW-KEM-c128 in all six C128 trees (reference, performance- and resource-optimized AVX2, ARM reference, m4fspeed, m4fstack); C256 and C512 are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None; c128 ciphertexts differ from those of Fig. 2, and by the method that reproduces Table 2 the submitted code fails at 2^-127.5 rather than 2^-138.3, so about 2^-47.5 failures are expected in 2^80 decapsulations</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/88">GitHub issue #88</a></p>
+<p>BW-PKE.Enc draws both encryption errors from one distribution, <code>(e1, e2) ∼ β^l_η2 × β_η2</code> (Fig. 2, line 3, physical p. 15). Corollary 1 (physical p. 23) and the variance <code>σ² = lNσ1²(σ1² + σ2² + σεu²)</code> of §5.2 (physical p. 26) also take <code>e1</code> from <code>B_η2</code>. For c128, Table 2 (physical p. 28) gives <code>(ηs, ηe, ηct) = (6, 6, 5)</code> and <code>δ = 2^-138.14</code>. The C128 <code>params.h</code> sets <code>KYBER_ETA1</code> to 6 and <code>KYBER_ETA2</code> to 5 (<code>params.h:53–55, 88–89</code>). <code>indcpa_enc</code> draws <code>e1</code> with <code>poly_getnoise_eta1</code>, from <code>B6</code>, and <code>e2</code> from <code>B5</code> (<code>indcpa.c:278–279</code>, reference C128). The other five C128 trees make the same call. The C256 and C512 trees draw <code>e1</code> with <code>poly_getnoise_eta2</code>, and there the two parameters are equal.</p>
+<p>We rebuilt 6,000 reference c128 ciphertexts under three keys from the library's own primitives. Drawing <code>e1</code> with the <code>η1</code> sampler reproduced every <code>u</code>, and drawing it with Fig. 2's <code>η2</code> sampler reproduced none. <code>v</code> matched under both, and every ciphertext decrypted correctly.</p>
+<p>Under the specification's model, a Chernoff bound reproduces Table 2 for c128, c256, c384 and c512 within 0.4 bits. With <code>e1 ∼ B6</code> it gives 2^-127.49 for c128, against 2^-138.27 with <code>B5</code>; the exact tail of the same model is 2^-134.03, against 2^-144.87. The specification sets no numeric failure target, and failures remain out of reach within 2^80 decapsulations.</p>
+<p>Fix: Draw <code>e1</code> with <code>poly_getnoise_eta2</code> in every C128 tree and regenerate the KATs, or specify <code>e1 ∼ B_ηe</code> in Fig. 2 and Corollary 1 and restate δ.</p>
+<h3 id="reproducing_3">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-08/reproduce_e1_distribution.sh
+</code></pre>
+<p>The script checks the cited calls in all six C128 trees and the C256 and C512 controls. It then builds the reference C128 tree with a driver that rebuilds each ciphertext's <code>u</code> under both hypotheses; the code's choice must match every <code>u</code>, and Fig. 2's none. Finally it evaluates the failure model, with c256, c384 and c512 as Table 2 controls. It takes about 20 seconds and needs NumPy.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

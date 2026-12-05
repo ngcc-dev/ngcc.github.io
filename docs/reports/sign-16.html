@@ -153,6 +153,28 @@
 sed -n '93p' &quot;$d/sign_ring.c&quot;; sed -n '87p' &quot;$d/parameters.h&quot;; sed -n '93p' &quot;$d/hash_domain.h&quot;
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="sign-16-7-the-samplers-apply-the-key-decoding-map-dec_b-to-the-xof-fields-which-the-specified-d_a-d_y-and-d_s-do-not">sign-16-7: The samplers apply the key-decoding map Dec_b to the XOF fields, which the specified D_A, D_y and D_s do not</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Octarine-128, -256 and -512; reference, optimized and additional implementations</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A signer or verifier that samples <code>A</code> as Section 4 specifies derives a different matrix and does not interoperate in either direction; no forgery and no change of distribution</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-05</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/89">GitHub issue #89</a></p>
+<p>Section 4 expands <code>A</code> from <code>B_(i,j′) = XOF_A(ρ, i, j′; 768)</code> and sets <code>α_(i,j) = B[3j″] + B[3j″+1]·2^8 + B[3j″+2]·2^16</code>, a coefficient of <code>Z_q</code> with <code>q = 2^24</code> (physical p. 19). The map <code>Dec_b(u) = 2^(b−1) − 1 − u</code> is defined only for unpacking serialised keys and signatures (physical p. 21).</p>
+<p>The code samples through its unpacking routines. <code>poly_uniform_public_x4</code> hands each XOF stream to <code>subpoly_unpack</code> (<code>arith/uniform.c:35–38</code>), whose 24-bit case stores <code>0x7fffff − x</code> (<code>arith/packing.c:528</code>); <code>y</code> and <code>s1</code> are unpacked the same way (<code>arith/uniform.c:68–71, 95</code>; <code>arith/packing.c:11</code>). The XOF inputs, lengths and bit order otherwise follow the text. As <code>2^23 − 1 − α ≡ α (mod 2^24)</code> has no solution, every coefficient of <code>A</code> differs. On streams built from the specification's <code>AOX1</code> encoding, none of the 1,024, 2,048 and 5,120 coefficients at the three levels agrees with <code>α</code>, and all agree with <code>Dec_24(α)</code>. A build whose <code>D_A</code> follows Section 4 accepts its own signatures, but it rejects every submitted signature and the submitted verifier rejects all of its signatures.</p>
+<p>For <code>y</code> and <code>s1</code> the printed fields <code>ξ</code> and <code>σ</code> lie in <code>[0, 2γ1)</code> and <code>[0, 2η)</code>, while the text states <code>[−γ1, γ1 − 1]</code> and <code>[−η, η − 1]</code> (physical p. 20); about half of the fields fall outside, and no map is given. The code's map is <code>Dec_b</code>. Because <code>Dec_b</code> is a bijection on <code>b</code>-bit values, the code's <code>A</code>, <code>y</code> and <code>s1</code> have the specified uniform distributions, and there is no security consequence.</p>
+<p>Fix: write the Section 4 coefficients as <code>Dec_b</code> of the fields, for example <code>α_(i,j) = Dec_24(…)</code>, as the code and KATs do.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-16/reproduce_sampler_map.sh
+</code></pre>
+<p>The witness compares the unmodified samplers with the Section 4 formulas on XOF streams built from the specification text, then exchanges signatures between the submitted build and a build whose <code>D_A</code> follows Section 4. A build with the same replacement but the code's map is the control. About 30 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
