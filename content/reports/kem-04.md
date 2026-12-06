@@ -160,3 +160,35 @@ sed -n '11,72p' kem-04/Implementations/Reference_Implementation/bag_piglet128/sr
 ```
 
 This is a source witness.
+
+## kem-04-7: A failed XOF allocation samples the secret key or the encryption coins from the public seed
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: BAG-Piglet-128, -256, -384 and -512, reference and optimized implementations (identical files)
+Discovery: Moderate
+Exploitation: If one fixed-size helper allocation fails, key generation publishes a key whose decryption key anyone recomputes from it, or encapsulation returns a session key anyone computes from the public key and ciphertext; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; session-key recovery from the ciphertext by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #110](https://github.com/ngcc-dev/ngcc-harness/issues/110)
+
+Both `sm3_xof` wrappers discard the status of the contest's `pseudoXOF` (`src/scheme/bag_piglet.c:16–19`, `src/common/ccakem.c:16–19`). The helper returns without writing its output when one of its fixed-size allocations fails (`auxfunc.c:486–497`). BAG-Piglet's own allocations abort on failure (`bag_piglet.c:50–54, 167–170`), and `kem_keygen`, `kem_enc` and `kem_dec` return 0 (`src/kat/KEM_AlgorithmInstance.c:40, 51, 62`).
+
+Algorithm 1 (physical p. 6) derives `h` from `shake256(ρ)`, the secret `(x, y)` from `shake256(σ)` and the coins from `shake256(θ)`. The code expands `pk_seed` (ρ) into the heap buffer `output` and then overwrites it with the secret expansion: `sk_seed` in key generation (`bag_piglet.c:62, 77`) and the coin in encryption (`:171, 193`). If the second expansion fails, `output` keeps `XOF(ρ)`, and ρ is the first field of `pk`:
+
+- Key generation returns 0 with a public key whose PKE secret anyone gets by running the key generation with ρ for both seeds. In all eight trees that key decrypted fresh encapsulations and, with the KEM key derivation (`ccakem.c:47–72`), gave each sender's session key. The owner's `kem_dec` re-derives the true secret (`ccakem.c:129–130`) and disagrees with every sender.
+- Encapsulation returns 0 with coins `XOF(ρ)`. `Enc(pk, m; ρ)` is affine in the bits of `m`, so `m` and then the session key follow from `pk` and `ct` by linear algebra over GF(2), in all eight trees. The recipient rejects.
+- A failed session-key KDF (`ccakem.c:112, 142`) returns the caller's unwritten buffer.
+
+Every failing allocation is a fixed-size buffer in the contest helper, hence Medium.
+
+Fix: Check the status in both wrappers, as the code already does for its own allocations, and use separate buffers for the public and secret expansions.
+
+### Reproducing
+
+```sh
+sh kem-04/reproduce_xof_alloc_failure.sh
+```
+
+The witness checks the cited lines, builds the eight trees with the CMake flags, fails the first allocation of the chosen `pseudoXOF` call, and recovers the keys from `pk` and `ct` only. Unfaulted controls must not match. It takes about 60 seconds.

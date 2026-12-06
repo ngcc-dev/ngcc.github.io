@@ -158,6 +158,26 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforu
 <pre><code class="language-sh">sh hash-19/reproduce_rotate_zero.sh
 </code></pre>
 <p>The witness needs an x86-64 Clang. For all twelve trees it builds with GCC and with Clang <code>-O2</code>, generates KAT_2_12 files with the submitted generator, compares them with <code>kat.sha256</code>, and tests the digest-word relation. The SSE2 trees and masked-<code>rotl</code> copies are the controls. It takes about 20 seconds.</p>
+<h2 class="issue-heading" id="hash-19-7-declared-lengths-within-1152-bits-of-264-wrap-the-padded-buffer-size">hash-19-7: Declared lengths within 1,152 bits of 2^64 wrap the padded-buffer size</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All six MoFang reference and six optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>AddressSanitizer reports a memcpy of about 2^61 bytes into a zero-byte allocation only when the caller declares a message of at least 2^64 − 1152 bits that it does not supply; such a message cannot be held in memory</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/136">GitHub issue #136</a></p>
+<p><code>hash_MDP</code> computes <code>padded_input_len_bits = ((input_len_bits + 1152) / 1152) * 1152</code>, allocates a buffer of that many bits (in bytes) and copies <code>input_len_bits / 8</code> message bytes into it (reference <code>MoFang-512/CryptHash_AlgorithmInstance.c:202,204,211</code>; the same in the other eleven trees). For declared lengths from 2^64 − 1152 to 2^64 − 1 bits the sum wraps to zero, <code>malloc(0)</code> returns a pointer that passes the <code>NULL</code> check, and <code>memcpy</code> writes about 2^61 bytes into it. One bit length lower, the 2^61-byte allocation fails and the call returns −1. The call requires messages of up to 2^64 − 1 bits, but such a message cannot be held in memory, so only a caller that declares a length it does not supply reaches this.</p>
+<p>Fix: Return an error when <code>input_len_bits &gt; UINT64_MAX − 1152</code>, or compute the block count as <code>input_len_bits / 1152 + 1</code>.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-19/reproduce_length_wrap.sh
+</code></pre>
+<p>The witness builds all twelve trees with AddressSanitizer, passes a 4 KiB buffer with declared lengths 2^64 − 1152 bits (the memcpy must write past a 1-byte region) and 2^64 − 1153 bits (must return −1), and takes about five seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

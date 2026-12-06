@@ -125,3 +125,29 @@ The specification defines this expander itself, a PRNG "constructed based on the
 ```sh
 python3 security/rbg_protocol_dependency.py --report-id sign-32-4
 ```
+
+## sign-32-5: The F3 decoder accepts an unused trit code and padding bits, so signatures and public keys have aliases
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: UVW-128, -256 and -512, reference and optimized implementations (padding aliases at UVW-128 and UVW-512 only)
+Discovery: Moderate
+Exploitation: Swapping the two bit planes of a signature's error vector, or setting its padding bits, gives a byte-distinct signature that the verification predicate accepts for the same message; public keys have aliases too; no fresh-message forgery
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #131](https://github.com/ngcc-dev/ngcc-harness/issues/131)
+
+UVW claims EUF-CMA (§3.1, physical p. 21) and defines `pk = R` and `σ = (e, r)` over F3 (Algorithms 6–8, pp. 13–14). The code stores each vector as two 64-bit bit planes `(r0, r1)`, writing 0, 1 and 2 as (0,0), (1,0) and (1,1) with zero padding, and `deserialize_pk` and `deserialize_sn` copy the words unchecked (`SIG_AlgorithmInstance.c:68–79,94–106`). `vf3_get_element` returns `r0 + r1` (`fq_arithmetic/vf3.c:110–115`), which the transpose and the vector–matrix product use (`mf3.c:147–175`), and `vf3_hamming_weight` counts `r0 | r1` masked to the length (`vf3.h:226–238`, optimized `:42–64`). The code (0,1) therefore reads as 1 and padding bits are never read. In an honest signature `r1` is a subset of `r0`, so swapping the planes of `e` recodes every 1 as (0,1) and leaves `uvw_verify` (`uvw.c:507–532`) with the same inputs.
+
+`sig_verify` discards `uvw_verify`'s verdict and returns success, so we recorded the verdict itself. For an honest UVW-128 key and signature, reference and optimized builds accepted the plane-swapped signature, the signature with its 28 padding bits set, and a public key with every row's planes swapped and padding set. A changed message, one changed trit of `e` and the negated key were rejected. Key and signature pairs constructed to satisfy the verification equation gave the same results at all three levels in both trees; UVW-256 (k = 9600) has no padding bits. The honest UVW-128 signature, with 2,158 ones, has 2^2186 accepted encodings.
+
+Fix: When decoding, reject any word with `~r0 & r1` nonzero or a set bit past the vector length.
+
+### Reproducing
+
+```sh
+sh sign-32/reproduce_trit_aliases.sh
+```
+
+The script builds UVW-128 and UVW-256 in both trees with their Makefile flags and wraps `uvw_verify` at link time only to record its verdict. It uses constructed pairs and requires each alias to be accepted and each control rejected; it takes about 40 seconds. `NGCC_LONG=1` adds UVW-512 and honest UVW-128 key pairs in both trees (about 5 minutes).

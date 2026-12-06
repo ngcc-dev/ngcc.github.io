@@ -71,3 +71,35 @@ make -C kem-16 reproduce-multi-instance
 ```
 
 The first command requires NumPy and SciPy, hash-pins the estimator and checks each target crossing; set `NGCC_ESTIMATOR_PYTHON` to a suitable Python executable if they are not available to `python3`. The native witness links the submitted code and validates syndrome formation, rotations, decoded-message recovery, session-key recovery and a wrong-output control on all four shipped sets.
+
+## kem-16-3: A failed allocation in HARE's symmetric wrappers returns success with a publicly computable key pair or an all-zero key
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: HARE-128, HARE-256, HARE-384 and HARE-512, reference and optimized x86 implementations; the ARM SVE trees compile the same `_shared/hare_core/common` files (by source)
+Discovery: Moderate
+Exploitation: If one fixed-size allocation fails in key generation, `kem_keygen` returns 0 with a working key pair whose decapsulation key anyone can compute, so every session sent to it is readable; in encapsulation, `kem_enc` returns 0 with `K = 0`; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #95](https://github.com/ngcc-dev/ngcc-harness/issues/95)
+
+HARE's wrappers in `_shared/hare_core/common/symmetric_api_pkc.c` return `void`. `xof_get_bytes`, `hash_i` and `hash_g` allocate framing buffers (`:118–119`, `:179`, `:207`) and write zeros to their output when an allocation fails or the contest `pseudoXOF` reports an error (`:120–138`, `:180–193`, `:208–221`). `crypto_kem_keypair` and `crypto_kem_enc` return 0 unconditionally (`common/kem.c:83`, `:151`). Algorithms 6 and 3 (physical pp. 10, 9) derive `seed_PKE` and the PKE seeds from a fresh `seed_KEM`; one failed allocation gives instead:
+
+- `xof_get_bytes(seed_PKE)` (`kem.c:55`): `seed_PKE = 0`, so the key pair is HARE-PKE.KeyGen(0);
+- `hash_i` in `hqc_pke_keygen` (`ref/hqc.c:44`): both PKE seeds are zero, and the stored `dk_PKE` is `0^SEED_BYTES`;
+- `hash_g` in encapsulation (`kem.c:122`): `K = 0` and `θ = 0`.
+
+Failing HARE's own framing allocation in the first two cases made two key generations from different DRBG seeds return the same public key, at all four levels in both trees. A key built from public data only (`pk` with KeyGen(0)'s `dk_PKE`, or with `dk_PKE = 0`) decapsulated an honest sender's key, and the owner's round trip still worked. Failing the helper's first `pseudoXOF` buffer instead gave the same key pair. The `hash_g` fault returned 0 with an all-zero key, which the receiver rejects. Unfaulted controls showed none of this.
+
+The failing allocations are HARE's own and fixed in size (`SEED_BYTES + 1` and `3·SEED_BYTES + 1` bytes), so the attacker does not choose when they fail. The key-generation result, however, exposes a long-term key for good: it is one constant per level, recognisable from its public key. Hence High; the encapsulation path alone would be Medium.
+
+Fix: Return a status from the wrappers through `hqc_pke_keygen`, `crypto_kem_keypair` and `crypto_kem_enc`, and clear the outputs on failure.
+
+### Reproducing
+
+```sh
+sh kem-16/reproduce_keygen_alloc_failure.sh
+```
+
+The witness checks the cited lines, builds the reference sets with the CMake reference flags and the optimized sets with its x86 flags, and fails one allocation inside a chosen wrapper call. Each faulted key generation must let the public-data key decapsulate, and no unfaulted control may. It takes about 30 seconds.

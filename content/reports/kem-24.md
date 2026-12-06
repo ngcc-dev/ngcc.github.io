@@ -114,3 +114,33 @@ sh kem-24/reproduce_matrix_truncation.sh
 ```
 
 The witness checks the three Scabbard-128 unpackers, then builds archived `gen_a` at each level and compares eight matrices with Algorithm 2 applied to the same XOF output. At Scabbard-128, 30,609 of 41,472 coefficients differ, and positions 1–3 never exceed 255. Scabbard-256 and Scabbard-512 match exactly.
+
+## kem-24-5: If every secret-sampling allocation after the first fails, key generation returns a secret that anyone recovers from the public key
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: Scabbard-128, Scabbard-256 and Scabbard-512, reference and optimized implementations (Cortex-M4 `gen_s_packed` identical by source); recovery run at Scabbard-128 and -256, estimated at -512
+Discovery: Moderate
+Exploitation: If the helper's allocations fail for every secret polynomial after the first (ℓ − 1 failures in one key generation), `kem_keygen` returns 0 with a working key pair whose ℓ secret polynomials are equal; anyone recovers that secret from the public key by lattice reduction, in seconds to minutes at Scabbard-128 and -256 (about 2^65 estimated at -512), and decapsulates every later encapsulation to it; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; lattice recovery from the public key by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #111](https://github.com/ngcc-dev/ngcc-harness/issues/111)
+
+Algorithm 3 (physical p. 8) gives each of the ℓ secret polynomials its own PRF output. `gen_s` instead decodes all of them from one stack buffer (`polyvec.c:41, 48`) and ignores the status of the contest `pseudoXOF` (`:46`). That helper returns before writing its output when its message or output allocation fails (`auxfunc.c:486, 493`), so `cbd` reads the previous polynomial's bytes and `s_i = s_{i−1}`; for `i = 0` it reads stack residue. `indcpa_keypair` has no error path, and `kem_keygen` returns 0 (`KEM_scabbard256.c:56, 66`), although its header promises a negative code on failure (`KEM_scabbard256.h:49`).
+
+If the calls from `s_1` onward fail, `s = (s_0, …, s_0)` and the public key is `b_j = ⌊(Σ_i A_ij)·s_0 + h⌉`: ℓn rounding samples in only n = 64, 128 or 256 unknowns. At the Makefile flags, all six x86 builds returned rc 0 with equal polynomials and a key pair that decapsulated 8 of 8 honest encapsulations. An attacker holding only `pk` built this instance with the tree's own `gen_a` and `matrix_vector_mul`. BKZ recovered `s_0` at block size 10 in 1.8 s at Scabbard-128 (dimension 165) and at block size 40 in about 190 s at Scabbard-256 (dimension 289). The recovered key decapsulated 8 of 8 honest encapsulations, and the same reduction found nothing for an unfaulted key. Modelled as LWE with n unknowns, ℓn samples and a rounding error uniform modulo q/p, the lattice estimator gives 2^38.6, 2^40.6 and 2^65.1 for the three rank-one instances; the Scabbard-512 recovery was not run.
+
+Every failing allocation is a fixed-size buffer inside the contest helper, which a caller cannot size, and no remote trigger is shown, so the entry is Medium although the exposed key is long-term. After a single failure the secret keeps rank ℓ−1, and no recovery is claimed. The same unchecked calls let a failed final KDF in `kem_dec` return the caller's unwritten `ss` with rc 0 (`KEM_scabbard256.c:129`).
+
+Fix: Return the `pseudoXOF` status from `gen_a` and `gen_s` through `indcpa_keypair`, and have the KEM functions clear their outputs and return an error on failure.
+
+### Reproducing
+
+```sh
+sh kem-24/reproduce_rank1_keygen.sh
+NGCC_LONG=1 sh kem-24/reproduce_rank1_keygen.sh
+LATTICE_ESTIMATOR_PATH=../lattice-estimator sage -python kem-24/reproduce_rank1_estimate.py
+```
+
+The witness builds the six x86 trees with `malloc` wrapped and fails one or all `gen_s` allocations; an unfaulted control must keep ℓ distinct polynomials. With fpylll it recovers `s_0` from `pk` at Scabbard-128 (about 40 s in total) and, with `NGCC_LONG=1`, at Scabbard-256 (about 5 minutes), requiring 8 of 8 decapsulations; for an unfaulted key the solver must find nothing. The estimator script reads n, ℓ, q, p and η from `params.h` and needs lattice-estimator commit 53da598; it takes about 30 seconds.

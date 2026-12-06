@@ -125,6 +125,27 @@
 sed -n '762,780p' &quot;hash-11/Garnet/Implementations/API_CryptHash/Implementations/Reference_Implementation/Garnet/Garnet_768.c&quot;
 </code></pre>
 <p>This is a source witness. The recomputation of the two states is not part of it.</p>
+<h2 class="issue-heading" id="hash-11-6-the-optimized-assembly-for-garnet-512-at-rates-512-to-896-drops-the-padding-bit-of-byte-aligned-messages">hash-11-6: The optimized assembly for Garnet-512 at rates 512 to 896 drops the padding bit of byte-aligned messages</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Garnet-512 optimized x86-64 assembly at rates 512, 640, 768 and 896 bits (<code>Optimized_Implementation/Garnet_512_{512,640,768,896}</code>; KAT labels <code>Garnet_512_Cap512</code> to <code>Cap896</code>); the reference implementation and the rate-1024 assembly are not affected; the Garnet-768 and Garnet-1024a assembly was not checked</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>For every byte-aligned message whose byte length is not a multiple of 16, including "abc", the four files return a digest that differs from the specification and the reference, failing 480 of the 4,097 KAT_2_12 vectors; the encoding stays injective, and no collision was found</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/137">GitHub issue #137</a></p>
+<p>Eq. (1) (§2.2, physical p. 4) appends a single 1 bit and zeros up to a multiple of 128 bits. For a byte-aligned message, <code>pad_message</code> writes 0x80 at <code>msg[byte_num]</code>, in the reference and in each assembly file (<code>Garnet_512_512.S:539</code>). The reference <code>garnet_512</code> copies the last partial 128-bit word together with that byte, <code>memcpy(lastblock, message + i, (byte_num &amp; 0xf) + 1)</code> (<code>Garnet_512_512.c:687</code>; <code>Garnet_512_640.c:690</code>, <code>Garnet_512_768.c:691</code>, <code>Garnet_512_896.c:691</code>). The assembly's <code>.L_copy_last_bytes</code> loop copies only <code>byte_num &amp; 0xf</code> bytes (<code>Garnet_512_512.S:413–425</code>, where a comment says an extra <code>inc rcx</code> was removed; <code>Garnet_512_640.S:420–431</code>, <code>Garnet_512_768.S:426–437</code>, <code>Garnet_512_896.S:433–444</code>). The padding bit is therefore lost whenever <code>mlength</code> is a multiple of 8 and <code>byte_num</code> is not a multiple of 16. Other lengths carry the bit inside the last counted byte or take a branch that writes 0x80. The rate-1024 file keeps <code>inc rcx</code> (<code>Garnet_512/Garnet_512.S:439–440</code>).</p>
+<p>Linked through a <code>CryptHash_512</code> with the reference adapter's steps and run through the submitted KAT generator, each of the four files gets exactly the 480 byte-aligned vectors with <code>byte_num mod 16 ≠ 0</code> wrong and the other 3,617 right. With <code>inc rcx</code> inserted, the output matches the <code>kat.sha256</code> digest of the official file. The message length is absorbed after the last block, so distinct messages still give distinct permutation inputs. The submitted <code>CMakeLists.txt</code> builds only the rate-1024 and Garnet-768 assembly; the four files ship with their own benchmark <code>main.c</code>, which hashes a 477-bit message and does not show the defect.</p>
+<p>Fix: Copy <code>(byte_num &amp; 0xf) + 1</code> bytes when <code>mlength</code> is a multiple of 8, as the reference does.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-11/reproduce_asm_padding.sh
+</code></pre>
+<p>For each rate the witness regenerates KAT_2_12 from the reference (checked against <code>hash-11/kat.sha256</code>), from the unmodified assembly and from a copy with <code>inc rcx</code> inserted. It requires the mismatches to be exactly the 480 byte-aligned lengths and the patched copy to match. The rate-1024 assembly is the control. It needs an x86-64 host and takes about 20 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

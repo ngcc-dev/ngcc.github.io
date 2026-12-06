@@ -218,3 +218,60 @@ python3 kex-02/reproduce_short_messages.py
 ```
 
 The source certificate checks all three receive functions in all three submitted parameter sets. It does not execute malformed exchanges.
+
+## kex-02-8: A failed hash allocation in key generation makes the C256/C512 long-term key public
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: AFS_KEX_C256 and AFS_KEX_C512 in all five trees (reference, the AVX2 package's reference, AVX2 resource- and performance-optimized, ARM Cortex-M4 reference); C128 is not affected
+Discovery: Moderate
+Exploitation: If one fixed-size allocation inside the contest pseudohash fails during `kex_init_a` or `kex_init_b`, the call returns 0 with a long-term pair `(pk_s, sk_s)` that is the same public value for every party; anyone who then completes one session with that party holds its composite secret key and can act as it; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; impersonation witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #105](https://github.com/ngcc-dev/ngcc-harness/issues/105)
+
+`kex_init_self` takes `(pk_s, sk_s)` from `crypto_kem_keypair_derand` (`KEX_AlgorithmInstance.c:66`, reference C256), which derives `(ρ, σ)` with `kyber_iccs_hash_g` (`indcpa.c:218`). At C256 and C512 that hash is the contest `pseudohash`, which allocates a copy of its input first (`auxfunc.c:229`, `:358`) and returns an error without output if that fails. `hash_g` then zeroes `(ρ, σ)` and returns `void` (`symmetric-iccs.c:31–35`), key generation returns 0 (`kem.c:37`), and `kex_init_a` and `kex_init_b` return 0 without checking `kex_init_self` (`:128–129, 137–138`). The stored composite secret is `csk = sk_s + sk_e` (`:81`), and each peer recovers the other party's `seed_e` in pass 3 or 4 (`:233–240, 262–269`).
+
+Failing that 35-byte (C256) or 67-byte (C512) allocation once made `kex_init_b` return 0 with identical `pk_s` and `sk_s` for two DRBG seeds, with `ρ = 0`; `cpk` still differed. An attacker ran one ordinary session with such a B as initiator, using its own key pair, read `seed_B` from its own state, and added `sk_e(seed_B)` to the `sk_s` from its own faulted key generation. The result equalled B's composite secret apart from `z`. With it the attacker answered an honest initiator as B: the initiator's pass 3 accepted and both derived the same session key. Against an unfaulted B the same steps failed (pass 3 returned −1). At C128 `hash_g` is SM3, which does not allocate.
+
+The allocation has a fixed size and is inside the contest helper, which a replacement need not have, so the entry is Medium although the exposed key is long-term.
+
+Fix: Propagate the `pseudohash` status through `hash_g` and `crypto_kem_keypair_derand`, and return `kex_init_self`'s status from `kex_init_a` and `kex_init_b`.
+
+### Reproducing
+
+```sh
+sh kex-02/reproduce_hash_alloc_failure.sh
+```
+
+The witness checks the cited lines, builds C128, C256 and C512 with `malloc` wrapped, fails the first allocation of `kex_init_b`, and runs the impersonation against a faulted and an unfaulted B; C128 is the negative control. It takes about 3 seconds.
+
+## kex-02-9: AFS-KEX C128 draws the encryption error e1 from B6, while Fig. 1 and the stated failure rates use B5
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: AFS_KEX_C128 in all five C128 trees (reference, the AVX2 package's reference, AVX2 resource- and performance-optimized, ARM Cortex-M4 reference); C256 and C512 are not affected
+Discovery: Moderate
+Exploitation: C128 ciphertexts differ from those of Fig. 1, so a peer that follows Fig. 1 completes no session with the submitted code, and by Theorem 7.2's criterion a composite-key decapsulation fails at 2^-62.1 rather than 2^-67.6; with the specified one-session use of each composite key no failures accumulate, but under the submitted wrapper, which keeps the composite key, the expected honest failures in 2^80 decapsulations rise from below one to about 2^5.7; recovering a key from such failures has not been costed
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #107](https://github.com/ngcc-dev/ngcc-harness/issues/107)
+
+BW-PKE.Enc draws both encryption errors from one distribution, `(e1, e2) := SampleE_η2(r) ∈ B^k_η2 × B_η2` (Fig. 1, line 3, physical p. 9). Fig. 14 repeats this for AFS-PKE-BW (physical p. 44), and Theorem 7.2 takes e1 from it (physical p. 45). For C128, Table 1 (physical p. 17) gives `(ηs, ηe, ηct) = (6, 6, 5)`. The C128 `params.h` sets `KYBER_ETA1` to 6 and `KYBER_ETA2` to 5 (`params.h:53–55, 88–89`), and `indcpa_enc` draws e1 with `poly_getnoise_eta1`, from B6, and e2 from B5 (`indcpa.c:311–312`, reference C128). The other four C128 trees make the same call; the C256 and C512 trees draw e1 with `poly_getnoise_eta2`.
+
+We rebuilt all 3,200 BW-PKE encryptions of 800 reference C128 sessions (pass-1 and pass-2 encapsulations and the re-encryptions in decapsulation) from the library's own primitives. Drawing e1 from B6 reproduced every u, and drawing it from B5 none; v matched both. When the pass-1 ciphertext was replaced by the one Fig. 1 gives for the same message and coins, the unmodified parties completed 0 of 400 sessions, against 400 of 400 without the change.
+
+Theorem 7.2's criterion gives a composite-key failure rate of 2^-67.6 with e1 from B5, close to Table 1's δ_AFS = 2^-67.98, and 2^-62.1 with B6. The nearest-point decoder of `BWcoding.c` fails at 2^-80.3 and 2^-74.4. The specification accepts these per-decapsulation rates because each composite key serves one session (physical pp. 22 and 25), and with that use the higher rate has no security consequence. The submitted wrapper, however, decapsulates every session under the same composite key (`KEX_AlgorithmInstance.c:81`). Under that reuse the decoder model gives about 2^5.6 to 2^5.8 expected failures in 2^80 honest decapsulations with e1 from B6, against 2^-0.3 to 2^-0.1 with B5, so this defect is what brings failures within the query budget once the key is kept. A peer that runs sessions with the key holder would see each failure. The accumulation itself comes from the reuse, which the specification does not allow, and no key recovery from the failures has been costed, so the entry stays Low.
+
+Fix: Draw e1 with `poly_getnoise_eta2` in every C128 tree and regenerate the KATs, or specify e1 ∼ B_ηe in Figs. 1 and 14 and restate δ and δ_AFS.
+
+### Reproducing
+
+```sh
+sh kex-02/reproduce_e1_distribution.sh
+python3 kex-02/reproduce_natural_failures.py
+```
+
+The first script checks the cited calls in the five C128 trees and the C256 and C512 controls, rebuilds every encryption of 800 reference C128 sessions under both hypotheses, and runs the Fig. 1 interoperability test, in about 4 seconds. The second evaluates the failure model for both e1 widths in about 7 seconds.

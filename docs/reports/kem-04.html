@@ -154,6 +154,33 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 sed -n '11,72p' kem-04/Implementations/Reference_Implementation/bag_piglet128/src/common/ccakem.c
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="kem-04-7-a-failed-xof-allocation-samples-the-secret-key-or-the-encryption-coins-from-the-public-seed">kem-04-7: A failed XOF allocation samples the secret key or the encryption coins from the public seed</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>BAG-Piglet-128, -256, -384 and -512, reference and optimized implementations (identical files)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size helper allocation fails, key generation publishes a key whose decryption key anyone recomputes from it, or encapsulation returns a session key anyone computes from the public key and ciphertext; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; session-key recovery from the ciphertext by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/110">GitHub issue #110</a></p>
+<p>Both <code>sm3_xof</code> wrappers discard the status of the contest's <code>pseudoXOF</code> (<code>src/scheme/bag_piglet.c:16–19</code>, <code>src/common/ccakem.c:16–19</code>). The helper returns without writing its output when one of its fixed-size allocations fails (<code>auxfunc.c:486–497</code>). BAG-Piglet's own allocations abort on failure (<code>bag_piglet.c:50–54, 167–170</code>), and <code>kem_keygen</code>, <code>kem_enc</code> and <code>kem_dec</code> return 0 (<code>src/kat/KEM_AlgorithmInstance.c:40, 51, 62</code>).</p>
+<p>Algorithm 1 (physical p. 6) derives <code>h</code> from <code>shake256(ρ)</code>, the secret <code>(x, y)</code> from <code>shake256(σ)</code> and the coins from <code>shake256(θ)</code>. The code expands <code>pk_seed</code> (ρ) into the heap buffer <code>output</code> and then overwrites it with the secret expansion: <code>sk_seed</code> in key generation (<code>bag_piglet.c:62, 77</code>) and the coin in encryption (<code>:171, 193</code>). If the second expansion fails, <code>output</code> keeps <code>XOF(ρ)</code>, and ρ is the first field of <code>pk</code>:</p>
+<ul>
+<li>Key generation returns 0 with a public key whose PKE secret anyone gets by running the key generation with ρ for both seeds. In all eight trees that key decrypted fresh encapsulations and, with the KEM key derivation (<code>ccakem.c:47–72</code>), gave each sender's session key. The owner's <code>kem_dec</code> re-derives the true secret (<code>ccakem.c:129–130</code>) and disagrees with every sender.</li>
+<li>Encapsulation returns 0 with coins <code>XOF(ρ)</code>. <code>Enc(pk, m; ρ)</code> is affine in the bits of <code>m</code>, so <code>m</code> and then the session key follow from <code>pk</code> and <code>ct</code> by linear algebra over GF(2), in all eight trees. The recipient rejects.</li>
+<li>A failed session-key KDF (<code>ccakem.c:112, 142</code>) returns the caller's unwritten buffer.</li>
+</ul>
+<p>Every failing allocation is a fixed-size buffer in the contest helper, hence Medium.</p>
+<p>Fix: Check the status in both wrappers, as the code already does for its own allocations, and use separate buffers for the public and secret expansions.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-04/reproduce_xof_alloc_failure.sh
+</code></pre>
+<p>The witness checks the cited lines, builds the eight trees with the CMake flags, fails the first allocation of the chosen <code>pseudoXOF</code> call, and recovers the keys from <code>pk</code> and <code>ct</code> only. Unfaulted controls must not match. It takes about 60 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

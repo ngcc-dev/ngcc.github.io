@@ -121,3 +121,29 @@ sed -n '762,780p' "hash-11/Garnet/Implementations/API_CryptHash/Implementations/
 ```
 
 This is a source witness. The recomputation of the two states is not part of it.
+
+## hash-11-6: The optimized assembly for Garnet-512 at rates 512 to 896 drops the padding bit of byte-aligned messages
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Garnet-512 optimized x86-64 assembly at rates 512, 640, 768 and 896 bits (`Optimized_Implementation/Garnet_512_{512,640,768,896}`; KAT labels `Garnet_512_Cap512` to `Cap896`); the reference implementation and the rate-1024 assembly are not affected; the Garnet-768 and Garnet-1024a assembly was not checked
+Discovery: Trivial
+Exploitation: For every byte-aligned message whose byte length is not a multiple of 16, including "abc", the four files return a digest that differs from the specification and the reference, failing 480 of the 4,097 KAT_2_12 vectors; the encoding stays injective, and no collision was found
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #137](https://github.com/ngcc-dev/ngcc-harness/issues/137)
+
+Eq. (1) (§2.2, physical p. 4) appends a single 1 bit and zeros up to a multiple of 128 bits. For a byte-aligned message, `pad_message` writes 0x80 at `msg[byte_num]`, in the reference and in each assembly file (`Garnet_512_512.S:539`). The reference `garnet_512` copies the last partial 128-bit word together with that byte, `memcpy(lastblock, message + i, (byte_num & 0xf) + 1)` (`Garnet_512_512.c:687`; `Garnet_512_640.c:690`, `Garnet_512_768.c:691`, `Garnet_512_896.c:691`). The assembly's `.L_copy_last_bytes` loop copies only `byte_num & 0xf` bytes (`Garnet_512_512.S:413–425`, where a comment says an extra `inc rcx` was removed; `Garnet_512_640.S:420–431`, `Garnet_512_768.S:426–437`, `Garnet_512_896.S:433–444`). The padding bit is therefore lost whenever `mlength` is a multiple of 8 and `byte_num` is not a multiple of 16. Other lengths carry the bit inside the last counted byte or take a branch that writes 0x80. The rate-1024 file keeps `inc rcx` (`Garnet_512/Garnet_512.S:439–440`).
+
+Linked through a `CryptHash_512` with the reference adapter's steps and run through the submitted KAT generator, each of the four files gets exactly the 480 byte-aligned vectors with `byte_num mod 16 ≠ 0` wrong and the other 3,617 right. With `inc rcx` inserted, the output matches the `kat.sha256` digest of the official file. The message length is absorbed after the last block, so distinct messages still give distinct permutation inputs. The submitted `CMakeLists.txt` builds only the rate-1024 and Garnet-768 assembly; the four files ship with their own benchmark `main.c`, which hashes a 477-bit message and does not show the defect.
+
+Fix: Copy `(byte_num & 0xf) + 1` bytes when `mlength` is a multiple of 8, as the reference does.
+
+### Reproducing
+
+```sh
+sh hash-11/reproduce_asm_padding.sh
+```
+
+For each rate the witness regenerates KAT_2_12 from the reference (checked against `hash-11/kat.sha256`), from the unmodified assembly and from a copy with `inc rcx` inserted. It requires the mismatches to be exactly the 480 byte-aligned lengths and the patched copy to match. The rate-1024 assembly is the control. It needs an x86-64 host and takes about 20 seconds.

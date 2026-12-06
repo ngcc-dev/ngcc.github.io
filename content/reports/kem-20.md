@@ -131,3 +131,58 @@ sh kem-20/reproduce_matrix_order.sh
 ```
 
 The witness includes the unmodified core of each reference tree, rebuilds the public key and ciphertext in both orders with its own expansion of `A`, and decapsulates them with `crypto_kem_dec`; the code-order rebuilds are the controls. About a minute; `NGCC_LONG=1` adds the optimized trees.
+
+## kem-20-5: With Clang, the E8 decoder branches on one decrypted message bit per block
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: MAMBA-Frost-128, -192, -CC-128, -CC-192, -CC-384 and -CC-512 optimized implementations built with Clang and the Makefile flags; the other optimized sets, the reference trees at `-O2` and GCC builds are not affected
+Discovery: Moderate
+Exploitation: Local branch trace of one bit of the decrypted message per 8-coefficient block on every decapsulation; no timing measured and nothing recovered
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #93](https://github.com/ngcc-dev/ngcc-harness/issues/93)
+
+Decapsulation decodes `W = C − B′S` with the E8 decoder (`Frost/src/kem.c:511–512`). For each block of eight coefficients the decoder rounds to both cosets of D8 and keeps the nearer one with a mask, `use_cand1 = frost_e8_ct_mask_u64_lt(dist1, dist0)`, and a masked select (`frost_e8.h:182–186`). The nearest-point search updates `best_idx` the same way (`:143–145`). The specification requires implementations to avoid secret-dependent branches and lists message decoding among the leakage-sensitive operations (§8.3, physical pp. 21–22).
+
+Clang 21.1.8 with the optimized Makefile flags (`-O3 -march=x86-64 -mavx2 -maes -mtune=native -flto -fomit-frame-pointer`) emits `test %rcx,%rcx; jns` for the coset choice inside `kem_dec`, and a `jae` for the `best_idx` update at coordinate 7. With the secret key marked undefined, Valgrind's memcheck reports both (`frost_e8.h:185` and `:56`) for a valid and a tampered ciphertext in six of the ten optimized sets; MAMBA-Frost-256, -384, -512 and -CC-256 compile to conditional moves with this Clang. GCC 15.2 with the same flags, and both compilers on the reference trees at `-O2`, report nothing in the decoder.
+
+Column 7 of `E8_BASIS_2` is all ones, so the chosen coset is the low bit of label coordinate `z[7]`. In 20,000 noisy Frost-128 encodings it equalled message bit 16b + 13 of block b in all 160,000 blocks. A branch-trace observer thus learns 8 of the 128 bits of m′ at Frost-128 (up to 16 of 512 at -CC-512) per decapsulation, and one bit per block of the decryption of a chosen ciphertext. No timing channel was measured and no recovery was attempted.
+
+Fix: hide the mask from the optimiser, for example with `__asm__("" : "+r"(m))` in `frost_e8_ct_mask_u64_lt`.
+
+### Reproducing
+
+```sh
+sh kem-20/reproduce_e8_coset_branch.sh
+```
+
+The script checks the cited lines and builds optimized MAMBA-Frost-128, -CC-128 and -256 with the Makefile flags under Clang and GCC. It requires the memcheck report at `frost_e8.h:185` for Clang only, at Frost-128 and -CC-128 and not at Frost-256; with Clang 21 and `NGCC_LONG=1` it requires the report in exactly the six affected sets, the `kem-20-2` report in every build, and a clean Clang copy with a value barrier. It also checks the coset-to-message-bit relation. It takes about 15 seconds; `NGCC_LONG=1` covers all ten optimized sets in about 95 seconds.
+
+## kem-20-6: Optimized key generation copies `E_zero` through `uint32_t` pointers, and GCC builds with the Makefile flags derive mismatched keys
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All ten optimized MAMBA-Frost and MAMBA-Frost-CC sets built by GCC 15.2 with the optimized Makefile flags; the reference trees, Clang 21.1 builds and GCC builds without `-flto` are not affected; other compiler versions were not tested
+Discovery: Trivial
+Exploitation: Key generation returns a public key that does not match the secret key, so honest encapsulations to it decapsulate to a different key while every call returns 0; no attacker control or disclosure shown
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+
+Key generation passes `uint16_t E_zero[PARAMS_N*PARAMS_NBAR_R] = {0}` (`Frost/src/kem.c:231`) as the error term to `frost_mul_add_as_plus_e` (`:262`), which copies it into `B_raw` through `uint32_t` pointers (`frost_macrify.c:81–83`), against C's effective-type rule (C99 §6.5p7). With the Makefile's `-flto`, GCC inlines the call, drops the zero initialisation as a dead store and copies uninitialised stack: the Frost-384 binary has the 30,848-byte `memcpy` without the `memset` that `-fno-strict-aliasing` restores. GCC warns "'E_zero' is used uninitialized" at `frost_macrify.c:82`, and Valgrind traces the public key and shared secrets to key generation's stack frame.
+
+The candidate's `test_kem_api`, built as `make smoke` builds it, fails at iteration 0 for Frost-384, -512, -CC-384 and -CC-512; 20 of 20 round trips disagreed. Frost-128 to -256 pass only because that stack area happens to be zero: after the caller fills 1 MiB of stack with a nonzero byte, all ten sets fail every round trip (10 of 10, and 100 of 100 in the long run), as does GCC `-O2 -flto`. GCC without `-flto` or with `-fno-strict-aliasing`, Clang 21.1 with the Makefile flags, a copy with `memcpy` at line 82, and the reference trees under both compilers agreed in every round trip; the controls give the reference public keys.
+
+Every key from such a build is unusable, but no disclosure or attacker control is shown, hence Low.
+
+Fix: copy with `memcpy` or a `uint16_t` loop instead of the `uint32_t` casts.
+
+### Reproducing
+
+```sh
+sh kem-20/reproduce_lto_alias.sh
+```
+
+The script checks the cited lines and builds all ten optimized sets with GCC and the Makefile flags. It requires the candidate's test to fail at iteration 0 for Frost-384, and every round trip to fail after the caller has used its stack. A `-fno-strict-aliasing` build, a `memcpy` copy and, if present, Clang must agree in every round trip and give one public key. It takes about 40 seconds; `NGCC_LONG=1` runs the controls for all ten sets and 100 round trips each, in about 3 minutes.

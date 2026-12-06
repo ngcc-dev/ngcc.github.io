@@ -153,6 +153,28 @@ python3 kex-04/reproduce_reflection_and_alias.py
 <pre><code class="language-sh">sh kex-04/reproduce_avx2_rej_uniform.sh
 </code></pre>
 <p>For the 128- and 256-bit sets the script checks the cited lines and builds the DKE core of the optimized tree with AddressSanitizer. It runs 400 key generations and requires the 16-byte read past <code>buf</code>. A copy with a 16-byte larger <code>buf</code> must be clean and give the same public keys. The script calls <code>DKE_CPA_keygen_derand</code>; the KEX wrappers are not built. It takes about 35 seconds.</p>
+<h2 class="issue-heading" id="kex-04-7-dkex-512-returns-an-unwritten-session-key-buffer-when-its-kdf-fails">kex-04-7: DKEX-512 returns an unwritten session-key buffer when its KDF fails</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>DKEX-512 reference, optimized and AArch64 NEON KEX implementations (identical source; run on the reference); DKEX-128 and DKEX-256 are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one allocation inside the KDF fails, <code>kex_derive_ss_a</code> or <code>kex_derive_ss_b</code> returns 0 with a 64-byte key equal to the caller's prior buffer contents; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/108">GitHub issue #108</a></p>
+<p>Algorithms 18 and 19 derive <code>ss ← KDF(st; N)</code> (physical p. 19), and at the 512-bit level the KDF is <code>pseudoXOF-512</code> (p. 21; <code>ADKEX_parameters.h:132–136</code>). The contest <code>pseudoXOF</code> returns an error without writing its output if its message copy or output buffer cannot be allocated (<code>auxfunc.c:486–498</code>). <code>ADKEX_derive_ss_a</code> is <code>void</code>, <code>ADKEX_derive_ss_b</code> returns 0 after the call (<code>adkex_derand.c:129–135, 149–150</code>), and <code>kex_derive_ss_a</code> and <code>kex_derive_ss_b</code> set a 64-byte length and return 0 (<code>KEX_AlgorithmInstance.c:152–154, 167–170</code>). DKEX-128 and DKEX-256 use <code>sm3hash</code>, which does not allocate.</p>
+<p>Failing the 132-byte message copy or the 95-byte output buffer once made both calls return 0 with length 64 and the caller's buffer unchanged, for buffers pre-filled with zeros and with <code>0xA5</code>. Unfaulted keys agreed and differed from the pre-fill. Both allocations are fixed-size and inside the contest helper. The returned key is whatever the caller's buffer held. That is zero for a freshly cleared buffer and the previous session's key when the buffer is reused, as in the submitted <code>KAT_KEX.c</code> (<code>:108–109, 116</code>); DKEX does not clear it.</p>
+<p>The transcript hash drops the same status (<code>adkex_derand.c:29</code>). By source, a failure there changes only one party's binder, so the peer's signature check fails.</p>
+<p>Fix: Return the <code>pseudoXOF</code> status from <code>adkex_transcript</code> and both derive functions, clear the output on failure, and return an error from the KEX wrappers.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-04/reproduce_kdf_alloc_failure.sh
+</code></pre>
+<p>The witness checks the cited lines in the three DKEX-512 KEX trees, builds the reference DKEX-512 with <code>build.sh</code>'s sources and flags (hard-coded, because the harness copy has no <code>build.sh</code>) and <code>malloc</code> wrapped, and fails each KDF allocation once on both sides. DKEX-128, whose derive calls make no allocation, is the control. It takes about 3 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

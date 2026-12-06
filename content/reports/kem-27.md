@@ -90,3 +90,33 @@ grep -n 'define NTRE_[NQD] ' kem-27/Implementations/Reference_Implementation/NTR
 ```
 
 This is a source witness. The first command prints the remainders `(648, 0)`, `(2916, 324)` and `(3456, 1152)`.
+
+## kem-27-4: A failed sampler allocation returns a key pair whose secret follows from the public key
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: NTRE-128, NTRE-256 and NTRE-512, reference and optimized implementations, with GCC 15.2 and Clang 21.1.8 at the Makefiles' flags
+Discovery: Moderate
+Exploitation: If one fixed-size helper allocation fails while `g'` is sampled, key generation returns 0 with a working key pair whose decapsulation key anyone computes as `f = (1 − h)^-1`; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #109](https://github.com/ngcc-dev/ngcc-harness/issues/109)
+
+`sample_psi1`, `hash_H` and `hash_F` are `void` wrappers that discard the status of the contest's `pseudoXOF` (`src/symmetric.c:13–43`). The helper returns without writing its output when either of its two fixed-size allocations fails (`auxfunc.c:486–497`). `kem_keygen` and `kem_enc` return 0 (`KEM_AlgorithmInstance.c:115, 156`; optimized `:110, 149`).
+
+Algorithm 8 (physical p. 7) samples `f'` and `g'` independently, sets `f = 2f' + 1` and `g = 2g'`, and publishes `h = g·f^-1`. Both samples pass through the static `sample_cbd` and its stack buffer (`KEM_AlgorithmInstance.c:26–32`). In every supported build we ran, the `g'` buffer occupies the bytes that held `f'`. When the `g'` allocation fails, `g = f − 1`, so `h = 1 − f^-1` and `f = (1 − h)^-1`. In all twelve builds (both trees, three levels, two compilers), eight faulted key generations each returned 0 with a key pair that works for its owner. `f` computed from `pk` with the candidate's NTT routines equalled the stored key, and a key built from `pk` alone decapsulated fresh encapsulations to the sender's key. Unfaulted controls never matched.
+
+A failed `hash_H` in `kem_enc` (`:140`) leaves `out_h` unwritten. In back-to-back calls this returns the previous encapsulation's key, which only that session's recipient holds, and the new recipient rejects.
+
+The failing allocations are fixed-size buffers inside the contest helper, so the failure is not under the attacker's control and a replacement helper need not allocate, hence Medium.
+
+Fix: Return the `pseudoXOF` status from the three wrappers, check it in `sample_cbd`, `kem_keygen` and `kem_enc`, and clear outputs on failure.
+
+### Reproducing
+
+```sh
+sh kem-27/reproduce_keygen_alloc_failure.sh
+```
+
+The witness checks the cited lines and builds the six trees with GCC and Clang at the Makefiles' flags, with `malloc` wrapped to fail the key generation's last sample-sized request. It recovers `f` from `pk` and runs unfaulted controls. It takes about 30 seconds.

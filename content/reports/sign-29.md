@@ -222,3 +222,79 @@ sed -n '273,287p' "$d/SIG_TINS256.c"; sed -n '416,430p' "$d/SIG_TINS256.c"
 ```
 
 This is a source witness.
+
+## sign-29-10: Four unused public-key bits give every Tins128 and Tins512 key 16 accepted encodings
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: Tins128 and Tins512 reference, optimized and additional implementations; Tins256 has no unused bits
+Discovery: Trivial
+Exploitation: Anyone holding a public key can publish 15 other byte strings under which all of its holder's signatures verify; no fresh-message forgery
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #133](https://github.com/ngcc-dev/ngcc-harness/issues/133)
+
+A Tins public key is `(seed_pk, v_{n−1})` (Algorithm 15, line 4, physical p. 16), and v_{n−1} is packed into ⌈K/8⌉ bytes: 35 at Tins128 (K = 276) and 131 at Tins512 (K = 1044). The low four bits of the last byte are unused, and key generation writes them as zero (`ff_arith.c:701`). `sig_verify` decodes v_{n−1} with `fe_decompress(pk + PK_SEEDLEN, v + N_TUPLE − 1, 1)` (`SIG_TINS128.c:389`, `SIG_TINS512.c:400`), whose odd-length tail reads only the high half of that byte (`ff_arith.c:743`, Tins512 `:737`). Hash2 then hashes `seed_pk` and the re-encoded v_{n−1} (`SIG_TINS128.c:420,428–430`). Nothing else reads the four bits.
+
+In all six Tins128 and Tins512 trees, the unmodified `fe_decompress` returned the same v_{n−1} for all 16 values of the low nibble, and flipping bit 0x10 changed it. The unmodified Tins128 verifier recomputed the signature's Hash2 digest under the honest key and the 15 other encodings, although its final comparison reads an uninitialized buffer and rejects even the honest key. With only that line fixed, Tins128 accepted the signature under all 16 encodings, and so did Tins512 with only its auxiliary-data copy fixed. Flipping bit 0x10, or changing the message, was rejected. The mathematical key is unchanged, but systems that identify a key by its bytes or their hash see 16 keys.
+
+Fix: Reject a public key whose unused bits are not zero.
+
+### Reproducing
+
+```sh
+sh sign-29/reproduce_pk_pad_bits.sh
+```
+
+The script decodes random encodings in all six affected trees, with Tins256 as the control. It runs Tins128 unmodified with `sm3hash` wrapped only to record the recomputed digest, and runs Tins128 with the one comparison line fixed. It takes about 45 seconds; `NGCC_LONG=1` adds Tins512 with its copy line fixed (about 3 minutes).
+
+## sign-29-11: A 4 GiB message makes signing and verification write past a 64-byte heap block
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Tins128, Tins256 and Tins512; `sig_sign` and `sig_verify` in all nine reference, optimized and additional trees
+Discovery: Trivial
+Exploitation: A valid signature submitted with a message of 2^32 + 64 − base bytes makes the verifier copy the message past a 64-byte heap block until it faults; messages of 2^31 bytes write to address 0; no effect beyond termination demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #135](https://github.com/ngcc-dev/ngcc-harness/issues/135)
+
+Algorithms 16 and 17 hash `msg ∈ {0,1}*` into Hash2 (physical pp. 16–17). `sig_sign` and `sig_verify` build that input in one buffer whose size is an `int`, `NBytes = 1 + PK_SEEDLEN + SALT_SIZE + m_len_bytes + sizeof(hash_t) + (K*2*TAU+K+7)/8` (`SIG_TINS128.c:273–274,416–417`, the same in all nine trees), while the copies and the hash length use the 64-bit `m_len_bytes`. With base = 944, 3,395 and 12,719 bytes for the three sets, a message of 2^32 + 64 − base bytes makes `NBytes` 64: `calloc` returns a 64-byte block and the whole message is copied into it (`:280`, `:422`). At Tins256 and Tins512 the salt or seed copy overruns it first. For lengths between 2^31 − base and 2^32 − base, `NBytes` is negative, `calloc` fails unchecked, and `nonce[0] = 2` writes to address 0 (`:277`, `:419`).
+
+In verification the message arrives with the signature, and a valid signature on any message reaches this code. With the message as a read-only 4 GiB mapping, AddressSanitizer reported a 4,294,966,416-byte write 0 bytes after the 64-byte block allocated at `SIG_TINS128.c:417`, the same in signing, and a write to address 0 for a 2^31-byte message. Built with `-O2`, verification died at all three levels, with SIGSEGV or, where `_FORTIFY_SOURCE` is on by default, SIGABRT; a 64 MiB message completed. The bytes written are the message's, but the copy is longer than the heap and every run ended in a fault.
+
+Fix: Compute the size in `size_t`, reject lengths whose sum overflows and check the allocation, or absorb the message into the hash incrementally.
+
+### Reproducing
+
+```sh
+sh sign-29/reproduce_hash2_int_size.sh
+```
+
+The script checks the `int` size in all nine trees and builds Tins128 with `-O2` and with AddressSanitizer. It requires the verifier fault with the long message, the ASan heap writes in signing and verification, the write to address 0, and the 64 MiB and `"abc"` controls. It takes about 10 seconds; `NGCC_LONG=1` adds Tins256 and Tins512 (about a minute).
+
+## sign-29-12: The signature API ignores declared key lengths
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Tins128, Tins256 and Tins512 reference, optimized and additional implementations (the same unchecked parameters in all nine trees; run at Tins128 reference)
+Discovery: Trivial
+Exploitation: Out-of-bounds read from a caller-supplied short public or secret key; no disclosure shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #135](https://github.com/ngcc-dev/ngcc-harness/issues/135)
+
+`sig_sign` and `sig_verify` take `sk_len_bytes` and `pk_len_bytes` (`SIG_TINS128.c:161–162, 332–333`) but never compare them with `SK_SIZE` and `PK_SIZE`. Signing reads `SK_SEEDLEN + PK_SEEDLEN` bytes of the secret key (`:170–171`), and verification reads the seed and the packed `v_{n−1}` of the public key (`:380, 389`). Under AddressSanitizer, a 16-byte Tins128 public or secret key, in a heap buffer of exactly that length, gave heap-buffer-overflow reads in `fe_decompress` called from `:389` and in `init_random_number` called from `:170`. Full-length keys sign and verify. Callers that pass keys of the advertised size are unaffected.
+
+Fix: Reject any `pk_len_bytes` other than `PK_SIZE` and any `sk_len_bytes` other than `SK_SIZE`.
+
+### Reproducing
+
+```sh
+sh sign-29/reproduce_hash2_int_size.sh
+```
+
+The witness's last check builds Tins128 with AddressSanitizer and requires both over-reads for 16-byte keys declared at 16 bytes. The whole script takes about 10 seconds.

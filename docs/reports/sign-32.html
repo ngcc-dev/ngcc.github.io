@@ -120,6 +120,27 @@ NGCC_LONG=1 NGCC_SAGE_PYTHON=/path/to/python sh sign-32/reproduce_uvw256_pair_re
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 security/rbg_protocol_dependency.py --report-id sign-32-4
 </code></pre>
+<h2 class="issue-heading" id="sign-32-5-the-f3-decoder-accepts-an-unused-trit-code-and-padding-bits-so-signatures-and-public-keys-have-aliases">sign-32-5: The F3 decoder accepts an unused trit code and padding bits, so signatures and public keys have aliases</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>UVW-128, -256 and -512, reference and optimized implementations (padding aliases at UVW-128 and UVW-512 only)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Swapping the two bit planes of a signature's error vector, or setting its padding bits, gives a byte-distinct signature that the verification predicate accepts for the same message; public keys have aliases too; no fresh-message forgery</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/131">GitHub issue #131</a></p>
+<p>UVW claims EUF-CMA (§3.1, physical p. 21) and defines <code>pk = R</code> and <code>σ = (e, r)</code> over F3 (Algorithms 6–8, pp. 13–14). The code stores each vector as two 64-bit bit planes <code>(r0, r1)</code>, writing 0, 1 and 2 as (0,0), (1,0) and (1,1) with zero padding, and <code>deserialize_pk</code> and <code>deserialize_sn</code> copy the words unchecked (<code>SIG_AlgorithmInstance.c:68–79,94–106</code>). <code>vf3_get_element</code> returns <code>r0 + r1</code> (<code>fq_arithmetic/vf3.c:110–115</code>), which the transpose and the vector–matrix product use (<code>mf3.c:147–175</code>), and <code>vf3_hamming_weight</code> counts <code>r0 | r1</code> masked to the length (<code>vf3.h:226–238</code>, optimized <code>:42–64</code>). The code (0,1) therefore reads as 1 and padding bits are never read. In an honest signature <code>r1</code> is a subset of <code>r0</code>, so swapping the planes of <code>e</code> recodes every 1 as (0,1) and leaves <code>uvw_verify</code> (<code>uvw.c:507–532</code>) with the same inputs.</p>
+<p><code>sig_verify</code> discards <code>uvw_verify</code>'s verdict and returns success, so we recorded the verdict itself. For an honest UVW-128 key and signature, reference and optimized builds accepted the plane-swapped signature, the signature with its 28 padding bits set, and a public key with every row's planes swapped and padding set. A changed message, one changed trit of <code>e</code> and the negated key were rejected. Key and signature pairs constructed to satisfy the verification equation gave the same results at all three levels in both trees; UVW-256 (k = 9600) has no padding bits. The honest UVW-128 signature, with 2,158 ones, has 2^2186 accepted encodings.</p>
+<p>Fix: When decoding, reject any word with <code>~r0 &amp; r1</code> nonzero or a set bit past the vector length.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-32/reproduce_trit_aliases.sh
+</code></pre>
+<p>The script builds UVW-128 and UVW-256 in both trees with their Makefile flags and wraps <code>uvw_verify</code> at link time only to record its verdict. It uses constructed pairs and requires each alias to be accepted and each control rejected; it takes about 40 seconds. <code>NGCC_LONG=1</code> adds UVW-512 and honest UVW-128 key pairs in both trees (about 5 minutes).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

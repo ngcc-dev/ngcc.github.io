@@ -125,3 +125,31 @@ sh sign-17/reproduce_sign_alloc_false_success.sh
 ```
 
 The script checks the discarded status in the three reference trees, then builds each reference set and OPSsig-128-avx2 from the unmodified sources with `sign-17/reproduce_sign_alloc_false_success.c`. It signs a 64 MiB message normally, and again with the address space capped 32 MiB above its current size, so that the message copy cannot be allocated; there is no allocator interposition. The reference sets return 0 with length 0 and leave the signature buffer unwritten, and the AVX2 build returns −4. It runs in about 25 seconds on Linux.
+
+## sign-17-5: A failed mask allocation makes signing reuse a mask polynomial and leaks most of s1
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: OPSsig-128, -256 and -512 reference implementations (run); AVX2 implementations by source (every pseudoXOF and pseudoXOF_4x status is discarded)
+Discovery: Moderate
+Exploitation: If one fixed-size allocation fails while a mask polynomial is expanded, signing returns a valid signature from which anyone computes s1[i] − s1[i−1]; L − 1 such signatures fix s1 up to one polynomial; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #130](https://github.com/ngcc-dev/ngcc-harness/issues/130)
+
+Algorithm 2 samples each mask afresh from (ρ″, κ) (line 10, physical p. 6). In the reference code every sampler reaches the contest XOF through `xof_bytes`, a `void` wrapper that discards the `pseudoXOF` status (`poly.c:12–15`), and `pseudoXOF` returns before writing when either of its fixed-size allocations fails (`auxfunc.c:486–497`). `poly_uniform_gamma1` unpacks its stack buffer regardless (`poly.c:227–236` in OPSsig-256), and `polyvecl_uniform_gamma1` calls it for each y[i] from one frame (`polyvec.c:22–25`). If the allocation fails for y[i], the buffer still holds y[i−1]. Signing (`sign.c:112`) returns 0, the signature verifies, and z[i] − z[i−1] = c·(s1[i] − s1[i−1]).
+
+Built with the Makefile flags (GCC, -O2), the three sets returned a valid signature for every such failure. Dividing z[i] − z[i−1] by the public challenge gave a short quotient equal to s1[i] − s1[i−1] whenever the faulted attempt was published. Two, three and three signatures (2, 3 and 4 signing calls) gave s1 up to s1[0] at OPSsig-128, -256 and -512; ordinary signatures never gave a short quotient. In Clang 21 builds the last mask polynomial is sampled through a tail call at another stack position, so only y[1] to y[L−2] repeat. The same failure in key generation returned working keys with two equal secret polynomials.
+
+The lattice estimator puts the remaining rank-1 problem at about 2^111, 2^115 and 2^222, and about 2^91, 2^95 and 2^153 once the coefficients fixed by the known differences are removed. These are below the claimed 128-, 256- and 512-bit levels; the recovery was not run. The failing allocation is a fixed-size buffer in the contest's helper, and the attacker cannot cause it.
+
+Fix: Return the `pseudoXOF` status from `xof_bytes` and the AVX2 call sites, propagate it to key generation, signing and verification, and clear the signature on failure.
+
+### Reproducing
+
+```sh
+sh sign-17/reproduce_stale_mask.sh
+```
+
+The witness checks the wrapper and mask sampler, builds each reference set with `malloc` wrapped, fails the y[i] buffer until each difference is obtained from public data, and compares the result with the key. Ordinary signatures and unfaulted key generation are the controls. About 8 seconds.

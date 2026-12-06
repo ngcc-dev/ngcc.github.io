@@ -284,6 +284,52 @@ grep -n 'BUCKET_SZ\[r\[ctr\]\]' &quot;$d/poly_invq.c&quot;; grep -n 'polyvec_inv
 <pre><code class="language-sh">sh kex-05/reproduce_avx2_stack_overflow.sh
 </code></pre>
 <p>The script requires both AddressSanitizer reports. If an x86-64 Clang is present, it also requires 0 of 20 Clang handshakes to complete, and 20 of 20 with <code>v</code> widened. It takes about 25 seconds.</p>
+<h2 class="issue-heading" id="kex-05-12-a-failed-drbg-allocation-in-looms-xof-wrapper-exposes-the-long-term-signing-key">kex-05-12: A failed DRBG allocation in Loom&#x27;s XOF wrapper exposes the long-term signing key</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>LoomKEX-128, -256 and -512 ICCS builds, reference (run) and optimized (same <code>symmetric-iccs.c</code>, by source); the fixed key pair at key generation occurs at LoomKEX-256 only</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size DRBG allocation fails during LoomKEX-256 key generation, <code>kex_init_*</code> returns a long-term key pair that anyone can reproduce; if it fails during an authentication signature at any level, s1 follows from the public key and that one message, giving fresh-message forgeries; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/104">GitHub issue #104</a></p>
+<p>The ICCS build implements the Shuttle XOF on the external DRBG, and <code>xof256_init</code> casts the status of <code>init_random_number</code> to <code>void</code> (<code>loom/symmetric-iccs.c:94</code>). <code>SM3_DRNG_Instantiate</code> zeroes the context and returns if its <code>seed_material</code> allocation fails (<code>drng.c:243–249</code>). The next squeeze then outputs one public constant Z, whatever the seed. Two calls matter:
+- <strong>Key generation.</strong> <code>expand_seeds</code> (<code>sig/polyvec.c:99–111</code>) gives <code>seedA ‖ seed_sk ‖ K</code> for κ = 1 (<code>sig/sign.c:246</code>). At LoomKEX-256 that candidate passes the norm window (<code>:300</code>), so the key pair is fixed, although the specification draws it from a random ξ (physical p. 12). At the other levels key generation retries with a working DRBG.
+- <strong>Signing.</strong> <code>expand_signing_seeds</code> (<code>sig/polyvec.c:116–137</code>, <code>sign.c:461</code>) sets <code>seed_y = Z</code> in the first iteration, and <code>seed_y</code> alone fixes the mask and the rejection-sampling coins (<code>sign.c:468, 521–523</code>).</p>
+<p>Failing that allocation (55 bytes at LoomKEX-256) made four key generations with different DRBG seeds return 0 with one key pair. An attacker that ran the same faulted key generation completed a session as the victim responder. With the failure in the initiator's pass-3 signature (<code>loom.c:431</code>; pass 4 makes the same call at <code>:490</code>), all sessions completed. From <code>pk_A</code> and <code>m3</code> alone the attacker matched the verifier's commitment for <code>y' = CompressY(SampleY(Z))</code>. It then solved <code>s1</code> from <code>z1 − y'</code> whenever the challenge was invertible (40, 38 and 39 of 40 sessions), completed the key, and signed a fresh message that verified.</p>
+<p>Every failing allocation is a fixed-size buffer in the contest <code>drng.c</code>, and Loom's own allocations are checked (<code>loom.c:224, 263</code>; <code>prf_mac.c:88</code>). The entry is therefore Medium although the exposed key is long-term.</p>
+<p>Fix: Check the DRBG statuses in <code>xof256_*</code> and <code>xof128_*</code> and their callers, and fail key generation and signing.</p>
+<h3 id="reproducing_11">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-05/reproduce_xof_alloc_failure.sh
+</code></pre>
+<p>The witness builds the three reference levels and fails only the <code>seed_material</code> allocation inside the first <code>expand_seeds</code> of <code>kex_init_b</code> or the initiator's first <code>expand_signing_seeds</code>. Unfaulted key generations and sessions are the controls. It takes about 11 seconds.</p>
+<h2 class="issue-heading" id="kex-05-13-the-kex-wrappers-ignore-message-and-peer-key-lengths-and-read-past-short-inputs">kex-05-13: The KEX wrappers ignore message and peer-key lengths and read past short inputs</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>LoomKEX-128, -256 and -512, reference (run) and optimized KEX wrappers (same casts, by source)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A peer-supplied m1, m2 or m3, or a caller-supplied peer public key, shorter than its fixed size is read out of bounds; bytes read past a short m2 enter the initiator's pass-3 MAC tag, against which a malicious responder that sent the short m2 could test k unknown bytes at 2^(8k) cost; no secret disclosure shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/106">GitHub issue #106</a></p>
+<p>The pass and derive wrappers cast <code>m1_len_bytes</code>, <code>m2_len_bytes</code>, <code>m3_len_bytes</code>, <code>pka_len_bytes</code> and <code>pkb_len_bytes</code> to <code>void</code> (<code>loom/KEX_LoomKEX-128.c:245, 288, 331–332, 379</code>; the same lines at the other levels). They pass bare pointers to code that copies fixed-size fields (<code>loom.c:351–353, 412–414</code>) or unpacks a fixed-size key (<code>sig/packing.c:154</code>). Only <code>mb_len_bytes</code> is checked (<code>:385</code>).</p>
+<p>With AddressSanitizer, at all three levels, a one-byte-short m1, m2, <code>pka</code> or <code>pkb</code>, or an m3 24 bytes short, gave a heap-buffer-overflow read: in <code>respond</code> (<code>loom.c:353</code>), <code>auth_init</code> (<code>:414</code>), <code>mac_verify</code> (<code>prf_mac.c:136</code>) and <code>bytes_to_poly</code> (<code>sig/packing.c:102</code>). An m3 up to 23 bytes short completed, because its trailing identity padding is not read.</p>
+<p>If m2 is k bytes short, the last k bytes of the responder nonce come from beyond the buffer (<code>loom.c:414</code>). Pass 3 checks only the SPI prefix (<code>:402</code>), derives the MAC keys from the KEM key and both nonces (<code>:422</code>, <code>:84</code>), and sends the tag in m3 (<code>:443</code>); the signature does not cover the nonces (<code>:33–50</code>). With m2 declared one byte short, the next byte changed only the 16-, 32- or 64-byte tag, and m3 equalled that of a full m2 ending in that byte. A peer that supplied m2 knows the other MAC inputs, so it could test the k bytes after the initiator's receive buffer at 2^(8k) cost. No recovery was run, and those bytes are application memory next to the buffer, not Loom state.</p>
+<p>Fix: Check every declared length against its fixed size before parsing.</p>
+<h3 id="reproducing_12">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-05/reproduce_short_messages.sh
+</code></pre>
+<p>The witness builds the three reference levels with AddressSanitizer, hands each input over in an exactly sized short heap buffer, and requires an over-read in the cited function. The unmodified session and an m3 23 bytes short must complete. It then runs the m2 tag check. It takes about 15 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

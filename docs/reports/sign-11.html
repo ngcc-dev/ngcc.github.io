@@ -204,6 +204,27 @@ tools/ngcc_attack sig-pors-padding sign-11/lib/libFlextree-160f.so
 <pre><code class="language-sh">grep -n -A3 'malloc(total_bytes)' sign-11/Implementations/Reference_Implementation/Flextree-160f/hash_sm3.c
 </code></pre>
 <p>This is a source witness: the two allocations and their silent returns. The unwritten randomizer was observed by failing <code>malloc</code> under a driver and is not part of the witness.</p>
+<h2 class="issue-heading" id="sign-11-10-the-signature-api-ignores-declared-key-lengths">sign-11-10: The signature API ignores declared key lengths</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All eight FlexTree parameter sets, reference and optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Out-of-bounds read from a caller-supplied short public or secret key; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/123">GitHub issue #123</a></p>
+<p><code>sig_sign</code> and <code>sig_verify</code> discard <code>sk_len_bytes</code> and <code>pk_len_bytes</code> (<code>SIG_AlgorithmInstance.c:53,71</code>, identical in all 16 trees). <code>crypto_sign_verify</code> checks only the signature length (<code>sign.c:198</code>). Verification and signing both pass the public key, which signing takes from <code>sk + 2n</code>, to <code>hash_message</code> (<code>:213</code>, <code>:133</code>), and <code>hash_message_digest</code> copies <code>SPX_PK_BYTES</code> of it (<code>hash_sm3.c:86</code>). Under AddressSanitizer, a public or secret key one byte short, in a heap buffer of exactly the declared length, is read past its end at that copy in every tree; full-length keys sign and verify cleanly. The extra bytes enter only the message digest. Callers that pass complete keys are unaffected.</p>
+<p>Fix: reject any <code>pk_len_bytes</code> other than <code>crypto_sign_publickeybytes()</code> and any <code>sk_len_bytes</code> other than <code>crypto_sign_secretkeybytes()</code>.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-11/reproduce_short_key.sh
+NGCC_LONG=1 sh sign-11/reproduce_short_key.sh   # all 16 trees
+</code></pre>
+<p>The witness builds the four f sets of both trees and Flextree-160s with AddressSanitizer, checks a full-length sign and verify, and requires both over-reads. It takes about 50 seconds, or about three minutes for all 16 trees.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

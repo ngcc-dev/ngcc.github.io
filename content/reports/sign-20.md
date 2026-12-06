@@ -144,3 +144,27 @@ sh sign-20/reproduce_signing_cv.sh
 ```
 
 The signing-path witness builds the archived QingLuan-512 sources in a temporary directory and signs with the unmodified signer; `randombytes` is wrapped only to record the ground truth. It computes the post-key SM3 state and then discards the key and `master_seed`. From the state and the signature alone, it regenerates every round seed, matches all 842 opened seeds and recovers `eta` from an unopened round. A state with one flipped bit matches no opened seed. It takes about 1.5 seconds and needs `gcc`.
+
+## sign-20-6: The signature API ignores declared key lengths
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: QingLuan-128, -256, -384 and -512 reference implementation
+Discovery: Trivial
+Exploitation: Out-of-bounds read from a caller-supplied short public or secret key; no disclosure shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #122](https://github.com/ngcc-dev/ngcc-harness/issues/122)
+
+`sig_sign` and `sig_verify` begin with `(void)sk_len_bytes;` and `(void)pk_len_bytes;` (`api_pkc/SIG_AlgorithmInstance.c:40,53`, identical at all four levels). `crypto_sign_verify` checks only the signature length (`src/verify.c:47`), then expands the matrix from the first `PARAM_KEYSEED_BYTES` of `pk` and unpacks the syndrome from the rest (`:57–58`); signing absorbs `PARAM_KEYSEED_BYTES` of `sk` (`src/sign.c:55`, `src/rsdp.c:86`). Under AddressSanitizer, a public key one byte short, in a heap buffer of exactly the declared length, gives a heap-buffer-overflow read in `rsdp_unpack_fp` (`src/rsdp.c:203`), and a secret key one byte short a read in `xof_absorb` (`api_pkc/hash_adapter.c:149`), at all four levels. Full-length keys sign and verify cleanly. Callers that pass complete keys are unaffected.
+
+Fix: reject any `pk_len_bytes` other than `QINGLUAN_PK_BYTES` and any `sk_len_bytes` other than `QINGLUAN_SK_BYTES`.
+
+### Reproducing
+
+```sh
+sh sign-20/reproduce_short_key.sh
+```
+
+The witness builds the four sets with AddressSanitizer from the `api_pkc/Makefile` source list, checks a full-length sign and verify, and requires both over-reads. It takes about 10 seconds.

@@ -173,3 +173,31 @@ sh kem-14/reproduce_avx2_overruns.sh
 ```
 
 The script checks the cited lines and runs DTRU-2048 with AddressSanitizer, both as shipped and with the corrected bound. It compares their outputs with the Makefile flags over 20 round trips. It also runs DTRU-1536's own `test_kem.c` under AddressSanitizer, and places a DTRU-Light key at a page end. It takes about 60 seconds.
+
+## kem-14-7: A failed hash allocation leaves the previous session key in encapsulation
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: DTRU-648, -768, -1024, -1536, -2048, -Light and -Prime reference implementation, plain and PACK_PK builds; the 35 optimized, resource-optimized and ARM `KEM_AlgorithmInstance.c` files make the same unchecked calls into the same buffer (by source)
+Discovery: Moderate
+Exploitation: If one hash allocation fails, `kem_enc` returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #99](https://github.com/ngcc-dev/ngcc-harness/issues/99)
+
+Figure 2 (physical p. 5) sets `(K, ρ) ← H(ID(pk), m)`. `kem_enc` computes `H` with the contest `pseudohash` into the uninitialised stack array `buf` (`KEM_AlgorithmInstance.c:75, 87` in DTRU-1024) and ignores its status. It then copies the first `DTRU_SHAREDKEYBYTES` of `buf` into the shared secret (`:92–93`) and returns 0 (`:97`). When the helper's first allocation fails (`auxfunc.c:229–233`), it returns an error without writing `buf`. The coin expansion (`:89`) and the decapsulation hashes (`:118`, `:120`, `:144`) drop their statuses in the same way.
+
+In the witness, one process encapsulates to Mallory, then to Bob with that allocation failing. GCC builds with the candidate Makefile's `-std=c99 -O2` reuse the previous call's `buf`. In all twelve builds, the key returned for Bob therefore equals the key Mallory decapsulated, and Bob's key differs: at DTRU-1536 and -2048 a second, successful hash supplies the coins and Bob accepts a different key; elsewhere he rejects. Clang 21 builds of DTRU-1024, -2048 and -Light behaved the same. Mallory's key does not match without the fault, or when the stack is overwritten between the two calls. The reused value depends on the call sequence and the stack layout.
+
+The failing allocation is a fixed-size buffer (51–132 bytes) inside the contest helper, and only the recipient of the previous encapsulation holds the reused key, hence Low.
+
+Fix: Check every `pseudohash` and `pseudoXOF` status in `kem_enc` and `kem_dec`, and on failure clear the outputs and return an error.
+
+### Reproducing
+
+```sh
+sh kem-14/reproduce_stale_encaps_key.sh
+```
+
+The witness checks the cited lines in all seven sets, builds the seven reference sets and five PACK_PK variants with the candidate Makefile's flags, and fails the first `pseudohash` allocation of the second encapsulation. It takes about 8 seconds.

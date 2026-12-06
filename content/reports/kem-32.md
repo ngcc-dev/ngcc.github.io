@@ -167,3 +167,31 @@ python3 kem-32/reproduce_lift_toy.py
 ```
 
 The wrapper fetches Wang's hash-pinned toy script and checks two scaled-key lifts and fresh-error decodings. The quotient key is supplied to the toy; this does not recover a quotient key or decapsulate a full-size QCTM ciphertext.
+
+## kem-32-6: The optimized decoder accepts low-weight syndromes with a public error vector, and decapsulation queries recover the challenge key
+
+Severity: Critical
+Status: Confirmed
+Layer: Implementation
+Affected: QCTM128, QCTM256 and QCTM512 optimized implementations; the reference implementation is not affected
+Discovery: Moderate
+Exploitation: About n decapsulation queries on C* + H_j, or about 2n when a second pass is needed, recover the encapsulated error and the challenge key on all three optimized sets; the private key is not recovered
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #113](https://github.com/ngcc-dev/ngcc-harness/issues/113)
+
+Decode returns ⊥ unless it finds an error of weight w (Algorithm 7, physical p. 13), and Decaps then returns H(0, s, C) (Algorithm 11 and §6.4, physical pp. 14 and 20). The optimized `goppa_decode` first finds the locator's roots with `roots_berl` (`decode.c:804–810`), which runs its Euclidean splitting in place on the locator (`roots.c:511–523`). If that does not give exactly w roots, the decoder scans the support with the overwritten polynomial (`decode.c:811–826`); only the environment variable `QCTM_LOCATE_BERL` turns this off (`:807`). When the overwritten polynomial is zero, positions 0, …, w−1 are recorded and the "too many roots" exit leaves with count w, which `cleanup` accepts (`:818–823, 847`). `decrypt_nied` checks only that count (`kem.c:773`), so decapsulation returns SHAKE256(0x01 ‖ {0,…,w−1} ‖ C) (`kem.c:901–909`), which anyone can compute.
+
+For a challenge C* = H e*ᵀ and a public column H_j, C* + H_j has weight w−1 if j ∈ supp(e*) and weight w+1 otherwise; the latter is rejected. Through `kem_dec` we queried C* + H_j for each j and, where positions were missing, C* + H_a + H_j for a found position a. In 20 QCTM128, 5 QCTM256 and one QCTM512 targets, the public value appeared only for support positions, the recovered e* re-encoded to C*, and H(1, e*, C*) equalled the encapsulated key. The first pass found every position in 19, 4 and 1 targets (9,693–10,068, 18,844–18,955 and 37,833 queries). In the other two, the overwritten polynomial was nonzero for some queries, and the second pass brought the totals to 20,006 and 36,669 queries.
+
+The reference decoder scans the intact locator with a per-root check and rejects the same queries, as does the optimized decoder with `QCTM_LOCATE_BERL=1`. The harness builds only the reference tree.
+
+Fix: Treat any Berlekamp root count other than w as a decoding failure, and accept a decoded e only if H eᵀ = C.
+
+### Reproducing
+
+```sh
+sh kem-32/reproduce_opt_decode_fallback.sh
+```
+
+The script checks the cited lines, builds the optimized and reference QCTM128 trees with the official DRNG, and runs the attack through `kem_dec` on one encapsulation, scanning all n columns. The controls are the reference tree and `QCTM_LOCATE_BERL=1`; the run takes about one minute. `NGCC_LONG=1` adds QCTM256 and QCTM512 (about 15–25 minutes, mostly QCTM512 key generation).

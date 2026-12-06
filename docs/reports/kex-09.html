@@ -186,6 +186,49 @@ pdftotext -f 8 -l 8 -layout kex-09/kex-09-spec.pdf - | grep -n -A1 'After output
 <pre><code class="language-sh">sh kex-09/reproduce_keygen_alloc_failure.sh
 </code></pre>
 <p>For each of the eight trees, the script fails the first or second allocation inside <code>kex_init_a</code>'s key generation and prints the failing site. An unfaulted control must give distinct keys and no attacker session. It takes about 40 seconds.</p>
+<h2 class="issue-heading" id="kex-09-8-a-wrong-barrett-constant-drops-positions-from-the-triq-kex-256-and-384-secret-vectors">kex-09-8: A wrong Barrett constant drops positions from the TriQ-KEX-256 and -384 secret vectors</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>TriQ-KEX-256 and TriQ-KEX-384, reference and optimized, static and ephemeral (wKEM) keys; TriQ-KEX-128 and -512 are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Most keys have x or y below the specified weight and two positions never occur; the estimated (x, y) key-recovery cost of a median key falls by about 4.8 bits at 256 and 2.3 bits at 384, far above target; no attack</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/91">GitHub issue #91</a></p>
+<p>TriQ-KEX generates its static and ephemeral keys with TriQ.PKE.KeyGen (physical p. 6), which samples x and y uniformly with weight 132 and 196 at TriQ-KEX-256 and -384 (Table 1, p. 10). Static keys come from <code>crypto_kem_keypair</code> in <code>kex_init_a</code> and <code>kex_init_b</code>, ephemeral wKEM keys from <code>triq_kem_keypair_from_seed</code> (<code>KEX_AlgorithmInstance.c:322, 338, 371, 178</code> at TriQ-KEX-256); both reach <code>vect_sample_fixed_weight1</code> (<code>src/ref/triq_pke.c:44–45</code>, <code>src/opt/triq_pke.c:54–55</code>). Its <code>barrett_reduce</code> is documented as using floor(2^32/n) (<code>src/ref/vector.c:29–42</code>), but the 256 and 384 trees set 85284 and 43984 instead of 85280 and 43982 (<code>triq-256/parameters.h:54</code>, <code>triq-384/parameters.h:56</code>). Top residues wrap to near 2^32, the sampler keeps the value (<code>:82</code>), and <code>vect_write_support_to_vector</code> sets no bit for it (<code>:135–156</code>).</p>
+<p>Through the real sampler, 0.741% (256) and 0.228% (384) of accepted draws leave [0, n); the top 744 and 444 positions are under-sampled, and n−2 and n−1 never occur. Over 4,000 static keys per set, wt(x) &lt; w in 62.8% and 35.2% and wt(y) &lt; w in 61.1% and 35.7%. The joint deficit averaged 1.95 and 0.88 positions, at most 9 and 6. Reference and optimized trees gave identical keys, and sessions still agree.</p>
+<p>Each missing position lowers the (x, y) decoding cost by about one bit, and the under-sampled positions give a further 2.8 bits at 256 and 1.3 at 384. A median key loses about 4.8 and 2.3 bits. Table 4 (p. 12) takes its estimates from the companion TriQ-KEM analysis, whose (x, y) figures are 277.08 and 404.62 bits, so a median key keeps about 272 and 402 bits. That is below Table 4's 277.04 and 404.13 but above target, hence Low.</p>
+<p>Fix: Define <code>PARAM_N_MU</code> as <code>((1ULL &lt;&lt; 32) / PARAM_N)</code> and regenerate the 256 and 384 KATs.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-09/reproduce_secret_weight.sh
+</code></pre>
+<p>The script passes every accepted draw through the real sampler, with TriQ-KEX-128, -512 and corrected copies as controls. It measures 300 keys per tree (4,000 with <code>NGCC_LONG=1</code>), requires identical reference and optimized keys, and prints the model. It takes about 45 seconds.</p>
+<h2 class="issue-heading" id="kex-09-9-the-optimized-triq-kex-128-reedmuller-decoder-can-return-the-farther-codeword-inside-its-decoding-radius">kex-09-9: The optimized TriQ-KEX-128 Reed–Muller decoder can return the farther codeword inside its decoding radius</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>TriQ-KEX-128 optimized implementation; the reference implementation and the other optimized sets are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None shown; constructed blocks inside the unique decoding radius misdecode, but honest decryption noise gave no difference from the reference, and the natural failure rate in the specification's model stays 2^-121.90</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/92">GitHub issue #92</a></p>
+<p>TriQ-KEX encrypts with TriQ.PKE (physical p. 6), whose inner code is a threefold repeated RM(1,7), [384, 8, 192], decoded by the fast Hadamard transform; the companion TriQ-KEM specification's failure analysis assumes a maximum-likelihood decoder (its §V-B.4). The optimized <code>find_peaks</code> finds the largest Hadamard value by a binary search that starts from <code>width = 1 &lt;&lt; (5 + MULTIPLICITY / 2)</code> (<code>src/opt/reed_muller.c:168</code>), which is 64 for M = 3. It can rank values only up to 64, although they reach 192, and it then takes the lowest index whose value exceeds 64. A block at distance t, 65 ≤ t ≤ 95, from the sent codeword and 192 − t from another has values 192 − t and t, both above 64, and decodes to the other codeword when that has the lower index. The reference decoder returns the nearer one. At M = 6, 7 and 9 the search reaches the needed 32M.</p>
+<p>With the Makefile flags (<code>-std=c99 -O3 -mavx2 -mpclmul -mbmi2</code>), under GCC 15.2 and Clang 21.1, a block at distances 95 and 97 decoded to the farther codeword, and 9,873 of 19,846 random blocks of this form misdecoded; the reference decoded all of them. Under the specification's honest noise (p = 0.33746, Lemma V.3), 10.08 million blocks gave 3,670 failures in each decoder and no disagreement. A union bound puts the extra failures below 2^-34.7 per block, against the specification's 2^-11.25 bound, and leaves the natural DFR of 2^-121.90 (Table 4, p. 12) unchanged. The rejection key of the static KEM does not depend on the decoded message (<code>src/common/kem.c:168–174</code>), so crafted ciphertexts are rejected alike. The ephemeral wKEM decapsulation has no re-encryption check (<code>KEX_AlgorithmInstance.c:214–233</code>), so an altered CT_T can give optimized and reference initiators different K_T; altering CT_T already breaks agreement with the responder. No security consequence is shown, hence Low.</p>
+<p>Fix: Start the search from the smallest power of two not below 64·MULTIPLICITY.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-09/reproduce_rm_peak_width.sh
+</code></pre>
+<p>The script builds the optimized decoder with the Makefile flags (and Clang when present) and links the reference decoder under renamed symbols. It decodes the fixed block and 20,000 random inside-radius blocks, with TriQ-KEX-256 and a noiseless round trip as controls, then 840,000 noisy blocks (10 million with <code>NGCC_LONG=1</code>) and the DFR model. It takes about 13 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

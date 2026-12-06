@@ -105,6 +105,54 @@
 grep -n 'poly_basemul_add(&amp;p_c' kem-28/Implementations/Reference_Implementation/OAEP-NTRU-*/KEM_AlgorithmInstance.c
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="kem-28-5-a-failed-hash-allocation-in-encapsulation-returns-success-with-a-key-computable-from-the-ciphertext">kem-28-5: A failed hash allocation in encapsulation returns success with a key computable from the ciphertext</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>OAEP-NTRU-648, -1296 and -2592; reference, optimized and additional implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation inside the contest pseudoXOF fails during <code>kem_enc</code>, the call returns 0 with a shared secret that anyone computes from the public key and ciphertext, or with the tag and key of the previous encapsulation; the recipient rejects; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; <code>hash_g</code> path and public key recovery by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/114">GitHub issue #114</a></p>
+<p><code>hash_g</code> and <code>hash_h_prime</code> are <code>void</code> wrappers around the contest <code>pseudoXOF</code> (<code>symmetric.c:17–40</code>, reference OAEP-NTRU-648), which returns an error without writing its output when either of its two fixed-size allocations fails (<code>auxfunc.c:486–497</code>). <code>kem_enc</code> never sets <code>fail</code> and returns it (<code>KEM_AlgorithmInstance.c:108, 151</code>). Two failures matter:</p>
+<ul>
+<li><strong><code>hash_g</code>.</strong> <code>kem_enc</code> draws e′ into <code>randomness</code>, sets <code>e := CBD1(e′)</code> (<code>:112–116</code>), and overwrites <code>randomness</code> with <code>r := G(e)</code> (<code>:120</code>). If G fails, r is still e′, so <code>s := SOTPEncode(0, r)</code> (<code>:122</code>) equals e and <code>c = h·e + e</code>. Anyone computes <code>e = c·(h + 1)^-1</code> from the public key and ciphertext, then <code>(σ, k) := H(pkDigest(pk) ‖ e ‖ e)</code>.</li>
+<li><strong><code>hash_h_prime</code></strong> (<code>:142</code>). σ stays in the uninitialised stack array (<code>:106</code>) and is copied into the tag and the shared secret (<code>:145–146</code>). In GCC <code>-O3</code> builds without LTO, right after an encapsulation to A, the call returned A's tag and key; with the Makefiles' <code>-flto</code> flags it returned other stack contents.</li>
+</ul>
+<p>In all nine trees, failing either <code>hash_g</code> allocation once made <code>kem_enc</code> return 0 with a key that a third party recovered from <code>(pk, ct)</code> alone, in 8 of 8 trials each, while the recipient's <code>kem_dec</code> rejected. Unfaulted controls gave no ternary e and no match.</p>
+<p>The allocations have fixed sizes (167 and 193 bytes for <code>hash_g</code> at -648, 329 and 355 at -1296, 653 and 679 at -2592) and are inside the contest helper, which a replacement need not have; the attacker does not choose when they fail. The exposure is limited to the encapsulator's copy of one key and anything it protects. The candidate's defect is discarding the helper's status and returning success.</p>
+<p>Fix: Return the status of <code>pseudoXOF</code> and <code>pseudohash</code> from <code>hash_f</code>, <code>hash_g</code> and <code>hash_h_prime</code>, and return an error from <code>kem_enc</code> and <code>kem_dec</code> on any failure.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-28/reproduce_hash_alloc_failure.sh
+</code></pre>
+<p>The witness checks the cited lines in all nine trees, builds them with <code>malloc</code> wrapped (optimized trees only with AVX2), fails each <code>hash_g</code> and <code>hash_h_prime</code> allocation once, and compares with a fault armed on a size that is never allocated. It takes about 10 seconds.</p>
+<h2 class="issue-heading" id="kem-28-6-cbd1-and-the-sotp-check-use-an-interleaved-bit-order-so-an-encapsulator-that-follows-algorithm-6-is-rejected">kem-28-6: CBD1 and the SOTP check use an interleaved bit order, so an encapsulator that follows Algorithm 6 is rejected</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>OAEP-NTRU-648, -1296 and -2592; reference, optimized and additional implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None; an implementation that follows Algorithms 5 and 6 does not reproduce the KATs and does not interoperate with the submitted code; the sampled distribution is unchanged</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/115">GitHub issue #115</a></p>
+<p>Algorithm 6 (CBD1, physical p. 8) sets <code>t := BytesToBits(buf)</code>, least significant bit first (Algorithm 7), and <code>s[i] := t[i] − t[i + n]</code>. Algorithm 5 (SOTPDecodeCheck, same page) reads the mask in the same order, <code>u[i] := y[i] + t[i + n]</code>. CBD1 samples f′ and g′ in key generation, e in encapsulation, and s inside SOTPEncode (Algorithms 1, 2 and 4, physical pp. 6–8).</p>
+<p>The submitted <code>poly_cbd1</code> keeps one "+" bit and one "−" bit per coefficient but routes them elsewhere: at -648, bit <code>16k + l</code> of little-endian word <code>8i + j</code> goes to coefficient <code>256i + 16l + 2j + k</code> (<code>poly.c:133–180</code>, reference OAEP-NTRU-648). <code>poly_sotp_inv</code> checks in the same order (<code>:314</code>, index at <code>:332</code>). Of the 2n unit input bits, 84 of 1,296, 192 of 2,592 and 324 of 5,184 landed where Algorithm 6 puts them, and each bit reached exactly one coefficient. The AVX2 code gives the same map, and the additional trees' <code>poly.c</code> is identical to the reference.</p>
+<p>We rebuilt Algorithm 2 from the library's own primitives, keeping the code's sign at line 11. With <code>poly_cbd1</code> the rebuild matched <code>kem_enc</code> byte for byte and decapsulated, 20 of 20 per level. With Algorithm 6 for e and inside SOTPEncode, the unmodified <code>kem_dec</code> rejected 20 of 20 at every level, in the reference and optimized trees, returning the SOTP check's bit. Conversely, Algorithm 5 as written rejected the SOTP encoding of every ciphertext the code produced. The code's map is a fixed permutation within each half, so the sampled law is exactly CBD1 and no security consequence follows.</p>
+<p>Fix: Either write the interleaved order into Algorithms 5 and 6, or change <code>poly_cbd1</code>, <code>poly_sotp_inv</code> and their AVX2 versions together to Algorithm 6's order and regenerate the KATs.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-28/reproduce_cbd1_order.sh
+</code></pre>
+<p>The witness checks the cited lines and Algorithm 6's text, then for each level of the reference and (with AVX2) optimized trees measures the bit map, runs the control rebuild against <code>kem_enc</code>, and decapsulates the Algorithm 6 ciphertexts. It takes about 7 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

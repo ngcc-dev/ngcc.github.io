@@ -96,6 +96,29 @@ objdump -dl --no-show-raw-insn /tmp/ntre_poly.o |
 grep -n 'define NTRE_[NQD] ' kem-27/Implementations/Reference_Implementation/NTRE-*/src/params.h
 </code></pre>
 <p>This is a source witness. The first command prints the remainders <code>(648, 0)</code>, <code>(2916, 324)</code> and <code>(3456, 1152)</code>.</p>
+<h2 class="issue-heading" id="kem-27-4-a-failed-sampler-allocation-returns-a-key-pair-whose-secret-follows-from-the-public-key">kem-27-4: A failed sampler allocation returns a key pair whose secret follows from the public key</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>NTRE-128, NTRE-256 and NTRE-512, reference and optimized implementations, with GCC 15.2 and Clang 21.1.8 at the Makefiles' flags</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size helper allocation fails while <code>g'</code> is sampled, key generation returns 0 with a working key pair whose decapsulation key anyone computes as <code>f = (1 − h)^-1</code>; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/109">GitHub issue #109</a></p>
+<p><code>sample_psi1</code>, <code>hash_H</code> and <code>hash_F</code> are <code>void</code> wrappers that discard the status of the contest's <code>pseudoXOF</code> (<code>src/symmetric.c:13–43</code>). The helper returns without writing its output when either of its two fixed-size allocations fails (<code>auxfunc.c:486–497</code>). <code>kem_keygen</code> and <code>kem_enc</code> return 0 (<code>KEM_AlgorithmInstance.c:115, 156</code>; optimized <code>:110, 149</code>).</p>
+<p>Algorithm 8 (physical p. 7) samples <code>f'</code> and <code>g'</code> independently, sets <code>f = 2f' + 1</code> and <code>g = 2g'</code>, and publishes <code>h = g·f^-1</code>. Both samples pass through the static <code>sample_cbd</code> and its stack buffer (<code>KEM_AlgorithmInstance.c:26–32</code>). In every supported build we ran, the <code>g'</code> buffer occupies the bytes that held <code>f'</code>. When the <code>g'</code> allocation fails, <code>g = f − 1</code>, so <code>h = 1 − f^-1</code> and <code>f = (1 − h)^-1</code>. In all twelve builds (both trees, three levels, two compilers), eight faulted key generations each returned 0 with a key pair that works for its owner. <code>f</code> computed from <code>pk</code> with the candidate's NTT routines equalled the stored key, and a key built from <code>pk</code> alone decapsulated fresh encapsulations to the sender's key. Unfaulted controls never matched.</p>
+<p>A failed <code>hash_H</code> in <code>kem_enc</code> (<code>:140</code>) leaves <code>out_h</code> unwritten. In back-to-back calls this returns the previous encapsulation's key, which only that session's recipient holds, and the new recipient rejects.</p>
+<p>The failing allocations are fixed-size buffers inside the contest helper, so the failure is not under the attacker's control and a replacement helper need not allocate, hence Medium.</p>
+<p>Fix: Return the <code>pseudoXOF</code> status from the three wrappers, check it in <code>sample_cbd</code>, <code>kem_keygen</code> and <code>kem_enc</code>, and clear outputs on failure.</p>
+<h3 id="reproducing_3">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-27/reproduce_keygen_alloc_failure.sh
+</code></pre>
+<p>The witness checks the cited lines and builds the six trees with GCC and Clang at the Makefiles' flags, with <code>malloc</code> wrapped to fail the key generation's last sample-sized request. It recovers <code>f</code> from <code>pk</code> and runs unfaulted controls. It takes about 30 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

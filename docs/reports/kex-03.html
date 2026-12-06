@@ -390,6 +390,72 @@ NGCC_LONG=1 sh kex-03/reproduce_twopke_reduction.sh
 NGCC_LONG=1 sh kex-03/reproduce_zen256_intt.sh
 </code></pre>
 <p>The script checks the cited lines and builds K2K-ZEN256 from both trees, and from a reference copy with exact <code>poly_intt</code> sums. Three pinned honest reference sessions, failing through <code>c2</code>, <code>c1</code> and <code>ct_j</code>, must derive different keys while the exact copy agrees. 1,000 sessions per pairing must show cross-build disagreement, and none in the exact or optimized self-pairs. It takes about 20 seconds; the long run adds 1.4 million reference sessions, about 3 minutes.</p>
+<h2 class="issue-heading" id="kex-03-16-a-failed-session-key-kdf-allocation-makes-the-responder-finish-with-an-all-zero-key">kex-03-16: A failed session-key KDF allocation makes the responder finish with an all-zero key</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All 25 CreTAKE instances, reference and optimized (all 50 <code>KEX_AlgorithmInstance.c</code> files by source; run on the 25 reference instances and optimized K2K-ZEN128)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one allocation inside the session-key KDF fails, pass 2 reports a finished exchange and <code>kex_derive_ss_b</code> returns the 64-byte zero key whenever the responder reuses its state buffer, and the initiator returns its unwritten buffer; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/101">GitHub issue #101</a></p>
+<p>The session key is K = H(pk_i, pk_j, …) (physical p. 8). Every instance computes it in <code>derive_session_key</code>, which ends with <code>pseudoXOF(K_LEN * 8, in, off * 8, outK)</code> and discards the status (<code>KEX_AlgorithmInstance.c:48</code> at K2K-PLAC128). The contest <code>pseudoXOF</code> returns an error without writing its output when its message copy or output block cannot be allocated (<code>auxfunc.c:486–498</code>). <code>kex_generate_pass2_msg_b</code> derives into the state buffer <code>stb</code>, sets its length to <code>K_LEN</code> and returns 1, "key exchange is finished" (<code>:167–171</code>; <code>KEX_AlgorithmInstance.h:129</code>). <code>kex_derive_ss_b</code> checks only that length, copies <code>stb</code> to <code>ssb</code>, erases <code>stb</code> and returns 0 (<code>:203–211</code>). <code>kex_derive_ss_a</code> derives into <code>ssa</code> and returns 0 (<code>:197–200</code>). <code>kex_init_b</code> leaves <code>stb</code> untouched (<code>:106–111</code>).</p>
+<p>The responder's key in a faulted session is therefore the previous contents of <code>stb</code>. After any completed session these are 64 zero bytes, from CreTAKE's own erasure; the submitted <code>KAT_KEX.c</code> allocates <code>stb</code> once and reuses it (<code>:106</code>, <code>:114</code>). In all 25 reference instances, failing either allocation in a reused buffer made pass 2 return 1 and <code>kex_derive_ss_b</code> return 0 with the zero key, while the initiator derived the correct key. A fresh buffer holding <code>0xA5</code> gave the <code>0xA5</code> key, and a fault in <code>kex_derive_ss_a</code> returned the initiator's old buffer.</p>
+<p>Both allocations have fixed sizes and are inside the contest helper, which caps the entry at Medium. Anyone can compute the zero key and read what the responder protects with it in that session. The initiator's faulted key depends on its caller's buffer.</p>
+<p>Fix: Return the <code>pseudoXOF</code> status from <code>derive_session_key</code>, clear the key buffer on failure, and return an error from pass 2 and <code>kex_derive_ss_a</code>.</p>
+<h3 id="reproducing_15">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-03/reproduce_kdf_alloc_failure.sh
+</code></pre>
+<p>The witness checks the cited lines in all 50 files, builds the 25 reference instances with <code>malloc</code> and <code>pseudoXOF</code> wrapped, and fails each KDF allocation in pass 2 or <code>kex_derive_ss_a</code> only. Unfaulted sessions before and after must agree on a nonzero key. It takes about 17 seconds.</p>
+<h2 class="issue-heading" id="kex-03-17-failed-allocations-in-the-embedded-bit-signer-leak-the-long-term-signing-key-through-handshake-signatures">kex-03-17: Failed allocations in the embedded BiT signer leak the long-term signing key through handshake signatures</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>The 18 BiT-backed instances (K2S, S2K and S2S at all three levels), reference and optimized trees by source; run on CreTAKE-K2S-PLAC128-BiT128 (reference)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation inside the contest XOF fails while a party signs, the handshake carries a valid signature made with stale masks; two such K2S responder signatures gave the responder's long-term s0 from public data; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; mask-seed route and handshake runs by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/129">GitHub issue #129</a></p>
+<p>CreTAKE signs K2S responder, S2K initiator and S2S messages with its bundled BiT (for example <code>CreTAKE128/CreTAKE-K2S-PLAC128-BiT128/KEX_AlgorithmInstance.c:169</code>) and generates the long-term key with it in <code>kex_init_b</code> (<code>:107</code>). The BiT XOF helpers cast the status of the contest's <code>pseudoXOF</code> to <code>void</code> (<code>Common/primitives/sig/BiT-128/symmetric.c:72,95,126</code>; the same in all six copies), and <code>pseudoXOF</code> returns before writing when either of its fixed-size allocations fails (<code>auxfunc.c:486–497</code>). Signing then expands its masks from a stale seed (<code>sign.c:99,105</code>) or builds a mask polynomial from the previous sampler output (<code>sample.c:22</code>) and returns 0; the handshake ignores the status anyway. Key generation samples the secret through the same helpers (<code>sign.c:41–42</code>).</p>
+<p>Built as the harness does, the K2S responder produced 16 accepted sessions when the mask-seed copy failed. From the published messages alone, 13 pairs of these signatures shared a mask, and each pair gave s0 = (z1 − z1′)/(z0 − z0′), equal to the responder's key. A failure in the y1 sampler gave an exact difference of two s0 polynomials in 4 of 20 accepted sessions. A failure in <code>kex_init_b</code> returned a working long-term key with two equal secret polynomials at 5 of 6 positions. Sessions without failures showed none of these relations.</p>
+<p>The failing allocations are fixed-size buffers in the contest's helper, which a replacement need not have, and the attacker cannot cause them. Anyone who records the handshake can use the result.</p>
+<p>Fix: Return the <code>pseudoXOF</code> status from the BiT helpers and samplers, make <code>sig_keygen</code> and <code>sig_sign</code> fail on it, and check <code>sig_sign</code>'s status in the KEX wrappers.</p>
+<h3 id="reproducing_16">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-03/reproduce_bit_alloc_failure.sh
+</code></pre>
+<p>The witness checks the six BiT copies and the K2S signing call, builds K2S-PLAC128-BiT128 from source with <code>malloc</code> wrapped, and runs mask-seed, sampler and key-generation failures against an honest initiator, with unfaulted controls. About 5 seconds.</p>
+<h2 class="issue-heading" id="kex-03-18-with-clang-the-embedded-zen-decapsulation-loads-the-returned-key-from-an-address-chosen-by-the-validity-bit">kex-03-18: With Clang, the embedded ZEN decapsulation loads the returned key from an address chosen by the validity bit</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>K2K, K2S and S2K frameworks with ZEN at all three levels, through the optimized ZEN_128/256/512 and reference ZEN_256/512 primitive copies built with Clang and their Makefile flags; GCC builds, reference ZEN_128 and the S2S-eZEN frameworks are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A local cache or address-trace observer learns whether each ZEN ciphertext received in an exchange was rejected; no key recovery demonstrated</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/120">GitHub issue #120</a></p>
+<p>The ZEN primitives under <code>Common/primitives/kem/ZEN_*</code> select the decapsulated key with <code>ss[i] = (ssp[i] &amp; (-mask)) | (kr[i] &amp; (~(-mask)))</code>, where <code>mask</code> is the ciphertext-comparison result (<code>KEM_AlgorithmInstance.c:161/165</code> in optimized ZEN_128, <code>:169/173</code> in reference ZEN_256). The K2K, K2S and S2K frameworks call this <code>kem_dec</code> on the peer's ciphertext (for example <code>CreTAKE-K2K-ZEN128/twokem.c:122</code> and <code>KEX_AlgorithmInstance.c:200</code>).</p>
+<p>Built with the primitive Makefile flags (<code>-O3 -march=x86-64 -mavx2 -mtune=native -fomit-frame-pointer</code>, reference <code>-O2</code>), Clang 21.1.8 compiles the selection into a <code>cmov</code> of the source pointer followed by a load from it in the optimized ZEN_128, ZEN_256 and ZEN_512 copies and in reference ZEN_256 and ZEN_512. With the secret key marked undefined, Valgrind's memcheck reports "Use of uninitialised value of size 8" at the select line in these builds and in none of the GCC builds. Which buffer is read therefore depends on whether the peer's ciphertext was rejected.</p>
+<p>A rejected ciphertext also makes the session keys differ, which the peer can observe from the exchange. The local channel adds no key recovery, and none was measured.</p>
+<p>Fix: add a value barrier after the mask is formed, for example <code>__asm__("" : "+r"(mask));</code>.</p>
+<h3 id="reproducing_17">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-03/reproduce_zen_key_select_address.sh
+</code></pre>
+<p>The script checks the cited lines in the six primitive copies and builds the optimized ZEN_128 and reference ZEN_256 copies with their Makefile flags under Clang and GCC. It requires the address report for Clang only, the ZEN decoder report in every build, and a clean Clang copy with the barrier. It takes about 15 seconds; <code>NGCC_LONG=1</code> covers all six copies in about 45 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -134,6 +134,28 @@ objdump -dl --no-show-raw-insn /tmp/viper_e8.o |
 sed -n '49,70p;176,188p' kem-21/Implementations/Reference_Implementation/MAMBA-Viper-128/viper_e8.c
 </code></pre>
 <p>This is a source witness. The comparison of the two maps was run with a driver around the archived <code>viper_e8.c</code> and is not part of it.</p>
+<h2 class="issue-heading" id="kem-21-6-a-failed-hash-allocation-returns-an-unwritten-shared-secret-or-the-previous-recipients-session-key">kem-21-6: A failed hash allocation returns an unwritten shared secret or the previous recipient&#x27;s session key</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>MAMBA-Viper-128, -192, -256, -384 and -512, reference and optimized implementations (the <code>API_PKC</code> copies are identical)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one helper allocation fails, <code>kem_enc</code> or <code>kem_dec</code> returns 0 with the caller's unwritten key buffer, or <code>kem_enc</code> reuses the previous call's message, so that the receiver accepts a session whose key the previous recipient computes; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/118">GitHub issue #118</a></p>
+<p>The hash wrappers in <code>viper_api_hash.c</code> return <code>void</code> and discard the status of the contest <code>pseudoXOF</code> (<code>:6–21</code>), which returns before writing its output when an allocation fails (<code>auxfunc.c:486, 493</code>). <code>crypto_kem_enc</code> and <code>crypto_kem_dec</code> return 0 on every path (<code>kem.c:47, 65</code>), and <code>KEM_AlgorithmInstance.c</code> checks only the RNG status (<code>:20, 28</code>).</p>
+<p>If the final KDF fails (<code>kem.c:46</code> in encapsulation, <code>:64</code> in decapsulation), <code>ss</code> is never written and the call returns what the caller's buffer held. If the first hash of encapsulation fails, <code>mh</code> (<code>:34</code>) keeps stack bytes and becomes the message (<code>:35</code>); called again from the same place, those are the previous call's message. Algorithm 7 (physical p. 10) derives the key from <code>m</code>, <code>H(pk)</code> and <code>ct</code>, so the receiver accepts the ciphertext, and the previous recipient, who decrypts its own ciphertext to <code>m</code>, computes the new session key.</p>
+<p>In all ten x86 builds, a failed KDF allocation left the caller's fill of <code>ss</code> in place. A failed first-hash allocation in Alice's encapsulation to Bob let Mallory, the previous recipient, compute the Alice–Bob key, and Bob agreed. Without the failure, or with the stack overwritten between the sessions, Mallory's key did not match; the reused value depends on the call sequence and stack layout. The failing allocations are fixed-size buffers inside the contest helper, and the results are the caller's own buffer or a key only the previous recipient holds, so the finding is Low.</p>
+<p>Fix: Return the helper status from the hash wrappers, check it in <code>viper.c</code> and <code>kem.c</code>, and clear <code>ss</code> and <code>ct</code> and return an error on failure.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-21/reproduce_hash_alloc_failure.sh
+</code></pre>
+<p>For each of the ten trees, the witness fails the final KDF allocation in <code>kem_enc</code> and <code>kem_dec</code>, and the first allocation of <code>kem_enc</code> after an encapsulation to Mallory. Controls without the failure, and with the stack scrubbed between sessions, must not give Mallory the key. It takes about 30 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

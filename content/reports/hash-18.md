@@ -105,3 +105,55 @@ Fix: free the buffer before returning.
 ```sh
 sh hash-18/reproduce_leak.sh
 ```
+
+## hash-18-4: The MEGASCON-768 and -1024 reference implementations index messages with int arithmetic and crash on 2 GiB messages
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: MEGASCON-768 and -1024 reference implementation built with `-fwrapv` (the harness build, GCC or Clang) or without optimization (the compiler default; no build flags are submitted); GCC 15 and Clang 21 `-O2` builds without `-fwrapv` return the correct digest; MEGASCON-384, -512 and the XOF instances are not affected by the 2 GiB crash; the optimized implementation is not affected
+Discovery: Trivial
+Exploitation: Hashing a message longer than about 2^31 bytes ends in a segmentation fault after reads below the padded buffer; no digest is returned and no write out of bounds was observed
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #136](https://github.com/ngcc-dev/ngcc-harness/issues/136)
+
+`hash_Fsponge` copies the message into a padded buffer and absorbs it with `int blocks = padded_input_len / rate;` and `for (int i = 0; i < blocks; i++)`, reading `padded_input[i * rate + j]` (`MEGASCON-768/CryptHash_AlgorithmInstance.c:168,171,173`; `MEGASCON-1024/…:161,164,166`). Once the padded message exceeds 2^31 − 1 bytes, `i * rate + j` overflows `int`, which is undefined. With `-fwrapv`, or without optimization, the index wraps negative and the loop reads below the buffer until it faults. The other instances declare the count and index as `unsigned long long`. The specification defines F-SPONGE for messages shorter than 2^64 bits (Eq. (2), physical p. 4), and the call requires 2^64 − 1 bits.
+
+Built with the harness flags (GCC 15, `-O2 -fwrapv -fno-strict-aliasing`), MEGASCON-768 and -1024 hash a 2,147,000,000-byte message and end in SIGSEGV at 2,147,487,744 bytes (2^31 + 4096). Builds without `-O` and Clang 21 `-O2 -fwrapv` builds crash too. GCC 15 and Clang 21 at `-O2` without `-fwrapv` widen the index and return the digest of the optimized implementation, which streams the message; that result relies on the undefined behaviour.
+
+Fix: Declare `blocks`, `i` and the index as `size_t` or `unsigned long long`, as the 384- and 512-bit instances do.
+
+### Reproducing
+
+```sh
+sh hash-18/reproduce_long_message_index.sh
+```
+
+The witness builds MEGASCON-768 with the harness flags and requires a 2,147,000,000-byte message to hash and a 2^31 + 4096-byte one to crash. It needs about 3 GiB of free memory and takes about 70 seconds. `NGCC_LONG=1` adds MEGASCON-1024, a build without `-O`, and a GCC `-O2` build compared with the optimized implementation (about 6 more minutes).
+
+## hash-18-5: Declared lengths within one block of 2^64 wrap the padded-buffer size
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All six MEGASCON reference instances (MEGASCON-384, -512, -768, -1024, -384-XOF and -512-XOF)
+Discovery: Trivial
+Exploitation: AddressSanitizer reports a memcpy of about 2^61 bytes into a zero-byte allocation only when the caller declares a message within one block of 2^64 bits that it does not supply; such a message cannot be held in memory
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #136](https://github.com/ngcc-dev/ngcc-harness/issues/136)
+
+The sponge wrappers compute the padded size as `((input_len_bits + rate*8) / (rate*8)) * rate*8` without an overflow check (`MEGASCON-768/CryptHash_AlgorithmInstance.c:153`; `:146` in MEGASCON-384, -512 and -1024; `:142` in the XOF instances), divide that bit count by eight, allocate that many bytes and copy `input_len_bits / 8` message bytes into the buffer (`:159`, `:152` and `:148`). For declared lengths from 2^64 − 8·rate to 2^64 − 1 bits the sum wraps to zero, `malloc(0)` returns a non-null pointer in the tested glibc and AddressSanitizer builds, and `memcpy` copies about 2^61 bytes into it. The specification defines the hash for messages shorter than 2^64 bits (Eq. (2), physical p. 4), and the call requires 2^64 − 1 bits, but such a message cannot be held in memory, so only a caller that declares a length it does not supply reaches this.
+
+Under AddressSanitizer, a 4 KiB buffer declared as 2^64 − 8 bits gave a write past the zero-byte block at the `memcpy` in all six instances, and hashing `"abc"` was clean.
+
+Fix: Return an error when `input_len_bits > UINT64_MAX − 8·rate`, or compute the block count as `input_len_bits / (8·rate) + 1`.
+
+### Reproducing
+
+```sh
+sh hash-18/reproduce_length_wrap.sh
+```
+
+The witness builds each reference instance with AddressSanitizer, requires the write past the `malloc(0)` block at the cited `memcpy` line for the declared length 2^64 − 8 bits, and requires `"abc"` to hash with return code 0 and no report. It takes about five seconds.

@@ -227,6 +227,48 @@ sh kem-38/reproduce_key_recovery.sh                      # full UVW-KEM-128 key 
 </code></pre>
 <p>The distinguisher certificate counts jets for model keys at <code>n</code> = 140 and 200, with twin-shape and random controls that must match the generic count. Its long mode generates a fresh frozen UVW-KEM-128 public key and repeats the count at <code>n = 860</code>, <code>k_l = 53</code>, with a random control.</p>
 <p>The key-recovery witness is a smaller check than the local runs above. It builds the frozen UVW-KEM-128 reference key generation and encapsulation (<code>uvw_sender.c</code>) and produces one key pair with three ciphertexts. It then recovers the structure from the public key alone (<code>uvw_key_recovery.c</code>) and decapsulates the ciphertexts with the submitted list decoder (<code>uvw_attack_decaps.c</code>). All three sender shared secrets must be reproduced. Three controls must fail: a ciphertext from a second key pair, a flipped <code>c2</code> bit, and a flipped <code>c1</code> bit. Recovery reads the secret monomial map only after the structure file is written, to score the pairing. The witness needs OpenMP and about 1.4 GB, and took about one minute on 28 cores. The UVW-KEM-256 count is not part of either script.</p>
+<h2 class="issue-heading" id="kem-38-9-a-failed-coin-seeding-allocation-makes-the-encapsulated-key-computable-from-the-ciphertext">kem-38-9: A failed coin-seeding allocation makes the encapsulated key computable from the ciphertext</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>UVW-KEM-128, -256 and -512, reference and optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one helper allocation fails, encapsulation returns success under fixed coins; anyone recovers the message and the encapsulated key from the ciphertext alone; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/97">GitHub issue #97</a></p>
+<p>Algorithm 8 derives the coins as <code>(r, e) = H1(m)</code>, masks <code>c2 = m ⊕ H3(r, e)</code> and sets <code>K = H4(m, c1, c2)</code> (physical p. 15). <code>kem_enc</code> hashes <code>m</code> to a 32-byte seed and expands it through a local DRBG with <code>init_random_number(&amp;drng_h1, seed_h1, 32)</code>, discarding the status (<code>KEM_AlgorithmInstance.c:322</code> in UVW-KEM-128, <code>:318</code> in -256, <code>:319</code> in -512), although it checks every <code>kem_hash</code> call. <code>SM3_DRNG_Instantiate</code> clears the context and then allocates a 55-byte seed buffer; if that fails it returns an error with the context still all zero (<code>drng.c:243–248</code>). The coins then come from the all-zero state, which is the same for every message and key, and <code>kem_enc</code> returns 0.</p>
+<p>In all six trees the witness fails that allocation once per encapsulation. An attacker holding only the ciphertext expands <code>(r0, e0)</code> from an all-zero state, computes <code>m = c2 ⊕ H3(r0, e0)</code> and <code>K = H4(m, c1, c2)</code>, and matched the returned key in every faulted call and in no unfaulted control. The receiver's re-encryption check rejects the ciphertext (<code>:475–479</code>), so the exposure is the encapsulator's copy of the key and anything it protects. Key generation drops the same status (<code>:1494,1552,1609</code> in UVW-KEM-128); at UVW-KEM-128 such a failure returned a key pair whose honest decapsulations fail with <code>-2</code>. In decapsulation (<code>:421</code>) a failure ends in rejection.</p>
+<p>The failing allocation is a fixed-size buffer inside the contest's <code>drng.c</code>, KEM inputs have fixed sizes, and no way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.</p>
+<p>Fix: check every <code>init_random_number</code> status and fail closed, or expand the coins with a specified XOF that does not allocate.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-38/reproduce_enc_alloc_failure.sh
+</code></pre>
+<p>The witness wraps <code>malloc</code> to fail the first 55-byte allocation of <code>kem_enc</code>, the <code>drng_h1</code> seed buffer, in two faulted and two unfaulted encapsulations per tree. It checks the receiver's decapsulation at UVW-KEM-128 and -256, and at -512 only with <code>NGCC_LONG=1</code>. It takes about 85 seconds; the long mode adds about three minutes per tree.</p>
+<h2 class="issue-heading" id="kem-38-10-encapsulation-ignores-the-declared-public-key-length">kem-38-10: Encapsulation ignores the declared public-key length</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>UVW-KEM-128, -256 and -512, reference and optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Out-of-bounds read from a caller-supplied short public key; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/103">GitHub issue #103</a></p>
+<p><code>kem_enc</code> names <code>pk_len_bytes</code> only in its signature (<code>KEM_AlgorithmInstance.c:305–306</code> in UVW-KEM-128) and passes <code>pk</code> to <code>uvw_pke_enc_deterministic</code> (<code>:333</code>), which decompresses a full-size public key through <code>uvw_unpack_pk</code> (<code>:1636,1473</code>). Decapsulation checks its secret-key and ciphertext lengths (<code>:374–376</code>); encapsulation does not. A public key one byte short, in a heap buffer of exactly the declared length, produces an AddressSanitizer heap-buffer-overflow read in <code>decompress_gf_array</code> (<code>:1944</code>) in all six trees; full-length controls are clean. Callers that always pass the advertised public-key size are unaffected.</p>
+<p>Fix: return an error unless <code>pk_len_bytes == kem_get_pk_len_bytes()</code>.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-38/reproduce_short_pk.sh
+</code></pre>
+<p>The witness builds the six trees with AddressSanitizer and requires a clean full-length call and the over-read for the one-byte-short key. It takes about 20 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

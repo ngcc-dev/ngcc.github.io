@@ -198,6 +198,32 @@ python3 kem-17/reproduce_epcp_fingerprint.py
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh kem-17/reproduce_leak_short_ct.sh
 </code></pre>
+<h2 class="issue-heading" id="kem-17-9-failed-helper-allocations-give-a-fixed-key-pair-or-a-session-key-computable-from-the-ciphertext">kem-17-9: Failed helper allocations give a fixed key pair or a session key computable from the ciphertext</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>HEP-QC-1, -3, -5 and -7 reference implementation; the x86_64 tree uses the same <code>common/symmetric.c</code> and byte-identical <code>KEM_HEP_QC.c</code> and <code>PKE_HEP_QC.c</code> (by source)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation inside the contest <code>pseudoXOF</code> or <code>pseudohash</code> fails, <code>kem_keygen</code> returns 0 with a fixed key pair whose decapsulation key anyone can compute, or <code>kem_enc</code> returns 0 with a key computable from the public key and ciphertext, or zero; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/98">GitHub issue #98</a></p>
+<p><code>xof_init</code>, <code>xof_proc</code> and <code>hash_g</code> in <code>common/symmetric.c</code> return <code>void</code> and discard the status of the contest <code>pseudoXOF</code> and <code>pseudohash</code> (<code>:43</code>, <code>:114–115</code>, <code>:69</code>); <code>hep_qc_pke_keygen</code> does the same for its seed hash (<code>ref/PKE_HEP_QC.c:44</code>). When the helper's first allocation fails (<code>auxfunc.c:486</code>, <code>:229</code>), it returns an error without writing its output, the callers' buffers keep their zero initialisers (<code>ref/KEM_HEP_QC.c:63</code>, <code>:66</code>, <code>:118–119</code>; <code>ref/PKE_HEP_QC.c:30</code>), and <code>kem_keygen</code> and <code>kem_enc</code> return 0 (<code>KEM_HEP_QC.c:107</code>, <code>:162</code>). Algorithms 4 and 5 (physical pp. 16–17) sample <code>seed_KEM</code>, <code>m</code> and <code>salt</code> uniformly; one failed allocation gives instead:</p>
+<ul>
+<li>in key generation, <code>seed_KEM = 0</code>, a zero <code>ctx_KEM</code>, or zero PKE seeds: each a fixed key pair;</li>
+<li>in encapsulation, <code>m = 0</code>, so <code>K = G(H(pk) ‖ 0 ‖ salt)</code> with the salt read from the ciphertext, and the receiver derives the same key; or a failed <code>G</code>, giving <code>K = 0</code>.</li>
+</ul>
+<p>At all four levels, two successive faulted key generations returned the same public key while unfaulted ones differed, and a key computed from public inputs alone decapsulated an honest sender's key. The <code>m = 0</code> fault gave a key that an eavesdropper recomputed from <code>pk</code> and the ciphertext; the <code>G</code> fault gave <code>K = 0</code> with return code 0. At HEP-QC-1, a failed PRNG state update after <code>m</code> also made the salt equal <code>m</code>, so <code>K</code> was again public. Unfaulted controls showed none of this.</p>
+<p>Every failing allocation is a fixed-size buffer (34–212 bytes) inside the contest helper, so the entry is Medium although the key-generation paths expose a long-term key.</p>
+<p>Fix: Return the helper status from the wrappers and <code>hep_qc_pke_keygen</code>, check it in <code>kem_keygen</code>, <code>kem_enc</code> and <code>kem_dec</code>, and clear the outputs on failure.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-17/reproduce_helper_status_dropped.sh
+</code></pre>
+<p>The witness checks the cited lines, builds the four reference sets with the Makefile's flags, and fails the first allocation inside one chosen helper call. It does not seed the global PRNG; successive key generations must differ without the fault. It takes about 110 seconds, mostly HEP-QC-7 key generation.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

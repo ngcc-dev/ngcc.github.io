@@ -126,6 +126,50 @@ objdump -d --no-show-raw-insn kem-20/lib/libMAMBA-Frost-128.so |
 <pre><code class="language-sh">sh kem-20/reproduce_matrix_order.sh
 </code></pre>
 <p>The witness includes the unmodified core of each reference tree, rebuilds the public key and ciphertext in both orders with its own expansion of <code>A</code>, and decapsulates them with <code>crypto_kem_dec</code>; the code-order rebuilds are the controls. About a minute; <code>NGCC_LONG=1</code> adds the optimized trees.</p>
+<h2 class="issue-heading" id="kem-20-5-with-clang-the-e8-decoder-branches-on-one-decrypted-message-bit-per-block">kem-20-5: With Clang, the E8 decoder branches on one decrypted message bit per block</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>MAMBA-Frost-128, -192, -CC-128, -CC-192, -CC-384 and -CC-512 optimized implementations built with Clang and the Makefile flags; the other optimized sets, the reference trees at <code>-O2</code> and GCC builds are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Local branch trace of one bit of the decrypted message per 8-coefficient block on every decapsulation; no timing measured and nothing recovered</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/93">GitHub issue #93</a></p>
+<p>Decapsulation decodes <code>W = C − B′S</code> with the E8 decoder (<code>Frost/src/kem.c:511–512</code>). For each block of eight coefficients the decoder rounds to both cosets of D8 and keeps the nearer one with a mask, <code>use_cand1 = frost_e8_ct_mask_u64_lt(dist1, dist0)</code>, and a masked select (<code>frost_e8.h:182–186</code>). The nearest-point search updates <code>best_idx</code> the same way (<code>:143–145</code>). The specification requires implementations to avoid secret-dependent branches and lists message decoding among the leakage-sensitive operations (§8.3, physical pp. 21–22).</p>
+<p>Clang 21.1.8 with the optimized Makefile flags (<code>-O3 -march=x86-64 -mavx2 -maes -mtune=native -flto -fomit-frame-pointer</code>) emits <code>test %rcx,%rcx; jns</code> for the coset choice inside <code>kem_dec</code>, and a <code>jae</code> for the <code>best_idx</code> update at coordinate 7. With the secret key marked undefined, Valgrind's memcheck reports both (<code>frost_e8.h:185</code> and <code>:56</code>) for a valid and a tampered ciphertext in six of the ten optimized sets; MAMBA-Frost-256, -384, -512 and -CC-256 compile to conditional moves with this Clang. GCC 15.2 with the same flags, and both compilers on the reference trees at <code>-O2</code>, report nothing in the decoder.</p>
+<p>Column 7 of <code>E8_BASIS_2</code> is all ones, so the chosen coset is the low bit of label coordinate <code>z[7]</code>. In 20,000 noisy Frost-128 encodings it equalled message bit 16b + 13 of block b in all 160,000 blocks. A branch-trace observer thus learns 8 of the 128 bits of m′ at Frost-128 (up to 16 of 512 at -CC-512) per decapsulation, and one bit per block of the decryption of a chosen ciphertext. No timing channel was measured and no recovery was attempted.</p>
+<p>Fix: hide the mask from the optimiser, for example with <code>__asm__("" : "+r"(m))</code> in <code>frost_e8_ct_mask_u64_lt</code>.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-20/reproduce_e8_coset_branch.sh
+</code></pre>
+<p>The script checks the cited lines and builds optimized MAMBA-Frost-128, -CC-128 and -256 with the Makefile flags under Clang and GCC. It requires the memcheck report at <code>frost_e8.h:185</code> for Clang only, at Frost-128 and -CC-128 and not at Frost-256; with Clang 21 and <code>NGCC_LONG=1</code> it requires the report in exactly the six affected sets, the <code>kem-20-2</code> report in every build, and a clean Clang copy with a value barrier. It also checks the coset-to-message-bit relation. It takes about 15 seconds; <code>NGCC_LONG=1</code> covers all ten optimized sets in about 95 seconds.</p>
+<h2 class="issue-heading" id="kem-20-6-optimized-key-generation-copies-e_zero-through-uint32_t-pointers-and-gcc-builds-with-the-makefile-flags-derive-mismatched-keys">kem-20-6: Optimized key generation copies `E_zero` through `uint32_t` pointers, and GCC builds with the Makefile flags derive mismatched keys</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All ten optimized MAMBA-Frost and MAMBA-Frost-CC sets built by GCC 15.2 with the optimized Makefile flags; the reference trees, Clang 21.1 builds and GCC builds without <code>-flto</code> are not affected; other compiler versions were not tested</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Key generation returns a public key that does not match the secret key, so honest encapsulations to it decapsulate to a different key while every call returns 0; no attacker control or disclosure shown</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+
+<p>Key generation passes <code>uint16_t E_zero[PARAMS_N*PARAMS_NBAR_R] = {0}</code> (<code>Frost/src/kem.c:231</code>) as the error term to <code>frost_mul_add_as_plus_e</code> (<code>:262</code>), which copies it into <code>B_raw</code> through <code>uint32_t</code> pointers (<code>frost_macrify.c:81–83</code>), against C's effective-type rule (C99 §6.5p7). With the Makefile's <code>-flto</code>, GCC inlines the call, drops the zero initialisation as a dead store and copies uninitialised stack: the Frost-384 binary has the 30,848-byte <code>memcpy</code> without the <code>memset</code> that <code>-fno-strict-aliasing</code> restores. GCC warns "'E_zero' is used uninitialized" at <code>frost_macrify.c:82</code>, and Valgrind traces the public key and shared secrets to key generation's stack frame.</p>
+<p>The candidate's <code>test_kem_api</code>, built as <code>make smoke</code> builds it, fails at iteration 0 for Frost-384, -512, -CC-384 and -CC-512; 20 of 20 round trips disagreed. Frost-128 to -256 pass only because that stack area happens to be zero: after the caller fills 1 MiB of stack with a nonzero byte, all ten sets fail every round trip (10 of 10, and 100 of 100 in the long run), as does GCC <code>-O2 -flto</code>. GCC without <code>-flto</code> or with <code>-fno-strict-aliasing</code>, Clang 21.1 with the Makefile flags, a copy with <code>memcpy</code> at line 82, and the reference trees under both compilers agreed in every round trip; the controls give the reference public keys.</p>
+<p>Every key from such a build is unusable, but no disclosure or attacker control is shown, hence Low.</p>
+<p>Fix: copy with <code>memcpy</code> or a <code>uint16_t</code> loop instead of the <code>uint32_t</code> casts.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-20/reproduce_lto_alias.sh
+</code></pre>
+<p>The script checks the cited lines and builds all ten optimized sets with GCC and the Makefile flags. It requires the candidate's test to fail at iteration 0 for Frost-384, and every round trip to fail after the caller has used its stack. A <code>-fno-strict-aliasing</code> build, a <code>memcpy</code> copy and, if present, Clang must agree in every round trip and give one public key. It takes about 40 seconds; <code>NGCC_LONG=1</code> runs the controls for all ten sets and 100 round trips each, in about 3 minutes.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

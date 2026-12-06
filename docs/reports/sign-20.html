@@ -138,6 +138,26 @@ sign-20/reproduce_rollback.sh
 <pre><code class="language-sh">sh sign-20/reproduce_signing_cv.sh
 </code></pre>
 <p>The signing-path witness builds the archived QingLuan-512 sources in a temporary directory and signs with the unmodified signer; <code>randombytes</code> is wrapped only to record the ground truth. It computes the post-key SM3 state and then discards the key and <code>master_seed</code>. From the state and the signature alone, it regenerates every round seed, matches all 842 opened seeds and recovers <code>eta</code> from an unopened round. A state with one flipped bit matches no opened seed. It takes about 1.5 seconds and needs <code>gcc</code>.</p>
+<h2 class="issue-heading" id="sign-20-6-the-signature-api-ignores-declared-key-lengths">sign-20-6: The signature API ignores declared key lengths</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>QingLuan-128, -256, -384 and -512 reference implementation</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Out-of-bounds read from a caller-supplied short public or secret key; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/122">GitHub issue #122</a></p>
+<p><code>sig_sign</code> and <code>sig_verify</code> begin with <code>(void)sk_len_bytes;</code> and <code>(void)pk_len_bytes;</code> (<code>api_pkc/SIG_AlgorithmInstance.c:40,53</code>, identical at all four levels). <code>crypto_sign_verify</code> checks only the signature length (<code>src/verify.c:47</code>), then expands the matrix from the first <code>PARAM_KEYSEED_BYTES</code> of <code>pk</code> and unpacks the syndrome from the rest (<code>:57–58</code>); signing absorbs <code>PARAM_KEYSEED_BYTES</code> of <code>sk</code> (<code>src/sign.c:55</code>, <code>src/rsdp.c:86</code>). Under AddressSanitizer, a public key one byte short, in a heap buffer of exactly the declared length, gives a heap-buffer-overflow read in <code>rsdp_unpack_fp</code> (<code>src/rsdp.c:203</code>), and a secret key one byte short a read in <code>xof_absorb</code> (<code>api_pkc/hash_adapter.c:149</code>), at all four levels. Full-length keys sign and verify cleanly. Callers that pass complete keys are unaffected.</p>
+<p>Fix: reject any <code>pk_len_bytes</code> other than <code>QINGLUAN_PK_BYTES</code> and any <code>sk_len_bytes</code> other than <code>QINGLUAN_SK_BYTES</code>.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-20/reproduce_short_key.sh
+</code></pre>
+<p>The witness builds the four sets with AddressSanitizer from the <code>api_pkc/Makefile</code> source list, checks a full-length sign and verify, and requires both over-reads. It takes about 10 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

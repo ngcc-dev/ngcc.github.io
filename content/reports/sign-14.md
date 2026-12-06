@@ -169,3 +169,31 @@ sh sign-14/reproduce_lynx160_key_recovery.sh
 ```
 
 The first script measures the ranks in Lynxer-160f, -256f, -384f and -512f built from the unmodified sources, and checks the invariance of `v2` through the exported `lynx_extend_witness` (about 30 seconds). The second builds the submitted Lynxer-160f code and the XL solver `sign-14/reproduce_lynx160_xl.c`, solves the system for the correct guess from the public key, and requires the secret key, the same `y`, and rejection of a wrong guess (about 35 seconds per seed; OpenMP and BMI2).
+
+## sign-14-7: A failed buffer allocation drops the message, so a signature on the empty message verifies for long messages
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: All eight Lynxer reference sets in the default `-DXOF_PSEUDO` build; the optimized trees buffer in a `std::vector`, which throws instead (by source), and the SHAKE build streams its input
+Discovery: Moderate
+Exploitation: Under a memory limit, a verifier accepts one signature on the empty message for every message long enough that buffering it fails, and the attacker chooses the length
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #127](https://github.com/ngcc-dev/ngcc-harness/issues/127)
+
+Signing and verification compute (µ, s) := MsgHash(pk, msg) = XOF(0x00 ‖ iv_owf ‖ t ‖ msg) (§5.2.2 line 6 and §5.2.3 line 3, physical pp. 27–28; §5.9.1, p. 49), and the default build realizes XOF with the contest's one-shot `pseudoXOF` (§5.9.10, p. 52). `xof.h` therefore collects the input in a heap buffer. `hash_update` grows it with `realloc` and returns without copying the data or reporting anything when that fails (`xof.h:60–75`). `hash_mu_s` absorbs the message last (`voleith_impl.c:151`); only that update needs a large buffer, the next power-of-two multiple of 256 bytes above the buffered length plus |msg|, between |msg| and 2|msg| bytes. If it fails, µ and s are exactly those of the empty message.
+
+At all eight sets, failing that `realloc` once made a signature on "" verify for a 1 MiB message and for the same message with one bit flipped; without the failure both were rejected. A signer whose `realloc` failed returned 0 with a signature that verified for "" and not for its message. At Lynxer-256f, with no injected failure, `RLIMIT_AS` made `hash_update`'s 512 MiB request for a 300 MiB message fail, with the same acceptance.
+
+The failing buffer is the candidate's own, and its size is set by the attacker's message, so a long message makes it fail under a memory limit. The accepted messages were never signed; the attacker needs one signature on the empty message, or any signature that a memory-limited signer returns for a long message.
+
+Fix: Return a status from `hash_update` and `hash_squeeze`, check `pseudoXOF`'s result, and reject or fail on error, or hash the message through a streaming front end.
+
+### Reproducing
+
+```sh
+sh sign-14/reproduce_dropped_message.sh
+```
+
+The script checks the silent return in the eight copies of `xof.h`, the message update in `hash_mu_s` and the `-DXOF_PSEUDO` default, then builds the four "f" sets with `realloc` wrapped to fail the message buffer once per call. It takes about a minute; `NGCC_LONG=1` adds the "s" sets and the `RLIMIT_AS` check (about 5 minutes, 1 GB of memory).

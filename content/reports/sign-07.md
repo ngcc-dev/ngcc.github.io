@@ -164,31 +164,35 @@ python3 sign-07/reproduce_message_length_overflow.py
 
 The script signs a 32-byte message at each level and verifies the long forgeries, held in anonymous `mmap` buffers, and their controls, each in a fresh process. It takes under 10 seconds and needs about 1 GiB of memory.
 
-## sign-07-6: Signing masks depend on only half of the mask seed
+## sign-07-6: Signing masks use only half of the mask seed, and about 2^65 CS-128 signatures give the signing key
 
-Severity: Medium
-Status: Confirmed
+Severity: Critical
+Status: Probable
 Layer: Implementation
-Affected: CS-128, CS-256 and CS-512; reference and optimized implementations
+Affected: CS-128, CS-256 and CS-512, reference and optimized implementations; mask collisions apply to CS-128, while at CS-256 and CS-512 an offline search of the truncated seed against 2^80 signatures costs about 2^177 and 2^433 trials (estimated)
 Discovery: Moderate
-Exploitation: Two signing calls whose mask seeds agree in their first λ bits draw identical masks, which is expected after about 2^(λ/2) signatures (2^64 for CS-128); the consequence of a repeated mask is not demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: About 2^64.9 CS-128 signatures on any messages contain a same-mask pair with probability 1/2 (0.19 at 2^64); sorting the public LSB(z0 − c) finds the pair, which gives s1 and an equivalent signing key in about 2^65 time and memory. With 2^80 stored signatures, an offline search of the λ kept seed bits gives the key in about 2^48.8, 2^177 and 2^433 trials at the three levels. The attacks ran end to end with 16- and 12-bit seed stand-ins, including a fresh-message forgery, but not at full size
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; repeated-mask key recovery from GitHub issue #132 by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-15
-Algorithm 11 derives a mask seed `ρ′` of 2λ bits (line 5, p. 20) and expands every mask component from it. `CS_Sign` computes the full `rhoprime[HBYTES]` and passes it to `ExpandMask` (`cs.c:76,95,99`), but `ExpandMask` copies only `SEEDBYTES` bytes of it before hashing (`sampling.c:668–676`). `HBYTES` is λ/4 and `SEEDBYTES` is λ/8 (`params.h:88–89`), so the masks are a function of the first λ bits of `ρ′` and the counter. The function's own comment describes a seed of length `HBYTES`.
+Follow-up source: [GitHub issue #132](https://github.com/ngcc-dev/ngcc-harness/issues/132)
 
-With the archived code at all three levels, changing any byte in the upper half of `ρ′` leaves every mask unchanged, while one flipped bit in the lower half changes them. The upper half reaches only the coin stream of the sampler.
+Algorithm 11 derives a 2λ-bit mask seed `ρ′` and expands every mask from it (line 5, physical p. 20; §2.3, physical p. 9). `CS_Sign` computes `rhoprime[HBYTES]` = H(K ‖ rnd ‖ µ) with 2λ fresh DRBG bits (`cs.c:91–95`). `ExpandMask`, however, copies only the first `SEEDBYTES` = λ/8 bytes of it (`cs.c:99`, `sampling.c:668–676`, `params.h:88–89`). The upper half reaches only the sign coins of `SampleSign` (`sampling.c:865–871`). Since K and rnd are secret, chosen messages do not help, and collisions follow the birthday bound on λ bits.
 
-The mask seed therefore has λ bits of collision space where the specification provides 2λ. Among about 2^(λ/2) signatures two share all masks; for CS-128 that is 2^64 signatures. In Fiat–Shamir signatures a repeated mask with different challenges relates the two responses through the secret, and other candidates here have lost keys that way. For CS the responses also pass through a coin-driven sampling step, and we did not analyse what a repeated mask yields or run a recovery. The entropy shortfall is confirmed and its consequence is unresolved, hence Medium.
+Two signatures whose `ρ′` agree in the first λ bits, and that are accepted at the same attempt, share the mask y. Then z0 − z0′ = c_eff − c_eff′ is short and known, and z1 − z1′ = (z0 − z0′)·s1 gives s1 by exact division. The pair is found by sorting on LSB(z0 − c) = LSB(y0), which the verifier recomputes (Algorithm 12 line 10, physical p. 21; `cs.c:170, 192`). Solving t0′ − e′ = A s1 − 2^β t1 with |e′| ≤ η gives an equivalent key, and the unmodified `CS_Sign` signs with it. The proof of Lemma 4.3 assumes a commitment min-entropy of at least n (physical p. 29); here it is at most λ bits.
+
+At CS-128, 1,672 of 4,000 lower-half pairs were accepted at the same attempt. Q signatures therefore hold about 0.418·Q²/2^129 usable pairs: 0.21 at 2^64 and 2^29.7 at the 2^80 query ceiling. With 16 seed bits kept, 2,048 signatures gave 32 collisions and 12 public matches, and all 12 gave the key's s1. A fresh-message signature made with the equivalent key verified. Pairs that agreed only in the upper half never shared a mask.
+
+The truncated seed can also be searched offline. For each guess of the λ kept bits, the attacker expands y0 with counter 0 and looks LSB(y0) up among the stored signatures. A hit on a signature accepted at its first attempt (about half of them) gives c_eff = z0 − y0 and then s1 by the same division. With 2^80 signatures this costs about 2^λ/2^79 trials: 2^48.8 at CS-128, 2^177 at CS-256 and 2^433 at CS-512, each below its level, with a table of 2^80 entries. With a 12-bit stand-in, the search found the seed of every first-attempt signature at all three levels, and solved single signatures gave the key's s1.
+
+Fix: Pass all `HBYTES` bytes of `ρ′` into the `ExpandMask` seed, as its comment and Algorithm 11 specify.
 
 ### Reproducing
 
 ```sh
-d=sign-07/Implementations/Reference_Implementation/CS-128
-sed -n '668,676p' "$d/sampling.c"; grep -n 'ExpandMask(y' "$d/cs.c"
-grep -n 'define HBYTES\|define SEEDBYTES' "$d/params.h"
+sh sign-07/reproduce_mask_seed_collision.sh
 ```
 
-This is a source witness. The unchanged masks were observed by calling the archived `ExpandMask` with seeds differing in the upper half, and are not part of the witness.
+The witness checks the cited lines in all six trees. It wraps `pseudoXOF` at link time so that pairs of signatures share the lower half of `ρ′`, with a control run sharing the upper half. From public data it finds every same-mask pair and solves s1, then requires the equivalent key's fresh-message signature to verify and to be rejected on a changed message, at all three levels. CS-128 also runs the 16-bit birthday search and a 12-bit offline seed search (all levels with `NGCC_LONG=1`). It takes about 30 seconds.
 
 ## sign-07-7: The zero-knowledge simulator uses part of the secret key
 
@@ -316,3 +320,31 @@ sh sign-07/reproduce_rans_count_overread.sh
 ```
 
 The script checks `sigDecode` in all six trees and measures the over-read with a guard page and a binary search on the slack. It requires the honest control to verify, and requires the AddressSanitizer report. It takes about a minute.
+
+## sign-07-12: A failed mask-seed allocation makes signing reuse the previous call's masks and leaks the secret key
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: CS-128, CS-256 and CS-512; reference and optimized implementations (identical `cs.c` and `symmetric.h`; the witness runs the reference)
+Discovery: Moderate
+Exploitation: If one fixed-size allocation fails while signing, the call returns a valid signature whose masks are those of the previous signing call; with that previous signature it gives the secret polynomials from public data; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; key recovery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #132](https://github.com/ngcc-dev/ngcc-harness/issues/132)
+
+Algorithm 11 derives the mask seed ρ′ from K and µ, or freshly at random, and expands every mask from it (lines 5–8, physical p. 20). `CS_Sign` computes `H(rhoprime, HBYTES, buf, 2 * HBYTES + SEEDBYTES)` over K ‖ rnd ‖ µ (`cs.c:92–95`), where `H` is a macro that discards the `pseudoXOF` status (`symmetric.h:10`). `pseudoXOF` returns before writing when it cannot allocate its 84-, 164- or 324-byte copy of the input, or its output buffer (`auxfunc.c:486–497`). `ExpandMask` and `SampleSign` then read the unwritten stack array `rhoprime` (`cs.c:76,99,120`), and `CS_Sign` returns 0 (`cs.c:136`).
+
+`rhoprime` lies in `CS_Sign`'s own frame and is not cleared, so a call that follows another directly still holds the previous seed. Built as the README describes (`gcc *.c -O2`, with `-fcommon` and the harness `NTT.h` stand-in), eight rounds of an ordinary signature followed at once by a faulted one gave eight valid faulted signatures at each level. In 4, 4 and 5 rounds at CS-128, -256 and -512, both signatures were accepted at the same attempt and so had the same masks. Then z0 − z0′ = c_eff − c_eff′ is a known short polynomial, and z_{j+1} − z′_{j+1} = (z0 − z0′)·s_j gives each s_j by exact division, equal to the key. Clang 21 builds gave the same counts, and ordinary pairs never shared a mask.
+
+The failing allocation is a fixed-size buffer in the contest's helper, and the attacker cannot cause it. What the seed holds depends on what ran between the two calls. The candidate's defect is discarding the status and returning a signature.
+
+Fix: Make `H` and `G` functions that return the `pseudoXOF` status, check it in `CS_Sign`, `ExpandMask`, key generation and verification, and clear `sig` on failure.
+
+### Reproducing
+
+```sh
+sh sign-07/reproduce_stale_mask_seed.sh
+```
+
+The witness checks the macro and seed derivation in all six trees, builds each reference set with `malloc` wrapped, signs eight ordinary/faulted pairs back to back, and solves every same-mask pair for s from public data, compared with the key. A run without failures is the control. About 8 seconds.

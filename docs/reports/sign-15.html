@@ -422,6 +422,28 @@ grep -n 'define QBITS\|define Q ' sign-15/Implementation/Reference_Implementatio
 <pre><code class="language-sh">sh sign-15/reproduce_sign_leak.sh
 </code></pre>
 <p>The script checks the source in all eight trees and counts the blocks left by signing and by verification. It takes about 15 seconds.</p>
+<h2 class="issue-heading" id="sign-15-20-discarded-pseudoxof-failures-make-the-verifier-reuse-the-previous-digest-and-the-signer-reuse-the-previous-mask">sign-15-20: Discarded pseudoXOF failures make the verifier reuse the previous digest and the signer reuse the previous mask</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ATLAS-128, -192, -256 and -512 reference implementations; the optimized trees contain the same calls (by source)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If <code>pseudoXOF</code>'s copy of the message fails after an earlier verification in the same process, a signature on the earlier message verifies for the new one; if the mask expansions fail, signing returns a valid signature that, with the previous one, gives s1; the failing allocations are inside the contest's hash helper</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; s1 recovery and forgery by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/128">GitHub issue #128</a></p>
+<p>Verification recomputes µ := CRH(CRH(pk) ‖ M) (Algorithm 3, line 2, physical p. 14). <code>sig_verify</code> keeps <code>mu</code> in an uninitialised stack array (<code>SIG_lwrdsa128.c:454</code>) and ignores the status of the <code>pseudoXOF</code> call that fills it (<code>:487</code>; <code>:459</code> and <code>:492</code> at ATLAS-512). <code>pseudoXOF</code> returns before writing when it cannot allocate its input copy (<code>auxfunc.c:486–490</code>), so <code>mu</code> keeps what the slot held. At all four levels, after verifying (A, sigA), failing that copy made sigA verify for another message B; without the failure, or after verifying a third message instead, B was rejected. <code>RLIMIT_AS</code> with a 200 MiB message gave the same acceptance without injection. The outcome depends on the call sequence.</p>
+<p>Signing samples y := Sam(K ‖ µ ‖ count) (Algorithm 2, line 8). On a <code>pseudoXOF</code> error, <code>poly_uniform_gamma1m1</code> returns from a <code>void</code> function without writing (<code>poly.c:564</code>; <code>:574</code>, <code>:611</code> and <code>:724</code> at -192, -256 and -512), so y keeps the previous call's accepted mask. With the L expansions of the first attempt failed, the signature verified, and with the previous signature it gave z2 − z1 = (c2 − c1)·s1. Solving that over the integers gave s1 at all four levels, and a key rebuilt from s1 and the public key signed a fresh message. One failed expansion gives one polynomial of s1.</p>
+<p>Both failing allocations are inside the contest helper: the verifier's copy is sized by the message (the candidate's unchecked <code>calloc</code> of the same size must succeed first), and the mask copies are a fixed 86 bytes. The candidate's defect is discarding the status.</p>
+<p>Fix: Check every <code>pseudoXOF</code> status, return one from the samplers, and reject or fail on error.</p>
+<h3 id="reproducing_19">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-15/reproduce_pseudoxof_status.sh
+</code></pre>
+<p>For each reference set, the script fails pseudoXOF's input copy by size, once in a verification after a valid one and for the mask expansions of one signing attempt, with unfaulted and reordered controls. <code>NGCC_LONG=1</code> adds the <code>RLIMIT_AS</code> check. It takes about 10 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

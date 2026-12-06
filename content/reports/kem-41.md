@@ -266,3 +266,31 @@ NGCC_LONG=1 sh kem-41/reproduce_intt_overflow.sh
 ```
 
 The script checks the cited lines and builds the reference (with GCC and, if present, Clang), the AVX2 tree and an exact copy. Three pinned seeds must make `kem_dec` return 0 with a different key in both reference builds while the exact copy round-trips them. 3,000 trials must show mutual rejection between the reference and the exact copy. It takes about 15 seconds; the long run adds 2 million encapsulations, about 2 minutes.
+
+## kem-41-9: With Clang, decapsulation loads the returned key from an address chosen by the validity bit
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: ZEN_128, ZEN_256 and ZEN_512 x86AVX2 implementations, and reference ZEN_256 and ZEN_512, built with Clang and the Makefile flags; GCC builds and reference ZEN_128 are not affected
+Discovery: Moderate
+Exploitation: A local cache or address-trace observer learns whether each decapsulated ciphertext was rejected; no key recovery demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #120](https://github.com/ngcc-dev/ngcc-harness/issues/120)
+
+`kem_dec` ORs the differences between the received and re-encrypted ciphertexts into a validity bit `mask` (`KEM_AlgorithmInstance.c:170` in reference ZEN_128, `:161` in x86AVX2 ZEN_128) and selects each output byte with `ss[i] = (ssp[i] & (-mask)) | (kr[i] & (~(-mask)))` (`:174`, `:165`). The specification states that conditional operations use masks and that TIMECOP finds no secret-dependent conditional jumps or moves (physical pp. 24–25).
+
+Clang 21.1.8 recognises the loop as a copy from one of two buffers. In the x86AVX2 builds with the Makefile flags (`-O3 … -flto`) it emits a `cmove` of the source pointer followed by `vmovups` from that pointer; in reference ZEN_256 and ZEN_512 at `-O2` it does the same with `movaps`. With the secret key marked undefined, Valgrind's memcheck reports "Use of uninitialised value of size 8" at the select line in these five builds, and in none of the GCC builds. At the load, a valid and a tampered ciphertext read addresses 2,720, 2,048 and 6,144 bytes apart in the x86AVX2 builds and 64 bytes apart in the reference builds, so in different cache lines. The instruction sequence is otherwise the same.
+
+The validity bit is the plaintext-checking input of chosen-ciphertext side-channel attacks on FO-transformed KEMs, although a party that encapsulated to the key can usually also learn it from whether the derived key is later used. No timing or cache signal was measured.
+
+Fix: add a value barrier after the mask is formed, for example `__asm__("" : "+r"(mask));`.
+
+### Reproducing
+
+```sh
+sh kem-41/reproduce_key_select_address.sh
+```
+
+The script checks the mask and select lines in the six x86 trees and builds x86AVX2 ZEN_128 and reference ZEN_256 with their Makefile flags under Clang and GCC. It requires the address report at the select line for Clang only, the `kem-41-3` decoder report in every build, and a clean Clang copy with the barrier. It takes about 15 seconds; `NGCC_LONG=1` covers all six trees in about 45 seconds.

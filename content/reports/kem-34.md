@@ -149,17 +149,18 @@ sh kem-34/reproduce_decoder_representatives.sh
 
 The witness checks the two decoders and `poly_sub` in source, then builds the archived reference decoder at each level and compares it on every reachable non-canonical pair with the same decoder on reduced inputs. It requires 987 differing pairs at q = 3329, none nearer than 429.1 to any codeword against a half minimum distance of 430.3, 50 of them inside that distance, the nearest-codeword counts 779 and 207, the pair (2914, 3443) decoding to 10 and 0, and no differing pair at q = 7681.
 
-## kem-34-7: A failed hash leaves the previous session key in encapsulation
+## kem-34-7: Failed XOF allocations give a publicly solvable key pair or the previous session key
 
-Severity: Low
+Severity: Medium
 Status: Confirmed
 Layer: Implementation
 Affected: Rudraksh2 128, 256 and 512, reference and optimized implementations (Cortex-M4 identical by source)
 Discovery: Moderate
-Exploitation: If one hash allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: If the helper's allocations fail while key generation samples the error vector, `kem_keygen` returns 0 with a noiseless public key from which anyone solves the secret key and decapsulates every later encapsulation to it; if one hash allocation fails in encapsulation, the previous call's shared secret is returned, which an earlier recipient already holds; no way to force either failure is shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; key-generation consequence by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-16
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/B7H75R23EOSR65ZDPQHAZ6WWVXK4NFYR/)
+Follow-up source: [GitHub issue #96](https://github.com/ngcc-dev/ngcc-harness/issues/96)
 
 `kem_enc` keeps the key and coins in an uninitialised stack array `kr` (`KEM_lwekem128.c:80`) and fills it with `hash_g` (`:87`), a macro for the contest's `pseudoXOF` whose status is not checked (`symmetric.h:12–15`). When the helper's internal allocation fails it returns without writing `kr`. Encapsulation then encrypts under, and returns as the shared secret (`:97`), whatever the stack held, and returns 0.
 
@@ -167,15 +168,20 @@ In the witness one process encapsulates to Mallory and then to Bob with that all
 
 The failing allocation is a fixed-size buffer inside the contest helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.
 
-Reclassified from High to Low on 2026-11-23. Only the recipient of the previous encapsulation holds the reused key, so the result does not work for an outside attacker, and the attacker cannot cause the failure.
+Extended on 2026-12-06: key generation drops the same status. Algorithm 10 (physical p. 8) samples `s` and `e` from distinct PRF outputs. `indcpa_keypair` draws all 2ℓ samples into one stack buffer `buf1` and ignores each `pseudoXOF` status (`indcpa.c:267, 274, 281` in the 128-bit reference tree). If the helper cannot allocate, `buf1` keeps the previous sample. When every error-sample call fails, `e_i = s_{ℓ−1}` for all `i`, so `b̂ = Â∘ŝ + ŝ_{ℓ−1}` carries no noise. `kem_keygen` still returns 0 (`KEM_lwekem128.c:58, 70`). From `pk` alone, anyone can solve this square system mod q (576, 1,152 and 2,048 unknowns) for `ŝ`.
+
+In all six x86 builds, failing the ℓ error-sample allocations gave a key pair that decapsulated 8 of 8 honest encapsulations. The secret solved from `pk` equalled the owner's `ŝ` and decapsulated the same 8 of 8. In the coefficient domain the solution takes 3 or 5 distinct values, so faulted keys can be recognised from `pk`. When every allocation fails from the first error sample onward, `H(pk)` in `sk` is also left unwritten and the owner's decapsulation rejects, but the attacker still recovers each sender's key. Every failing allocation is a fixed-size buffer inside the contest's `pseudoXOF` (`auxfunc.c:544, 552`), so the entry is Medium although the exposed key is long-term.
+
+Reclassified from High to Low on 2026-11-23. Only the recipient of the previous encapsulation holds the reused key, so the result does not work for an outside attacker, and the attacker cannot cause the failure. Raised to Medium on 2026-12-06: the key-generation path works for anyone from public data.
 
 ### Reproducing
 
 ```sh
 sh kem-34/reproduce_stale_encaps_key.sh
+sh kem-34/reproduce_noiseless_keygen.sh
 ```
 
-The witness wraps `malloc` to fail the third allocation of the encapsulation and requires Mallory to predict the Alice–Bob key in that run only.
+The first witness wraps `malloc` to fail the third allocation of the encapsulation and requires Mallory to predict the Alice–Bob key in that run only. The second fails the ℓ error-sample allocations, or every allocation from the first error sample onward, in all six x86 trees. A secret solved from `pk` alone must decapsulate 8 of 8 honest encapsulations; for an unfaulted key it must decapsulate none. It takes about 20 seconds.
 
 ## kem-34-8: The specified Minal decoder does not recover noise-free codewords
 
@@ -205,3 +211,31 @@ sed -n '139,144p' kem-34/Implementations/Reference_Implementation/lwekem128/mina
 ```
 
 This is a source witness.
+
+## kem-34-9: With Clang's link-time optimisation, decapsulation branches on the validity bit before copying the rejection key
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Rudraksh2 lwekem128 optimized implementation built with Clang through the submitted `CMakeLists.txt` (Release); lwekem256 and lwekem512 compile the same way once their assembly files are built with `-fno-integrated-as`; GCC builds and the reference implementations are not affected
+Discovery: Moderate
+Exploitation: A local branch-trace observer learns whether each decapsulated ciphertext was rejected; no key recovery demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; branch in the CMake build by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #120](https://github.com/ngcc-dev/ngcc-harness/issues/120)
+
+`kem_dec` computes `fail = verify(ct, cmp, …)` and then `cmov(kr, kr + KEM_SYMBYTES, KEM_SYMBYTES, fail)` (`KEM_lwekem128.c:126`, `:132`). Both helpers are written with masks (`verify.c:16–26`, `:41–48`). The specification states that the implementation avoids data-dependent branches and memory accesses (Section 3.3.2, physical p. 27).
+
+The submitted `CMakeLists.txt` builds the optimized tree by default, in Release mode with `-O3` and interprocedural optimisation, which CMake passes to Clang as `-flto=thin`. Clang 21.1.8 then inlines both helpers into `kem_dec` and emits `test; jle` around a 16-byte load and store, so the rejection key is copied only when `fail` is 1. With the secret key marked undefined, Valgrind's memcheck reports a conditional jump at `verify.c:24` for a valid and a tampered ciphertext; the CMake-built `liblwekem128.a` behaves the same. GCC with the same CMake file (`-flto -fno-fat-lto-objects`) and the reference build at `-O2` report nothing.
+
+The validity bit is the plaintext-checking input of chosen-ciphertext side-channel attacks on FO-transformed KEMs, although a party that encapsulated to the key can usually also learn it from whether the derived key is later used. No timing was measured.
+
+Fix: add a value barrier in `cmov`, for example `__asm__("" : "+r"(b));` before `b = -b;`.
+
+### Reproducing
+
+```sh
+sh kem-34/reproduce_reject_key_branch.sh
+```
+
+The script checks the cited lines and builds optimized lwekem128 with the CMake Release flags under Clang (ThinLTO) and GCC. It requires the `verify.c:24` report for Clang only, taint reaching the matrix expansion in both builds, and a clean Clang copy with the barrier. It takes about 11 seconds; `NGCC_LONG=1` adds lwekem256 and lwekem512 in about 26 seconds.

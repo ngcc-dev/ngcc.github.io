@@ -98,6 +98,27 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforu
 <pre><code class="language-sh">sh hash-07/reproduce_xof_squeeze_bound.sh
 </code></pre>
 <p>For each XOF in both reference trees, the witness links the unmodified code and rebuilds the one-block absorption state, checked against <code>Z[1]</code>. It predicts <code>Z[2]</code> and <code>Z[3]</code> from the published blocks and the hidden bits, with one flipped hidden bit as the control. It then evaluates the printed bound against the distinguisher. It takes about five seconds.</p>
+<h2 class="issue-heading" id="hash-07-4-one-round-of-dragon-p-has-linear-approximations-with-correlation-1-against-the-certified-one-round-bound">hash-07-4: One round of Dragon-p has linear approximations with correlation 1, against the certified one-round bound</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Specification §4.2.3 (Table 8, one-round linear row) and Appendix A (Tables 18 and 19); Dragon-p, and so all six instances</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A one-round linear approximation holds for every state where Table 8 certifies |C| ≤ 2^-1; the two-round certificates rest on the same trail model and are unverified; no distinguisher on two or more rounds is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/94">GitHub issue #94</a></p>
+<p>Section 4.2.3 (physical pp. 24–25) searches single trails of reduced-round Dragon-p, with additions modelled by Wallén's automaton. Table 8 gives, for one round, the best linear trail 2^-1 and the certified bound |C| ≤ 2^-1; the UNSAT entries "provide certified bounds within the exact model". In the round R_0 = φ ∘ ι_0 of §2.4 (pp. 6–7), with lane index ℓ = x + 5y, the input mask α = (ℓ1: 0x1, ℓ7: 2^40, ℓ13: 2^31, ℓ19: 0x1, ℓ20: 0x1) on Diag_4 and the output mask β = (ℓ0, ℓ2: 0x1; ℓ7: 0x400; ℓ10: 0x2000000000001; ℓ12: 0x802000000000001; ℓ20: 0x2000000000000; ℓ22: 0x802000000000000) satisfy ⟨α, S⟩ = ⟨β, R_0(S)⟩ for every state S. The masks meet 8 of the 50 additions, each only in bit 0 of the sum and of both operands, where z_0 = x_0 ⊕ y_0; each transition has weight 0 in the section's own model. Exactly three nonzero one-round approximations have correlation ±1, and two rounds have none.</p>
+<p>The printed trails also fail on the specified permutation. Table 19's one-round linear trail (|C| = 2^-1, p. 38) samples at C = −0.0012 over 2^22 states. Neither round transition of Table 18's two-round differential trail (2^-45, p. 37) occurred in 2^26 samples, although one of them would need probability at least 2^-22.5. Table 17's one-round differential holds at 2^-2.000, which confirms the reading of the tables. The trail model therefore does not describe the specified permutation: the two-round certificates (p &lt; 2^-32, |C| &lt; 2^-20) and the three- and four-round concatenations built on it are unsupported, though not shown false. Nothing here extends beyond one round.</p>
+<p>Fix: Validate the trail model against the reference permutation, then correct Table 8's one-round entries and Tables 18 and 19 and rerun the two-round certificates and concatenations.</p>
+<h3 id="reproducing_3">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-07/reproduce_one_round_linear.sh
+</code></pre>
+<p>The witness checks its own model of §2.4 against the unmodified reference <code>permutation()</code> and proves the approximation by exact backward mask propagation. A GF(2) kernel of random second derivatives, whose members are each proved exact, shows that one round has exactly three such approximations and two rounds none. It then samples Tables 17 to 19 and the round transitions of Table 18. It takes about 50 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -93,3 +93,57 @@ NGCC_ESTIMATOR_PYTHON=/path/to/python-with-numpy-scipy python3 security/reproduc
 ```
 
 The witness checks all four first crossings and preceding above-target controls against the hash-pinned official estimator.
+
+## kem-37-4: A wrong Barrett constant drops positions from the TriQ-KEM-256 and -384 secret vectors
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: TriQ-KEM-256 and TriQ-KEM-384, reference and optimized; TriQ-KEM-128 and -512 are not affected
+Discovery: Moderate
+Exploitation: Most keys have x or y below the specified weight and two positions never occur; the estimated (x, y) key-recovery cost of a median key falls by about 4.8 bits at 256 and 2.3 bits at 384, far above target; no attack
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #91](https://github.com/ngcc-dev/ngcc-harness/issues/91)
+
+Key generation samples x and y uniformly from R_w, the polynomials of weight w (physical pp. 5, 8), with w = 132 and 196 at TriQ-KEM-256 and -384 (Table 2, p. 11). `vect_generate_random_support1` reduces each accepted 24-bit draw with `barrett_reduce`, documented as using `PARAM_N_MU = floor(2^32/n)` (`src/ref/vector.c:29–42, 82`). The 256 and 384 trees set 85284 and 43984 (`triq-256/parameters.h:54`, `triq-384/parameters.h:56`) instead of 85280 and 43982. For the top residues of each block the quotient is one too large and the result wraps to near 2^32. It is stored without a range check, `vect_write_support_to_vector` sets no bit for it (`:135–156`), and the vector loses that position. The optimized trees share the constants and code (`src/opt/vector.c:43, 91`).
+
+Through the real sampler, 124,246 of 16,770,879 accepted draws (0.741%) at 256 and 38,124 of 16,698,321 (0.228%) at 384 leave [0, n). The top 744 and 444 positions are under-sampled, and n−2 and n−1 never occur. Over 4,000 keys per set, with x recovered as s + h·y, wt(x) < w in 63.8% and 35.0% of keys and wt(y) < w in 62.7% and 36.1%. The joint deficit averaged 1.96 and 0.88 positions, at most 9 and 6. Reference and optimized trees gave identical keys. Decapsulation re-derives y with the same sampler (`parsing.c:22`), so the scheme still works.
+
+In a first-order model each missing position lowers the (x, y) decoding cost by about one bit, and placing the under-sampled positions in the information set gains a further 2.8 bits at 256 and 1.3 at 384. A median key loses about 4.8 and 2.3 bits, the worst of 4,000 about 11.8 and 7.3. From the specification's 277.08 and 404.62 bits for this instance (Table 11, p. 22), a median key keeps about 272 and 402 bits, above target, hence Low.
+
+Fix: Define `PARAM_N_MU` as `((1ULL << 32) / PARAM_N)` and regenerate the 256 and 384 KATs.
+
+### Reproducing
+
+```sh
+sh kem-37/reproduce_secret_weight.sh
+```
+
+The script passes every accepted draw through the real sampler, with TriQ-KEM-128, -512 and corrected copies as controls. It measures 300 keys per tree (4,000 with `NGCC_LONG=1`), requires identical reference and optimized keys, and prints the model. It takes about 45 seconds.
+
+## kem-37-5: The optimized TriQ-KEM-128 Reed–Muller decoder can return the farther codeword inside its decoding radius
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: TriQ-KEM-128 optimized implementation; the reference implementation and the other optimized sets are not affected
+Discovery: Moderate
+Exploitation: None shown; constructed blocks inside the unique decoding radius misdecode, but honest decryption noise gave no difference from the reference, and the natural failure rate in the specification's model stays 2^-121.90
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #92](https://github.com/ngcc-dev/ngcc-harness/issues/92)
+
+The inner code is a threefold repeated RM(1,7), [384, 8, 192] (Table 3, physical p. 11), decoded by the fast Hadamard transform (p. 7), and the failure analysis assumes a maximum-likelihood decoder (§V-B.4, p. 17). The optimized `find_peaks` finds the largest Hadamard value by a binary search that starts from `width = 1 << (5 + MULTIPLICITY / 2)` (`src/opt/reed_muller.c:168`), which is 64 for M = 3. It can rank values only up to 64, although they reach 192, and it then takes the lowest index whose value exceeds 64. A block at distance t, 65 ≤ t ≤ 95, from the sent codeword and 192 − t from another has values 192 − t and t, both above 64, and decodes to the other codeword when that has the lower index. The reference decoder returns the nearer one. At M = 6, 7 and 9 the search reaches the needed 32M.
+
+With the Makefile flags, under GCC 15.2 and Clang 21.1, a block at distances 95 and 97 decoded to the farther codeword, and 9,873 of 19,846 random blocks of this form misdecoded; the reference decoded all of them. Under the specification's honest noise (p = 0.33746, Lemma V.3), 10.08 million blocks gave 3,670 failures in each decoder and no disagreement. A union bound puts the extra failures below 2^-34.7 per block, against the specification's 2^-11.25 bound, and leaves the natural DFR of 2^-121.90 (Table 6, p. 13) unchanged. The rejection key does not depend on the decoded message (`src/common/kem.c:204–210`), so crafted ciphertexts are rejected alike. No security consequence is shown, hence Low.
+
+Fix: Start the search from the smallest power of two not below 64·MULTIPLICITY.
+
+### Reproducing
+
+```sh
+sh kem-37/reproduce_rm_peak_width.sh
+```
+
+The script builds the optimized decoder with the Makefile flags (and Clang when present) and links the reference decoder under renamed symbols. It decodes the fixed block and 20,000 random inside-radius blocks, with TriQ-KEM-256 and a noiseless round trip as controls, then 840,000 noisy blocks (10 million with `NGCC_LONG=1`) and the DFR model. It takes about 13 seconds.

@@ -120,6 +120,48 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforu
 pdftotext -f 8 -l 9 -layout hash-20/hash-20-spec.pdf - | grep -A8 -e 'where α transforms' -e 'Function MUL'
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="hash-20-5-the-mozi-768-and-1024-reference-implementations-index-messages-with-int-arithmetic-and-crash-on-2-gib-messages">hash-20-5: The Mozi-768 and -1024 reference implementations index messages with int arithmetic and crash on 2 GiB messages</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Mozi-768 and -1024 reference implementation built with <code>-fwrapv</code> (the harness build, GCC or Clang) or without optimization (the compiler default; no build flags are submitted); GCC 15 and Clang 21 <code>-O2</code> builds without <code>-fwrapv</code> return the correct digest; Mozi-384, -512 and the XOF instances are not affected by the 2 GiB crash; the optimized <code>fast.cpp</code> is not affected, and the alternative <code>fast_base.cpp</code> crashes the same way (run at 768; 1024 by source)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Hashing a message longer than about 2^31 bytes ends in a segmentation fault after reads below the padded buffer; no digest is returned and no write out of bounds was observed</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/136">GitHub issue #136</a></p>
+<p><code>hash_Fsponge</code> copies the message into a padded buffer and absorbs it with <code>int blocks = padded_input_len / rate;</code> and <code>for (int i = 0; i &lt; blocks; i++)</code>, reading <code>padded_input[i * rate + j]</code> (<code>MOZI-768/CryptHash_AlgorithmInstance.c:174,177,179</code>; the same lines in <code>MOZI-1024</code>). Once the padded message exceeds 2^31 − 1 bytes, <code>i * rate + j</code> overflows <code>int</code>, which is undefined. With <code>-fwrapv</code>, or without optimization, the index wraps negative and the loop reads below the buffer until it faults. The other instances declare the count and index as <code>unsigned long long</code>. The specification defines F-SPONGE for messages shorter than 2^64 bits (Eq. (2), physical p. 3), and the call requires 2^64 − 1 bits.</p>
+<p>Built with the harness flags (GCC 15, <code>-O2 -fwrapv -fno-strict-aliasing</code>), Mozi-768 and -1024 hash a 2,147,000,000-byte message and end in SIGSEGV at 2,147,487,744 bytes (2^31 + 4096). Builds without <code>-O</code> and Clang 21 <code>-O2 -fwrapv</code> builds crash too. GCC 15 and Clang 21 at <code>-O2</code> without <code>-fwrapv</code> widen the index and return the digest of the optimized implementation, which streams the message; that result relies on the undefined behaviour.</p>
+<p>Fix: Declare <code>blocks</code>, <code>i</code> and the index as <code>size_t</code> or <code>unsigned long long</code>, as the 384- and 512-bit instances do, in <code>fast_base.cpp</code> too (<code>:307,310,312</code>).</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-20/reproduce_long_message_index.sh
+</code></pre>
+<p>The witness builds Mozi-768 with the harness flags and requires a 2,147,000,000-byte message to hash and a 2^31 + 4096-byte one to crash. It needs about 3 GiB of free memory and takes about 70 seconds. <code>NGCC_LONG=1</code> adds Mozi-1024, a build without <code>-O</code>, and a GCC <code>-O2</code> build compared with the optimized implementation (about 6 more minutes).</p>
+<h2 class="issue-heading" id="hash-20-6-declared-lengths-within-one-block-of-264-wrap-the-padded-buffer-size">hash-20-6: Declared lengths within one block of 2^64 wrap the padded-buffer size</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All six Mozi reference instances (Mozi-384, -512, -768, -1024, -384-XOF and -512-XOF)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>AddressSanitizer reports a memcpy of about 2^61 bytes into a zero-byte allocation only when the caller declares a message within one block of 2^64 bits that it does not supply; such a message cannot be held in memory</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/136">GitHub issue #136</a></p>
+<p>The sponge wrappers compute the padded size as <code>((input_len_bits + rate*8) / (rate*8)) * rate*8</code> without an overflow check (<code>MOZI-768/CryptHash_AlgorithmInstance.c:159</code> and the same line in MOZI-384, -512 and -1024; <code>:155</code> in the XOF instances), divide that bit count by eight, allocate that many bytes and copy <code>input_len_bits / 8</code> message bytes into the buffer (<code>:165</code> and <code>:161</code>). For declared lengths from 2^64 − 8·rate to 2^64 − 1 bits the sum wraps to zero, <code>malloc(0)</code> returns a non-null pointer in the tested glibc and AddressSanitizer builds, and <code>memcpy</code> copies about 2^61 bytes into it. The specification defines the hash for messages shorter than 2^64 bits (Eq. (2), physical p. 3), and the call requires 2^64 − 1 bits, but such a message cannot be held in memory, so only a caller that declares a length it does not supply reaches this.</p>
+<p>Under AddressSanitizer, a 4 KiB buffer declared as 2^64 − 8 bits gave a write past the zero-byte block at the <code>memcpy</code> in all six instances, and hashing <code>"abc"</code> was clean.</p>
+<p>Fix: Return an error when <code>input_len_bits &gt; UINT64_MAX − 8·rate</code>, or compute the block count as <code>input_len_bits / (8·rate) + 1</code>.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-20/reproduce_length_wrap.sh
+</code></pre>
+<p>The witness builds each reference instance with AddressSanitizer, requires the write past the <code>malloc(0)</code> block at the cited <code>memcpy</code> line for the declared length 2^64 − 8 bits, and requires <code>"abc"</code> to hash with return code 0 and no report. It takes about five seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

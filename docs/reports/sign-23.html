@@ -111,6 +111,74 @@ NGCC_LONG=1 sh sign-23/reproduce_seed_collision.sh
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh sign-23/reproduce_short_pk.sh
 </code></pre>
+<h2 class="issue-heading" id="sign-23-5-with-clang-the-approxlog-row-scan-branches-on-the-secret-segment-index-during-signing">sign-23-5: With Clang, the ApproxLog row scan branches on the secret segment index during signing</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SHUTTLE-128, -256 and -512 reference and optimized implementations built with Clang and the Makefile flags; the AVX-512 Additional trees compile the same sequence (not run); GCC builds are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A local branch-trace observer learns 2 bits of each transition uniform's mantissa, once per nonzero challenge coefficient (42, 58 or 115 per signing attempt); no key recovery or forgery demonstrated</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/121">GitHub issue #121</a></p>
+<p>Signing seeds the iterative rejection sampler from <code>seedY</code> (<code>sign.c:521–526</code>) and decodes one 18-byte block per nonzero challenge coefficient (<code>irs.c:443–450</code>). <code>sampler_u_decode</code> takes the segment index <code>j</code> from the top 2 bits of the 57-bit mantissa (<code>sampler_u.c:123–129</code>) and evaluates ApproxLog on it (<code>:157</code>). The row fetch reads all four table rows through a <code>volatile</code> pointer and ORs each under <code>shuttle_log_eqmask(j, sel)</code> (<code>approx_log.h:186–204</code>, <code>approx_log_poly.h:42–47</code>), whose comment says the flag is "never [consumed] by a conditional jump". The specification lists per-signature randomness as secret, states that the scan reveals no address (physical p. 35) and that no control flow depends on secrets (p. 95), and audits Clang builds (Table 14, p. 98).</p>
+<p>Clang 21.1.8 compiles the masked scan into one compare and conditional jump per segment: <code>cmpq $0x1</code>, <code>$0x2</code>, <code>$0x3</code> against <code>j</code>, each followed by <code>jne</code>, in the reference builds at <code>-O2</code>, and the same sequence inlined into <code>sign_internal</code> in the optimized builds at <code>-O3 … -flto</code>. With the secret key marked undefined during signing, Valgrind's memcheck reports these jumps in all six x86 builds and none in the GCC builds; all signatures verify. In an isolated benchmark of <code>sampler_u_decode</code>, Clang code took 1–2 cycles longer for <code>j = 3</code> than for <code>j = 0</code>; this was not measured through <code>sig_sign</code>.</p>
+<p>Fix: read the mask through a <code>volatile</code> local at <code>approx_log.h:196</code>, as the issue proposes, and likewise in the <code>_x2</code> twin.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-23/reproduce_approxlog_branch.sh
+</code></pre>
+<p>The script checks the cited lines in the nine trees and builds reference and optimized SHUTTLE-256 with the Makefile flags under Clang and GCC. It requires memcheck reports in <code>shuttle_log_fetch_row_ct</code> reached from <code>sampler_u_decode</code> for Clang only, verifying signatures, and a clean Clang copy with the <code>volatile</code> mask. It takes about 22 seconds; <code>NGCC_LONG=1</code> covers all six x86 trees in about 60 seconds.</p>
+<h2 class="issue-heading" id="sign-23-6-a-failed-drbg-allocation-in-the-xof-wrapper-exposes-the-signing-key-and-lets-forgeries-verify">sign-23-6: A failed DRBG allocation in the XOF wrapper exposes the signing key and lets forgeries verify</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SHUTTLE-128, -256 and -512 ICCS builds, reference and AVX2 optimized (run), AVX-512 additional (same <code>symmetric.c</code>, by source); the fixed key pair occurs at SHUTTLE-256 only</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size DRBG allocation fails, SHUTTLE-256 key generation returns a key pair anyone can reproduce, a signature reveals s1 to anyone, or a verifier accepts a keyless signature; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+
+<p>In the ICCS build <code>xof256_init</code> casts the status of <code>init_random_number</code> to <code>void</code> (<code>symmetric.c:77</code>). <code>SM3_DRNG_Instantiate</code> zeroes the context and returns if its <code>seed_material</code> allocation fails (<code>drng.c:243–249</code>), so the next squeeze outputs one public constant, whatever the input. Three calls matter:
+- <strong>Key generation.</strong> <code>expand_seeds</code> (<code>polyvec.c:99–111</code>, <code>sign.c:246</code>): at SHUTTLE-256 the constant candidate passes the norm window (<code>:300</code>), so the key pair is fixed, although Algorithm 1 derives it from the seed ξ (physical p. 15). The other levels retry.
+- <strong>Signing.</strong> <code>expand_signing_seeds</code> (<code>polyvec.c:116–137</code>, <code>sign.c:461</code>) makes <code>seed_y</code>, which fixes the mask and the rejection-sampling coins (<code>sign.c:468, 521–523</code>), the constant.
+- <strong>Verification.</strong> The recomputed challenge seed (<code>sign.c:766–768</code>) becomes the constant, leaving only the norm bound (<code>:778–779</code>; Algorithm 3, physical p. 18).</p>
+<p>Failing only that allocation (55, 165 or 1089 bytes at SHUTTLE-256) made four key generations return one key pair; a message signed with the attacker's own faulted key generation verified under the victim's key. All faulted signatures verified. From the public key and one of them, s1 was solved whenever the challenge term was invertible (39, 39 and 40 of 40 per level), and the completed key signed fresh messages. A signature with the constant challenge seed, <code>z1 = 0</code> and zero hints verified for 8 of 8 fresh messages under the failure and never otherwise. The AVX2 trees behave the same. Their own DRBG port also drops its status (<code>symmetric_avx2.c:119</code>, <code>drng_avx2.c:87–89</code>), but failing it in SampleY exposed only <code>s_1</code> and <code>s_2</code>.</p>
+<p>Every full-key result needs a failure of a fixed-size buffer in the contest <code>drng.c</code>, so the entry is Medium although the key is long-term.</p>
+<p>Fix: Propagate the DRBG statuses and fail key generation, signing and verification on error.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-23/reproduce_drbg_alloc_failure.sh
+</code></pre>
+<p>The witness fails only the <code>seed_material</code> allocation of the first matching instantiation, at the three reference levels and optimized SHUTTLE-256 (<code>NGCC_LONG=1</code>: all levels). Unfaulted calls are the controls. It takes about 13 seconds.</p>
+<h2 class="issue-heading" id="sign-23-7-sampley-branches-on-each-candidates-acceptance-and-the-rejection-counts-depend-on-the-masks-signs">sign-23-7: SampleY branches on each candidate&#x27;s acceptance, and the rejection counts depend on the mask&#x27;s signs</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SHUTTLE-128, -256 and -512; reference and AVX2 optimized (GCC and Clang), AVX-512 additional by source</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A local branch- or cache-trace observer learns how many candidates were rejected before each mask coefficient, about 1.5·10^-6 bits on its sign; no key recovery or forgery demonstrated</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+
+<p>SampleY draws each mask coefficient by rejection from candidates <code>256x + y</code> (<code>polyvec.c:495–624</code>). <code>gauss_finalize</code> computes <code>keep = accept ∧ ¬(cand = 0 ∧ sgn)</code> without branches (<code>sampler.c:272–283</code>), but its caller branches on <code>keep</code> and stores to <code>dst[coefcnt++]</code> (<code>polyvec.c:574–577</code>, <code>:610–616</code>); the optimized trees do the same (<code>polyvec.c:1006–1007</code>, <code>:1078–1079</code>; AVX-512 <code>:994</code>, <code>:1066</code>). The specification treats sampler acceptance values derived from <code>seed_y</code> as secret and claims that no control flow or address depends on secrets, allowing only the rejection count, which it argues is independent of the emitted value (physical p. 95).</p>
+<p>That independence fails here. <code>sgn</code> is the sign bit of the output being drawn and is reused for every retry, so a zero candidate is rejected only when the output will be negative. From the RCDT table and <code>approx_exp</code>, a candidate is kept with probability 0.890274 when <code>sgn = 0</code> and 8.6·10^-4 less when <code>sgn = 1</code>. The rejection count before each coefficient carries about 1.5·10^-6 bits on its sign (4.7·10^-3 bits per SampleY call at SHUTTLE-256).</p>
+<p>With only the master seed K marked undefined during signing, Valgrind's memcheck reports the branch in reference and optimized SHUTTLE-256 under GCC 15 and Clang 21 with the Makefile flags; all signatures verify. A replica of the chunk sampler built from the tree's own functions reproduced <code>sample_y</code> exactly. Over 8,000 draws a rejection preceded 11.046% of negative outputs and 10.976% of the others (z = 5.5); even and odd indices did not differ (z = 0.5). No timing was measured, and no way to turn these biases into a key is known.</p>
+<p>Fix: Draw the zero-fold bit per candidate rather than per output, so the count is independent of the mask; a branch-free compaction would also hide the pattern.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-23/reproduce_gauss_accept_branch.sh
+</code></pre>
+<p>The script checks the cited lines in the nine trees, runs memcheck with only K undefined on reference and optimized SHUTTLE-256 under GCC and Clang, and runs the replica trace with the even/odd null control. It takes about 40 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

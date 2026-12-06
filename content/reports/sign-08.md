@@ -264,3 +264,31 @@ sh sign-08/reproduce_verify_norm.sh
 ```
 
 The script checks the test line in all 15 `sign.c` files and the recomposition in the reference `poly.c`. For each reference set it prints the bound against the threshold. It then checks three honest and three key-holder signatures with the unmodified verifier, recomputing ‖z̃‖ with centred coefficients; a changed message must be rejected. It takes about 15 seconds.
+
+## sign-08-11: A failed allocation in the SM3 XOF wrappers makes one signature reveal the signing key
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: DARTS128, DARTS256 and DARTS512 in the nine SM3 trees (reference and AVX2 run, NEON by source); the FIPS202 trees use SHAKE and do not allocate
+Discovery: Moderate
+Exploitation: If DARTS's own fixed 96- or 128-byte allocation fails during signing, the call returns a valid signature from which anyone with the public key recovers the signing key; no way to force that failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; message-digest path and AVX2 runs by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #126](https://github.com/ngcc-dev/ngcc-harness/issues/126)
+
+Signing derives µ = H1(pk, M) and the mask seed H1(K, µ) (Algorithm 7, steps 2–3, physical p. 9) with `sm3_xof_absorb_twice` (`sign.c:157–160`). This `void` wrapper copies its inputs into `malloc(in1len + in2len)` (`symmetric.c:19`); if that fails it zeroes the state and returns (`:20–23`), and it discards the `pseudohash` status (`:28`), as the other wrappers discard theirs. The zeroed state squeezes a public constant, and signing and key generation still return 0 (`sign.c:270`, `:100`).
+
+When the 96-byte (DARTS512: 128-byte) copy of K ‖ µ fails, the masks (y, b) come from that constant. The signature gives ⌊z1⌉ = ⌊y1⌉ + (−1)^b·c·(s0, s1) exactly, so (s0, s1) follows by solving along the public attempt sequence, and e from A·s ≡ (q+1)/2·α (Eq. (1), p. 8). From one such signature and the public key, the witness recovered the key in the reference and AVX2 trees at all three levels, and the rebuilt key signed a fresh message that the public key accepted. Ordinary signatures give no solution.
+
+Two more paths fail open. A failed allocation inside `pseudohash` during key generation (`auxfunc.c:229–233`) gives one key pair for every seed. A failed message-sized `malloc(|pk| + |m|)` makes µ the constant for every message: under `RLIMIT_AS`, a signer returned a signature on a 200 MiB message that a verifier under the same limit accepted for a different 240 MiB message. The key-recovery allocation is DARTS's own fixed-size buffer; the attacker cannot choose when it fails, but one such signature exposes the long-term key.
+
+Fix: Return a status from the wrappers, check it in key generation, signing and verification, and absorb K ‖ µ without allocating.
+
+### Reproducing
+
+```sh
+sh sign-08/reproduce_xof_alloc_failure.sh
+```
+
+The script checks the wrapper in the nine SM3 trees, then builds each reference and AVX2 set with `malloc` wrapped and fails, per check, the K ‖ µ copy, the first key-generation allocation, or the digest copy in a signer and a verifier, each with an unfaulted control. It takes about 75 seconds.

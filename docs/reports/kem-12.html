@@ -116,6 +116,28 @@ reference constants.</p>
 python3 kem-12/reproduce_sampler_acceptance.py
 </code></pre>
 <p>The first script checks the sampler, the disabled test and the α selection in all six trees. It builds each reference set as shipped, and with the test compiled into an instrumented copy of <code>keygen.c</code>. Key generation must succeed in the shipped build, and none of 2,000 pairs may pass the test. It needs GMP and libquadmath and takes about 30 seconds. The second script runs steps 3–6 as printed 200 times per set with NumPy, and prints the radii, the bounds and the standard deviations. It takes under a second.</p>
+<h2 class="issue-heading" id="kem-12-5-a-failed-allocation-in-ctls-expand-returns-an-unwritten-shared-secret-buffer">kem-12-5: A failed allocation in CTL&#x27;s EXPAND returns an unwritten shared-secret buffer</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>CTL-257-512, CTL-769-1024 and CTL-3329-2048 reference implementation; the optimized trees and the <code>中文资料</code> copies have the same <code>api.c</code> (by source)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation in <code>EXPAND</code> fails, encapsulation, and decapsulation of an honest or tampered ciphertext, return 0 without writing the shared secret; the value returned is whatever the caller's buffer held; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/100">GitHub issue #100</a></p>
+<p><code>EXPAND</code> (<code>api.c:56–68</code>) allocates <code>16 + seed_len</code> bytes and, if <code>malloc</code> returns NULL, returns from a <code>void</code> function without writing its output; it also discards the status of the contest <code>pseudoXOF</code> (<code>:66</code>). <code>make_secret</code> (<code>:172–178</code>) derives the shared secret through <code>EXPAND</code> and is the last step of <code>encapsulate_explicit_seed</code> and <code>decapsulate</code>, which then return 0 (<code>:708–710</code>, <code>:789–790</code>). <code>kem_enc</code> and <code>kem_dec</code> return 0 in turn, although <code>ctl.h:137–138</code> and <code>:172–173</code> promise a negative code and no secret on error. Algorithms 5 and 6 (physical pp. 42–43) always return <code>K = Hash_k(m)</code> or failure.</p>
+<p>Failing exactly that allocation (32, 48 or 64 bytes) made <code>kem_enc</code> and <code>kem_dec</code> return 0 with the caller's buffer unchanged, at all three sets, for buffers pre-filled with <code>0x5A</code> and with zeros. For a tampered ciphertext the caller received its own buffer in place of the implicit-rejection key. Unfaulted controls agreed, and failing the wrapper's own first allocation returned −1.</p>
+<p>The allocation is CTL's own and fixed in size. The returned value is not computed by CTL: it is the caller's prior buffer contents, which an outsider can predict only if the caller cleared or reused that buffer. <code>hash_and_sample_s</code>, <code>make_rr</code> and <code>make_kdf_seed_bad</code> (<code>:131–135</code>, <code>:94–98</code>, <code>:142–165</code>) ignore the same failures (by source).</p>
+<p>Fix: Use a stack buffer in <code>EXPAND</code>, propagate the <code>pseudoXOF</code> status, and return a negative error from <code>encapsulate_explicit_seed</code>, <code>decapsulate</code> and the API wrappers.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-12/reproduce_unwritten_secret.sh
+</code></pre>
+<p>The witness checks the cited lines, builds the three reference sets with the candidate Makefile's flags (GMP and libquadmath are needed), finds <code>make_secret</code>'s allocation in an unfaulted call, and fails it in encapsulation and in decapsulation of an honest and a tampered ciphertext. It takes about 16 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

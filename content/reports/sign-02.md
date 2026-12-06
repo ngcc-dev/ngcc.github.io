@@ -66,18 +66,18 @@ sign-02/reproduce_bimodal_key_recovery.sh
 
 The wrapper downloads and hash-checks both Feussner's [attack package at commit `91f2ddf`](https://github.com/martinfeussner/NGCC-Signature-Audit/tree/91f2ddf0590a24ad39afc2ce2ee4f2627ec54726/BiT) and the official BiT submission archive. It runs the fixed 200,000-signature key-0 experiment and requires equivalent-key recovery, fresh-message acceptance and changed-message rejection.
 
-## sign-02-3: Mask-seed collisions recover an equivalent BiT-128 signing key
+## sign-02-3: Mask-seed collisions and an offline mask-seed search recover an equivalent BiT signing key
 
 Severity: Critical
 Status: Probable
 Layer: Design
-Affected: BiT-128 specification, reference and AVX2 implementations; BiT-256 and BiT-512 use 256- and 512-bit mask seeds and are not affected within the query budget
+Affected: BiT-128, BiT-256 and BiT-512 specification, reference and AVX2 implementations; seed collisions apply to BiT-128, while an offline search of the κ-bit seed against 2^80 signatures costs about 2^50.5, 2^176.9 and 2^433.6 trials at the three levels (estimated)
 Discovery: Moderate
-Exploitation: Equivalent-key recovery and an accepted fresh-message forgery from publicly detected seed collisions in a reduced-width (16- and 24-bit) seed build of the submitted code; the full 128-bit birthday search was not run
+Exploitation: About 2^65.3 BiT-128 signatures contain a usable seed collision with probability 1/2 (0.10 at 2^64); sorting the public commitments finds it, and it gives an equivalent key in about 2^66 time and memory. With 2^80 stored signatures, enumerating the κ-bit seed against the public y_0 candidates gives s0 from a single signature in about 2^50.5, 2^176.9 and 2^433.6 trials at the three levels, with a table of 2^81 entries. Both attacks ran end to end with reduced-width seeds (16 and 24 bits for collisions at BiT-128; 12 and 16 bits for the search at all three levels), including an accepted fresh-message forgery, but not at full size
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-10-17
 
-Figure 5 (physical p. 19) derives all signing masks from `seed_y ∈ {0,1}^κ := XOF(ρ′ || rnd || µ)`, with κ = 128 for BiT-128. The reference code squeezes `BIT_SEEDBYTES = 16` bytes (`sign.c:99–103`, `params.h:47`), and every mask and rejection coin of a signing call is then expanded from `(seed_y, nonce_y)` (`sample.c:20–25`); the AVX2 tree is the same (`sign.c:101–102`). Two signing calls on different messages that draw the same `seed_y` therefore draw the same sequence of masks `y`, and they return the same `y` whenever their rejection histories coincide. The bimodal sign bit `b` comes separately from the DRBG.
+Figure 5 (physical p. 19) derives all signing masks from `seed_y ∈ {0,1}^κ := XOF(ρ′ || rnd || µ)`, with κ = 128 for BiT-128. The reference code squeezes `BIT_SEEDBYTES = 16` bytes (32 and 64 at BiT-256 and BiT-512) (`sign.c:99–103`, `params.h:47`), and every mask and rejection coin of a signing call is then expanded from `(seed_y, nonce_y)` (`sample.c:20–25`); the AVX2 tree is the same (`sign.c:101–102`). Two signing calls on different messages that draw the same `seed_y` therefore draw the same sequence of masks `y`, and they return the same `y` whenever their rejection histories coincide. The bimodal sign bit `b` comes separately from the DRBG.
 
 For such a pair, `z_{1,0} = y_0 + (−1)^b c` and `z_{1,1} = y_1 + (−1)^b s_0 c` (`sign.c:148–151`) give `d_0 = z_{1,0} − z′_{1,0} = (−1)^b c − (−1)^{b′} c′` and `z_{1,1} − z′_{1,1} = s_0 · d_0` exactly in `Z_q[X]/(X^n+1)`. A negacyclic linear solve gives `s_0`, and the remaining key material `(e′, b_0′)` follows from the public relation `A_0 s_0 − γ_B b_1 = b_0 − e`. The result is an equivalent signing key. The pairs are found from public data alone: equal `y` gives an equal verifier commitment `w′` (`sign.c:260–262`), so sorting signatures by `w′` finds them.
 
@@ -85,14 +85,19 @@ About 0.22 of seed collisions are usable (112 completed keys from 512 expected c
 
 The experiment changes only the width of `seed_y`. With 16 bits kept, 8,192 ordinary signatures on distinct messages gave 112 public commitment matches, and all 112 completed equivalent keys. The recovered `s_0` equalled the oracle key, and a fresh-message signature made with the equivalent key was accepted by the unmodified verifier. The shipped 128-bit build produced no match on the same key and DRBG stream, a non-matching pair fails completion, and the changed-message control rejects. The `2^64`-scale collision search itself was not run, so the status is Probable. The equivalent key has a short `e′` consistent with the public key, not the original `e`, but the signatures it produces verify.
 
+Extended on 2026-12-06: the κ-bit seed can also be searched offline, at every level. A call accepted at its first attempt uses y = ExpandMask(seed_y, 0) (Fig. 5 lines 5 and 8; `sign.c:105–106`, `polyvec.c:151–160`) and publishes z_{1,0} = y_0 + (−1)^b c (line 14; `sign.c:143–148`). The challenge c is public and b is a DRBG bit (`sign.c:133–139`), so the attacker stores both candidates z_{1,0} ∓ c of each signature, enumerates seeds, expands y_0 at nonce 0 (one XOF call) and looks it up; y_0 carries about 950, 2,400 and 4,800 bits, so false hits do not occur. A hit fixes the seed and b, and expanding y_1 gives s0 = (z_{1,1} − y_1)/((−1)^b c) in R_q from that single signature; the key is completed as above. With the unmodified code, a share p1 = 0.175, 0.533 and 0.334 of signing calls was accepted at the first attempt (6,983 of 40,000, 21,306 of 40,000 and 6,684 of 20,000), so Q stored signatures need about 2^κ/(p1·Q) trials: 2^50.5, 2^176.9 and 2^433.6 at Q = 2^80, with a table of 2^81 entries, and 2^66.5, 2^192.9 and 2^449.6 at the 2^64 per-key limit, each below its level. With seed_y cut to 12 bits, enumerating all seeds against 256 signatures found exactly the first-attempt signatures (44, 144 and 97); each gave the key's s0, and the equivalent key's fresh-message signature verified, at all three levels. Theorem 2's games sample y directly (physical p. 25), so its bound has no term for seeds guessed offline.
+
+Fix: Derive seed_y with at least κ + 80 bits (for example 2κ), so that within 2^80 signatures neither a collision nor an offline search of the seed reaches the level.
+
 ### Reproducing
 
 ```sh
 sh sign-02/reproduce_seed_collision.sh
 NGCC_LONG=1 sh sign-02/reproduce_seed_collision.sh
+sh sign-02/reproduce_seed_search.sh
 ```
 
-The script copies the BiT-128 reference tree to a temporary directory, inserts the seed truncation directly after `seed_y` is squeezed, builds a 16-bit and an unmodified variant, and runs the public collision search, completion and forgery on 8,192 signatures each (about 25 seconds). It requires every match to complete an equivalent key, the forgery to verify, the changed message and a non-matching pair to reject, and the full-width control to find no match. `NGCC_LONG=1` uses 24 bits and 65,536 signatures (about 2.5 minutes).
+The script copies the BiT-128 reference tree to a temporary directory, inserts the seed truncation directly after `seed_y` is squeezed, builds a 16-bit and an unmodified variant, and runs the public collision search, completion and forgery on 8,192 signatures each (about 25 seconds). It requires every match to complete an equivalent key, the forgery to verify, the changed message and a non-matching pair to reject, and the full-width control to find no match. `NGCC_LONG=1` uses 24 bits and 65,536 signatures (about 2.5 minutes). The third script checks the cited lines in all six trees and builds each reference set from the unmodified sources with two link-time wrappers: one counts signing attempts to measure p1, and in the search run the other cuts the squeezed seed_y to 12 bits. From public data it enumerates all 2^12 seeds against 256 signatures and requires exactly the first-attempt signatures to be found, each to give the key's s0, and the equivalent key's fresh-message signature to verify while a changed message is rejected; a full-width control finds nothing. It takes about 30 seconds; `NGCC_LONG=1` uses 16 bits and 2,048 signatures (about 70 seconds).
 
 ## sign-02-4: BiT-512 hint bytes have several accepted encodings
 
@@ -146,29 +151,35 @@ sh sign-02/reproduce_stale_digest.sh
 
 The witness checks the `void` helpers in all six trees, then builds each reference level with `malloc` wrapped so that exactly one allocation of the targeted size fails, and requires the signature on A to verify for B only in that case.
 
-## sign-02-6: A failed mask-seed allocation makes signing reuse a stale seed and leaks the signing key
+## sign-02-6: Failed allocations in the BiT XOF helpers make signing use stale masks and leak the signing key
 
 Severity: Medium
 Status: Confirmed
 Layer: Implementation
 Affected: BiT-128, -256 and -512; reference and AVX2 implementations (identical by source; the witness runs the reference)
 Discovery: Moderate
-Exploitation: If one fixed-size allocation fails during signing, the call returns a valid signature whose masks come from a stale seed; s0 was recovered from public data, from one such signature at BiT-128 and -256 and from two at every level; no remote way to force the failure is shown
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: If one fixed-size allocation fails during signing, the call returns a valid signature whose masks come from a stale seed or a stale sampler buffer; s0 was recovered from public data, from one or two mask-seed failures, and each sampler failure gives a difference of two s0 polynomials; a failure in key generation returns a working key with two equal secret polynomials; no remote way to force the failure is shown
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; sampler and key-generation paths by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-19
+Follow-up source: [GitHub issue #129](https://github.com/ngcc-dev/ngcc-harness/issues/129)
 
 Signing derives the mask seed `seed_y` from the secret seed, fresh randomness and the message digest (Fig. 5, physical p. 19, Sign line 7). In BiT-128 this is the `void` helper `bit_xof256_3` (`sign.c:99–100`), which casts the `pseudoXOF` status to `void` (`symmetric.c:127`); the other levels are the same. When `pseudoXOF`'s copy of its input fails (68, 132 or 196 bytes at the three levels), `temp_seed_y` keeps whatever its stack slot holds. A completed signing call ends with `secure_zero(temp_seed_y)` (`sign.c:200`), so the next faulty call at the same depth expands its masks from the all-zero seed.
 
 With the reference code at all three levels, sixteen rounds of one ordinary signature followed by one faulty signature gave faulty signatures that verify. From the public key and the faulty signatures alone, s0 was recovered: from a single signature whose mask is the expansion of the all-zero seed (10 of 16 at BiT-128, 13 of 16 at BiT-256), and from pairs of faulty signatures with the same commitment at all three levels. Ordinary signatures gave neither.
 
-The failing allocation has a fixed size and is not chosen by the attacker; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning a signature.
+Extended on 2026-12-06: the samplers have the same defect. `bit_xof256` and `bit_xof256_nonce` also cast the `pseudoXOF` status to `void` (`symmetric.c:73, 96`; the AVX2 `bit_xof256x4` discards four statuses, `BiT-128-avx2/symmetric.c:271–274`), and every sampler fills a stack buffer through them (`sample.c:24, 54, 97`; `poly.c:73, 77`). When the output allocation fails while `y1[j]` is sampled, the buffer still holds `y1[j−1]`, so the published response satisfies z1[1+j] − z1[j] = ±c·(s0[j] − s0[j−1]). Built with the Makefile flags, 4, 13 and 12 of 24 such signatures at BiT-128, -256 and -512 gave the exact difference from public data: those whose faulted attempt was the published one. Two of them fix s0 up to one polynomial; the lattice estimator puts the remaining rank-1 problem at about 2^65, 2^120 and 2^207, and lower once the coefficients fixed by the differences are removed. In key generation (`sign.c:42–43`) the same failure returned working keys with two equal secret polynomials, at 5 of 6 failure positions under GCC and 2 of 6 under Clang.
+
+The failing allocations have fixed sizes and are not chosen by the attacker; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning a signature or key.
 
 Reclassified from High to Medium on 2026-11-23. Anyone can exploit the faulted result from public data, but the failing allocation is a fixed-size buffer inside the contest's provisional helper, which a replacement need not have, and the attacker cannot cause the failure.
+
+Fix: Return the `pseudoXOF` status from `bit_xof256`, `bit_xof256_nonce`, `bit_xof256_3` and `bit_xof256x4`, propagate it through the samplers, and make key generation and signing fail and clear their outputs.
 
 ### Reproducing
 
 ```sh
 sh sign-02/reproduce_stale_mask.sh
+sh sign-02/reproduce_stale_sampler.sh
 ```
 
-The witness checks the `void` seed derivation in all six trees, wraps `malloc` to fail the derivation's copy once per faulty call, and requires the recovered s0 to equal the key's.
+The first witness checks the `void` seed derivation in all six trees, wraps `malloc` to fail the derivation's copy once per faulty call, and requires the recovered s0 to equal the key's. The second builds each reference level with the Makefile flags and fails one y1-sampler or key-generation sampler allocation; it requires exact public s0 differences from faulted signatures and working keys with equal secret polynomials from faulted key generation, with clean unfaulted controls. It takes about 15 seconds.

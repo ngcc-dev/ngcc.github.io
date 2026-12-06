@@ -70,3 +70,29 @@ sh hash-33/reproduce_digest_length.sh
 ```
 
 The driver never writes out of bounds itself; it measures the write extent inside a larger buffer.
+
+## hash-33-3: Theorem 2's indifferentiability bound does not hold for Thunder-XOF-256 and -384, whose squeezing rate exceeds the capacity
+
+Severity: Low
+Status: Proof gap
+Layer: Design
+Affected: Theorem 2 and the collision and preimage bounds derived from it, as applied to Thunder-XOF-256 and Thunder-XOF-384, and the reference XOF code of the x86 and ARM trees, which follows the mode; Thunder-XOF-512 and the fixed-output instances are not affected
+Discovery: Moderate
+Exploitation: A generic distinguisher beats the printed bound, but needs about 2^319 (XOF-256) and 2^447 (XOF-384) queries for advantage 1/2, above the claimed levels; no attack below a claimed level is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #124](https://github.com/ngcc-dev/ngcc-harness/issues/124)
+
+Theorem 2 (§4.2, physical p. 22), cited from [GHJ+25, Sect. 6], bounds the indifferentiability advantage by `1/2^c + (4c+2)Q²/2^b + (12Q+14Q²)/2^c + 5Q log2 Q/2^(b−c)`, assuming only `c ≥ 3` and `Q ≥ 8`. The squeezing rate `r'` does not appear. Fig. 2 (physical p. 5) outputs `Z[i] = right_r'(X)` and then sets `X ← P(X) ⊕ (0^r ‖ right_c(X))`. With `(c, r') = (576, 1280)` and `(832, 1152)` (Table 7, physical p. 12), each output block contains the whole capacity, and only `b − r'` = 320 or 448 state bits `H` stay hidden, as §3.1 (p. 14) states. The next block is `right_r'(P(H ‖ Z[i])) ⊕ (0^(r'−c) ‖ right_c(Z[i]))`, as in the reference code (`CryptHash_AlgorithmInstance.c:195–200, 335–368`).
+
+A distinguisher makes one construction query on a random one-block message, and `Q − 1` permutation queries on guesses `H ‖ Z[1]`. It predicts `Z[2]` with probability about `(Q−1)/2^(b−r')`, while in the ideal world it succeeds with probability at most `Q/2^|M| + Q/2^r'`. At `Q = 2^128` its advantage is at least 2^−192.0 (XOF-256) and 2^−320.0 (XOF-384), against printed bounds of 2^−316.2 and 2^−572.2. The bound fails for every `Q` from 8 up to 2^252.2 and 2^380.2 respectively, and the collision and preimage bounds that follow the theorem add the same terms. The XOFs' only indifferentiability argument thus does not cover these parameters, although the distinguisher stays about 64 bits above each claimed level. In Thunder-XOF-512 (`r' < c`), 576 bits stay hidden, and guessing them stays below the printed bound.
+
+Fix: Restrict Theorem 2 to `r' ≤ c`, or prove a bound with a `Q/2^(b−r')`-type term for `r' > c`.
+
+### Reproducing
+
+```sh
+sh hash-33/reproduce_xof_squeeze_bound.sh
+```
+
+For each XOF in both reference trees, the witness links the unmodified code and rebuilds the one-block absorption state, checked against `Z[1]`. It predicts `Z[2]` and `Z[3]` from the published blocks and the hidden bits, with one flipped hidden bit as the control. It then evaluates the printed bound against the distinguisher. It takes about three seconds.

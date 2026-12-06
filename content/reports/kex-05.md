@@ -321,3 +321,61 @@ sh kex-05/reproduce_avx2_stack_overflow.sh
 ```
 
 The script requires both AddressSanitizer reports. If an x86-64 Clang is present, it also requires 0 of 20 Clang handshakes to complete, and 20 of 20 with `v` widened. It takes about 25 seconds.
+
+## kex-05-12: A failed DRBG allocation in Loom's XOF wrapper exposes the long-term signing key
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: LoomKEX-128, -256 and -512 ICCS builds, reference (run) and optimized (same `symmetric-iccs.c`, by source); the fixed key pair at key generation occurs at LoomKEX-256 only
+Discovery: Moderate
+Exploitation: If one fixed-size DRBG allocation fails during LoomKEX-256 key generation, `kex_init_*` returns a long-term key pair that anyone can reproduce; if it fails during an authentication signature at any level, s1 follows from the public key and that one message, giving fresh-message forgeries; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #104](https://github.com/ngcc-dev/ngcc-harness/issues/104)
+
+The ICCS build implements the Shuttle XOF on the external DRBG, and `xof256_init` casts the status of `init_random_number` to `void` (`loom/symmetric-iccs.c:94`). `SM3_DRNG_Instantiate` zeroes the context and returns if its `seed_material` allocation fails (`drng.c:243–249`). The next squeeze then outputs one public constant Z, whatever the seed. Two calls matter:
+- **Key generation.** `expand_seeds` (`sig/polyvec.c:99–111`) gives `seedA ‖ seed_sk ‖ K` for κ = 1 (`sig/sign.c:246`). At LoomKEX-256 that candidate passes the norm window (`:300`), so the key pair is fixed, although the specification draws it from a random ξ (physical p. 12). At the other levels key generation retries with a working DRBG.
+- **Signing.** `expand_signing_seeds` (`sig/polyvec.c:116–137`, `sign.c:461`) sets `seed_y = Z` in the first iteration, and `seed_y` alone fixes the mask and the rejection-sampling coins (`sign.c:468, 521–523`).
+
+Failing that allocation (55 bytes at LoomKEX-256) made four key generations with different DRBG seeds return 0 with one key pair. An attacker that ran the same faulted key generation completed a session as the victim responder. With the failure in the initiator's pass-3 signature (`loom.c:431`; pass 4 makes the same call at `:490`), all sessions completed. From `pk_A` and `m3` alone the attacker matched the verifier's commitment for `y' = CompressY(SampleY(Z))`. It then solved `s1` from `z1 − y'` whenever the challenge was invertible (40, 38 and 39 of 40 sessions), completed the key, and signed a fresh message that verified.
+
+Every failing allocation is a fixed-size buffer in the contest `drng.c`, and Loom's own allocations are checked (`loom.c:224, 263`; `prf_mac.c:88`). The entry is therefore Medium although the exposed key is long-term.
+
+Fix: Check the DRBG statuses in `xof256_*` and `xof128_*` and their callers, and fail key generation and signing.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_xof_alloc_failure.sh
+```
+
+The witness builds the three reference levels and fails only the `seed_material` allocation inside the first `expand_seeds` of `kex_init_b` or the initiator's first `expand_signing_seeds`. Unfaulted key generations and sessions are the controls. It takes about 11 seconds.
+
+## kex-05-13: The KEX wrappers ignore message and peer-key lengths and read past short inputs
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: LoomKEX-128, -256 and -512, reference (run) and optimized KEX wrappers (same casts, by source)
+Discovery: Trivial
+Exploitation: A peer-supplied m1, m2 or m3, or a caller-supplied peer public key, shorter than its fixed size is read out of bounds; bytes read past a short m2 enter the initiator's pass-3 MAC tag, against which a malicious responder that sent the short m2 could test k unknown bytes at 2^(8k) cost; no secret disclosure shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #106](https://github.com/ngcc-dev/ngcc-harness/issues/106)
+
+The pass and derive wrappers cast `m1_len_bytes`, `m2_len_bytes`, `m3_len_bytes`, `pka_len_bytes` and `pkb_len_bytes` to `void` (`loom/KEX_LoomKEX-128.c:245, 288, 331–332, 379`; the same lines at the other levels). They pass bare pointers to code that copies fixed-size fields (`loom.c:351–353, 412–414`) or unpacks a fixed-size key (`sig/packing.c:154`). Only `mb_len_bytes` is checked (`:385`).
+
+With AddressSanitizer, at all three levels, a one-byte-short m1, m2, `pka` or `pkb`, or an m3 24 bytes short, gave a heap-buffer-overflow read: in `respond` (`loom.c:353`), `auth_init` (`:414`), `mac_verify` (`prf_mac.c:136`) and `bytes_to_poly` (`sig/packing.c:102`). An m3 up to 23 bytes short completed, because its trailing identity padding is not read.
+
+If m2 is k bytes short, the last k bytes of the responder nonce come from beyond the buffer (`loom.c:414`). Pass 3 checks only the SPI prefix (`:402`), derives the MAC keys from the KEM key and both nonces (`:422`, `:84`), and sends the tag in m3 (`:443`); the signature does not cover the nonces (`:33–50`). With m2 declared one byte short, the next byte changed only the 16-, 32- or 64-byte tag, and m3 equalled that of a full m2 ending in that byte. A peer that supplied m2 knows the other MAC inputs, so it could test the k bytes after the initiator's receive buffer at 2^(8k) cost. No recovery was run, and those bytes are application memory next to the buffer, not Loom state.
+
+Fix: Check every declared length against its fixed size before parsing.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_short_messages.sh
+```
+
+The witness builds the three reference levels with AddressSanitizer, hands each input over in an exactly sized short heap buffer, and requires an over-read in the cited function. The unmodified session and an m3 23 bytes short must complete. It then runs the m2 tag check. It takes about 15 seconds.

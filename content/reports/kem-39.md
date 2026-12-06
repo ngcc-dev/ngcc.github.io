@@ -301,3 +301,33 @@ sh kem-39/reproduce_avx2_stack.sh
 ```
 
 The script checks the cited lines and builds the optimized WeaverKEM-128 and -256 trees in a temporary directory. It requires both AddressSanitizer reports, and clean runs of the corrected copies. It then requires 50 of 50 GCC round trips to agree. If an x86 Clang is present, it also requires 50 of 50 failures of the shipped Clang build and none with `v[8]`. It takes about 70 seconds.
+
+## kem-39-11: If every noise-PRF allocation after the first fails, key generation returns a secret that is recoverable from the WeaverKEM-128 public key
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: WeaverKEM-128, -256 and -512, reference and optimized implementations, default ICCS build (the SHAKE build does not allocate); public-key recovery run at WeaverKEM-128
+Discovery: Moderate
+Exploitation: If the helper's allocations fail for every secret polynomial after the first (k − 1 failures in one key generation), `kem_keygen` returns 0 with a working key pair whose k secret polynomials are equal; at WeaverKEM-128 anyone recovers that secret from the public key by lattice reduction in about 15 minutes on one core and decapsulates every later encapsulation to it. A failed allocation while decapsulating an invalid ciphertext returns the caller's buffer, such as the previous session key; no way to force either failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; recovery from the public key by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #119](https://github.com/ngcc-dev/ngcc-harness/issues/119)
+
+Algorithm 1 (physical p. 11) samples each `s[i]` from `PRF(seed_sk, ctr)` with a new counter and adds no error term, so the public key is `Compress_dt(NTT⁻¹(Â∘ŝ))`. The `prf` wrapper (`symmetric-iccs.c:73–80`) returns `void` and ignores the status of the contest `pseudoXOF`, which returns before writing its output when an allocation fails (`auxfunc.c:486, 493`). `poly_getnoise_eta1` decodes the stack buffer it passed to `prf` (`poly.c:118–120`); after a failure that buffer still holds the previous sample, so `s_i = s_{i−1}`. `crypto_kem_keypair_derand` returns 0 (`kem_cca.c:58`).
+
+If the calls from `s_1` onward fail, the public key compresses `(Σ_j A_ij)·s_0`: kn rounding samples in only n = 128, 256 or 512 unknowns. In all six x86 builds these failures returned rc 0 with equal polynomials and a key pair that decapsulated 8 of 8 honest encapsulations. For WeaverKEM-128, an attacker holding only `pk` built the instance with the tree's own `gen_matrix`, NTT and base multiplication; BKZ recovered `s_0` at block size 55 in about 900 s (dimension 279), and the recovered key decapsulated 8 of 8 honest encapsulations, while the same reduction found nothing for an unfaulted key. Modelled as LWE with n unknowns, kn samples and the rounding error of `Compress_dt`, the lattice estimator gives 2^43.4, 2^74.6 and 2^123.9 for the three rank-one instances, each below its level; only the WeaverKEM-128 recovery was run. After a single failure two polynomials are equal and the secret keeps rank k − 1; no recovery is claimed for that case.
+
+`rkprf` drops the same status. For an invalid ciphertext `ss` is then never written (`kem_cca.c:187`) and `cmov` copies the real key only for a valid one (`:190`), so `kem_dec` returns 0 with the caller's buffer, which in the witness held the previous session key. Every failing allocation is a fixed-size buffer inside the contest helper and no remote trigger is shown, so the entry is Medium although the exposed key is long-term.
+
+Fix: Return the helper status from the `symmetric-iccs.c` wrappers through `poly_getnoise_eta1`, `indcpa_keypair_derand` and the KEM functions, and clear outputs and return an error on failure.
+
+### Reproducing
+
+```sh
+sh kem-39/reproduce_rank1_keygen.sh
+NGCC_LONG=1 sh kem-39/reproduce_rank1_keygen.sh
+LATTICE_ESTIMATOR_PATH=../lattice-estimator sage -python kem-39/reproduce_rank1_estimate.py
+```
+
+The witness builds the six x86 trees with `malloc` wrapped, fails one or all noise-PRF allocations, and decapsulates an invalid ciphertext with the `rkprf` allocation failing; unfaulted controls must keep k distinct polynomials and must not return the previous key. It takes about 25 seconds. With `NGCC_LONG=1` and fpylll it recovers `s_0` from `pk` at WeaverKEM-128 (about 16 minutes), requiring 8 of 8 decapsulations; for an unfaulted key the solver must find nothing. The estimator script reads (n, k, q, η1, dt) from `params.h` and needs lattice-estimator commit 53da598; it takes about 20 seconds.

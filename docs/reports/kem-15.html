@@ -200,6 +200,32 @@ gcc -O3 -march=native -w -I&quot;$d&quot; -S &quot;$d/decode.c&quot; -o - | grep
 sed -n '303,359p' kem-15/Implementations/Reference_Implementation/FLIT128/ntt.c
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="kem-15-9-hash-prf-and-kdf-failures-return-success-with-unwritten-buffers">kem-15-9: Hash, PRF and KDF failures return success with unwritten buffers</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>FLIT128, FLIT256 and FLIT512, reference and optimized implementations; the FIPS202 variants map the macros to SHA-3 and SHAKE, which do not allocate</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one helper allocation fails, key generation returns a working key pair decoded from stale stack data, and encapsulation or decapsulation returns 0 with the caller's unwritten buffer or a key the previous session's recipient computes; no use by an outsider is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; previous-recipient consequence by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/102">GitHub issue #102</a></p>
+<p><code>hash_g</code>, <code>prf</code> and <code>kdf</code> are macros over the contest's <code>pseudohash</code> and <code>pseudoXOF</code> that discard their status (<code>symmetric.h:27–31, 41–63</code>), and <code>crypto_kem_keypair</code>, <code>crypto_kem_enc</code> and <code>crypto_kem_dec</code> return 0 (<code>kem.c:34, 75, 127</code>). Both helpers return an error without writing their output when one of their fixed-size allocations fails (<code>auxfunc.c:486–497</code>). Algorithm 8 samples <code>f</code> and <code>g</code> from <code>PRF(z, κ)</code>, and Algorithms 12 and 13 end with <code>KDF</code> (physical pp. 10–11). One failure has three effects:</p>
+<ul>
+<li>In <code>poly_ternary_p</code> (<code>poly.c:666–701</code>; optimized <code>:922–957</code>), <code>f</code> or <code>g</code> is decoded from the buffer's previous contents. In all six trees key generation returned 0 with a key pair that round-trips and a public key different from the unfaulted one. The buffer held earlier PRF output of the same key generation (a rejected <code>f</code>, or the accepted <code>f</code>'s bytes when <code>g</code> is sampled) or other data that changed with the DRBG seed; never a public value.</li>
+<li>In the final <code>kdf</code> (<code>kem.c:74, 126</code>), <code>kem_enc</code> and <code>kem_dec</code> return 0 with the caller's <code>ss</code> unchanged, also for a modified ciphertext, where Algorithm 13 returns <code>KDF(ρ, H(c))</code>.</li>
+<li>In <code>hash_g</code> during encapsulation (<code>kem.c:66</code>), <code>kr</code> keeps the previous call's <code>K̄ ‖ H(c)</code>, so the key is <code>KDF(K̄_prev ‖ H(c))</code>, which the previous recipient computes; the new recipient disagrees.</li>
+</ul>
+<p>Every failing allocation is a fixed-size buffer in the contest helper, and each result serves only an earlier party, the caller's own buffer, or nobody, hence Low.</p>
+<p>Fix: Make the macros functions that return the helper status, check it in <code>poly_ternary_p</code>, <code>indcpa_*</code> and <code>crypto_kem_*</code>, and clear outputs on failure.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-15/reproduce_hash_alloc_failure.sh
+</code></pre>
+<p>The witness checks the cited lines, builds the six trees with the Makefiles' GCC flags and <code>malloc</code> wrapped, and fails one allocation in the <code>g</code> PRF, the final <code>kdf</code> and a second encapsulation's <code>hash_g</code>. Unfaulted controls must agree and must not give the previous recipient's key. It takes about 20 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

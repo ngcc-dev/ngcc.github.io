@@ -239,6 +239,28 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh sign-08/reproduce_verify_norm.sh
 </code></pre>
 <p>The script checks the test line in all 15 <code>sign.c</code> files and the recomposition in the reference <code>poly.c</code>. For each reference set it prints the bound against the threshold. It then checks three honest and three key-holder signatures with the unmodified verifier, recomputing ‖z̃‖ with centred coefficients; a changed message must be rejected. It takes about 15 seconds.</p>
+<h2 class="issue-heading" id="sign-08-11-a-failed-allocation-in-the-sm3-xof-wrappers-makes-one-signature-reveal-the-signing-key">sign-08-11: A failed allocation in the SM3 XOF wrappers makes one signature reveal the signing key</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>DARTS128, DARTS256 and DARTS512 in the nine SM3 trees (reference and AVX2 run, NEON by source); the FIPS202 trees use SHAKE and do not allocate</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If DARTS's own fixed 96- or 128-byte allocation fails during signing, the call returns a valid signature from which anyone with the public key recovers the signing key; no way to force that failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; message-digest path and AVX2 runs by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/126">GitHub issue #126</a></p>
+<p>Signing derives µ = H1(pk, M) and the mask seed H1(K, µ) (Algorithm 7, steps 2–3, physical p. 9) with <code>sm3_xof_absorb_twice</code> (<code>sign.c:157–160</code>). This <code>void</code> wrapper copies its inputs into <code>malloc(in1len + in2len)</code> (<code>symmetric.c:19</code>); if that fails it zeroes the state and returns (<code>:20–23</code>), and it discards the <code>pseudohash</code> status (<code>:28</code>), as the other wrappers discard theirs. The zeroed state squeezes a public constant, and signing and key generation still return 0 (<code>sign.c:270</code>, <code>:100</code>).</p>
+<p>When the 96-byte (DARTS512: 128-byte) copy of K ‖ µ fails, the masks (y, b) come from that constant. The signature gives ⌊z1⌉ = ⌊y1⌉ + (−1)^b·c·(s0, s1) exactly, so (s0, s1) follows by solving along the public attempt sequence, and e from A·s ≡ (q+1)/2·α (Eq. (1), p. 8). From one such signature and the public key, the witness recovered the key in the reference and AVX2 trees at all three levels, and the rebuilt key signed a fresh message that the public key accepted. Ordinary signatures give no solution.</p>
+<p>Two more paths fail open. A failed allocation inside <code>pseudohash</code> during key generation (<code>auxfunc.c:229–233</code>) gives one key pair for every seed. A failed message-sized <code>malloc(|pk| + |m|)</code> makes µ the constant for every message: under <code>RLIMIT_AS</code>, a signer returned a signature on a 200 MiB message that a verifier under the same limit accepted for a different 240 MiB message. The key-recovery allocation is DARTS's own fixed-size buffer; the attacker cannot choose when it fails, but one such signature exposes the long-term key.</p>
+<p>Fix: Return a status from the wrappers, check it in key generation, signing and verification, and absorb K ‖ µ without allocating.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-08/reproduce_xof_alloc_failure.sh
+</code></pre>
+<p>The script checks the wrapper in the nine SM3 trees, then builds each reference and AVX2 set with <code>malloc</code> wrapped and fails, per check, the K ‖ µ copy, the first key-generation allocation, or the digest copy in a signer and a verifier, each with an unfaulted control. It takes about 75 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

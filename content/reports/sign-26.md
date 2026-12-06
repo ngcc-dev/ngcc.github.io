@@ -144,3 +144,57 @@ NGCC_LONG=1 sh sign-26/reproduce_secret_key_registry.sh
 ```
 
 The script builds Levels 1–3 with the submitted flags, with the ICCS DRBG serialised, and checks eviction, a fresh process and same-key regeneration. It then repeats concurrent Level-1 key generations, with a sequential control, until a shared key appears; that takes 90 seconds to a few minutes. A fixed run of 840 pairs takes about four minutes. `NGCC_LONG=1` adds Level 4 and the one-slot-per-call control, about 13 minutes in all.
+
+## sign-26-6: Every verification and every signature leaks the isogeny chain's step array
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: SQIsign2D-push Levels 1–4 (byte-identical `theta_isogenies.c` and `sign.c`); measured at Levels 1–3
+Discovery: Trivial
+Exploitation: Unbounded memory growth in a long-running verifier or signer, 0.3 to 1.2 MB per call; verification leaks the same amount whether it accepts or rejects; no disclosure or corruption
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #125](https://github.com/ngcc-dev/ngcc-harness/issues/125)
+
+`theta_chain_comput_balanced` allocates the step array of the (2^n,2^n)-isogeny chain with `out->steps = malloc((n − 1) * sizeof(theta_isogeny_t))` (`src/hd/ref/hdx/theta_isogenies.c:1643`). Its two live callers keep the chain in a local `theta_chain_t isog` and return without freeing the array: the verifier `protocols_verif` (`src/sqisigndim2/ref/sqisigndim2x/sign.c:1070,1124,1146`) and `push_rand_iso` (`:424,474,519`), which signing calls (`:931`). No `free` of a chain's steps exists in the tree.
+
+Built with the Makefile flags (`-O2 -DNDEBUG`), each verification after a warm-up call left one block live: 295,656 bytes at Level 1, 647,280 at Level 2 and 1,199,688 at Level 3, the same for an accepted signature and for one rejected because the message changed. Each signature left a block of similar size and under 2 kB of GMP data. Valgrind reports each verification's block as definitely lost from `theta_chain_comput_balanced` via `protocols_verif`. A copy that frees the array before `protocols_verif` returns leaves 0 bytes per verification. Anyone who can submit signatures to a long-running verifier grows its memory by about 1 GiB per 3,600 Level-1 attempts.
+
+Fix: Free `isog.steps` before `protocols_verif` and `push_rand_iso` return.
+
+### Reproducing
+
+```sh
+sh sign-26/reproduce_chain_leak.sh
+```
+
+The script builds Levels 1–3 with the Makefile flags, wraps `malloc`, `calloc`, `realloc` and `free` at link time, and counts GMP's allocations separately. It requires more than 100 kB per signature and per verification, equal amounts for accepted and rejected verifications, and 0 bytes per verification in the patched Level-1 control. It takes about 45 seconds; `NGCC_LONG=1` adds Level 4.
+
+## sign-26-7: An unchecked signature byte sets the verifier's chain length, and a short chain overruns its stack arrays
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: SQIsign2D-push Levels 1 and 2; Levels 3 and 4 share the byte-identical code, but one byte cannot shorten their chains enough
+Discovery: Moderate
+Exploitation: One edited byte of any valid signature makes the verifier write past a one-element stack array and then never return; in the CMake Release build at Level 2 the write overwrites live pointers and the verifier dies with SIGSEGV; no forgery or chosen overwrite shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; CMake Release pointer-corruption analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #134](https://github.com/ngcc-dev/ngcc-harness/issues/134)
+
+Algorithm 28 reads `nrsp` and `v` from the signature and computes a chain of length `e_rsp + v − nrsp` (physical p. 35, lines 1 and 20). `signature_decode` copies both from the last two signature bytes without a range check (`src/sqisign.c:375–376`), and `protocols_verif` passes `size_d − nrsp` to `theta_chain_comput_balanced` (`src/sqisigndim2/ref/sqisigndim2x/sign.c:1124–1125`); its point-order checks are `assert`s, which the Release build removes. For a length n ≤ 2, `stack1` and `stack2` get one element (`src/hd/ref/hdx/theta_isogenies.c:1701–1704`). `theta_chain_comput_rec` stops only at lengths 0 and 1 (`:1572–1575`), so it stores `P1[stacklen]` past the array (`:1597`) and calls itself with the same negative length forever. For n < 0, `ibz_pow(2, n)` makes GMP raise SIGFPE (`:1683`). With `e_rsp` = 128 and 188 one byte reaches every n ≤ 2; at Levels 3 and 4, n stays at least 5.
+
+We changed only `nrsp` in honest signatures. With the Makefile flags (gcc and clang `-O2`), and with the CMake Release flags (`-O3 -DNDEBUG`) at Level 1, n = 2, 1 and 0 gave no verdict, with one core busy and constant memory; n = 3 and a changed message were rejected. AddressSanitizer reports a 256-byte `dynamic-stack-buffer-overflow` write at `theta_isogenies.c:1597`. In the CMake Release build at Level 2, gcc inlines the recursion, the write lands on its spilled `R1` and `P1` pointers and length, and the next copy through them faults with SIGSEGV. The bytes written are theta-point coordinates computed from the signature and public key; no chosen value was attempted.
+
+The write is unauthenticated: one byte of any signature submitted for verification triggers it, it spans 256 bytes, and in the submitted CMake Release build it overwrites live pointers that the verifier then dereferences. That is more than a plain denial of service, hence Medium. High would need control over the written values or an effect beyond termination, and neither was shown.
+
+Fix: Reject a signature whose `v` byte exceeds 1 or whose chain length is below 3, and replace the order `assert`s with checks.
+
+### Reproducing
+
+```sh
+sh sign-26/reproduce_nrsp_chain_length.sh
+```
+
+The script builds Level 1 with the Makefile flags, Level 2 with the CMake Release flags and Level 1 with AddressSanitizer, and verifies each edited signature in a child process with a 5-second limit. It requires the honest, changed-message and n = 3 controls, the hangs and SIGFPE at Level 1, SIGSEGV at Level 2 and the ASan write; with gdb it also prints the corrupted pointers. It takes about 45 seconds; `NGCC_LONG=1` adds Level 2 with the Makefile flags and Level 1 with the CMake flags.

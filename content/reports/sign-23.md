@@ -108,3 +108,86 @@ Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/arch
 ```sh
 sh sign-23/reproduce_short_pk.sh
 ```
+
+## sign-23-5: With Clang, the ApproxLog row scan branches on the secret segment index during signing
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: SHUTTLE-128, -256 and -512 reference and optimized implementations built with Clang and the Makefile flags; the AVX-512 Additional trees compile the same sequence (not run); GCC builds are not affected
+Discovery: Moderate
+Exploitation: A local branch-trace observer learns 2 bits of each transition uniform's mantissa, once per nonzero challenge coefficient (42, 58 or 115 per signing attempt); no key recovery or forgery demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #121](https://github.com/ngcc-dev/ngcc-harness/issues/121)
+
+Signing seeds the iterative rejection sampler from `seedY` (`sign.c:521–526`) and decodes one 18-byte block per nonzero challenge coefficient (`irs.c:443–450`). `sampler_u_decode` takes the segment index `j` from the top 2 bits of the 57-bit mantissa (`sampler_u.c:123–129`) and evaluates ApproxLog on it (`:157`). The row fetch reads all four table rows through a `volatile` pointer and ORs each under `shuttle_log_eqmask(j, sel)` (`approx_log.h:186–204`, `approx_log_poly.h:42–47`), whose comment says the flag is "never [consumed] by a conditional jump". The specification lists per-signature randomness as secret, states that the scan reveals no address (physical p. 35) and that no control flow depends on secrets (p. 95), and audits Clang builds (Table 14, p. 98).
+
+Clang 21.1.8 compiles the masked scan into one compare and conditional jump per segment: `cmpq $0x1`, `$0x2`, `$0x3` against `j`, each followed by `jne`, in the reference builds at `-O2`, and the same sequence inlined into `sign_internal` in the optimized builds at `-O3 … -flto`. With the secret key marked undefined during signing, Valgrind's memcheck reports these jumps in all six x86 builds and none in the GCC builds; all signatures verify. In an isolated benchmark of `sampler_u_decode`, Clang code took 1–2 cycles longer for `j = 3` than for `j = 0`; this was not measured through `sig_sign`.
+
+Fix: read the mask through a `volatile` local at `approx_log.h:196`, as the issue proposes, and likewise in the `_x2` twin.
+
+### Reproducing
+
+```sh
+sh sign-23/reproduce_approxlog_branch.sh
+```
+
+The script checks the cited lines in the nine trees and builds reference and optimized SHUTTLE-256 with the Makefile flags under Clang and GCC. It requires memcheck reports in `shuttle_log_fetch_row_ct` reached from `sampler_u_decode` for Clang only, verifying signatures, and a clean Clang copy with the `volatile` mask. It takes about 22 seconds; `NGCC_LONG=1` covers all six x86 trees in about 60 seconds.
+
+## sign-23-6: A failed DRBG allocation in the XOF wrapper exposes the signing key and lets forgeries verify
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: SHUTTLE-128, -256 and -512 ICCS builds, reference and AVX2 optimized (run), AVX-512 additional (same `symmetric.c`, by source); the fixed key pair occurs at SHUTTLE-256 only
+Discovery: Moderate
+Exploitation: If one fixed-size DRBG allocation fails, SHUTTLE-256 key generation returns a key pair anyone can reproduce, a signature reveals s1 to anyone, or a verifier accepts a keyless signature; no way to force the failure is shown
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+
+In the ICCS build `xof256_init` casts the status of `init_random_number` to `void` (`symmetric.c:77`). `SM3_DRNG_Instantiate` zeroes the context and returns if its `seed_material` allocation fails (`drng.c:243–249`), so the next squeeze outputs one public constant, whatever the input. Three calls matter:
+- **Key generation.** `expand_seeds` (`polyvec.c:99–111`, `sign.c:246`): at SHUTTLE-256 the constant candidate passes the norm window (`:300`), so the key pair is fixed, although Algorithm 1 derives it from the seed ξ (physical p. 15). The other levels retry.
+- **Signing.** `expand_signing_seeds` (`polyvec.c:116–137`, `sign.c:461`) makes `seed_y`, which fixes the mask and the rejection-sampling coins (`sign.c:468, 521–523`), the constant.
+- **Verification.** The recomputed challenge seed (`sign.c:766–768`) becomes the constant, leaving only the norm bound (`:778–779`; Algorithm 3, physical p. 18).
+
+Failing only that allocation (55, 165 or 1089 bytes at SHUTTLE-256) made four key generations return one key pair; a message signed with the attacker's own faulted key generation verified under the victim's key. All faulted signatures verified. From the public key and one of them, s1 was solved whenever the challenge term was invertible (39, 39 and 40 of 40 per level), and the completed key signed fresh messages. A signature with the constant challenge seed, `z1 = 0` and zero hints verified for 8 of 8 fresh messages under the failure and never otherwise. The AVX2 trees behave the same. Their own DRBG port also drops its status (`symmetric_avx2.c:119`, `drng_avx2.c:87–89`), but failing it in SampleY exposed only `s_1` and `s_2`.
+
+Every full-key result needs a failure of a fixed-size buffer in the contest `drng.c`, so the entry is Medium although the key is long-term.
+
+Fix: Propagate the DRBG statuses and fail key generation, signing and verification on error.
+
+### Reproducing
+
+```sh
+sh sign-23/reproduce_drbg_alloc_failure.sh
+```
+
+The witness fails only the `seed_material` allocation of the first matching instantiation, at the three reference levels and optimized SHUTTLE-256 (`NGCC_LONG=1`: all levels). Unfaulted calls are the controls. It takes about 13 seconds.
+
+## sign-23-7: SampleY branches on each candidate's acceptance, and the rejection counts depend on the mask's signs
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: SHUTTLE-128, -256 and -512; reference and AVX2 optimized (GCC and Clang), AVX-512 additional by source
+Discovery: Moderate
+Exploitation: A local branch- or cache-trace observer learns how many candidates were rejected before each mask coefficient, about 1.5·10^-6 bits on its sign; no key recovery or forgery demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+
+SampleY draws each mask coefficient by rejection from candidates `256x + y` (`polyvec.c:495–624`). `gauss_finalize` computes `keep = accept ∧ ¬(cand = 0 ∧ sgn)` without branches (`sampler.c:272–283`), but its caller branches on `keep` and stores to `dst[coefcnt++]` (`polyvec.c:574–577`, `:610–616`); the optimized trees do the same (`polyvec.c:1006–1007`, `:1078–1079`; AVX-512 `:994`, `:1066`). The specification treats sampler acceptance values derived from `seed_y` as secret and claims that no control flow or address depends on secrets, allowing only the rejection count, which it argues is independent of the emitted value (physical p. 95).
+
+That independence fails here. `sgn` is the sign bit of the output being drawn and is reused for every retry, so a zero candidate is rejected only when the output will be negative. From the RCDT table and `approx_exp`, a candidate is kept with probability 0.890274 when `sgn = 0` and 8.6·10^-4 less when `sgn = 1`. The rejection count before each coefficient carries about 1.5·10^-6 bits on its sign (4.7·10^-3 bits per SampleY call at SHUTTLE-256).
+
+With only the master seed K marked undefined during signing, Valgrind's memcheck reports the branch in reference and optimized SHUTTLE-256 under GCC 15 and Clang 21 with the Makefile flags; all signatures verify. A replica of the chunk sampler built from the tree's own functions reproduced `sample_y` exactly. Over 8,000 draws a rejection preceded 11.046% of negative outputs and 10.976% of the others (z = 5.5); even and odd indices did not differ (z = 0.5). No timing was measured, and no way to turn these biases into a key is known.
+
+Fix: Draw the zero-fold bit per candidate rather than per output, so the count is independent of the mask; a branch-free compaction would also hide the pattern.
+
+### Reproducing
+
+```sh
+sh sign-23/reproduce_gauss_accept_branch.sh
+```
+
+The script checks the cited lines in the nine trees, runs memcheck with only K undefined on reference and optimized SHUTTLE-256 under GCC and Clang, and runs the replica trace with the even/odd null control. It takes about 40 seconds.

@@ -133,3 +133,31 @@ sed -n '49,70p;176,188p' kem-21/Implementations/Reference_Implementation/MAMBA-V
 ```
 
 This is a source witness. The comparison of the two maps was run with a driver around the archived `viper_e8.c` and is not part of it.
+
+## kem-21-6: A failed hash allocation returns an unwritten shared secret or the previous recipient's session key
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: MAMBA-Viper-128, -192, -256, -384 and -512, reference and optimized implementations (the `API_PKC` copies are identical)
+Discovery: Moderate
+Exploitation: If one helper allocation fails, `kem_enc` or `kem_dec` returns 0 with the caller's unwritten key buffer, or `kem_enc` reuses the previous call's message, so that the receiver accepts a session whose key the previous recipient computes; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #118](https://github.com/ngcc-dev/ngcc-harness/issues/118)
+
+The hash wrappers in `viper_api_hash.c` return `void` and discard the status of the contest `pseudoXOF` (`:6–21`), which returns before writing its output when an allocation fails (`auxfunc.c:486, 493`). `crypto_kem_enc` and `crypto_kem_dec` return 0 on every path (`kem.c:47, 65`), and `KEM_AlgorithmInstance.c` checks only the RNG status (`:20, 28`).
+
+If the final KDF fails (`kem.c:46` in encapsulation, `:64` in decapsulation), `ss` is never written and the call returns what the caller's buffer held. If the first hash of encapsulation fails, `mh` (`:34`) keeps stack bytes and becomes the message (`:35`); called again from the same place, those are the previous call's message. Algorithm 7 (physical p. 10) derives the key from `m`, `H(pk)` and `ct`, so the receiver accepts the ciphertext, and the previous recipient, who decrypts its own ciphertext to `m`, computes the new session key.
+
+In all ten x86 builds, a failed KDF allocation left the caller's fill of `ss` in place. A failed first-hash allocation in Alice's encapsulation to Bob let Mallory, the previous recipient, compute the Alice–Bob key, and Bob agreed. Without the failure, or with the stack overwritten between the sessions, Mallory's key did not match; the reused value depends on the call sequence and stack layout. The failing allocations are fixed-size buffers inside the contest helper, and the results are the caller's own buffer or a key only the previous recipient holds, so the finding is Low.
+
+Fix: Return the helper status from the hash wrappers, check it in `viper.c` and `kem.c`, and clear `ss` and `ct` and return an error on failure.
+
+### Reproducing
+
+```sh
+sh kem-21/reproduce_hash_alloc_failure.sh
+```
+
+For each of the ten trees, the witness fails the final KDF allocation in `kem_enc` and `kem_dec`, and the first allocation of `kem_enc` after an encapsulation to Mallory. Controls without the failure, and with the stack scrubbed between sessions, must not give Mallory the key. It takes about 30 seconds.

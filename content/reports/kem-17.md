@@ -215,3 +215,34 @@ Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/arch
 ```sh
 sh kem-17/reproduce_leak_short_ct.sh
 ```
+
+## kem-17-9: Failed helper allocations give a fixed key pair or a session key computable from the ciphertext
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: HEP-QC-1, -3, -5 and -7 reference implementation; the x86_64 tree uses the same `common/symmetric.c` and byte-identical `KEM_HEP_QC.c` and `PKE_HEP_QC.c` (by source)
+Discovery: Moderate
+Exploitation: If one fixed-size allocation inside the contest `pseudoXOF` or `pseudohash` fails, `kem_keygen` returns 0 with a fixed key pair whose decapsulation key anyone can compute, or `kem_enc` returns 0 with a key computable from the public key and ciphertext, or zero; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #98](https://github.com/ngcc-dev/ngcc-harness/issues/98)
+
+`xof_init`, `xof_proc` and `hash_g` in `common/symmetric.c` return `void` and discard the status of the contest `pseudoXOF` and `pseudohash` (`:43`, `:114–115`, `:69`); `hep_qc_pke_keygen` does the same for its seed hash (`ref/PKE_HEP_QC.c:44`). When the helper's first allocation fails (`auxfunc.c:486`, `:229`), it returns an error without writing its output, the callers' buffers keep their zero initialisers (`ref/KEM_HEP_QC.c:63`, `:66`, `:118–119`; `ref/PKE_HEP_QC.c:30`), and `kem_keygen` and `kem_enc` return 0 (`KEM_HEP_QC.c:107`, `:162`). Algorithms 4 and 5 (physical pp. 16–17) sample `seed_KEM`, `m` and `salt` uniformly; one failed allocation gives instead:
+
+- in key generation, `seed_KEM = 0`, a zero `ctx_KEM`, or zero PKE seeds: each a fixed key pair;
+- in encapsulation, `m = 0`, so `K = G(H(pk) ‖ 0 ‖ salt)` with the salt read from the ciphertext, and the receiver derives the same key; or a failed `G`, giving `K = 0`.
+
+At all four levels, two successive faulted key generations returned the same public key while unfaulted ones differed, and a key computed from public inputs alone decapsulated an honest sender's key. The `m = 0` fault gave a key that an eavesdropper recomputed from `pk` and the ciphertext; the `G` fault gave `K = 0` with return code 0. At HEP-QC-1, a failed PRNG state update after `m` also made the salt equal `m`, so `K` was again public. Unfaulted controls showed none of this.
+
+Every failing allocation is a fixed-size buffer (34–212 bytes) inside the contest helper, so the entry is Medium although the key-generation paths expose a long-term key.
+
+Fix: Return the helper status from the wrappers and `hep_qc_pke_keygen`, check it in `kem_keygen`, `kem_enc` and `kem_dec`, and clear the outputs on failure.
+
+### Reproducing
+
+```sh
+sh kem-17/reproduce_helper_status_dropped.sh
+```
+
+The witness checks the cited lines, builds the four reference sets with the Makefile's flags, and fails the first allocation inside one chosen helper call. It does not seed the global PRNG; successive key generations must differ without the fault. It takes about 110 seconds, mostly HEP-QC-7 key generation.

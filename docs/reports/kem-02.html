@@ -190,6 +190,31 @@
 <pre><code class="language-sh">python3 kem-02/reproduce_sm3_cv_ceiling.py
 </code></pre>
 <p>The certificate verifies the first-block alignment, four SM3 calls, and final 512-bit key derivation in both high-level reference builds. The 2^256 enumeration is not run.</p>
+<h2 class="issue-heading" id="kem-02-9-failed-allocations-return-an-all-zero-session-key-or-a-public-key-pair">kem-02-9: Failed allocations return an all-zero session key or a public key pair</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Amoeba-576, -864, -1152, -1728 and -2304, reference and optimized implementations (identical sources); the key-generation paths depend on the build and on the process state</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation in the session-key KDF fails, <code>kem_enc</code> and both branches of <code>kem_dec</code> return 0 with the all-zero key; when key generation is a process's first KEM call, a failed allocation can give a fixed secret key or a public key that anyone decrypts; no way to force a failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; key-generation paths by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/112">GitHub issue #112</a></p>
+<p>Section 1.4 (physical p. 8) defines <code>K := KDF(K̄, ct)</code> and the rejection key <code>K' := KDF(z, ct)</code>. <code>CCAKEM_Encaps</code> and <code>CCAKEM_Decaps</code> clear the 64-byte key (<code>src/backend/ccakem.c:33, 57</code>) and fill it with the contest's <code>pseudoXOF</code> (<code>:51, 82, 85</code>) without checking its status. The helper writes nothing when either of its fixed-size allocations fails (<code>auxfunc.c:486–497</code>), and <code>kem_enc</code> and <code>kem_dec</code> return 0 (<code>src/api/KEM_AlgorithmInstance.c:59, 70</code>). In all ten trees one such failure made <code>kem_enc</code>, <code>kem_dec</code> of an honest ciphertext and <code>kem_dec</code> of a modified ciphertext return 0 with 0^512; the honest recipient of the faulted encapsulation derived the real key.</p>
+<p>Key generation drops the same status, and <code>PolyMul</code> and the Nussbaumer transforms skip their work when their own buffer is not allocated (<code>poly.c:9–11, 26–28, 43–45</code>). In a process whose first KEM call is <code>kem_keygen</code>, the stale stack these failures expose was untouched:
+- A failed helper allocation for the <code>s</code>/<code>e</code> seed (<code>cpapke.c:196</code>) gave the same working secret key in every fresh process in GCC builds of Amoeba-576 and -2304 and in Clang reference builds, so anyone running the same build holds it.
+- A failed <code>PolyMul</code> buffer (<code>poly.c:43</code>, Amoeba's own, 2KN bytes) left <code>b = e</code> in GCC builds of Amoeba-864, -1728 and -2304 (29 of 30 processes per tree); <code>s = 0</code> decapsulated the published key's encapsulations, while the owner's decapsulation failed.
+After earlier KEM calls the stale data was secret, and neither occurred.</p>
+<p>The KDF and seed allocations are fixed-size buffers in the contest helper, which caps those paths at Medium. The <code>PolyMul</code> buffer is Amoeba's own and the key it exposes is long-term, which would otherwise make that path High. It is rated Medium on the maintainer's ruling of 2026-12-06: the result depends on untouched stack in a process whose first KEM call is key generation, it appeared only in GCC builds of three sets, and the owner's own decapsulations fail from the first session.</p>
+<p>Fix: Check every <code>pseudoXOF</code> status, return errors instead of skipping work in <code>poly.c</code>, and clear outputs on failure.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-02/reproduce_alloc_failure.sh
+</code></pre>
+<p>The witness checks the cited lines and builds the ten trees with the CMake flags (GCC) and <code>malloc</code> wrapped. It confirms the KDF failure against unfaulted controls in every tree. In fresh processes it requires the seed-allocation failure to give the same working secret key twice at Amoeba-576 and -2304, and the <code>PolyMul</code> failure to give a key that s = 0 decapsulates at Amoeba-864, -1728 and -2304, with unfaulted key generation as the control. It takes about 25 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

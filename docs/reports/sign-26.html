@@ -139,6 +139,49 @@ NGCC_LONG=1 python3 sign-26/reproduce_encoding_aliases.py
 NGCC_LONG=1 sh sign-26/reproduce_secret_key_registry.sh
 </code></pre>
 <p>The script builds Levels 1–3 with the submitted flags, with the ICCS DRBG serialised, and checks eviction, a fresh process and same-key regeneration. It then repeats concurrent Level-1 key generations, with a sequential control, until a shared key appears; that takes 90 seconds to a few minutes. A fixed run of 840 pairs takes about four minutes. <code>NGCC_LONG=1</code> adds Level 4 and the one-slot-per-call control, about 13 minutes in all.</p>
+<h2 class="issue-heading" id="sign-26-6-every-verification-and-every-signature-leaks-the-isogeny-chains-step-array">sign-26-6: Every verification and every signature leaks the isogeny chain&#x27;s step array</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SQIsign2D-push Levels 1–4 (byte-identical <code>theta_isogenies.c</code> and <code>sign.c</code>); measured at Levels 1–3</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Unbounded memory growth in a long-running verifier or signer, 0.3 to 1.2 MB per call; verification leaks the same amount whether it accepts or rejects; no disclosure or corruption</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/125">GitHub issue #125</a></p>
+<p><code>theta_chain_comput_balanced</code> allocates the step array of the (2^n,2^n)-isogeny chain with <code>out-&gt;steps = malloc((n − 1) * sizeof(theta_isogeny_t))</code> (<code>src/hd/ref/hdx/theta_isogenies.c:1643</code>). Its two live callers keep the chain in a local <code>theta_chain_t isog</code> and return without freeing the array: the verifier <code>protocols_verif</code> (<code>src/sqisigndim2/ref/sqisigndim2x/sign.c:1070,1124,1146</code>) and <code>push_rand_iso</code> (<code>:424,474,519</code>), which signing calls (<code>:931</code>). No <code>free</code> of a chain's steps exists in the tree.</p>
+<p>Built with the Makefile flags (<code>-O2 -DNDEBUG</code>), each verification after a warm-up call left one block live: 295,656 bytes at Level 1, 647,280 at Level 2 and 1,199,688 at Level 3, the same for an accepted signature and for one rejected because the message changed. Each signature left a block of similar size and under 2 kB of GMP data. Valgrind reports each verification's block as definitely lost from <code>theta_chain_comput_balanced</code> via <code>protocols_verif</code>. A copy that frees the array before <code>protocols_verif</code> returns leaves 0 bytes per verification. Anyone who can submit signatures to a long-running verifier grows its memory by about 1 GiB per 3,600 Level-1 attempts.</p>
+<p>Fix: Free <code>isog.steps</code> before <code>protocols_verif</code> and <code>push_rand_iso</code> return.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-26/reproduce_chain_leak.sh
+</code></pre>
+<p>The script builds Levels 1–3 with the Makefile flags, wraps <code>malloc</code>, <code>calloc</code>, <code>realloc</code> and <code>free</code> at link time, and counts GMP's allocations separately. It requires more than 100 kB per signature and per verification, equal amounts for accepted and rejected verifications, and 0 bytes per verification in the patched Level-1 control. It takes about 45 seconds; <code>NGCC_LONG=1</code> adds Level 4.</p>
+<h2 class="issue-heading" id="sign-26-7-an-unchecked-signature-byte-sets-the-verifiers-chain-length-and-a-short-chain-overruns-its-stack-arrays">sign-26-7: An unchecked signature byte sets the verifier&#x27;s chain length, and a short chain overruns its stack arrays</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SQIsign2D-push Levels 1 and 2; Levels 3 and 4 share the byte-identical code, but one byte cannot shorten their chains enough</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>One edited byte of any valid signature makes the verifier write past a one-element stack array and then never return; in the CMake Release build at Level 2 the write overwrites live pointers and the verifier dies with SIGSEGV; no forgery or chosen overwrite shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; CMake Release pointer-corruption analysis by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/134">GitHub issue #134</a></p>
+<p>Algorithm 28 reads <code>nrsp</code> and <code>v</code> from the signature and computes a chain of length <code>e_rsp + v − nrsp</code> (physical p. 35, lines 1 and 20). <code>signature_decode</code> copies both from the last two signature bytes without a range check (<code>src/sqisign.c:375–376</code>), and <code>protocols_verif</code> passes <code>size_d − nrsp</code> to <code>theta_chain_comput_balanced</code> (<code>src/sqisigndim2/ref/sqisigndim2x/sign.c:1124–1125</code>); its point-order checks are <code>assert</code>s, which the Release build removes. For a length n ≤ 2, <code>stack1</code> and <code>stack2</code> get one element (<code>src/hd/ref/hdx/theta_isogenies.c:1701–1704</code>). <code>theta_chain_comput_rec</code> stops only at lengths 0 and 1 (<code>:1572–1575</code>), so it stores <code>P1[stacklen]</code> past the array (<code>:1597</code>) and calls itself with the same negative length forever. For n &lt; 0, <code>ibz_pow(2, n)</code> makes GMP raise SIGFPE (<code>:1683</code>). With <code>e_rsp</code> = 128 and 188 one byte reaches every n ≤ 2; at Levels 3 and 4, n stays at least 5.</p>
+<p>We changed only <code>nrsp</code> in honest signatures. With the Makefile flags (gcc and clang <code>-O2</code>), and with the CMake Release flags (<code>-O3 -DNDEBUG</code>) at Level 1, n = 2, 1 and 0 gave no verdict, with one core busy and constant memory; n = 3 and a changed message were rejected. AddressSanitizer reports a 256-byte <code>dynamic-stack-buffer-overflow</code> write at <code>theta_isogenies.c:1597</code>. In the CMake Release build at Level 2, gcc inlines the recursion, the write lands on its spilled <code>R1</code> and <code>P1</code> pointers and length, and the next copy through them faults with SIGSEGV. The bytes written are theta-point coordinates computed from the signature and public key; no chosen value was attempted.</p>
+<p>The write is unauthenticated: one byte of any signature submitted for verification triggers it, it spans 256 bytes, and in the submitted CMake Release build it overwrites live pointers that the verifier then dereferences. That is more than a plain denial of service, hence Medium. High would need control over the written values or an effect beyond termination, and neither was shown.</p>
+<p>Fix: Reject a signature whose <code>v</code> byte exceeds 1 or whose chain length is below 3, and replace the order <code>assert</code>s with checks.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-26/reproduce_nrsp_chain_length.sh
+</code></pre>
+<p>The script builds Level 1 with the Makefile flags, Level 2 with the CMake Release flags and Level 1 with AddressSanitizer, and verifies each edited signature in a child process with a 5-second limit. It requires the honest, changed-message and n = 3 controls, the hangs and SIGFPE at Level 1, SIGSEGV at Level 2 and the ASan write; with gdb it also prints the corrupted pointers. It takes about 45 seconds; <code>NGCC_LONG=1</code> adds Level 2 with the Makefile flags and Level 1 with the CMake flags.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -115,3 +115,31 @@ sh kem-08/reproduce_e1_distribution.sh
 ```
 
 The script checks the cited calls in all six C128 trees and the C256 and C512 controls. It then builds the reference C128 tree with a driver that rebuilds each ciphertext's `u` under both hypotheses; the code's choice must match every `u`, and Fig. 2's none. Finally it evaluates the failure model, with c256, c384 and c512 as Table 2 controls. It takes about 20 seconds and needs NumPy.
+
+## kem-08-5: A failed hash allocation gives a fixed C256/C512 key pair or an all-zero encapsulated key
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: BW-KEM C256 and C512 in all six trees (reference, performance- and resource-optimized AVX2, ARM reference, m4fspeed, m4fstack; run on the reference, the other five by source); C128 is not affected
+Discovery: Moderate
+Exploitation: If one fixed-size allocation inside the contest pseudohash fails, key generation returns 0 with one fixed key pair per level whose decapsulation key anyone can compute, or encapsulation returns 0 with an all-zero shared secret; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #105](https://github.com/ngcc-dev/ngcc-harness/issues/105)
+
+At C256 and C512 `kyber_iccs_hash_g` calls the contest `pseudohash(512, …)` or `pseudohash(1024, …)` and, if it fails, zeroes its output and returns `void` (`symmetric-iccs.c:31–35`, reference). The helper first allocates a copy of its input (`auxfunc.c:229`, `:358`) and returns `MEMORY_ALLOCATION_FAILED` without output if that fails. Key generation derives `(ρ, σ) := G(d ‖ k)` with this hash (`indcpa.c:218` at C256, `:225` at C512), and `crypto_kem_keypair_derand` returns 0 regardless (`kem.c:37`), so the check in `kem_keygen` (`KEM_AlgorithmInstance.c:77`) never fires. Encapsulation derives `(K, r)` with the same hash (`kem.c:93`, `:98` at C512) and copies `K` to the shared secret.
+
+Failing that 35-byte (C256) or 67-byte (C512) allocation once in `kem_keygen` gave identical public keys for two DRBG seeds, with `ρ = 0`. A third party's own faulted key generation, from an unrelated seed, gave the same decapsulation key and recovered an honest, unfaulted sender's key to the victim, while the owner decapsulated normally. Failing the first allocation of `kem_enc` returned 0 with an all-zero shared secret, and the recipient rejected the ciphertext. Unfaulted controls gave distinct keys and no third-party decapsulation. At C128 `hash_g` is SM3, which does not allocate.
+
+The allocations have fixed sizes and are inside the contest helper, which a replacement need not have; the attacker does not choose when they fail. The candidate's defect is discarding the helper's status: `prf`, `xof_squeezeblocks` and `rkprf` zero their output in the same way (`symmetric-iccs.c:64–66, 85–86, 98–99`).
+
+Fix: Return the helper's status from `hash_g`, `prf`, `xof_squeezeblocks` and `rkprf` through the KEM core, and return an error from `kem_keygen` and `kem_enc`.
+
+### Reproducing
+
+```sh
+sh kem-08/reproduce_hash_alloc_failure.sh
+```
+
+The witness checks the cited lines, and the same zeroing `hash_g` in the other five trees, builds the reference C128, C256 and C512 with `malloc` wrapped, fails the first allocation of `kem_keygen` and of `kem_enc`, and compares with unfaulted runs; C128 is the negative control. It takes about 2 seconds.

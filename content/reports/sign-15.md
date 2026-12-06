@@ -471,3 +471,31 @@ sh sign-15/reproduce_sign_leak.sh
 ```
 
 The script checks the source in all eight trees and counts the blocks left by signing and by verification. It takes about 15 seconds.
+
+## sign-15-20: Discarded pseudoXOF failures make the verifier reuse the previous digest and the signer reuse the previous mask
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: ATLAS-128, -192, -256 and -512 reference implementations; the optimized trees contain the same calls (by source)
+Discovery: Moderate
+Exploitation: If `pseudoXOF`'s copy of the message fails after an earlier verification in the same process, a signature on the earlier message verifies for the new one; if the mask expansions fail, signing returns a valid signature that, with the previous one, gives s1; the failing allocations are inside the contest's hash helper
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; s1 recovery and forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #128](https://github.com/ngcc-dev/ngcc-harness/issues/128)
+
+Verification recomputes µ := CRH(CRH(pk) ‖ M) (Algorithm 3, line 2, physical p. 14). `sig_verify` keeps `mu` in an uninitialised stack array (`SIG_lwrdsa128.c:454`) and ignores the status of the `pseudoXOF` call that fills it (`:487`; `:459` and `:492` at ATLAS-512). `pseudoXOF` returns before writing when it cannot allocate its input copy (`auxfunc.c:486–490`), so `mu` keeps what the slot held. At all four levels, after verifying (A, sigA), failing that copy made sigA verify for another message B; without the failure, or after verifying a third message instead, B was rejected. `RLIMIT_AS` with a 200 MiB message gave the same acceptance without injection. The outcome depends on the call sequence.
+
+Signing samples y := Sam(K ‖ µ ‖ count) (Algorithm 2, line 8). On a `pseudoXOF` error, `poly_uniform_gamma1m1` returns from a `void` function without writing (`poly.c:564`; `:574`, `:611` and `:724` at -192, -256 and -512), so y keeps the previous call's accepted mask. With the L expansions of the first attempt failed, the signature verified, and with the previous signature it gave z2 − z1 = (c2 − c1)·s1. Solving that over the integers gave s1 at all four levels, and a key rebuilt from s1 and the public key signed a fresh message. One failed expansion gives one polynomial of s1.
+
+Both failing allocations are inside the contest helper: the verifier's copy is sized by the message (the candidate's unchecked `calloc` of the same size must succeed first), and the mask copies are a fixed 86 bytes. The candidate's defect is discarding the status.
+
+Fix: Check every `pseudoXOF` status, return one from the samplers, and reject or fail on error.
+
+### Reproducing
+
+```sh
+sh sign-15/reproduce_pseudoxof_status.sh
+```
+
+For each reference set, the script fails pseudoXOF's input copy by size, once in a verification after a valid one and for the mask expansions of one signing attempt, with unfaulted and reordered controls. `NGCC_LONG=1` adds the `RLIMIT_AS` check. It takes about 10 seconds.

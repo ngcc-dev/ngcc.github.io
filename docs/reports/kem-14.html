@@ -158,6 +158,28 @@ d=&quot;kem-14/Implementations and Test_Vectors/Implementations/Reference_Implem
 <pre><code class="language-sh">sh kem-14/reproduce_avx2_overruns.sh
 </code></pre>
 <p>The script checks the cited lines and runs DTRU-2048 with AddressSanitizer, both as shipped and with the corrected bound. It compares their outputs with the Makefile flags over 20 round trips. It also runs DTRU-1536's own <code>test_kem.c</code> under AddressSanitizer, and places a DTRU-Light key at a page end. It takes about 60 seconds.</p>
+<h2 class="issue-heading" id="kem-14-7-a-failed-hash-allocation-leaves-the-previous-session-key-in-encapsulation">kem-14-7: A failed hash allocation leaves the previous session key in encapsulation</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>DTRU-648, -768, -1024, -1536, -2048, -Light and -Prime reference implementation, plain and PACK_PK builds; the 35 optimized, resource-optimized and ARM <code>KEM_AlgorithmInstance.c</code> files make the same unchecked calls into the same buffer (by source)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one hash allocation fails, <code>kem_enc</code> returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/99">GitHub issue #99</a></p>
+<p>Figure 2 (physical p. 5) sets <code>(K, ρ) ← H(ID(pk), m)</code>. <code>kem_enc</code> computes <code>H</code> with the contest <code>pseudohash</code> into the uninitialised stack array <code>buf</code> (<code>KEM_AlgorithmInstance.c:75, 87</code> in DTRU-1024) and ignores its status. It then copies the first <code>DTRU_SHAREDKEYBYTES</code> of <code>buf</code> into the shared secret (<code>:92–93</code>) and returns 0 (<code>:97</code>). When the helper's first allocation fails (<code>auxfunc.c:229–233</code>), it returns an error without writing <code>buf</code>. The coin expansion (<code>:89</code>) and the decapsulation hashes (<code>:118</code>, <code>:120</code>, <code>:144</code>) drop their statuses in the same way.</p>
+<p>In the witness, one process encapsulates to Mallory, then to Bob with that allocation failing. GCC builds with the candidate Makefile's <code>-std=c99 -O2</code> reuse the previous call's <code>buf</code>. In all twelve builds, the key returned for Bob therefore equals the key Mallory decapsulated, and Bob's key differs: at DTRU-1536 and -2048 a second, successful hash supplies the coins and Bob accepts a different key; elsewhere he rejects. Clang 21 builds of DTRU-1024, -2048 and -Light behaved the same. Mallory's key does not match without the fault, or when the stack is overwritten between the two calls. The reused value depends on the call sequence and the stack layout.</p>
+<p>The failing allocation is a fixed-size buffer (51–132 bytes) inside the contest helper, and only the recipient of the previous encapsulation holds the reused key, hence Low.</p>
+<p>Fix: Check every <code>pseudohash</code> and <code>pseudoXOF</code> status in <code>kem_enc</code> and <code>kem_dec</code>, and on failure clear the outputs and return an error.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-14/reproduce_stale_encaps_key.sh
+</code></pre>
+<p>The witness checks the cited lines in all seven sets, builds the seven reference sets and five PACK_PK variants with the candidate Makefile's flags, and fails the first <code>pseudohash</code> allocation of the second encapsulation. It takes about 8 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

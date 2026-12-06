@@ -160,3 +160,31 @@ sh kex-04/reproduce_avx2_rej_uniform.sh
 ```
 
 For the 128- and 256-bit sets the script checks the cited lines and builds the DKE core of the optimized tree with AddressSanitizer. It runs 400 key generations and requires the 16-byte read past `buf`. A copy with a 16-byte larger `buf` must be clean and give the same public keys. The script calls `DKE_CPA_keygen_derand`; the KEX wrappers are not built. It takes about 35 seconds.
+
+## kex-04-7: DKEX-512 returns an unwritten session-key buffer when its KDF fails
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: DKEX-512 reference, optimized and AArch64 NEON KEX implementations (identical source; run on the reference); DKEX-128 and DKEX-256 are not affected
+Discovery: Moderate
+Exploitation: If one allocation inside the KDF fails, `kex_derive_ss_a` or `kex_derive_ss_b` returns 0 with a 64-byte key equal to the caller's prior buffer contents; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #108](https://github.com/ngcc-dev/ngcc-harness/issues/108)
+
+Algorithms 18 and 19 derive `ss ← KDF(st; N)` (physical p. 19), and at the 512-bit level the KDF is `pseudoXOF-512` (p. 21; `ADKEX_parameters.h:132–136`). The contest `pseudoXOF` returns an error without writing its output if its message copy or output buffer cannot be allocated (`auxfunc.c:486–498`). `ADKEX_derive_ss_a` is `void`, `ADKEX_derive_ss_b` returns 0 after the call (`adkex_derand.c:129–135, 149–150`), and `kex_derive_ss_a` and `kex_derive_ss_b` set a 64-byte length and return 0 (`KEX_AlgorithmInstance.c:152–154, 167–170`). DKEX-128 and DKEX-256 use `sm3hash`, which does not allocate.
+
+Failing the 132-byte message copy or the 95-byte output buffer once made both calls return 0 with length 64 and the caller's buffer unchanged, for buffers pre-filled with zeros and with `0xA5`. Unfaulted keys agreed and differed from the pre-fill. Both allocations are fixed-size and inside the contest helper. The returned key is whatever the caller's buffer held. That is zero for a freshly cleared buffer and the previous session's key when the buffer is reused, as in the submitted `KAT_KEX.c` (`:108–109, 116`); DKEX does not clear it.
+
+The transcript hash drops the same status (`adkex_derand.c:29`). By source, a failure there changes only one party's binder, so the peer's signature check fails.
+
+Fix: Return the `pseudoXOF` status from `adkex_transcript` and both derive functions, clear the output on failure, and return an error from the KEX wrappers.
+
+### Reproducing
+
+```sh
+sh kex-04/reproduce_kdf_alloc_failure.sh
+```
+
+The witness checks the cited lines in the three DKEX-512 KEX trees, builds the reference DKEX-512 with `build.sh`'s sources and flags (hard-coded, because the harness copy has no `build.sh`) and `malloc` wrapped, and fails each KDF allocation once on both sides. DKEX-128, whose derive calls make no allocation, is the control. It takes about 3 seconds.

@@ -170,3 +170,27 @@ sh hash-19/reproduce_rotate_zero.sh
 ```
 
 The witness needs an x86-64 Clang. For all twelve trees it builds with GCC and with Clang `-O2`, generates KAT_2_12 files with the submitted generator, compares them with `kat.sha256`, and tests the digest-word relation. The SSE2 trees and masked-`rotl` copies are the controls. It takes about 20 seconds.
+
+## hash-19-7: Declared lengths within 1,152 bits of 2^64 wrap the padded-buffer size
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All six MoFang reference and six optimized implementations
+Discovery: Trivial
+Exploitation: AddressSanitizer reports a memcpy of about 2^61 bytes into a zero-byte allocation only when the caller declares a message of at least 2^64 − 1152 bits that it does not supply; such a message cannot be held in memory
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #136](https://github.com/ngcc-dev/ngcc-harness/issues/136)
+
+`hash_MDP` computes `padded_input_len_bits = ((input_len_bits + 1152) / 1152) * 1152`, allocates a buffer of that many bits (in bytes) and copies `input_len_bits / 8` message bytes into it (reference `MoFang-512/CryptHash_AlgorithmInstance.c:202,204,211`; the same in the other eleven trees). For declared lengths from 2^64 − 1152 to 2^64 − 1 bits the sum wraps to zero, `malloc(0)` returns a pointer that passes the `NULL` check, and `memcpy` writes about 2^61 bytes into it. One bit length lower, the 2^61-byte allocation fails and the call returns −1. The call requires messages of up to 2^64 − 1 bits, but such a message cannot be held in memory, so only a caller that declares a length it does not supply reaches this.
+
+Fix: Return an error when `input_len_bits > UINT64_MAX − 1152`, or compute the block count as `input_len_bits / 1152 + 1`.
+
+### Reproducing
+
+```sh
+sh hash-19/reproduce_length_wrap.sh
+```
+
+The witness builds all twelve trees with AddressSanitizer, passes a 4 KiB buffer with declared lengths 2^64 − 1152 bits (the memcpy must write past a 1-byte region) and 2^64 − 1153 bits (must return −1), and takes about five seconds.

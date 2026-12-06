@@ -238,6 +238,28 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 NGCC_LONG=1 sh kem-41/reproduce_intt_overflow.sh
 </code></pre>
 <p>The script checks the cited lines and builds the reference (with GCC and, if present, Clang), the AVX2 tree and an exact copy. Three pinned seeds must make <code>kem_dec</code> return 0 with a different key in both reference builds while the exact copy round-trips them. 3,000 trials must show mutual rejection between the reference and the exact copy. It takes about 15 seconds; the long run adds 2 million encapsulations, about 2 minutes.</p>
+<h2 class="issue-heading" id="kem-41-9-with-clang-decapsulation-loads-the-returned-key-from-an-address-chosen-by-the-validity-bit">kem-41-9: With Clang, decapsulation loads the returned key from an address chosen by the validity bit</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ZEN_128, ZEN_256 and ZEN_512 x86AVX2 implementations, and reference ZEN_256 and ZEN_512, built with Clang and the Makefile flags; GCC builds and reference ZEN_128 are not affected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A local cache or address-trace observer learns whether each decapsulated ciphertext was rejected; no key recovery demonstrated</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-06</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/120">GitHub issue #120</a></p>
+<p><code>kem_dec</code> ORs the differences between the received and re-encrypted ciphertexts into a validity bit <code>mask</code> (<code>KEM_AlgorithmInstance.c:170</code> in reference ZEN_128, <code>:161</code> in x86AVX2 ZEN_128) and selects each output byte with <code>ss[i] = (ssp[i] &amp; (-mask)) | (kr[i] &amp; (~(-mask)))</code> (<code>:174</code>, <code>:165</code>). The specification states that conditional operations use masks and that TIMECOP finds no secret-dependent conditional jumps or moves (physical pp. 24–25).</p>
+<p>Clang 21.1.8 recognises the loop as a copy from one of two buffers. In the x86AVX2 builds with the Makefile flags (<code>-O3 … -flto</code>) it emits a <code>cmove</code> of the source pointer followed by <code>vmovups</code> from that pointer; in reference ZEN_256 and ZEN_512 at <code>-O2</code> it does the same with <code>movaps</code>. With the secret key marked undefined, Valgrind's memcheck reports "Use of uninitialised value of size 8" at the select line in these five builds, and in none of the GCC builds. At the load, a valid and a tampered ciphertext read addresses 2,720, 2,048 and 6,144 bytes apart in the x86AVX2 builds and 64 bytes apart in the reference builds, so in different cache lines. The instruction sequence is otherwise the same.</p>
+<p>The validity bit is the plaintext-checking input of chosen-ciphertext side-channel attacks on FO-transformed KEMs, although a party that encapsulated to the key can usually also learn it from whether the derived key is later used. No timing or cache signal was measured.</p>
+<p>Fix: add a value barrier after the mask is formed, for example <code>__asm__("" : "+r"(mask));</code>.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-41/reproduce_key_select_address.sh
+</code></pre>
+<p>The script checks the mask and select lines in the six x86 trees and builds x86AVX2 ZEN_128 and reference ZEN_256 with their Makefile flags under Clang and GCC. It requires the address report at the select line for Clang only, the <code>kem-41-3</code> decoder report in every build, and a clean Clang copy with the barrier. It takes about 15 seconds; <code>NGCC_LONG=1</code> covers all six trees in about 45 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

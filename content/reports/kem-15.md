@@ -218,3 +218,33 @@ sed -n '303,359p' kem-15/Implementations/Reference_Implementation/FLIT128/ntt.c
 ```
 
 This is a source witness.
+
+## kem-15-9: Hash, PRF and KDF failures return success with unwritten buffers
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: FLIT128, FLIT256 and FLIT512, reference and optimized implementations; the FIPS202 variants map the macros to SHA-3 and SHAKE, which do not allocate
+Discovery: Moderate
+Exploitation: If one helper allocation fails, key generation returns a working key pair decoded from stale stack data, and encapsulation or decapsulation returns 0 with the caller's unwritten buffer or a key the previous session's recipient computes; no use by an outsider is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; previous-recipient consequence by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-06
+Original source: [GitHub issue #102](https://github.com/ngcc-dev/ngcc-harness/issues/102)
+
+`hash_g`, `prf` and `kdf` are macros over the contest's `pseudohash` and `pseudoXOF` that discard their status (`symmetric.h:27–31, 41–63`), and `crypto_kem_keypair`, `crypto_kem_enc` and `crypto_kem_dec` return 0 (`kem.c:34, 75, 127`). Both helpers return an error without writing their output when one of their fixed-size allocations fails (`auxfunc.c:486–497`). Algorithm 8 samples `f` and `g` from `PRF(z, κ)`, and Algorithms 12 and 13 end with `KDF` (physical pp. 10–11). One failure has three effects:
+
+- In `poly_ternary_p` (`poly.c:666–701`; optimized `:922–957`), `f` or `g` is decoded from the buffer's previous contents. In all six trees key generation returned 0 with a key pair that round-trips and a public key different from the unfaulted one. The buffer held earlier PRF output of the same key generation (a rejected `f`, or the accepted `f`'s bytes when `g` is sampled) or other data that changed with the DRBG seed; never a public value.
+- In the final `kdf` (`kem.c:74, 126`), `kem_enc` and `kem_dec` return 0 with the caller's `ss` unchanged, also for a modified ciphertext, where Algorithm 13 returns `KDF(ρ, H(c))`.
+- In `hash_g` during encapsulation (`kem.c:66`), `kr` keeps the previous call's `K̄ ‖ H(c)`, so the key is `KDF(K̄_prev ‖ H(c))`, which the previous recipient computes; the new recipient disagrees.
+
+Every failing allocation is a fixed-size buffer in the contest helper, and each result serves only an earlier party, the caller's own buffer, or nobody, hence Low.
+
+Fix: Make the macros functions that return the helper status, check it in `poly_ternary_p`, `indcpa_*` and `crypto_kem_*`, and clear outputs on failure.
+
+### Reproducing
+
+```sh
+sh kem-15/reproduce_hash_alloc_failure.sh
+```
+
+The witness checks the cited lines, builds the six trees with the Makefiles' GCC flags and `malloc` wrapped, and fails one allocation in the `g` PRF, the final `kdf` and a second encapsulation's `hash_g`. Unfaulted controls must agree and must not give the previous recipient's key. It takes about 20 seconds.
