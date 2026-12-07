@@ -103,6 +103,28 @@ make -C kem-16 reproduce-multi-instance
 <pre><code class="language-sh">sh kem-16/reproduce_keygen_alloc_failure.sh
 </code></pre>
 <p>The witness checks the cited lines, builds the reference sets with the CMake reference flags and the optimized sets with its x86 flags, and fails one allocation inside a chosen wrapper call. Each faulted key generation must let the public-data key decapsulate, and no unfaulted control may. It takes about 30 seconds.</p>
+<h2 class="issue-heading" id="kem-16-4-the-api-wrapper-returns-a-decapsulation-failure-code-on-implicit-rejection">kem-16-4: The API wrapper returns a decapsulation-failure code on implicit rejection</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>HARE-128, -256, -384 and -512; the <code>kem_dec</code> wrapper of all twelve reference, optimized and additional (ARM SVE) trees</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Ciphertext-validity oracle through the public return value; no standalone IND-CCA break demonstrated</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XMXJFNDJKZ2TPGOYGAL3BMXVQFF6JOBE/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p>HARE-KEM uses the HHK transform with implicit rejection (§3.5, physical p. 9). HARE-KEM.Decaps computes K̄ ← J(H(ek_KEM) ∥ σ ∥ c_KEM), replaces K′ by K̄ when decoding fails or the re-encryption differs, and returns K′ with no failure output (Algorithm 8 lines 10–14, physical p. 11). The shared core does this with a constant-time select (<code>_shared/hare_core/common/kem.c:207–213</code>) and then returns <code>compare_fail ? -1 : 0</code> (<code>:251</code>). The API_PKC <code>kem_dec</code> of every tree returns that value (<code>KEM_AlgorithmInstance.c:98</code>), as its comment states (<code>:82–84</code>). The core's <code>crypto_kem_dec</code> (<code>kem.c:265–268</code>), which always returns 0, is not used by the API.</p>
+<p>A modified ciphertext of the correct size therefore reports its invalidity through the return value. At all four reference sets, a one-bit change to an honest ciphertext made <code>kem_dec</code> return −1 after writing a deterministic key that differs from the encapsulated one and equals the output of <code>crypto_kem_dec</code>; two honest ciphertexts returned 0 with their encapsulated keys.</p>
+<p>The ICCS template asks <code>kem_dec</code> to return −1 when decapsulation is unsuccessful, and the HARE comments give that as the reason (<code>kem.c:261–263</code>). Explicit-rejection transforms can be secure, so the status alone is not an IND-CCA break; the finding is that the submitted API exposes the branch that the specified transform keeps implicit.</p>
+<p>Fix: Return 0 after every decapsulation of a correctly sized ciphertext and reserve negative codes for API errors.</p>
+<h3 id="reproducing_3">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-16/reproduce_rejection_status.sh
+</code></pre>
+<p>The script checks the return statement in the shared core and the call in all twelve wrappers, builds the four reference sets with the CMake reference flags, and decapsulates an honest ciphertext, a second honest ciphertext and the first with one bit flipped. It takes about 7 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

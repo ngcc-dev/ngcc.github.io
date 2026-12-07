@@ -180,6 +180,29 @@ sh sign-14/reproduce_lynx160_key_recovery.sh
 <pre><code class="language-sh">sh sign-14/reproduce_dropped_message.sh
 </code></pre>
 <p>The script checks the silent return in the eight copies of <code>xof.h</code>, the message update in <code>hash_mu_s</code> and the <code>-DXOF_PSEUDO</code> default, then builds the four "f" sets with <code>realloc</code> wrapped to fail the message buffer once per call. It takes about a minute; <code>NGCC_LONG=1</code> adds the "s" sets and the <code>RLIMIT_AS</code> check (about 5 minutes, 1 GB of memory).</p>
+<h2 class="issue-heading" id="sign-14-8-the-aes-key-schedule-cache-is-shared-between-calls-so-concurrent-signing-and-verification-fail">sign-14-8: The AES key-schedule cache is shared between calls, so concurrent signing and verification fail</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Lynxer-160, -256 and -384 (f and s) reference implementations (byte-identical <code>enc.c</code>); run for Lynxer-160f and -384f. The 512-bit sets do not reach the cache, and the optimized trees have none.</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>While another thread of the process signs or verifies, signatures produced are invalid and honest signatures are rejected; no forged or altered input was accepted</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; signing failures by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/ZDOIGLXDENYBAJ7W6KOP7SND3YY4U3HL/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/144">GitHub issue #144</a></p>
+<p><code>enc()</code> keeps the last expanded AES-192, AES-256 or Rijndael-256 key schedule and its key in four function-static variables and expands a new schedule only when the key differs (<code>enc.c:559–583</code>). The PRG and TCCR calls of the BAVC tree, the leaf commitments and the VOLE expansion all go through it (<code>prg.c:42,47</code>, <code>tccr.c:43</code>), in signing and in verification. Nothing locks the cache, so between one call's check or expansion and its encryption another thread can install a different schedule. The 512-bit sets return through SHACAL-2 first (<code>enc.c:554–557</code>).</p>
+<p>With the Makefile flags (GCC 15.2, <code>-O3 -march=native</code>, pseudo-XOF) and the ICCS DRBG serialised, one thread signing while another verified an honest signature under a different key gave invalid Lynxer-160f signatures in 6/6 to 20/20 runs and rejected 7/8 to 18/18 verifications; Lynxer-384f gave 4/4 and 6/7. In an instrumented copy, about a quarter of the signer's block encryptions used another call's schedule. While three threads verified honest signatures, a fourth rejected all 360 forged inputs under pk_A (one-bit-altered message, one-bit-altered signature, another key's signature). One thread, a thread-local cache and Lynxer-512f gave no failures.</p>
+<p>The ICCS API does not promise thread safety, and the single-threaded security game is unaffected.</p>
+<p>Fix: Keep the expanded key schedule in per-call storage and clear it after use.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-14/reproduce_thread_race.sh
+</code></pre>
+<p>The witness checks the cache in all eight reference trees and builds Lynxer-160f with the Makefile flags and the DRBG serialised. It runs signing next to verification with single-thread and thread-local-cache controls, then counts forged inputs accepted during concurrent verification. It takes 30–45 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

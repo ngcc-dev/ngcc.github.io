@@ -276,3 +276,32 @@ sh sign-21/reproduce_dropped_message.sh
 ```
 
 The script checks the silent return in the eight copies of `xof.h`, the message update in `hash_mu_s` and the `-DXOF_PSEUDO` default, then builds the four "f" sets with `realloc` wrapped to fail the message buffer once per call. It takes about a minute; `NGCC_LONG=1` adds the "s" sets and the `RLIMIT_AS` check (about 5 minutes, 1 GB of memory).
+
+## sign-21-6: The AES key-schedule cache is shared between calls, so concurrent calls fail and generate unusable key pairs
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: ReSolveD-alpha-160, -256 and -384 (f and s) reference implementations (byte-identical `enc.c`); run for ReSolveD-alpha-160f and -256f. The 512-bit sets do not reach the cache, and the optimized trees have none.
+Discovery: Trivial
+Exploitation: While another thread of the process signs or verifies, signatures produced are invalid, honest signatures are rejected, and key generation returns success for key pairs whose secret key cannot sign for the public key; no forged or altered input was accepted
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; signing and key-generation failures by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PGW6YUTY4M6RFM2T3VONKVA7EFZ6NFS5/)
+Follow-up source: [GitHub issue #144](https://github.com/ngcc-dev/ngcc-harness/issues/144)
+
+`enc()` keeps the last expanded AES-192, AES-256 or Rijndael-256 key schedule and its key in four function-static variables and expands a new schedule only when the key differs (`enc.c:559–583`). The PRG and TCCR calls of the BAVC tree, the leaf commitments and the VOLE expansion go through it (`prg.c:42,47`, `tccr.c:43`), and so does the noise sampling of the RSD one-way function (`rsd.c:42`), which key generation and signing both run (`SIG_AlgorithmInstance.c:58,91`). Nothing locks the cache, so between one call's check or expansion and its encryption another thread can install a different schedule. The 512-bit sets return through SHACAL-2 first (`enc.c:554–557`).
+
+With the Makefile flags (GCC 15.2, `-O3 -march=native`, pseudo-XOF) and the ICCS DRBG serialised, one thread signing while another verified an honest signature under a different key gave invalid ReSolveD-alpha-160f signatures in 6/6 to 20/20 runs and rejected 7/7 to 22/22 verifications; -256f gave 4/4 and 3/3. Key generation next to a verification returned success for key pairs that could never sign for their public key in 4/6 to 10/10 cases at -160f and 5/5 at -256f. While three threads verified honest signatures, a fourth rejected all 360 forged inputs under pk_A (one-bit-altered message, one-bit-altered signature, another key's signature). One thread and a thread-local cache gave no failures.
+
+The ICCS API does not promise thread safety, and the single-threaded security game is unaffected.
+
+Fix: Keep the expanded key schedule in per-call storage and clear it after use.
+
+### Reproducing
+
+```sh
+sh sign-21/reproduce_thread_race.sh
+```
+
+The witness checks the cache in all eight reference trees and builds ReSolveD-alpha-160f with the Makefile flags and the DRBG serialised. It runs signing and key generation next to verification, with single-thread and thread-local-cache controls, then counts forged inputs accepted during concurrent verification. It takes about 50 seconds.

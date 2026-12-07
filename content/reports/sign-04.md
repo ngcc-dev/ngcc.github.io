@@ -131,3 +131,28 @@ grep -n -A3 'malloc(total_bytes)' sign-04/Implementations/Reference_Implementati
 ```
 
 This is a source witness: the two allocations and their silent returns. The unwritten randomizer was observed by failing `malloc` under a driver and is not part of the witness.
+
+## sign-04-6: The signature API ignores declared key lengths
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All eight CEDRUS-alpha parameter sets, reference and optimized implementations
+Discovery: Trivial
+Exploitation: Out-of-bounds read from a caller-supplied short public or secret key; no disclosure shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/62XQGWDFMBROTPW7FUHDG3ZIFREPZFSS/)
+
+`sig_sign` and `sig_verify` discard `sk_len_bytes` and `pk_len_bytes` (`SIG_AlgorithmInstance.c:53,71`, identical in all 16 trees). `crypto_sign_verify` checks only the signature length (`sign.c:184`). Signing takes the public key from `sk + 2n` (`:95`); both paths pass it to `hash_message` (`:122`, `:198`), which copies `SPX_PK_BYTES` of it (`hash_sm3.c:99`), and verification later compares the computed root with `pk + n` (`sign.c:172, 252`). Under AddressSanitizer, a public or secret key one byte short, in a heap buffer of exactly the declared length, is read past its end at that copy in every tree; full-length keys sign and verify cleanly. The extra bytes enter the message digest and, in verification, the root comparison. Callers that pass complete keys are unaffected.
+
+Fix: reject any `pk_len_bytes` other than `crypto_sign_publickeybytes()` and any `sk_len_bytes` other than `crypto_sign_secretkeybytes()`.
+
+### Reproducing
+
+```sh
+sh sign-04/reproduce_short_key.sh
+NGCC_LONG=1 sh sign-04/reproduce_short_key.sh   # all 16 trees
+```
+
+The witness builds the four f sets of both trees and CEDRUSALPHA-160s with AddressSanitizer, checks a full-length sign and verify, and requires both over-reads. It takes about 45 seconds, or about three and a half minutes for all 16 trees.

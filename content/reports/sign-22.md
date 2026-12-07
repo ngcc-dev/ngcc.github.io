@@ -270,3 +270,32 @@ The SM3 backend maps the streaming `rhyme_shake256_*` and `rhyme_shake128_*` cal
 ```sh
 sh sign-22/reproduce_verify_leak.sh
 ```
+
+## sign-22-11: Concurrent signing reads another key's secret basis from static caches, so a co-resident key holder recovers that key
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: Rhyme-SHAKE and Rhyme-SM3, all four levels, reference and optimized implementations (identical `sign.c` per hash family); key recovery run for Rhyme-SM3-128 and -384
+Discovery: Moderate
+Exploitation: A caller who knows one secret key used in a signing process and receives its own signatures recovers the secret basis of any key the process signs with at the same time, and signs any message under it; single-threaded signing is unaffected
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; key recovery and forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-07
+Original source: [GitHub issue #143](https://github.com/ngcc-dev/ngcc-harness/issues/143)
+
+`crypto_sign_signature` keeps the auxiliary-NTT forms of 2·B′ and s_tail, the short rows of the secret basis, in the function-static arrays `Bhat` and `shat` and rewrites them on every call (`src/sign.c:296–308`). Every rejection-loop iteration reads them for y_bottom = 2·B′X′ + e and z_bottom = y_bottom + s_tail·v (`:337–355`, `:386–393`), and the encoded result is returned with status 0 (`:423`). Nothing locks them, so when threads sign with keys A and B, A's caller can receive a response built from A's masks and B's rows. A's holder derives those masks from A's PRF key, the message and the published c_tilde, and finds the iteration by matching z1. Each such output then gives, for every short row, an exact linear equation over Z[x]/(x^N + 1) in B's row polynomials.
+
+With the reference Makefile flags (GCC 15.2, `-O3`) and the ICCS DRBG serialised, two threads each signed 100 messages, one with key A and one with key B. At Rhyme-SM3-128, 72–94 of the 200 signatures differed from the serial ones and none verified under either key; 10–26 calls returned an error. Solving 30–50 of A's failing signatures slot by slot modulo 12289 recovered all 10,240 coefficients of B's short rows, and a secret key built from pk_B, these rows and an arbitrary PRF key signed a new message that verified under pk_B. Rhyme-SM3-384 (43,008 coefficients) behaved the same. One thread, or per-call arrays, returned only the serial signatures. Rhyme-SHAKE differs only in the e sampler and was not run, because its test build also fails in the rANS encoder.
+
+The ICCS API does not promise thread safety, and the single-threaded security game is unaffected. Verification and key generation do not use the arrays.
+
+Fix: Keep `Bhat` and `shat` in per-call storage and clear them before returning.
+
+### Reproducing
+
+```sh
+sh sign-22/reproduce_concurrent_signing.sh
+NGCC_LONG=1 sh sign-22/reproduce_concurrent_signing.sh
+```
+
+The witness checks the cached arrays in all 16 trees, builds Rhyme-SM3-128 with the reference flags, and runs 100 two-thread rounds with single-thread and per-call-array controls. Key A's holder then recovers key B from its own failing signatures and signs under pk_B. It takes 25–75 seconds; `NGCC_LONG=1` adds Rhyme-SM3-384, about 3.5 minutes in all.

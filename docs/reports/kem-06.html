@@ -236,6 +236,29 @@ Follow-up source: the BRQC, BRA and C-Multi-UR-AG teams' replies of <a href="htt
 python3 kem-06/reproduce_transposed_instance.py
 </code></pre>
 <p>The first witness tests each <code>P(X)</code> for irreducibility, reproduces Table 6 on the specification's instance, and recomputes the transposed ordinary-MM and ZD-MM exponents to the paper's three decimals. The second is the transposition check. For each set it draws <code>h</code> and secrets of the specified ranks, computes <code>s</code> in <code>R</code>, and checks <code>T(s) = T(x) + H·T(y)</code> over <code>F_(2^n)</code>, the ranks, and the direct sum of the transposed supports. It also checks the generic-map control and solves the toy instance. It takes about 7 seconds.</p>
+<h2 class="issue-heading" id="kem-06-9-an-unlocked-reference-count-lets-concurrent-kem-calls-free-the-quotient-ring-modulus-under-each-other">kem-06-9: An unlocked reference count lets concurrent KEM calls free the quotient-ring modulus under each other</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All six BRA reference and optimized implementations (<code>src/rbc-*/rbc_qre.c</code>); run for BRA-128 reference and optimized and BRA-512 reference</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Two threads of one process making KEM calls at once crash the process or make the library call <code>exit(1)</code>; every call that completed returned the correct result</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/148">GitHub issue #148</a></p>
+<p>The quotient-ring modulus and its inverse table are file-scope globals with a plain <code>static int</code> reference count (<code>src/rbc-67/rbc_qre.c:10–13</code> at BRA-128; the same lines in <code>rbc-83</code> and <code>rbc-127</code>). <code>rbc_qre_init_modulus</code> allocates and fills them when the count is 0 and increments it (<code>:24–36</code>); <code>rbc_qre_clear_modulus</code> decrements it and frees both when it reaches 0 (<code>:45–52</code>). <code>kem_keygen</code>, <code>kem_enc</code> and <code>kem_dec</code> call init on entry and clear on exit (<code>src/kem.c:47/68,109/154,198/288</code>), and the <code>bra.c</code> functions they call do so again (<code>src/bra.c:46/121,155/235,264/303</code>). Nothing locks the count, so one call can free or rebuild the modulus while another uses it. A lost update can also leave the count at 0 during a call, and <code>rbc_qre_mul</code> or <code>rbc_qre_inv</code> then prints "Call to rbc_qre_mul with uninitialized modulus" and calls <code>exit(1)</code> (<code>:344–347,364–367</code>). The ICCS API does not promise thread safety.</p>
+<p>We built the trees with the Makefile flags (reference <code>-O2</code>, optimized <code>-O3 … -flto</code>), serialised the ICCS DRBG, and gave each of two threads its own key pair and ciphertext. With both threads decapsulating 100 times at once, 7 of 10 BRA-512 reference processes died of SIGSEGV. Of 10 BRA-128 optimized processes, 5 exited through the library's <code>exit(1)</code> and 1 died. Concurrent <code>kem_enc</code> and <code>kem_keygen</code> at BRA-128 also killed most processes. The same calls one after another in one thread never failed (2,000 correct decapsulations per control).</p>
+<p>No completed call returned a wrong key, and nothing was exposed.</p>
+<p>Fix: Build the modulus once (a constant table or <code>pthread_once</code>) instead of per call, and return an error instead of calling <code>exit(1)</code>.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-06/reproduce_concurrent_modulus.sh
+NGCC_LONG=1 sh kem-06/reproduce_concurrent_modulus.sh
+</code></pre>
+<p>The script checks the reference count in all six trees and builds BRA-128 reference and optimized with the Makefile flags and the ICCS DRBG serialised. For <code>kem_dec</code> and <code>kem_enc</code>, a one-thread control must be correct and exit normally, and four two-thread processes must die or exit. It takes under a minute; <code>NGCC_LONG=1</code> uses ten processes and adds <code>kem_keygen</code> (about 1.5 minutes).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

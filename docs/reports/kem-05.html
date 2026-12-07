@@ -102,6 +102,31 @@
 <pre><code class="language-sh">python3 kem-05/reproduce_multi_instance.py
 </code></pre>
 <p>The witness downloads the official estimator at commit <code>39b78dcc077793cfa3ccdce8d032ece76825ca55</code>, verifies both its archive and <code>doom.py</code> hashes, reproduces each crossing and its preceding above-target point, and checks the 512-bit control.</p>
+<h2 class="issue-heading" id="kem-05-3-concurrent-calls-share-one-unlocked-drbg-that-each-call-reseeds-through-a-zero-state-exposing-session-keys-and-key-pairs">kem-05-3: Concurrent calls share one unlocked DRBG that each call reseeds through a zero state, exposing session keys and key pairs</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Reference ICCS adapter (<code>kat/KEM_AlgorithmInstance.c</code>), all parameter sets (one source); run for BIKE-MLThre-128 and -256. The optimized adapter and <code>tests/FromNIST/rng.c</code> have the same code (source)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>While threads of one process call <code>kem_enc</code> at once, 0.8–2.4% of encapsulations draw m from the zeroed DRBG key, so anyone computes their session keys from the ciphertext alone; 1–3% of concurrent key-generation pairs give two callers one decryption key</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; zeroed-state analysis by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/146">GitHub issue #146</a></p>
+<p>The adapter takes all KEM randomness from the AES-256-CTR DRBG in <code>FromNIST/rng.c</code>, selected by the Makefile's <code>-DNIST_RAND=1</code>, whose state <code>DRBG_ctx</code> is one process-wide object (<code>rng.c:14</code>). Every <code>kem_keygen</code> and <code>kem_enc</code> first reseeds it with 64 bytes from the ICCS DRBG (<code>kat/KEM_AlgorithmInstance.c:11–21,49,68</code>). The reseed sets Key and V to zero (<code>rng.c:164–165</code>) and stores the new state only after three AES calls (<code>:189,252–253</code>). Key generation and encapsulation then draw their seeds with the unlocked <code>randombytes</code> (<code>kem.h:26</code>; <code>kem.c:114,169</code>). Encapsulation uses the first seed as m, with c1 = L(H(m)) ⊕ m and K = KDF(m, c0, c1) (<code>kem.c:183–199</code>; specification physical p. 5).</p>
+<p>We built BIKE-MLThre-128 with the Makefile flags (<code>-m64 -O3</code>) and serialised the ICCS DRBG, so every call received its own seed. Two threads then called the unmodified API at once:
+- <code>kem_enc</code>: in six runs, 46–151 encapsulations (0.8–2.4%) had the c1 of an m drawn from Key = 0, V ∈ {0, 1}. That m is a public constant, and the key computed from it matched the encapsulator's and the recipient's key every time. In 4–19 of 2,000–5,000 pairs, ciphertexts to two recipients carried one m, and the first recipient computed the second's key. BIKE-MLThre-256 gave 37 and 31 of 1,000 pairs.
+- <code>kem_keygen</code>: 3 of 300 and 6 of 200 pairs returned one key pair to both callers. Two keys came from the zeroed state, and a secret key precomputed from that state decapsulated for them.</p>
+<p>The same calls one after another, or under a caller-side mutex, never shared or zeroed output. The ICCS API does not promise thread safety and the single-threaded game is unaffected, but no attacker input is needed. Rates depend on scheduling.</p>
+<p>Fix: Draw the seeds directly from the ICCS DRBG or a per-call DRBG; a shared DRBG needs one lock over reseed and draws and must never expose a zeroed state.</p>
+<h3 id="reproducing_2">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-05/reproduce_concurrent_drbg.sh
+NGCC_LONG=1 sh kem-05/reproduce_concurrent_drbg.sh
+</code></pre>
+<p>The script builds BIKE-MLThre-128 with the Makefile flags and the ICCS DRBG serialised, and runs 2,000 concurrent <code>kem_enc</code> pairs against 1,000 serial and 1,000 locked pairs. Every detected ciphertext must yield the encapsulator's key from public data. It takes under a minute; <code>NGCC_LONG=1</code> adds 200 concurrent key-generation pairs (about 3.5 minutes in all).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

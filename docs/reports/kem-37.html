@@ -178,6 +178,32 @@ cc -std=c99 -O3 -ffunction-sections -fdata-sections -Wl,--gc-sections \
 <pre><code class="language-sh">sh kem-37/reproduce_rm_peak_width.sh
 </code></pre>
 <p>The script builds the optimized decoder with the Makefile flags (and Clang when present) and links the reference decoder under renamed symbols. It decodes the fixed block and 20,000 random inside-radius blocks, with TriQ-KEM-256 and a noiseless round trip as controls, then 840,000 noisy blocks (10 million with <code>NGCC_LONG=1</code>) and the DFR model. It takes about 13 seconds.</p>
+<h2 class="issue-heading" id="kem-37-6-concurrent-calls-share-the-static-prng-context-and-pke-workspaces-giving-two-callers-one-key-pair-or-another-recipient-the-session-key">kem-37-6: Concurrent calls share the static PRNG context and PKE workspaces, giving two callers one key pair or another recipient the session key</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>TriQ-KEM-128, -256, -384 and -512: the PRNG context in all eight trees, the PKE workspaces in the four optimized trees (source); run for TriQ-KEM-128</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>With eight threads, about 0.6% of <code>kem_keygen</code> callers received a key pair that another caller also holds, and another recipient computed about 0.3% of <code>kem_enc</code> session keys; the optimized trees made 6–16% of two-thread encapsulations under the other recipient's key</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; shared PRNG context in all trees by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/147">GitHub issue #147</a></p>
+<p><code>kem_keygen</code> and <code>kem_enc</code> reseed the file-scope <code>prng_ctx</code> from the DRBG on every call and draw <code>seed_kem</code>, or <code>m</code> and the salt, from it (<code>src/common/symmetric.c:12</code>; <code>KEM_AlgorithmInstance.c:21–33</code>, <code>:59</code>, <code>:78</code>; <code>src/common/kem.c:52</code>, <code>:117–118</code>). <code>aux_xof_stream</code> updates the context without a lock (<code>symmetric.c:26–66</code>). The optimized PKE also keeps keys, samples and products in <code>static</code> arrays (<code>src/opt/triq_pke.c:37–41</code>, <code>:110–117</code>, <code>:200–203</code>; <code>src/opt/triq-128/gf2x.c:25</code>, <code>:62</code> at the other levels).</p>
+<p>We built TriQ-KEM-128 with the Makefile flags, serialised the ICCS <code>get_random_number</code>, and released the threads together for each call:
+- reference, eight threads: 68 caller pairs in 24,000 <code>kem_keygen</code> calls received one key pair (GCC 15.2; 67 with Clang 21.1); two threads gave none in 12,000;
+- reference, eight threads, Clang: in 43 of 13,200 <code>kem_enc</code> calls another recipient found the same <code>m</code> in its own ciphertext and computed the sender's key G(H(pk), m, salt), while the addressee decapsulated normally. Some processes crashed in <code>prng_get_bytes</code>, as did 4 of 10 fortified GCC builds;
+- optimized, two threads: the other recipient's secret key opened 6–16% of encapsulations to the sender's key, and the addressee got a wrong key for 67–99%; in one run 65 of 2,000 concurrent key pairs decrypted under the other caller's key.</p>
+<p>Serial calls gave none of these. The API does not promise thread safety and the single-threaded game is unaffected, but a key pair or session key that another party holds is exposed.</p>
+<p>Fix: keep the PRNG context and the PKE workspaces in per-call storage.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-37/reproduce_concurrent_state.sh
+NGCC_LONG=1 sh kem-37/reproduce_concurrent_state.sh
+</code></pre>
+<p>The script checks the declarations in all eight trees, builds both TriQ-KEM-128 trees with the Makefile flags and the DRBG serialised, and counts shared key pairs, other-recipient keys (Clang 21) and cross-recipient encapsulations against serial controls. Counts vary with scheduling; it takes about 40 seconds, <code>NGCC_LONG=1</code> about 80.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

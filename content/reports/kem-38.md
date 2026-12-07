@@ -295,3 +295,32 @@ sh kem-38/reproduce_short_pk.sh
 ```
 
 The witness builds the six trees with AddressSanitizer and requires a clean full-length call and the over-read for the one-byte-short key. It takes about 20 seconds.
+
+## kem-38-11: Overlapping first decapsulations race on the lazily built COMB_TABLE and crash
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: UVW-KEM-128, -256 and -512, reference and optimized implementations (same `init_comb_table`; source); run for reference UVW-KEM-128
+Discovery: Moderate
+Exploitation: When two threads make a process's first `kem_dec` calls at the same time, the process can die with SIGSEGV (2 of 400 two-thread processes); no wrong key was returned
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; crash consequence by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/3DOLTCON6AYPDQLT7BEHU6JC4GFGLEGI/)
+
+Every decapsulation calls `init_comb_table` from `uvw_rs_list_decode` (`src/list_decoding.c:277` in UVW-KEM-128). It tests the file-scope `comb_initialized` without synchronisation, stores a fresh, uninitialised pointer array in the file-scope `COMB_TABLE`, and only then allocates and fills the 1,300 rows; the flag is set last (`:32–34`, `:68–81`). A second thread that enters meanwhile replaces `COMB_TABLE`. GCC 15.2 reloads `COMB_TABLE` and the row pointer before each element store, so the first thread then writes through an uninitialised pointer, and a thread that finishes first sets the flag and reads rows the other has not allocated. The allocations are not checked (`:71`, `:73`, `:85`).
+
+We built reference UVW-KEM-128 with the CMake flags (`-O3 -flto -funroll-all-loops`) and the ICCS `get_random_number` serialised; in each fresh process two threads called `kem_dec` at once. 2 of 400 processes died with SIGSEGV; 200 single-thread processes never failed. The initialisation takes about 83 µs, and the threads reached it a median 3.4 ms apart on our loaded machine. Slowing only the 10-byte row allocations by 5 µs each, with the code unchanged, crashed 22 and 26 of 30 two-thread processes; one thread, or two threads after an earlier decapsulation, never failed. No wrong key was returned.
+
+The ICCS API does not promise thread safety, and the single-threaded game is unaffected; the crash can only happen while the table is first built.
+
+Fix: build the table once, under `pthread_once` or as a constant table, and check the allocations.
+
+### Reproducing
+
+```sh
+sh kem-38/reproduce_comb_table_race.sh
+NGCC_LONG=1 sh kem-38/reproduce_comb_table_race.sh
+```
+
+The script checks the initialisation in all six trees, builds reference UVW-KEM-128 with the CMake flags, and runs 30 two-thread fresh processes with the row allocations slowed, with single-thread and initialised controls, in about a minute. `NGCC_LONG=1` adds 400 unmodified two-thread processes and 100 single-thread ones, about ten minutes.

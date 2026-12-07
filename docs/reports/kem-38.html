@@ -269,6 +269,29 @@ sh kem-38/reproduce_key_recovery.sh                      # full UVW-KEM-128 key 
 <pre><code class="language-sh">sh kem-38/reproduce_short_pk.sh
 </code></pre>
 <p>The witness builds the six trees with AddressSanitizer and requires a clean full-length call and the over-read for the one-byte-short key. It takes about 20 seconds.</p>
+<h2 class="issue-heading" id="kem-38-11-overlapping-first-decapsulations-race-on-the-lazily-built-comb_table-and-crash">kem-38-11: Overlapping first decapsulations race on the lazily built COMB_TABLE and crash</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>UVW-KEM-128, -256 and -512, reference and optimized implementations (same <code>init_comb_table</code>; source); run for reference UVW-KEM-128</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>When two threads make a process's first <code>kem_dec</code> calls at the same time, the process can die with SIGSEGV (2 of 400 two-thread processes); no wrong key was returned</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; crash consequence by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/3DOLTCON6AYPDQLT7BEHU6JC4GFGLEGI/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p>Every decapsulation calls <code>init_comb_table</code> from <code>uvw_rs_list_decode</code> (<code>src/list_decoding.c:277</code> in UVW-KEM-128). It tests the file-scope <code>comb_initialized</code> without synchronisation, stores a fresh, uninitialised pointer array in the file-scope <code>COMB_TABLE</code>, and only then allocates and fills the 1,300 rows; the flag is set last (<code>:32–34</code>, <code>:68–81</code>). A second thread that enters meanwhile replaces <code>COMB_TABLE</code>. GCC 15.2 reloads <code>COMB_TABLE</code> and the row pointer before each element store, so the first thread then writes through an uninitialised pointer, and a thread that finishes first sets the flag and reads rows the other has not allocated. The allocations are not checked (<code>:71</code>, <code>:73</code>, <code>:85</code>).</p>
+<p>We built reference UVW-KEM-128 with the CMake flags (<code>-O3 -flto -funroll-all-loops</code>) and the ICCS <code>get_random_number</code> serialised; in each fresh process two threads called <code>kem_dec</code> at once. 2 of 400 processes died with SIGSEGV; 200 single-thread processes never failed. The initialisation takes about 83 µs, and the threads reached it a median 3.4 ms apart on our loaded machine. Slowing only the 10-byte row allocations by 5 µs each, with the code unchanged, crashed 22 and 26 of 30 two-thread processes; one thread, or two threads after an earlier decapsulation, never failed. No wrong key was returned.</p>
+<p>The ICCS API does not promise thread safety, and the single-threaded game is unaffected; the crash can only happen while the table is first built.</p>
+<p>Fix: build the table once, under <code>pthread_once</code> or as a constant table, and check the allocations.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-38/reproduce_comb_table_race.sh
+NGCC_LONG=1 sh kem-38/reproduce_comb_table_race.sh
+</code></pre>
+<p>The script checks the initialisation in all six trees, builds reference UVW-KEM-128 with the CMake flags, and runs 30 two-thread fresh processes with the row allocations slowed, with single-thread and initialised controls, in about a minute. <code>NGCC_LONG=1</code> adds 400 unmodified two-thread processes and 100 single-thread ones, about ten minutes.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

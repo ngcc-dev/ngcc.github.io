@@ -298,3 +298,57 @@ sh kem-18/reproduce_additional_pk_overread.sh
 ```
 
 For Loong384 and Loong512 the script checks the cited lines and builds the additional and reference trees with the makefile flags. It runs encapsulation with the key ending at an inaccessible page, both exactly and with one byte of slack. It then requires the AddressSanitizer report at Loong384. It takes about 12 seconds.
+
+## kem-18-9: The KEM API ignores declared input lengths and over-reads short buffers
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Loong128, Loong256, Loong384 and Loong512 reference, optimized and additional implementations
+Discovery: Trivial
+Exploitation: Out-of-bounds read from a caller-supplied short public key, secret key or ciphertext; no disclosure shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GYNITFNAFPPGHTK757HYSDY5GLRZD2YN/)
+
+`kem_enc` and `kem_dec` never use `pk_len_bytes`, `sk_len_bytes` or `ct_len_bytes` (`KEM_Loong.c:239–310`; the wrapper is the same in all twelve trees). Encapsulation hashes `PUBLICKEY_BYTES` bytes of the public key (`:250`) and decodes its matrix (`:126–127`). Decapsulation decodes the full ciphertext in `indcpa_decrypt` (`:277`, decoding at `:197–199`), reads the stored hash and rejection seed from the secret key (`:280`, `:286`) and compares `CIPHERTEXT_BYTES` bytes with the re-encryption (`:298–299`).
+
+Under AddressSanitizer, an honest ciphertext copied into a heap buffer of exactly 16 bytes, or one byte short, and passed with that length gave a heap-buffer-overflow read during decapsulation, in `deserialize_lsb` (`poly.c:541`) in the reference trees and in the `decode_*bit_lsb` routines in the optimized trees. A public key one byte short gave one in the SM3 hash during encapsulation (called from `KEM_Loong.c:250`), and a secret key one byte short one at `KEM_Loong.c:286`. All twelve builds behaved this way. Full-length inputs ran cleanly and decapsulated to the encapsulated key. Callers that pass complete inputs are unaffected.
+
+Fix: Return an error when a declared length differs from the parameter set's size.
+
+### Reproducing
+
+```sh
+sh kem-18/reproduce_short_inputs.sh
+```
+
+The script checks all twelve wrappers in source and builds each tree with AddressSanitizer outside the source tree, with full-length inputs as the controls. In the additional trees, `poly.c` is built uninstrumented with the makefile's flags, so that a separate one-byte read past a full-length Loong384 or Loong512 public key does not stop the controls; the short-buffer reads are then caught in the wrapper and hash code. It takes about 20 seconds.
+
+## kem-18-10: A failed XOF allocation leaves the previous session key in encapsulation
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Loong128, Loong256, Loong384 and Loong512 reference, optimized and additional implementations
+Discovery: Moderate
+Exploitation: If one XOF allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GYNITFNAFPPGHTK757HYSDY5GLRZD2YN/)
+
+`kem_enc` keeps the shared secret and the encryption coins in an uninitialised stack array `k_gamma` (`KEM_Loong.c:246`). It fills the array with the contest's `pseudoXOF` (`:251`) and stores the status without checking it. When the helper's first allocation fails (`auxfunc.c:486–490`), it returns without writing its output. Encapsulation then copies the first `SHARED_KEY_BYTES` of `k_gamma` into the shared secret (`:253–255`), encrypts with the rest as coins (`:257`), and returns 0. None of the fifteen `pseudoXOF`, `sm3hash` and `get_random_number` statuses in the file is checked (`:64–82`, `:122–163`, `:232–233`, `:248–251`, `:283`, `:295`).
+
+In the witness, one process encapsulates to Mallory, then to Bob with that allocation failing. In all twelve trees, GCC builds with the makefile flags reuse the previous call's `k_gamma`: the key returned for Bob equals the key Mallory decapsulated, and Bob's decapsulation does not agree. Mallory's key does not match without the failure, or when the stack is overwritten between the two calls. The reused value depends on the call sequence and the stack layout. In Loong128 builds, the same failure in key generation (`:76`) gave different secrets for different secret seeds under a fixed public seed, so no publicly computable key pair was shown.
+
+The failing allocation is a fixed-size buffer inside the contest helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. Only the recipient of the previous encapsulation holds the reused key, hence Low.
+
+Fix: Check every helper status, and on failure clear the outputs and return an error.
+
+### Reproducing
+
+```sh
+sh kem-18/reproduce_stale_encaps_key.sh
+```
+
+The witness wraps `malloc` to fail the (`MSG_BYTES` + `HASH_BYTES` + 4)-byte allocation of `pseudoXOF` in the second encapsulation. It requires Mallory to predict the Alice–Bob key in that run only. It takes about 10 seconds.

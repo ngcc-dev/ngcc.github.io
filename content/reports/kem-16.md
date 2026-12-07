@@ -103,3 +103,31 @@ sh kem-16/reproduce_keygen_alloc_failure.sh
 ```
 
 The witness checks the cited lines, builds the reference sets with the CMake reference flags and the optimized sets with its x86 flags, and fails one allocation inside a chosen wrapper call. Each faulted key generation must let the public-data key decapsulate, and no unfaulted control may. It takes about 30 seconds.
+
+## kem-16-4: The API wrapper returns a decapsulation-failure code on implicit rejection
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: HARE-128, -256, -384 and -512; the `kem_dec` wrapper of all twelve reference, optimized and additional (ARM SVE) trees
+Discovery: Trivial
+Exploitation: Ciphertext-validity oracle through the public return value; no standalone IND-CCA break demonstrated
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XMXJFNDJKZ2TPGOYGAL3BMXVQFF6JOBE/)
+
+HARE-KEM uses the HHK transform with implicit rejection (§3.5, physical p. 9). HARE-KEM.Decaps computes K̄ ← J(H(ek_KEM) ∥ σ ∥ c_KEM), replaces K′ by K̄ when decoding fails or the re-encryption differs, and returns K′ with no failure output (Algorithm 8 lines 10–14, physical p. 11). The shared core does this with a constant-time select (`_shared/hare_core/common/kem.c:207–213`) and then returns `compare_fail ? -1 : 0` (`:251`). The API_PKC `kem_dec` of every tree returns that value (`KEM_AlgorithmInstance.c:98`), as its comment states (`:82–84`). The core's `crypto_kem_dec` (`kem.c:265–268`), which always returns 0, is not used by the API.
+
+A modified ciphertext of the correct size therefore reports its invalidity through the return value. At all four reference sets, a one-bit change to an honest ciphertext made `kem_dec` return −1 after writing a deterministic key that differs from the encapsulated one and equals the output of `crypto_kem_dec`; two honest ciphertexts returned 0 with their encapsulated keys.
+
+The ICCS template asks `kem_dec` to return −1 when decapsulation is unsuccessful, and the HARE comments give that as the reason (`kem.c:261–263`). Explicit-rejection transforms can be secure, so the status alone is not an IND-CCA break; the finding is that the submitted API exposes the branch that the specified transform keeps implicit.
+
+Fix: Return 0 after every decapsulation of a correctly sized ciphertext and reserve negative codes for API errors.
+
+### Reproducing
+
+```sh
+sh kem-16/reproduce_rejection_status.sh
+```
+
+The script checks the return statement in the shared core and the call in all twelve wrappers, builds the four reference sets with the CMake reference flags, and decapsulates an honest ciphertext, a second honest ciphertext and the first with one bit flipped. It takes about 7 seconds.

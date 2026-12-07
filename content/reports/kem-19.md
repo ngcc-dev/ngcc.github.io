@@ -85,3 +85,31 @@ The reporter recommends implementing the syndrome, error-location, and correctio
 ### Reproducing
 
 Run `sh kem-19/reproduce_bch_work.sh` from the repository root. This exercises the frozen Lore-L2 SM3 decoder on a clean codeword, a one-error word, and a word beyond its correction radius. It checks the decoder outcomes and differing execution paths, not the reported whole-decapsulation timing deltas or key recovery. The [original forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/EURSTLNLPYYJ3VV7JGJA5MAHNCKQMMKH/) gives the platforms, query counts, and measurements; it includes no reproducer or trace data.
+
+## kem-19-4: A failed BCH-context allocation lets encapsulation succeed with a ciphertext that its recipient decapsulates to another key
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Lore-256, -384 and -512 in all 18 BCH trees (reference, AVX and NEON; SM3 and SHAKE; source); run for the reference Lore-SM3 trees
+Discovery: Trivial
+Exploitation: If the first BCH-context allocation in a process fails, `kem_enc` returns 0 with a zero-parity ciphertext and the recipient derives a different key; no one else learns the sender's key
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/FD2TDPKM3UNZMNRJJRDBE3F7SXRPINKV/)
+
+`ensure_bch_init` stores the result of `init_bch` in the file-scope `lore_bch_ctx` without checking it (`poly.c:39`, `:48–52`). `init_bch` returns NULL when its fixed-size `calloc` of the `bch_control` structure, or a later table allocation, fails (`bch_codec.c:298–325`). `poly_encode_msg` then calls `encode_bch` with NULL (`poly.c:609–613`), which leaves the caller's zeroed parity buffer unchanged (`bch_codec.c:374–383`), so the message is encrypted with zero parity. In decapsulation, `decode_bch` returns −1 for a NULL context (`:535`) and the decoded message is zeroed (`poly.c:576–584`). The next call retries the initialisation.
+
+We built the reference Lore-SM3 L2–L4 trees with the Makefile flags and made the first `calloc` inside the first `init_bch` call fail through `-Wl,--wrap`. In 5 of 5 runs per level, `kem_enc` returned 0, and `kem_dec` in a separate process, with or without an initialised context, returned a different key; without the injected failure every key agreed. A failure in the decapsulating process was not run.
+
+The allocation is Lore's own and of fixed size, only the call that fails is affected, and nobody can compute the session key from public data, so this is Low under the allocation rule.
+
+Fix: return an error from `kem_enc` and `kem_dec` when `lore_bch_ctx` is NULL.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_bch_init_failure.sh
+```
+
+The script checks the initialisation code in the three reference Lore-SM3 BCH trees, builds each with the Makefile flags, injects the failure only in the sending process, and compares the recipients' keys with a control run. It takes about 20 seconds.

@@ -186,3 +186,32 @@ sh kem-20/reproduce_lto_alias.sh
 ```
 
 The script checks the cited lines and builds all ten optimized sets with GCC and the Makefile flags. It requires the candidate's test to fail at iteration 0 for Frost-384, and every round trip to fail after the caller has used its stack. A `-fno-strict-aliasing` build, a `memcpy` copy and, if present, Clang must agree in every round trip and give one public key. It takes about 40 seconds; `NGCC_LONG=1` runs the controls for all ten sets and 100 round trips each, in about 3 minutes.
+
+## kem-20-7: The reference AES expansion of A keeps its block pointer in a file-scope variable, so concurrent calls use a wrong A
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All ten reference implementations (MAMBA-Frost-128 to -512 and -CC-128 to -CC-512), which compile `common/aes/aes_c.c` under the Makefile's `-D_AES128_FOR_A_`; the optimized trees use `aes_ni.c` and are not affected
+Discovery: Trivial
+Exploitation: When two threads of one process expand A at once, in `kem_keygen`, `kem_enc` or `kem_dec`, both calls give wrong results; no key or plaintext was exposed
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+Original source: [GitHub issue #140](https://github.com/ngcc-dev/ngcc-harness/issues/140)
+
+The tiny-AES code keeps the block being encrypted in `static state_t* state;` (`common/aes/aes_c.c:23`). `aes128_enc` points it at the caller's output block (`:319`), and every round function reads and writes through it (`:204–286`). Key generation expands A with `AES128_ECB_enc_sch` into a heap matrix (`Frost/src/frost_macrify_reference.c:87`). Encapsulation and decapsulation expand it into a stack matrix (`:214,231`) or, in the -512 sets built with `-DFROST_U16_STREAMING_MATMUL`, one stack row at a time (`:142,178`). Two threads encrypting at once therefore apply rounds to each other's blocks, and both obtain a wrong A. The ICCS API does not promise thread safety.
+
+With the Makefile flags (`-O2`) and the ICCS DRBG serialised, we made key pairs and ciphertexts one after another and let two threads decapsulate their own honest ciphertexts at once. At MAMBA-Frost-128, 3,000 of 3,000 decapsulations returned a wrong key; concurrent `kem_enc` gave 3,000 of 3,000 ciphertexts that do not decapsulate to the returned key, and concurrent `kem_keygen` gave 200 of 200 key pairs that fail their own round trip. In all ten sets, each operation failed 40 of 40 times. The same calls one after another in one thread were all correct. One of about ten MAMBA-Frost-512 processes died of SIGSEGV; no MAMBA-Frost-128 process crashed.
+
+A decapsulation that uses a wrong A fails the re-encryption check and returns the implicit-rejection key derived from the secret `z` (`Frost/src/kem.c:570`); every wrong key we checked was that key.
+
+Fix: Pass the state pointer to the round functions instead of storing it in a file-scope variable.
+
+### Reproducing
+
+```sh
+sh kem-20/reproduce_concurrent_aes.sh
+NGCC_LONG=1 sh kem-20/reproduce_concurrent_aes.sh
+```
+
+The script checks the pointer in all ten reference trees and builds MAMBA-Frost-128 and -512 with the Makefile flags and the ICCS DRBG serialised. A one-thread control must decapsulate every honest ciphertext correctly, and two threads decapsulating at once must return wrong keys. It takes about 50 seconds; `NGCC_LONG=1` covers all ten sets and concurrent `kem_enc` and `kem_keygen` (about 14 minutes).

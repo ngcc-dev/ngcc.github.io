@@ -352,21 +352,22 @@ sh kex-05/reproduce_xof_alloc_failure.sh
 
 The witness builds the three reference levels and fails only the `seed_material` allocation inside the first `expand_seeds` of `kex_init_b` or the initiator's first `expand_signing_seeds`. Unfaulted key generations and sessions are the controls. It takes about 11 seconds.
 
-## kex-05-13: The KEX wrappers ignore message and peer-key lengths and read past short inputs
+## kex-05-13: The KEX wrappers ignore message and key lengths and read past short inputs
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
 Affected: LoomKEX-128, -256 and -512, reference (run) and optimized KEX wrappers (same casts, by source)
 Discovery: Trivial
-Exploitation: A peer-supplied m1, m2 or m3, or a caller-supplied peer public key, shorter than its fixed size is read out of bounds; bytes read past a short m2 enter the initiator's pass-3 MAC tag, against which a malicious responder that sent the short m2 could test k unknown bytes at 2^(8k) cost; no secret disclosure shown
+Exploitation: A peer-supplied m1, m2 or m3, or a caller-supplied peer public key or own secret key, shorter than its fixed size is read out of bounds; bytes read past a short m2 enter the initiator's pass-3 MAC tag, against which a malicious responder that sent the short m2 could test k unknown bytes at 2^(8k) cost; no secret disclosure shown
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-06
 Original source: [GitHub issue #106](https://github.com/ngcc-dev/ngcc-harness/issues/106)
+Follow-up source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MDYZJJO3AVRZU5QMXLMY4ONKGOURZWLO/)
 
-The pass and derive wrappers cast `m1_len_bytes`, `m2_len_bytes`, `m3_len_bytes`, `pka_len_bytes` and `pkb_len_bytes` to `void` (`loom/KEX_LoomKEX-128.c:245, 288, 331–332, 379`; the same lines at the other levels). They pass bare pointers to code that copies fixed-size fields (`loom.c:351–353, 412–414`) or unpacks a fixed-size key (`sig/packing.c:154`). Only `mb_len_bytes` is checked (`:385`).
+The pass and derive wrappers cast `m1_len_bytes`, `m2_len_bytes`, `m3_len_bytes`, `pka_len_bytes` and `pkb_len_bytes` to `void` (`loom/KEX_LoomKEX-128.c:245, 288, 331–332, 379`; the same lines at the other levels). They pass bare pointers to code that copies fixed-size fields (`loom.c:351–353, 412–414`) or unpacks a fixed-size key (`sig/packing.c:154`). Only `mb_len_bytes` is checked (`:385`). The pass wrappers also cast `ska_len_bytes` and `skb_len_bytes` (`:201, 243, 286, 330`); the state unpacker keeps the secret-key pointer (`state_serialize.c:380`), and signing unpacks it at its fixed size (`sig/packing.c:281`).
 
-With AddressSanitizer, at all three levels, a one-byte-short m1, m2, `pka` or `pkb`, or an m3 24 bytes short, gave a heap-buffer-overflow read: in `respond` (`loom.c:353`), `auth_init` (`:414`), `mac_verify` (`prf_mac.c:136`) and `bytes_to_poly` (`sig/packing.c:102`). An m3 up to 23 bytes short completed, because its trailing identity padding is not read.
+With AddressSanitizer, at all three levels, a one-byte-short m1, m2, `pka`, `pkb`, `ska` or `skb`, or an m3 24 bytes short, gave a heap-buffer-overflow read: in `respond` (`loom.c:353`), `auth_init` (`:414`), `mac_verify` (`prf_mac.c:136`) and `bytes_to_poly` (`sig/packing.c:102`; from `unpack_sk` in passes 3 and 4 for the secret keys). An m3 up to 23 bytes short completed, because its trailing identity padding is not read.
 
 If m2 is k bytes short, the last k bytes of the responder nonce come from beyond the buffer (`loom.c:414`). Pass 3 checks only the SPI prefix (`:402`), derives the MAC keys from the KEM key and both nonces (`:422`, `:84`), and sends the tag in m3 (`:443`); the signature does not cover the nonces (`:33–50`). With m2 declared one byte short, the next byte changed only the 16-, 32- or 64-byte tag, and m3 equalled that of a full m2 ending in that byte. A peer that supplied m2 knows the other MAC inputs, so it could test the k bytes after the initiator's receive buffer at 2^(8k) cost. No recovery was run, and those bytes are application memory next to the buffer, not Loom state.
 
@@ -378,4 +379,4 @@ Fix: Check every declared length against its fixed size before parsing.
 sh kex-05/reproduce_short_messages.sh
 ```
 
-The witness builds the three reference levels with AddressSanitizer, hands each input over in an exactly sized short heap buffer, and requires an over-read in the cited function. The unmodified session and an m3 23 bytes short must complete. It then runs the m2 tag check. It takes about 15 seconds.
+The witness builds the three reference levels with AddressSanitizer, hands each input over, including the own secret key in passes 3 and 4, in an exactly sized short heap buffer, and requires an over-read in the cited function. The unmodified session and an m3 23 bytes short must complete. It then runs the m2 tag check. It takes about 15 seconds.

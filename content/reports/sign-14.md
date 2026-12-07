@@ -197,3 +197,32 @@ sh sign-14/reproduce_dropped_message.sh
 ```
 
 The script checks the silent return in the eight copies of `xof.h`, the message update in `hash_mu_s` and the `-DXOF_PSEUDO` default, then builds the four "f" sets with `realloc` wrapped to fail the message buffer once per call. It takes about a minute; `NGCC_LONG=1` adds the "s" sets and the `RLIMIT_AS` check (about 5 minutes, 1 GB of memory).
+
+## sign-14-8: The AES key-schedule cache is shared between calls, so concurrent signing and verification fail
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Lynxer-160, -256 and -384 (f and s) reference implementations (byte-identical `enc.c`); run for Lynxer-160f and -384f. The 512-bit sets do not reach the cache, and the optimized trees have none.
+Discovery: Trivial
+Exploitation: While another thread of the process signs or verifies, signatures produced are invalid and honest signatures are rejected; no forged or altered input was accepted
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; signing failures by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/ZDOIGLXDENYBAJ7W6KOP7SND3YY4U3HL/)
+Follow-up source: [GitHub issue #144](https://github.com/ngcc-dev/ngcc-harness/issues/144)
+
+`enc()` keeps the last expanded AES-192, AES-256 or Rijndael-256 key schedule and its key in four function-static variables and expands a new schedule only when the key differs (`enc.c:559–583`). The PRG and TCCR calls of the BAVC tree, the leaf commitments and the VOLE expansion all go through it (`prg.c:42,47`, `tccr.c:43`), in signing and in verification. Nothing locks the cache, so between one call's check or expansion and its encryption another thread can install a different schedule. The 512-bit sets return through SHACAL-2 first (`enc.c:554–557`).
+
+With the Makefile flags (GCC 15.2, `-O3 -march=native`, pseudo-XOF) and the ICCS DRBG serialised, one thread signing while another verified an honest signature under a different key gave invalid Lynxer-160f signatures in 6/6 to 20/20 runs and rejected 7/8 to 18/18 verifications; Lynxer-384f gave 4/4 and 6/7. In an instrumented copy, about a quarter of the signer's block encryptions used another call's schedule. While three threads verified honest signatures, a fourth rejected all 360 forged inputs under pk_A (one-bit-altered message, one-bit-altered signature, another key's signature). One thread, a thread-local cache and Lynxer-512f gave no failures.
+
+The ICCS API does not promise thread safety, and the single-threaded security game is unaffected.
+
+Fix: Keep the expanded key schedule in per-call storage and clear it after use.
+
+### Reproducing
+
+```sh
+sh sign-14/reproduce_thread_race.sh
+```
+
+The witness checks the cache in all eight reference trees and builds Lynxer-160f with the Makefile flags and the DRBG serialised. It runs signing next to verification with single-thread and thread-local-cache controls, then counts forged inputs accepted during concurrent verification. It takes 30–45 seconds.

@@ -171,6 +171,29 @@ NGCC_LONG=1 python3 kex-08/reproduce_exponent_reaction_oracle.py
 <h3 id="reproducing_5">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <p>Compare §9.2 and Table 9.1 of <code>kex-08-spec.pdf</code> with the cited papers. <code>python3 -c "from math import log2; print(log2(0x53d1c0debdc0c1ba3edd760148d21a078008f642a9f26f65995c4d86fc6efff7))"</code> prints the size of the lv128 prime, 254.39 bits.</p>
+<h2 class="issue-heading" id="kex-08-7-concurrent-key-generations-and-derivations-share-the-file-scope-kernel-point-workspace-and-abort">kex-08-7: Concurrent key generations and derivations share the file-scope kernel-point workspace and abort</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>NIIKE-lv128, -lv256 and -lv512, reference and optimized implementations (shared <code>ec/bundle_kps.c</code>, source); run for NIIKE-lv128 reference</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Two threads of one process that generate keys or derive shared secrets at the same time kill the process; no wrong shared secret was returned and nothing was exposed</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/139">GitHub issue #139</a></p>
+<p>The square-root Vélu code keeps its per-isogeny workspace in file-scope globals: the set sizes <code>bundlesI</code>, <code>bundlesJ</code> and <code>bundlesK</code>, the kernel subsets, and the product and reciprocal trees <code>bundleptree_hI</code>, <code>bundlertree_hI</code> and <code>bundleptree_EJ</code> (<code>Reference_Implementation/ec/bundle_kps.c:17–30</code>). For each large-prime step, <code>bundlekps_s</code> writes the sizes (<code>:114–116</code>), the trees are built from heap polynomials (<code>ec/bundle_poly-mul.c:1041</code>), and <code>bundlekps_clear</code> frees them afterwards (<code>bundle_kps.c:221–229</code>, called from <code>protocols/bundleprotocols.c:114,178</code>). Key generation and both derivations walk these steps (<code>ngccapi/KEX_AlgorithmInstance.c:64–66,76–78,143,158</code>). Nothing locks the workspace, so concurrent calls overwrite each other's sizes and free the same polynomials. The ICCS API does not promise thread safety.</p>
+<p>We built NIIKE-lv128 with the CMake flags (no optimisation level, C99, <code>-DRADIX_64</code>, assertions enabled) and with <code>-O2</code>, generated key pairs one after the other, and let two threads with 8 MiB stacks call <code>kex_derive_ss_a(sk0, pk1)</code> and <code>kex_derive_ss_a(sk1, pk0)</code> at once; derivations draw no randomness. All 13 processes (10 at the CMake flags) died, with <code>double free or corruption (out)</code> or the assertion <code>bundledeg_ptree_EJ[0] == (2*bundlesJ)</code> (<code>ec/bundle_xeval.c:198</code>). Complete exchanges in two threads, with the ICCS DRBG serialised, died in 13 of 13 processes. Each derivation run alone in one thread returned the shared secret that its peer's derivation returned.</p>
+<p>Every concurrent process died before returning, so no wrong or exposed shared secret was observed. The single-session game is unaffected.</p>
+<p>Fix: Keep the kernel-point sizes and trees in a per-call context passed to the <code>bundlekps_*</code>, <code>bundlexisog_*</code> and <code>bundlexeval_*</code> functions.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-08/reproduce_concurrent_kps.sh
+NGCC_LONG=1 sh kex-08/reproduce_concurrent_kps.sh
+</code></pre>
+<p>The script checks the globals in the reference and optimized trees and builds NIIKE-lv128 with the CMake flags. It generates two key pairs, runs each derivation alone in its own process as the control, and runs both derivations at once in two threads of each of two processes, which must die or disagree. It takes 1–2 minutes; <code>NGCC_LONG=1</code> uses six concurrent processes.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

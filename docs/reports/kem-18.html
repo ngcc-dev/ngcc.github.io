@@ -254,6 +254,49 @@ objdump -dl --no-show-raw-insn /tmp/loong_poly.o |
 <pre><code class="language-sh">sh kem-18/reproduce_additional_pk_overread.sh
 </code></pre>
 <p>For Loong384 and Loong512 the script checks the cited lines and builds the additional and reference trees with the makefile flags. It runs encapsulation with the key ending at an inaccessible page, both exactly and with one byte of slack. It then requires the AddressSanitizer report at Loong384. It takes about 12 seconds.</p>
+<h2 class="issue-heading" id="kem-18-9-the-kem-api-ignores-declared-input-lengths-and-over-reads-short-buffers">kem-18-9: The KEM API ignores declared input lengths and over-reads short buffers</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Loong128, Loong256, Loong384 and Loong512 reference, optimized and additional implementations</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Out-of-bounds read from a caller-supplied short public key, secret key or ciphertext; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GYNITFNAFPPGHTK757HYSDY5GLRZD2YN/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p><code>kem_enc</code> and <code>kem_dec</code> never use <code>pk_len_bytes</code>, <code>sk_len_bytes</code> or <code>ct_len_bytes</code> (<code>KEM_Loong.c:239–310</code>; the wrapper is the same in all twelve trees). Encapsulation hashes <code>PUBLICKEY_BYTES</code> bytes of the public key (<code>:250</code>) and decodes its matrix (<code>:126–127</code>). Decapsulation decodes the full ciphertext in <code>indcpa_decrypt</code> (<code>:277</code>, decoding at <code>:197–199</code>), reads the stored hash and rejection seed from the secret key (<code>:280</code>, <code>:286</code>) and compares <code>CIPHERTEXT_BYTES</code> bytes with the re-encryption (<code>:298–299</code>).</p>
+<p>Under AddressSanitizer, an honest ciphertext copied into a heap buffer of exactly 16 bytes, or one byte short, and passed with that length gave a heap-buffer-overflow read during decapsulation, in <code>deserialize_lsb</code> (<code>poly.c:541</code>) in the reference trees and in the <code>decode_*bit_lsb</code> routines in the optimized trees. A public key one byte short gave one in the SM3 hash during encapsulation (called from <code>KEM_Loong.c:250</code>), and a secret key one byte short one at <code>KEM_Loong.c:286</code>. All twelve builds behaved this way. Full-length inputs ran cleanly and decapsulated to the encapsulated key. Callers that pass complete inputs are unaffected.</p>
+<p>Fix: Return an error when a declared length differs from the parameter set's size.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-18/reproduce_short_inputs.sh
+</code></pre>
+<p>The script checks all twelve wrappers in source and builds each tree with AddressSanitizer outside the source tree, with full-length inputs as the controls. In the additional trees, <code>poly.c</code> is built uninstrumented with the makefile's flags, so that a separate one-byte read past a full-length Loong384 or Loong512 public key does not stop the controls; the short-buffer reads are then caught in the wrapper and hash code. It takes about 20 seconds.</p>
+<h2 class="issue-heading" id="kem-18-10-a-failed-xof-allocation-leaves-the-previous-session-key-in-encapsulation">kem-18-10: A failed XOF allocation leaves the previous session key in encapsulation</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Loong128, Loong256, Loong384 and Loong512 reference, optimized and additional implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one XOF allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GYNITFNAFPPGHTK757HYSDY5GLRZD2YN/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p><code>kem_enc</code> keeps the shared secret and the encryption coins in an uninitialised stack array <code>k_gamma</code> (<code>KEM_Loong.c:246</code>). It fills the array with the contest's <code>pseudoXOF</code> (<code>:251</code>) and stores the status without checking it. When the helper's first allocation fails (<code>auxfunc.c:486–490</code>), it returns without writing its output. Encapsulation then copies the first <code>SHARED_KEY_BYTES</code> of <code>k_gamma</code> into the shared secret (<code>:253–255</code>), encrypts with the rest as coins (<code>:257</code>), and returns 0. None of the fifteen <code>pseudoXOF</code>, <code>sm3hash</code> and <code>get_random_number</code> statuses in the file is checked (<code>:64–82</code>, <code>:122–163</code>, <code>:232–233</code>, <code>:248–251</code>, <code>:283</code>, <code>:295</code>).</p>
+<p>In the witness, one process encapsulates to Mallory, then to Bob with that allocation failing. In all twelve trees, GCC builds with the makefile flags reuse the previous call's <code>k_gamma</code>: the key returned for Bob equals the key Mallory decapsulated, and Bob's decapsulation does not agree. Mallory's key does not match without the failure, or when the stack is overwritten between the two calls. The reused value depends on the call sequence and the stack layout. In Loong128 builds, the same failure in key generation (<code>:76</code>) gave different secrets for different secret seeds under a fixed public seed, so no publicly computable key pair was shown.</p>
+<p>The failing allocation is a fixed-size buffer inside the contest helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. Only the recipient of the previous encapsulation holds the reused key, hence Low.</p>
+<p>Fix: Check every helper status, and on failure clear the outputs and return an error.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-18/reproduce_stale_encaps_key.sh
+</code></pre>
+<p>The witness wraps <code>malloc</code> to fail the (<code>MSG_BYTES</code> + <code>HASH_BYTES</code> + 4)-byte allocation of <code>pseudoXOF</code> in the second encapsulation. It requires Mallory to predict the Alice–Bob key in that run only. It takes about 10 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

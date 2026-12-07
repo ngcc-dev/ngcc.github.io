@@ -240,6 +240,29 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh kem-25/reproduce_avx2_sampler_alignment.sh
 </code></pre>
 <p>The script checks the cited lines and requires the AddressSanitizer read in the four sampler sets, with AVX2 NEV-C1 as a clean control. It then builds all 12 sets with an x86 Clang. Every build with <code>NTT_Y</code> at 16 mod 32 must crash, every aligned one must round-trip, and a copy with <code>ALIGN(32)</code> must round-trip in all 12. It takes about 40 seconds; without Clang only the first two parts run.</p>
+<h2 class="issue-heading" id="kem-25-8-nev-d3-multiplication-wraps-unreduced-16-bit-sums-rejecting-about-one-honest-ciphertext-in-a-million">kem-25-8: NEV-D3 multiplication wraps unreduced 16-bit sums, rejecting about one honest ciphertext in a million</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-lead">Lead</span></td></tr>
+<tr><th>Affected</th><td>NEV-D3 (<code>PARAMS</code> 9), reference and AVX2 implementations; AArch64 and NEON share their <code>poly.c</code> (by source)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>About one honest decapsulation in 790,000 (reference) or 1,200,000 (AVX2) is rejected, depending on the secret key; the reporters' failure-based key recovery, estimated at 2^75–2^79 queries, was not run</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/150">GitHub issue #150</a></p>
+<p><code>poly_mont_mul</code> multiplies the 16-coefficient polynomials of 128 NTT slots by two levels of Karatsuba (reference <code>poly.c:951–982</code>). <code>mont_mul8</code> returns blocks 3 and 11 as unreduced nine-term sums of Montgomery products (<code>:302</code>, <code>:366–373</code>), and <code>poly_mont_mul</code> adds four of them in <code>int16_t</code> (<code>:965–979</code>). <code>ow_pke_dec</code> passes the secret key and ciphertext unreduced in [0, q) (<code>owpke.c:164</code>), so the sums average +300 to +1,000 with standard deviation about 5,800 and occasionally wrap. As 2^16 is not a multiple of 3329, decryption then fails and <code>kem_cca_dec</code> returns 1 (<code>cca.c:47–51</code>). AVX2 has the same unreduced blocks (<code>poly.c:317</code>, <code>:2104–2141</code>).</p>
+<p>With GCC 15.2 and the Makefile flags, 38 of 30 million products of six real secret keys with uniform ciphertexts wrapped in the reference (2^-19.6) and 25 in AVX2 (2^-20.2), always in block 3 or 11. Copies with an exact product accepted the rejected honest ciphertexts. Whether one fails depends on the secret key. Table 2 states 2^-301 (physical p. 22), and §4 aims to make a single failure unreachable within 2^80 queries (p. 21). One reference key generation in 800,000 also gave an unusable public key (<code>owpke.c:118</code>).</p>
+<p>The reporters average ciphertext coordinates over rejected honest ciphertexts, which a bilinear drift ties to the secret key. Their 2^78–2^79 queries for exact recovery (2^75 plus lattice reduction) extrapolate a one-slot simulation at a lowered threshold that reached correlation 0.84. Nothing ran at full scale and the margin under 2^80 is a few bits, hence High and Lead.</p>
+<p>Fix: Barrett-reduce blocks 3 and 11 in <code>mont_mul8</code> and <code>mont_double_mul8</code>, before block 7 is formed from them.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-25/reproduce_d3_karatsuba_wrap.sh
+NGCC_LONG=1 sh kem-25/reproduce_d3_karatsuba_wrap.sh
+</code></pre>
+<p>The script checks the cited lines and builds both trees, and exact-product copies, outside the tree. Pinned honest ciphertexts must be rejected while their neighbours and the exact copies succeed; a pinned reference key must fail three of three round trips. It takes about 2 minutes; the long run repeats the 30-million-product counts in six processes (13 minutes on a loaded host).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

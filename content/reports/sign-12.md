@@ -205,3 +205,34 @@ sh sign-12/reproduce_opt_stack_frame.sh
 ```
 
 The script checks the cited lines, builds the optimized tree with an x86-64 Clang and the meson options, and requires a 16 MiB frame in each Galas-512 initialiser. Under 8 MiB, signing at both sets and verification at Galas-512F must die with SIGSEGV, while Galas-512F at 64 MiB and Galas-256F at 8 MiB must pass. It takes about 75 seconds. `NGCC_LONG=1` adds the Galas-512S control and a GCC build.
+
+## sign-12-7: Unsynchronised lazy QuickSilver tables let overlapping first signing calls publish a second opening that gives the secret key
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: All eight Galas parameter sets, reference implementation (byte-identical `galas/qs_proof_ref.c`); run for Galas-160F. The optimized tree has no such tables.
+Discovery: Moderate
+Exploitation: When the first two signing calls of a process overlap, the process occasionally returns, with status 0, a signature that differs from the deterministic one; with the deterministic signature on the same message it gives the secret key. Overlapping first calls also leave many processes failing every signature or rejecting every honest signature
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; key recovery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-07
+Original source: [GitHub issue #149](https://github.com/ngcc-dev/ngcc-harness/issues/149)
+
+`ensure_cache` builds the QuickSilver constant tables on first use (`galas/qs_proof_ref.c:112–169`). A caller that finds `ready` clear allocates zeroed tables, stores their pointers in the shared slot (`:89`, `:127–131`), fills each row by squaring the previous one through that slot, and sets `ready` only at the end (`:169`). Signing and verification both call it (`:669`, `:699`), and nothing locks it. When two first calls overlap, the later caller swaps in zeroed tables while the earlier one is still filling them, and rows derived from zero rows remain for the life of the process.
+
+Galas signing is deterministic: the VOLE root key comes from sk and the message (`ngcc/SIG_AlgorithmInstance.c:297`), and the commitment does not use these tables. With corrupted tables, `galas_qs_prove` usually fails (`:345–350`) but sometimes returns a different proof, hence a different challenge and a second BAVC opening of the same commitment (`:362–366`). Where the two challenges differ, the verifier views satisfy q₁ ⊕ q₂ = u, so the published d = w ⊕ u gives the witness w, which begins with the key.
+
+With the Makefile flags (GCC 15.2, `-O2`) and the ICCS DRBG serialised, two threads made the first calls in fresh Galas-160F processes. Of 1,780 signing processes, 126 failed and 125 kept failing; 3 returned differing status-0 signatures, and every one tried gave the exact key, which signed a new message that verified. Of 220 verifier processes, 48 rejected the honest signatures and kept rejecting them; none accepted a signature on another message. Serial first calls gave the deterministic signatures and accepted every honest one.
+
+The ICCS API does not promise thread safety, and the single-threaded security game is unaffected. The attacker needs the differing signature and the deterministic signature on the same message, which any unaffected process returns.
+
+Fix: Build the tables once before any concurrent use, for example with `pthread_once` or as compile-time constants, and publish them only when complete.
+
+### Reproducing
+
+```sh
+sh sign-12/reproduce_cold_start_race.sh
+NGCC_LONG=1 sh sign-12/reproduce_cold_start_race.sh
+```
+
+The witness checks the cited lines in all eight trees, builds Galas-160F with the Makefile flags, and counts raced verifiers that keep rejecting honest signatures. It then repeats signing races, with serial controls, until a differing status-0 signature appears, recovers the key from it and signs a new message. Here one appeared within 60 to 1,200 processes. The default run stops after 120 seconds of races (about 2.5 minutes in all) and, if no differing signature appeared, confirms only the lasting table corruption; `NGCC_LONG=1` searches up to 30 minutes and requires the key recovery.

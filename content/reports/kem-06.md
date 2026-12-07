@@ -221,3 +221,32 @@ python3 kem-06/reproduce_transposed_instance.py
 ```
 
 The first witness tests each `P(X)` for irreducibility, reproduces Table 6 on the specification's instance, and recomputes the transposed ordinary-MM and ZD-MM exponents to the paper's three decimals. The second is the transposition check. For each set it draws `h` and secrets of the specified ranks, computes `s` in `R`, and checks `T(s) = T(x) + H·T(y)` over `F_(2^n)`, the ranks, and the direct sum of the transposed supports. It also checks the generic-map control and solves the toy instance. It takes about 7 seconds.
+
+## kem-06-9: An unlocked reference count lets concurrent KEM calls free the quotient-ring modulus under each other
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All six BRA reference and optimized implementations (`src/rbc-*/rbc_qre.c`); run for BRA-128 reference and optimized and BRA-512 reference
+Discovery: Trivial
+Exploitation: Two threads of one process making KEM calls at once crash the process or make the library call `exit(1)`; every call that completed returned the correct result
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+Original source: [GitHub issue #148](https://github.com/ngcc-dev/ngcc-harness/issues/148)
+
+The quotient-ring modulus and its inverse table are file-scope globals with a plain `static int` reference count (`src/rbc-67/rbc_qre.c:10–13` at BRA-128; the same lines in `rbc-83` and `rbc-127`). `rbc_qre_init_modulus` allocates and fills them when the count is 0 and increments it (`:24–36`); `rbc_qre_clear_modulus` decrements it and frees both when it reaches 0 (`:45–52`). `kem_keygen`, `kem_enc` and `kem_dec` call init on entry and clear on exit (`src/kem.c:47/68,109/154,198/288`), and the `bra.c` functions they call do so again (`src/bra.c:46/121,155/235,264/303`). Nothing locks the count, so one call can free or rebuild the modulus while another uses it. A lost update can also leave the count at 0 during a call, and `rbc_qre_mul` or `rbc_qre_inv` then prints "Call to rbc_qre_mul with uninitialized modulus" and calls `exit(1)` (`:344–347,364–367`). The ICCS API does not promise thread safety.
+
+We built the trees with the Makefile flags (reference `-O2`, optimized `-O3 … -flto`), serialised the ICCS DRBG, and gave each of two threads its own key pair and ciphertext. With both threads decapsulating 100 times at once, 7 of 10 BRA-512 reference processes died of SIGSEGV. Of 10 BRA-128 optimized processes, 5 exited through the library's `exit(1)` and 1 died. Concurrent `kem_enc` and `kem_keygen` at BRA-128 also killed most processes. The same calls one after another in one thread never failed (2,000 correct decapsulations per control).
+
+No completed call returned a wrong key, and nothing was exposed.
+
+Fix: Build the modulus once (a constant table or `pthread_once`) instead of per call, and return an error instead of calling `exit(1)`.
+
+### Reproducing
+
+```sh
+sh kem-06/reproduce_concurrent_modulus.sh
+NGCC_LONG=1 sh kem-06/reproduce_concurrent_modulus.sh
+```
+
+The script checks the reference count in all six trees and builds BRA-128 reference and optimized with the Makefile flags and the ICCS DRBG serialised. For `kem_dec` and `kem_enc`, a one-thread control must be correct and exit normally, and four two-thread processes must die or exit. It takes under a minute; `NGCC_LONG=1` uses ten processes and adds `kem_keygen` (about 1.5 minutes).

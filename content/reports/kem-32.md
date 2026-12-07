@@ -195,3 +195,89 @@ sh kem-32/reproduce_opt_decode_fallback.sh
 ```
 
 The script checks the cited lines, builds the optimized and reference QCTM128 trees with the official DRNG, and runs the attack through `kem_dec` on one encapsulation, scanning all n columns. The controls are the reference tree and `QCTM_LOCATE_BERL=1`; the run takes about one minute. `NGCC_LONG=1` adds QCTM256 and QCTM512 (about 15–25 minutes, mostly QCTM512 key generation).
+
+## kem-32-7: The optimized root finder reuses its freed scratch polynomials, so low-degree ciphertexts decapsulated first corrupt the heap
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: QCTM128, QCTM256 and QCTM512 optimized implementations (identical `roots.c`); the reference implementation is not affected
+Discovery: Moderate
+Exploitation: Ciphertexts built from public data and decapsulated before a process's first honest decapsulation make later decapsulations write through freed pointers and free them again; the shown effect is termination
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+Original source: [GitHub issue #141](https://github.com/ngcc-dev/ngcc-harness/issues/141)
+
+Decode and Decaps are defined for every ciphertext (Algorithms 7 and 11, physical pp. 13–14; §6.4, p. 20). The optimized `goppa_decode` finds the locator's roots with `roots_berl` (`decode.c:97,805`), which keeps one set of scratch polynomials per recursion level in file-scope arrays (`roots.c:167`), sized for the largest locator degree the process has seen. A larger degree makes `roots_precomp_init` call `roots_precomp_clear` (`:218–223`), which frees `tr[i]` and `aux1[i]`–`aux3[i]` but leaves the pointers set (`:197–215`). `roots_precomp_init_level` allocates only when `tr[e]` is NULL (`:418–426`), so it zeroes and fills the freed objects, and the next regrowth frees them again. Degrees up to 4 allocate no level scratch (`:407,459–484`). The decoder accepts any locator degree up to w (`decode.c:779`), and honest ciphertexts give degree w, so after one honest decapsulation the scratch never regrows. A ciphertext whose first d bits are set is the sum of d identity columns of the public matrix and gives a locator of degree d.
+
+In a process holding a fresh QCTM128 key pair, built with `-O3 -fcommon`, one such ciphertext with 5 ≤ d ≤ 141 followed by one honest round trip killed the process (SIGSEGV) for 127 of 137 values of d. The sequence d = 8, 16, 32 died on the third call with `free(): invalid pointer` or SIGSEGV. AddressSanitizer reports a heap use after free in `roots_precomp_init_level` (`roots.c:425`) of memory freed by `roots_precomp_clear` (`:204`). QCTM256 and QCTM512 died the same way for d = 40, and so did QCTM128 with `QCTM_LOCATE_BERL=1`. With an honest round trip first, the same ciphertexts and a later honest one completed with matching keys; the reference tree completed every sequence.
+
+Only processes whose first decapsulations come from the attacker, for example after a restart, are affected. In surviving processes the stale pointers point at polynomials allocated later; no wrong key or effect beyond termination was observed.
+
+Fix: Reset the freed pointers in `roots_precomp_clear`, or size the scratch for degree w once.
+
+### Reproducing
+
+```sh
+sh kem-32/reproduce_roots_scratch_uaf.sh
+NGCC_LONG=1 sh kem-32/reproduce_roots_scratch_uaf.sh
+```
+
+The script checks the cited lines in all three optimized trees and builds the optimized and reference QCTM128 trees with the official DRNG. Each sequence runs in a forked child of a process holding one key pair: d = 40 then honest, d = 8, 16, 32, 64, the sweep d = 5…141, `QCTM_LOCATE_BERL=1`, and an AddressSanitizer build. The controls are an honest decapsulation first and the reference tree. It takes about 2–3 minutes; `NGCC_LONG=1` adds QCTM256 and QCTM512 (about 10 minutes).
+
+## kem-32-8: Key generation zeroes the shared DRBG while reseeding it, so a concurrent encapsulation can have a public session key
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: QCTM128, QCTM256 and QCTM512 reference and optimized implementations built with the bundled `rng.c` and `-DAPI_PKC_KAT_DRNG_BRIDGE` (identical in all six trees); run on the reference trees
+Discovery: Moderate
+Exploitation: An encapsulation that draws while `kem_keygen` in the same process is inside its reseed returns a ciphertext and key that anyone can compute from the public key; shown with key generation paused there, and under ordinary preemption with its DRBG steps repeated on one CPU; the rate per real key generation was not measured
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+Original source: [GitHub issue #142](https://github.com/ngcc-dev/ngcc-harness/issues/142)
+
+FixedWeight draws uniformly random bits (Algorithm 5, physical p. 12), and Encaps sets K = H(1, e, C) (Algorithm 10, physical p. 14). Both trees take these bits from the bundled AES-256 CTR DRBG, whose whole state is the global `DRBG_ctx` (`rng.c:7`). With `-DAPI_PKC_KAT_DRNG_BRIDGE`, every `kem_keygen` reseeds it, and the first `kem_enc` of a process does so behind an unlocked flag (reference QCTM128 `KEM_AlgorithmInstance.c:17–38,82,112`). `randombytes_init` sets Key and V to zero and then updates them in place with three AES calls (`rng.c:126–128,166–189`); `randombytes` reads and increments the same state without a lock (`:133–162`). An encapsulation that draws inside that window encrypts counters under Key = 0, so e, C and K follow from pk alone, and the recipient decapsulates the same K.
+
+We built the reference trees with `-O3 -fcommon` and serialised the ICCS `get_random_number`. With `kem_keygen` paused at its first libcrypto call inside the reseed (a scheduling delay; no code or data changed), the state read Key = 0, V = 1. A concurrent `kem_enc` returned (C, K) equal to the encapsulation computed from pk and that state by an independent DRBG implementation, and `kem_dec` returned the same K, at all three levels. Pinned to one CPU, with one thread repeating kem_keygen's DRBG calls (48 bytes from `get_random_number`, `randombytes_init`, 64 seed bytes) and one calling `kem_enc`, 165–184 of 845–938 QCTM128 encapsulations per 10-second run were such public-state encapsulations under ordinary preemption; the same calls in one thread gave none.
+
+Real key generation opens this window once per several seconds of computation, so the rate per `kem_keygen` is far lower and was not measured. Concurrent encapsulations without key generation shared no error vector in 220 rounds. The ICCS API makes no thread-safety promise, and the single-threaded game is unaffected.
+
+Fix: Compute the new Key and V in locals and store them together, and serialise every DRBG call or keep the state per call.
+
+### Reproducing
+
+```sh
+sh kem-32/reproduce_drbg_reseed_race.sh
+NGCC_LONG=1 sh kem-32/reproduce_drbg_reseed_race.sh
+```
+
+The script checks the cited lines in all six trees, builds the reference QCTM128 with the official DRNG and runs the pinned-CPU and paused-key-generation parts. Each encapsulation is compared with those from Key = 0, V = 0…9. The controls are the single-thread calls and an encapsulation without concurrent key generation. It takes about one minute; `NGCC_LONG=1` adds QCTM256 and QCTM512 (about 20 minutes, mostly QCTM512 key generation).
+
+## kem-32-9: The optimized tree shares its key caches and root-finding scratch between threads, so an encapsulation can be decapsulated under another caller's key
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: QCTM128, QCTM256 and QCTM512 optimized implementations (same caches by source); run on QCTM128; the reference implementation has no caches
+Discovery: Moderate
+Exploitation: In a process that also encapsulates to an attacker's public key on another thread, 14–20 of 172–281 encapsulations to the victim's key made late in that call returned a session key that the attacker's secret key decapsulates, while the intended recipient derives another key; concurrent decapsulations crash
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; cross-key session-key exposure by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-07
+Original source: [GitHub issue #145](https://github.com/ngcc-dev/ngcc-harness/issues/145)
+
+The optimized implementation caches a column representation of the public key for encapsulation and a decoded secret key for decapsulation (§7.4, physical p. 21). `get_encrypt_column_cache` keeps the columns, the key they belong to and a valid flag in static storage (`kem.c:133–135`). For another public key it zeroes the columns and refills them one by one (`:116–126`), while `cached_valid` stays 1 and `cached_pk` still names the previous key (`:159–167`). `encrypt_nied` XORs the cached column for each non-systematic error position (`:642–652`). An encapsulation to the previous key during the refill therefore uses the new key's columns where the refill has passed and zeros elsewhere. If all its error positions fall in the refilled part, C is the honest ciphertext of the same e under the new key, and `kem_dec` with that key returns K = H(1, e, C), the encapsulator's key. The decapsulation cache (`:479–528`, freed on replacement at `:497`) and the root-finding scratch (`roots.c:166–168`) are shared as well, with no lock.
+
+With `-O3 -fcommon` and the ICCS `get_random_number` serialised, thread V encapsulated to pk1 while thread M called `kem_enc(pk2)` four times, 0.4 s apart. Of V's encapsulations made in the last quarter of an M call, 14 of 172, 14 of 281 and 20 of 265 (three runs) decapsulated under sk2 to V's key; sk1 gave none of them; `kem_enc` returned 0 throughout. In one thread, none did and sk1 agreed on all of them. Two threads decapsulating honest ciphertexts under one key died with SIGSEGV in 12 of 12 runs, three of them with `QCTM_DISABLE_DEC_GAMMA_CACHE=1`; one thread gave no wrong key in 440 calls.
+
+The attacker must have the process encapsulate to its public key while another thread encapsulates to the victim's, and must see the victim's ciphertext. The ICCS API makes no thread-safety promise, and the single-threaded game is unaffected.
+
+Fix: Attach the column and Goppa caches to the key, or lock rebuild and use together, and keep the root-finding scratch per call.
+
+### Reproducing
+
+```sh
+sh kem-32/reproduce_opt_shared_state_race.sh
+```
+
+The script checks the cited lines in all three optimized trees, builds the optimized QCTM128 tree with the official DRNG, and runs the two-key encapsulation race and the two-thread decapsulation race, each with a single-thread control. Counts vary between runs; it takes one to two minutes.

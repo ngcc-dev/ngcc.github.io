@@ -210,3 +210,32 @@ sh sign-05/reproduce_thread_race.sh
 ```
 
 The witness checks the two declarations in all 28 trees, builds two reference instances in a temporary directory with their Makefile flags, and prints failed and total honest verifications for one thread and for four threads. The count varies between runs. It does not replay the altered-signature acceptances.
+
+## sign-05-8: A failed buffer allocation drops the message, so a signature on the empty message verifies for long messages
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: All 14 SM4th, uBlockith and Vistrutith parameter sets, reference implementation; the 14 optimized trees share `random_oracle.c` and `hash_mu` (by source)
+Discovery: Moderate
+Exploitation: Under a memory limit, a verifier accepts one signature on the empty message for every message long enough that buffering it fails, and the attacker chooses the length
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+Original source: [GitHub issue #138](https://github.com/ngcc-dev/ngcc-harness/issues/138)
+
+Signing and verification compute µ ← H(pk ∥ msg; 2λ) (SM4th.Sign line 3 and Verify line 2, physical pp. 60 and 63; uBlockith pp. 71–72; Vistrutith pp. 92–93). `hash_mu` absorbs the OWF input, the OWF output and then the message through the candidate's buffering wrapper (`sig_impl.c:10–20` in reference sm4th_d3_128f_loose, called at `:351` and `:557`). `new_hash_update` grows its heap buffer with `realloc` and returns without copying the data or reporting anything when that fails (`random_oracle.c:116–142`, return at `:133–136`). The public key needs at most 256 bytes, so only the message update asks for a large buffer: the next power-of-two multiple of 64 bytes above the buffered length plus |msg|, between |msg| and 2|msg| bytes. If it fails, `H2_0_final` hashes the public key alone from a stack buffer, and µ is exactly that of the empty message. The message is lost before any hash runs, so ideal hash primitives give the same result.
+
+At all 14 reference sets, failing that `realloc` once made a signature on "" verify for a 1 MiB message and for the same message with one bit flipped; without the failure both were rejected. A signer whose `realloc` failed returned 0 with a signature that verified for "" and not for its message. At sm4th_d3_128f_loose and vistrutith_d3_512f, with no injected failure, `RLIMIT_AS` made the 512 MiB request for a 300 MiB message fail, with the same acceptance.
+
+The failing buffer is the candidate's own, and its size is set by the attacker's message, so a long message makes it fail under a memory limit. The accepted messages were never signed; the attacker needs one signature on the empty message, or any signature that a memory-limited signer returns for a long message.
+
+Fix: Return a status from `new_hash_update` and `new_hash_final`, propagate it through `hash_mu`, and reject or fail on error, or hash the message through a streaming front end.
+
+### Reproducing
+
+```sh
+sh sign-05/reproduce_dropped_message.sh
+NGCC_LONG=1 sh sign-05/reproduce_dropped_message.sh
+```
+
+The script checks the silent return in all 28 copies of `random_oracle.c` and the message update in `hash_mu`, then builds the seven "f" reference sets with their Makefile flags and `realloc` wrapped to fail the 2 MiB message buffer once per call. It takes about 30 seconds; `NGCC_LONG=1` adds the "s" sets and the `RLIMIT_AS` check at two sets (about 2 minutes, 1.2 GB of memory).

@@ -134,3 +134,28 @@ python3 sign-03/reproduce_ots_forgery_cost.py
 ```
 
 PQC-X's script reads the chain lengths of every set from both trees and computes the mean log2 trial count exactly. A dynamic program we added computes the expected trial count. It uses only the standard library and takes about two seconds.
+
+## sign-03-6: The signature API ignores declared key lengths
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All eight CEDRUS+C parameter sets, reference and optimized implementations
+Discovery: Trivial
+Exploitation: Out-of-bounds read from a caller-supplied short public or secret key; no disclosure shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/QGYQYBRLKEZTTPSFC6PGRXL23FLRKSWY/)
+
+`sig_sign` and `sig_verify` discard `sk_len_bytes` and `pk_len_bytes` (`SIG_AlgorithmInstance.c:53,71`, identical in all 16 trees). `crypto_sign_verify` checks only the signature length (`sign.c:198`). Signing takes the public key from `sk + 2n` (`:101`); both paths pass it to `hash_message` (`:132`, `:217`), which copies `SPX_PK_BYTES` of it (`hash_sm3.c:124`), and verification later compares the computed root with `pk + n` (`sign.c:185, 270`). Under AddressSanitizer, a public or secret key one byte short, in a heap buffer of exactly the declared length, is read past its end at that copy in every tree; full-length keys sign and verify cleanly. The extra bytes enter the message digest and, in verification, the root comparison. Callers that pass complete keys are unaffected.
+
+Fix: reject any `pk_len_bytes` other than `crypto_sign_publickeybytes()` and any `sk_len_bytes` other than `crypto_sign_secretkeybytes()`.
+
+### Reproducing
+
+```sh
+sh sign-03/reproduce_short_key.sh
+NGCC_LONG=1 sh sign-03/reproduce_short_key.sh   # all 16 trees
+```
+
+The witness builds the four f sets of both trees and CEDRUSC-160s with AddressSanitizer, checks a full-length sign and verify, and requires both over-reads. It takes about 50 seconds, or about three and a half minutes for all 16 trees.

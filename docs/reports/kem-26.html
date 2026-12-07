@@ -325,6 +325,27 @@ fixed-weight solutions.</p>
 <pre><code class="language-sh">python3 kem-26/reproduce_rs_spec_claims.py --report-id kem-26-9
 </code></pre>
 <p>The witness checks the specification's two statements, the four <code>(n1, k1)</code> pairs and the absence of a syndrome decoder in the code. It then encodes <code>M(X) = 1</code> and a random message over GF(256) at each level and counts the nonzero syndromes, with the length-255 evaluation code as the control.</p>
+<h2 class="issue-heading" id="kem-26-10-the-first-decapsulation-in-a-process-decodes-with-empty-field-tables-and-rejects-ciphertexts-at-the-decoding-radius">kem-26-10: The first decapsulation in a process decodes with empty field tables and rejects ciphertexts at the decoding radius</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>NSS-HQC-128, -256, -384 and -512, reference and optimized implementations (identical <code>code_layer.c</code>); honest-ciphertext failures measured for NSS-HQC-256</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>About 4 in 10,000 honest NSS-HQC-256 ciphertexts (3 of 7,500) decapsulate to the wrong key when they are the first decapsulation of a process that has not encoded anything, and correctly otherwise; no attacker advantage is shown</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; honest-ciphertext failures by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/EF4F3JENTZQ7B5PICFT46BJ5MGBQMDJY/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p>The GF(256) tables <code>gf_exp</code> and <code>gf_log</code> are filled by <code>gf_init</code> (<code>code_layer.c:18–20</code>, <code>:45–64</code>), which only <code>rs_eval_encode</code> and a self-test routine call (<code>:101</code>, <code>:110</code>). <code>rs_decode</code> first tries <code>errors = max_errors</code> (<code>:511–519</code>), and <code>rs_try_decode</code> builds and solves its linear system with the tables (<code>:379–418</code>) before it re-encodes the candidate through <code>rs_eval_encode</code> (<code>:435</code>). Key generation never encodes, so in a process whose first operation is a decapsulation that first attempt runs on all-zero tables; the re-encoding fills the tables and rejects its candidate, and the later attempts allow fewer errors. A word with exactly <code>max_errors</code> symbol errors is therefore not decoded. The re-encryption in decapsulation (<code>nss_hqc_core.c:1040</code>) fills the tables, so only a process's first decapsulation is affected.</p>
+<p>We built the reference trees with the Makefile flags and decoded in forked processes that had or had not encoded once. Words with exactly <code>max_errors</code> symbol errors (15 at NSS-HQC-128, 19 at NSS-HQC-256, without erasures) failed in 5 of 5 fresh processes and decoded in 5 of 5 warmed ones; one error fewer decoded in both. Among 7,500 honest NSS-HQC-256 encapsulations to one key, an instrumented copy found three at the radius; the unmodified <code>kem_dec</code> returned the wrong key for each as a fresh process's first decapsulation and the right key after one encoding. Honest NSS-HQC-128, -384 and -512 words stayed at least 7, 1 and 8 errors inside the radius in 200, 300 and 150 trials.</p>
+<p>Fix: fill the tables before any decoding, for example as constant tables.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-26/reproduce_cold_decode.sh
+</code></pre>
+<p>The script checks the <code>gf_init</code> call sites in all eight trees, builds reference NSS-HQC-128 and -256 with the Makefile flags, decodes constructed words at and below the radius in fresh and warmed processes, and replays the three pinned NSS-HQC-256 encapsulations and two neighbours. It takes about 10 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

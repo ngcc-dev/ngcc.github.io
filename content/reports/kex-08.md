@@ -185,3 +185,32 @@ Fix: Size `p` against the `p^(1/3)` endomorphism-ring attack with a concrete cos
 ### Reproducing
 
 Compare §9.2 and Table 9.1 of `kex-08-spec.pdf` with the cited papers. `python3 -c "from math import log2; print(log2(0x53d1c0debdc0c1ba3edd760148d21a078008f642a9f26f65995c4d86fc6efff7))"` prints the size of the lv128 prime, 254.39 bits.
+
+## kex-08-7: Concurrent key generations and derivations share the file-scope kernel-point workspace and abort
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: NIIKE-lv128, -lv256 and -lv512, reference and optimized implementations (shared `ec/bundle_kps.c`, source); run for NIIKE-lv128 reference
+Discovery: Trivial
+Exploitation: Two threads of one process that generate keys or derive shared secrets at the same time kill the process; no wrong shared secret was returned and nothing was exposed
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+Original source: [GitHub issue #139](https://github.com/ngcc-dev/ngcc-harness/issues/139)
+
+The square-root Vélu code keeps its per-isogeny workspace in file-scope globals: the set sizes `bundlesI`, `bundlesJ` and `bundlesK`, the kernel subsets, and the product and reciprocal trees `bundleptree_hI`, `bundlertree_hI` and `bundleptree_EJ` (`Reference_Implementation/ec/bundle_kps.c:17–30`). For each large-prime step, `bundlekps_s` writes the sizes (`:114–116`), the trees are built from heap polynomials (`ec/bundle_poly-mul.c:1041`), and `bundlekps_clear` frees them afterwards (`bundle_kps.c:221–229`, called from `protocols/bundleprotocols.c:114,178`). Key generation and both derivations walk these steps (`ngccapi/KEX_AlgorithmInstance.c:64–66,76–78,143,158`). Nothing locks the workspace, so concurrent calls overwrite each other's sizes and free the same polynomials. The ICCS API does not promise thread safety.
+
+We built NIIKE-lv128 with the CMake flags (no optimisation level, C99, `-DRADIX_64`, assertions enabled) and with `-O2`, generated key pairs one after the other, and let two threads with 8 MiB stacks call `kex_derive_ss_a(sk0, pk1)` and `kex_derive_ss_a(sk1, pk0)` at once; derivations draw no randomness. All 13 processes (10 at the CMake flags) died, with `double free or corruption (out)` or the assertion `bundledeg_ptree_EJ[0] == (2*bundlesJ)` (`ec/bundle_xeval.c:198`). Complete exchanges in two threads, with the ICCS DRBG serialised, died in 13 of 13 processes. Each derivation run alone in one thread returned the shared secret that its peer's derivation returned.
+
+Every concurrent process died before returning, so no wrong or exposed shared secret was observed. The single-session game is unaffected.
+
+Fix: Keep the kernel-point sizes and trees in a per-call context passed to the `bundlekps_*`, `bundlexisog_*` and `bundlexeval_*` functions.
+
+### Reproducing
+
+```sh
+sh kex-08/reproduce_concurrent_kps.sh
+NGCC_LONG=1 sh kex-08/reproduce_concurrent_kps.sh
+```
+
+The script checks the globals in the reference and optimized trees and builds NIIKE-lv128 with the CMake flags. It generates two key pairs, runs each derivation alone in its own process as the control, and runs both derivations at once in two threads of each of two processes, which must die or disagree. It takes 1–2 minutes; `NGCC_LONG=1` uses six concurrent processes.

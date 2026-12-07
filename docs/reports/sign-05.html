@@ -186,6 +186,29 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh sign-05/reproduce_thread_race.sh
 </code></pre>
 <p>The witness checks the two declarations in all 28 trees, builds two reference instances in a temporary directory with their Makefile flags, and prints failed and total honest verifications for one thread and for four threads. The count varies between runs. It does not replay the altered-signature acceptances.</p>
+<h2 class="issue-heading" id="sign-05-8-a-failed-buffer-allocation-drops-the-message-so-a-signature-on-the-empty-message-verifies-for-long-messages">sign-05-8: A failed buffer allocation drops the message, so a signature on the empty message verifies for long messages</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All 14 SM4th, uBlockith and Vistrutith parameter sets, reference implementation; the 14 optimized trees share <code>random_oracle.c</code> and <code>hash_mu</code> (by source)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Under a memory limit, a verifier accepts one signature on the empty message for every message long enough that buffering it fails, and the attacker chooses the length</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/138">GitHub issue #138</a></p>
+<p>Signing and verification compute µ ← H(pk ∥ msg; 2λ) (SM4th.Sign line 3 and Verify line 2, physical pp. 60 and 63; uBlockith pp. 71–72; Vistrutith pp. 92–93). <code>hash_mu</code> absorbs the OWF input, the OWF output and then the message through the candidate's buffering wrapper (<code>sig_impl.c:10–20</code> in reference sm4th_d3_128f_loose, called at <code>:351</code> and <code>:557</code>). <code>new_hash_update</code> grows its heap buffer with <code>realloc</code> and returns without copying the data or reporting anything when that fails (<code>random_oracle.c:116–142</code>, return at <code>:133–136</code>). The public key needs at most 256 bytes, so only the message update asks for a large buffer: the next power-of-two multiple of 64 bytes above the buffered length plus |msg|, between |msg| and 2|msg| bytes. If it fails, <code>H2_0_final</code> hashes the public key alone from a stack buffer, and µ is exactly that of the empty message. The message is lost before any hash runs, so ideal hash primitives give the same result.</p>
+<p>At all 14 reference sets, failing that <code>realloc</code> once made a signature on "" verify for a 1 MiB message and for the same message with one bit flipped; without the failure both were rejected. A signer whose <code>realloc</code> failed returned 0 with a signature that verified for "" and not for its message. At sm4th_d3_128f_loose and vistrutith_d3_512f, with no injected failure, <code>RLIMIT_AS</code> made the 512 MiB request for a 300 MiB message fail, with the same acceptance.</p>
+<p>The failing buffer is the candidate's own, and its size is set by the attacker's message, so a long message makes it fail under a memory limit. The accepted messages were never signed; the attacker needs one signature on the empty message, or any signature that a memory-limited signer returns for a long message.</p>
+<p>Fix: Return a status from <code>new_hash_update</code> and <code>new_hash_final</code>, propagate it through <code>hash_mu</code>, and reject or fail on error, or hash the message through a streaming front end.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-05/reproduce_dropped_message.sh
+NGCC_LONG=1 sh sign-05/reproduce_dropped_message.sh
+</code></pre>
+<p>The script checks the silent return in all 28 copies of <code>random_oracle.c</code> and the message update in <code>hash_mu</code>, then builds the seven "f" reference sets with their Makefile flags and <code>realloc</code> wrapped to fail the 2 MiB message buffer once per call. It takes about 30 seconds; <code>NGCC_LONG=1</code> adds the "s" sets and the <code>RLIMIT_AS</code> check at two sets (about 2 minutes, 1.2 GB of memory).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -277,3 +277,29 @@ python3 kem-26/reproduce_rs_spec_claims.py --report-id kem-26-9
 ```
 
 The witness checks the specification's two statements, the four `(n1, k1)` pairs and the absence of a syndrome decoder in the code. It then encodes `M(X) = 1` and a random message over GF(256) at each level and counts the nonzero syndromes, with the length-255 evaluation code as the control.
+
+## kem-26-10: The first decapsulation in a process decodes with empty field tables and rejects ciphertexts at the decoding radius
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: NSS-HQC-128, -256, -384 and -512, reference and optimized implementations (identical `code_layer.c`); honest-ciphertext failures measured for NSS-HQC-256
+Discovery: Moderate
+Exploitation: About 4 in 10,000 honest NSS-HQC-256 ciphertexts (3 of 7,500) decapsulate to the wrong key when they are the first decapsulation of a process that has not encoded anything, and correctly otherwise; no attacker advantage is shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; honest-ciphertext failures by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-07
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/EF4F3JENTZQ7B5PICFT46BJ5MGBQMDJY/)
+
+The GF(256) tables `gf_exp` and `gf_log` are filled by `gf_init` (`code_layer.c:18–20`, `:45–64`), which only `rs_eval_encode` and a self-test routine call (`:101`, `:110`). `rs_decode` first tries `errors = max_errors` (`:511–519`), and `rs_try_decode` builds and solves its linear system with the tables (`:379–418`) before it re-encodes the candidate through `rs_eval_encode` (`:435`). Key generation never encodes, so in a process whose first operation is a decapsulation that first attempt runs on all-zero tables; the re-encoding fills the tables and rejects its candidate, and the later attempts allow fewer errors. A word with exactly `max_errors` symbol errors is therefore not decoded. The re-encryption in decapsulation (`nss_hqc_core.c:1040`) fills the tables, so only a process's first decapsulation is affected.
+
+We built the reference trees with the Makefile flags and decoded in forked processes that had or had not encoded once. Words with exactly `max_errors` symbol errors (15 at NSS-HQC-128, 19 at NSS-HQC-256, without erasures) failed in 5 of 5 fresh processes and decoded in 5 of 5 warmed ones; one error fewer decoded in both. Among 7,500 honest NSS-HQC-256 encapsulations to one key, an instrumented copy found three at the radius; the unmodified `kem_dec` returned the wrong key for each as a fresh process's first decapsulation and the right key after one encoding. Honest NSS-HQC-128, -384 and -512 words stayed at least 7, 1 and 8 errors inside the radius in 200, 300 and 150 trials.
+
+Fix: fill the tables before any decoding, for example as constant tables.
+
+### Reproducing
+
+```sh
+sh kem-26/reproduce_cold_decode.sh
+```
+
+The script checks the `gf_init` call sites in all eight trees, builds reference NSS-HQC-128 and -256 with the Makefile flags, decodes constructed words at and below the radius in fresh and warmed processes, and replays the three pinned NSS-HQC-256 encapsulations and two neighbours. It takes about 10 seconds.
