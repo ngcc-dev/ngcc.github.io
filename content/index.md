@@ -17,24 +17,21 @@ This site is not affiliated with NICCS.
 - [Harness](https://github.com/ngcc-dev/ngcc-harness) — the build and test tooling
   the reproductions rely on.
 - [“Chinese NGCC Algorithms: The First Week of AI Cryptanalysis”](https://eprint.iacr.org/2026/2266) — IACR Cryptology ePrint Archive, Report 2026/2266.
-- [“NGCC Round 1: Independent Report on the First Two Months of Public Evaluation in the Next Generation Commercial Cryptographic (NGCC) Algorithms Program”](ngcc-dev-tr2.pdf) — Markku-Juhani O. Saarinen and Jintai Ding, Technical Report NGCC-DEV-TR2, 30 November 2026.
+- [“NGCC Round 1: Independent Report on the First Two Months of Public Evaluation in the Next Generation Commercial Cryptographic (NGCC) Algorithms Program”](https://eprint.iacr.org/2026/3132) — IACR Cryptology ePrint Archive, Report 2026/3132, 30 November 2026.
 
 ## Citing
 
 To cite the Round 1 technical report:
 
 ```bibtex
-@techreport{ngccdev-tr2,
+@misc{cryptoeprint:2026/3132,
   author       = {Saarinen, Markku-Juhani O. and Ding, Jintai},
   title        = {{NGCC} Round 1: Independent Report on the First Two Months of
                   Public Evaluation in the {Next Generation Commercial
                   Cryptographic (NGCC)} Algorithms Program},
-  institution  = {ngcc.dev},
-  type         = {Technical Report},
-  number       = {NGCC-DEV-TR2},
+  howpublished = {Cryptology {ePrint} Archive, Paper 2026/3132},
   year         = {2026},
-  month        = nov,
-  url          = {https://ngcc.dev/ngcc-dev-tr2.pdf}
+  url          = {https://eprint.iacr.org/2026/3132}
 }
 ```
 
@@ -53,10 +50,10 @@ this site:
 ```
 
 The braces around the acronyms stop BibTeX from lowercasing them. Load
-`hyperref` or `url` to make the link clickable. For `biblatex`, use `@report`
-for the technical report, and `@online` with the access date as `urldate` for
-a finding. The original standard styles (`plain`, `abbrv`, `alpha`, `unsrt`) ignore the `url` field; with
-those, either use a URL-aware style such as `splncs04` or `IEEEtran`, or move the
+`hyperref` or `url` to make the link clickable. For `biblatex`, use `@online`
+for a finding and give the access date as `urldate`. The original standard
+styles (`plain`, `abbrv`, `alpha`, `unsrt`) ignore the `url` field; with those,
+either use a URL-aware style such as `splncs04` or `IEEEtran`, or move the
 address into `howpublished = {\url{...}}`.
 
 Findings are added and revised continuously, so please cite the date you read a
