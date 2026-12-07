@@ -247,6 +247,32 @@ NGCC_LONG=1 sh kem-33/reproduce_opt_rs_decoder.sh
 <pre><code class="language-sh">sh kem-33/reproduce_opt_zero_theta.sh
 </code></pre>
 <p>The script checks the source lines and builds the submitted optimized tree with <code>malloc</code> wrapped to fail exactly the first allocation of the size <code>pseudohash</code> requests. For each set it runs an unfaulted control and a faulted encapsulation, and recomputes the key from <code>pk</code> and <code>ct</code> as above. It takes about a minute.</p>
+<h2 class="issue-heading" id="kem-33-9-concurrent-calls-share-the-optimized-prng-context-and-pke-workspaces-leaving-encapsulations-that-any-eavesdropper-decodes">kem-33-9: Concurrent calls share the optimized PRNG context and PKE workspaces, leaving encapsulations that any eavesdropper decodes</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Optimized QUBE-128, -256, -384 and -512 (<code>qube-1/3/4/5</code>; the unbuilt <code>qube-6/7/8</code> share the code); reference implementation unaffected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>With eight concurrent <code>kem_enc</code> calls, any eavesdropper decoded the sender's key from the ciphertext alone for 47–64% of encapsulations at QUBE-128 and 10–29% at the other sets, while the addressee got a wrong key</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance, following the pattern reported in GitHub issue #147 by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-07</td></tr>
+</table></div>
+
+<p><code>qube_pke_encrypt</code> keeps the parsed public key, the randomness and the products in <code>static</code> arrays (<code>src/x86/qube-1/qube.c:140–144</code>, <code>:160–162</code>), clears them on entry and exit (<code>:153–157</code>, <code>:193–201</code>), and computes <code>u</code> and <code>v</code> from them (<code>:176–190</code>); the key hashes <code>m</code>, <code>pk</code> and the salt (<code>src/common/kem.c:144–157</code>). Key generation and decryption use static arrays too (<code>qube.c:40–44</code>, <code>:218</code>, <code>:229–230</code>), and all randomness comes from the global <code>shake256_prng_ctx</code>, squeezed without a lock (<code>src/common/symmetric.c:15</code>, <code>:44–46</code>). The other sets match.</p>
+<p>We built the four sets with the CMake flags (GCC 15.2, plus <code>-D_GNU_SOURCE</code> for <code>randombytes.c</code>) and seeded the PRNG once through <code>prng_init</code>, the documented precondition (<code>kem.c:36–41</code>); the API never calls the DRBG. With threads released together:
+- eight threads, QUBE-128: decoding <code>v</code> alone gave the sender's key for 4,070 of 6,400 encapsulations, and the addressee's key was wrong for 6,399; in one run 156 of 260 such ciphertexts had <code>u = 0</code>. The other sets gave 94–231 of 800 per run;
+- two threads, QUBE-128: 14–148 of 2,000;
+- key generation: with two threads, 91–99% of key pairs failed their owner; with eight, 8 of 12 processes crashed in the SHAKE squeeze.</p>
+<p>Serial calls gave none of these. The API does not promise thread safety and the single-threaded game is unaffected. With the addressee's key wrong, key confirmation aborts the exchange, but whatever the sender protects with the key is readable without any secret. The workspace race does not involve the PRNG.</p>
+<p>Fix: keep the PRNG context and the PKE workspaces in per-call storage.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-33/reproduce_concurrent_state.sh
+NGCC_LONG=1 sh kem-33/reproduce_concurrent_state.sh
+</code></pre>
+<p>The script checks the declarations, builds the four optimized sets with the CMake flags, and counts publicly decodable encapsulations, wrong keys and shared key pairs against serial controls. Counts vary with scheduling; it takes about 50 seconds, <code>NGCC_LONG=1</code> about 110.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

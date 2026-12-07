@@ -257,3 +257,34 @@ sh kex-09/reproduce_rm_peak_width.sh
 ```
 
 The script builds the optimized decoder with the Makefile flags (and Clang when present) and links the reference decoder under renamed symbols. It decodes the fixed block and 20,000 random inside-radius blocks, with TriQ-KEX-256 and a noiseless round trip as controls, then 840,000 noisy blocks (10 million with `NGCC_LONG=1`) and the DFR model. It takes about 13 seconds.
+
+## kex-09-10: Concurrent calls share the static PRNG context and PKE workspaces, giving two parties one static key pair or a static key that opens without a secret
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: TriQ-KEX-128, -256, -384 and -512: the PRNG context in all eight trees, the PKE workspaces in the four optimized trees; exposures measured in the reference trees and optimized TriQ-KEX-128
+Discovery: Moderate
+Exploitation: With eight threads, 0.6–0.8% of reference `kex_init_a`/`kex_init_b` callers received a static key pair that another party also holds; in optimized TriQ-KEX-128, a quarter of two-thread static keys opened without any secret
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, following the pattern reported in GitHub issue #147 by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+
+`kex_init_a` and `kex_init_b` reseed the file-scope `prng_ctx` from the DRBG on every call, and `crypto_kem_keypair` draws `seed_kem` from it (`src/common/symmetric.c:12`, `:82–93`; `KEX_AlgorithmInstance.c:77–89`, `:317`, `:333` at TriQ-KEX-128; `src/common/kem.c:46`). `aux_xof_stream` advances it without a lock (`symmetric.c:25–45`). The optimized PKE also keeps keys, samples and products in `static` arrays (`src/opt/triq_pke.c:34–38`, `:93–100`, `:165–168`; at -512 `:37–41`, `:110–117`, `:200–203`), and key generation publishes `s = x + h·y` from arrays that a concurrent call clears (`:45–47`, `:60–65`, `:73–75`).
+
+We built the trees with the Makefile flags (GCC 15.2), serialised the ICCS `get_random_number`, and released the threads together for each call:
+- reference, eight threads: 98 pairs of parties in 24,000 `kex_init` calls received one static key pair, and each second party completed a session as the first with an honest responder (-256, -384, -512: 8–12 pairs in 4,800). Two threads gave none in 12,000;
+- optimized TriQ-KEX-128, two threads: 1,994 of 2,000 static keys failed their owner. 503 opened without any secret (in one run all 60 such keys had an all-zero `s`), and a keyless attacker completed a session as the owner for 502; another caller's secret opened 260. At -256 and -384 every key failed, without exposure;
+- optimized TriQ-KEX-128, four concurrent sessions: all 4,800 ended with different keys, and from the public keys and both messages an eavesdropper computed the responder's key in 11 and the initiator's in 9.
+
+Serial calls and concurrent reference sessions gave none of these. The API does not promise thread safety and the single-threaded game is unaffected, but such a static key lets others act as its owner for its lifetime.
+
+Fix: keep the PRNG context and the PKE workspaces in per-call storage.
+
+### Reproducing
+
+```sh
+sh kex-09/reproduce_concurrent_state.sh
+NGCC_LONG=1 sh kex-09/reproduce_concurrent_state.sh
+```
+
+The script checks the declarations in all eight trees and builds both TriQ-KEX-128 trees with the Makefile flags and the DRBG serialised. It counts shared and keyless static keys and eavesdropper session keys against serial controls. Counts vary with scheduling; it takes about 45 seconds, `NGCC_LONG=1` about 75.

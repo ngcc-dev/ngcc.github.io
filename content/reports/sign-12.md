@@ -218,7 +218,7 @@ Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assis
 Date: 2026-12-07
 Original source: [GitHub issue #149](https://github.com/ngcc-dev/ngcc-harness/issues/149)
 
-`ensure_cache` builds the QuickSilver constant tables on first use (`galas/qs_proof_ref.c:112–169`). A caller that finds `ready` clear allocates zeroed tables, stores their pointers in the shared slot (`:89`, `:127–131`), fills each row by squaring the previous one through that slot, and sets `ready` only at the end (`:169`). Signing and verification both call it (`:669`, `:699`), and nothing locks it. When two first calls overlap, the later caller swaps in zeroed tables while the earlier one is still filling them, and rows derived from zero rows remain for the life of the process.
+`ensure_cache` builds the QuickSilver constant tables on first use (`galas/qs_proof_ref.c:112–169`). A caller that finds `ready` clear allocates zeroed tables, stores their pointers in the shared slot (`:89`, `:127–131`), fills each row by squaring the previous one through that slot, and sets `ready` only at the end (`:169`). Signing and verification both call it (`:669`, `:699`), and nothing locks it. When two first calls overlap, the later caller swaps in zeroed tables while the earlier one is still filling them, and rows derived from zero rows remain for the life of the process. The binary-field contexts are built the same way: `bf_ctx_64` and the `LAZY(N)` constructors clear or initialise a file-scope context and set its ready flag only afterwards, with no lock (`galas/bf.c:18–41`); they always write the same values, but a caller can read a context that another is still filling.
 
 Galas signing is deterministic: the VOLE root key comes from sk and the message (`ngcc/SIG_AlgorithmInstance.c:297`), and the commitment does not use these tables. With corrupted tables, `galas_qs_prove` usually fails (`:345–350`) but sometimes returns a different proof, hence a different challenge and a second BAVC opening of the same commitment (`:362–366`). Where the two challenges differ, the verifier views satisfy q₁ ⊕ q₂ = u, so the published d = w ⊕ u gives the witness w, which begins with the key.
 
@@ -226,7 +226,7 @@ With the Makefile flags (GCC 15.2, `-O2`) and the ICCS DRBG serialised, two thre
 
 The ICCS API does not promise thread safety, and the single-threaded security game is unaffected. The attacker needs the differing signature and the deterministic signature on the same message, which any unaffected process returns.
 
-Fix: Build the tables once before any concurrent use, for example with `pthread_once` or as compile-time constants, and publish them only when complete.
+Fix: Build the QuickSilver tables and the field contexts (`galas/bf.c:18–41`) once before any concurrent use, for example with `pthread_once` or as compile-time constants, and publish them only when complete.
 
 ### Reproducing
 

@@ -112,4 +112,4 @@ Fix: return an error from `kem_enc` and `kem_dec` when `lore_bch_ctx` is NULL.
 sh kem-19/reproduce_bch_init_failure.sh
 ```
 
-The script checks the initialisation code in the three reference Lore-SM3 BCH trees, builds each with the Makefile flags, injects the failure only in the sending process, and compares the recipients' keys with a control run. It takes about 20 seconds.
+The script checks the initialisation code in all 18 BCH trees, builds the three reference Lore-SM3 BCH trees with the Makefile flags, injects the failure only in the sending process, and compares the recipients' keys with a control run. It takes about 20 seconds.

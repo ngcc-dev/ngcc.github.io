@@ -228,3 +228,34 @@ sh kem-33/reproduce_opt_zero_theta.sh
 ```
 
 The script checks the source lines and builds the submitted optimized tree with `malloc` wrapped to fail exactly the first allocation of the size `pseudohash` requests. For each set it runs an unfaulted control and a faulted encapsulation, and recomputes the key from `pk` and `ct` as above. It takes about a minute.
+
+## kem-33-9: Concurrent calls share the optimized PRNG context and PKE workspaces, leaving encapsulations that any eavesdropper decodes
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized QUBE-128, -256, -384 and -512 (`qube-1/3/4/5`; the unbuilt `qube-6/7/8` share the code); reference implementation unaffected
+Discovery: Moderate
+Exploitation: With eight concurrent `kem_enc` calls, any eavesdropper decoded the sender's key from the ciphertext alone for 47–64% of encapsulations at QUBE-128 and 10–29% at the other sets, while the addressee got a wrong key
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, following the pattern reported in GitHub issue #147 by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-07
+
+`qube_pke_encrypt` keeps the parsed public key, the randomness and the products in `static` arrays (`src/x86/qube-1/qube.c:140–144`, `:160–162`), clears them on entry and exit (`:153–157`, `:193–201`), and computes `u` and `v` from them (`:176–190`); the key hashes `m`, `pk` and the salt (`src/common/kem.c:144–157`). Key generation and decryption use static arrays too (`qube.c:40–44`, `:218`, `:229–230`), and all randomness comes from the global `shake256_prng_ctx`, squeezed without a lock (`src/common/symmetric.c:15`, `:44–46`). The other sets match.
+
+We built the four sets with the CMake flags (GCC 15.2, plus `-D_GNU_SOURCE` for `randombytes.c`) and seeded the PRNG once through `prng_init`, the documented precondition (`kem.c:36–41`); the API never calls the DRBG. With threads released together:
+- eight threads, QUBE-128: decoding `v` alone gave the sender's key for 4,070 of 6,400 encapsulations, and the addressee's key was wrong for 6,399; in one run 156 of 260 such ciphertexts had `u = 0`. The other sets gave 94–231 of 800 per run;
+- two threads, QUBE-128: 14–148 of 2,000;
+- key generation: with two threads, 91–99% of key pairs failed their owner; with eight, 8 of 12 processes crashed in the SHAKE squeeze.
+
+Serial calls gave none of these. The API does not promise thread safety and the single-threaded game is unaffected. With the addressee's key wrong, key confirmation aborts the exchange, but whatever the sender protects with the key is readable without any secret. The workspace race does not involve the PRNG.
+
+Fix: keep the PRNG context and the PKE workspaces in per-call storage.
+
+### Reproducing
+
+```sh
+sh kem-33/reproduce_concurrent_state.sh
+NGCC_LONG=1 sh kem-33/reproduce_concurrent_state.sh
+```
+
+The script checks the declarations, builds the four optimized sets with the CMake flags, and counts publicly decodable encapsulations, wrong keys and shared key pairs against serial controls. Counts vary with scheduling; it takes about 50 seconds, `NGCC_LONG=1` about 110.
