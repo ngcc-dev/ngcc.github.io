@@ -261,31 +261,38 @@ sh kem-25/reproduce_avx2_sampler_alignment.sh
 
 The script checks the cited lines and requires the AddressSanitizer read in the four sampler sets, with AVX2 NEV-C1 as a clean control. It then builds all 12 sets with an x86 Clang. Every build with `NTT_Y` at 16 mod 32 must crash, every aligned one must round-trip, and a copy with `ALIGN(32)` must round-trip in all 12. It takes about 40 seconds; without Clang only the first two parts run.
 
-## kem-25-8: NEV-D3 multiplication wraps unreduced 16-bit sums, rejecting about one honest ciphertext in a million
+## kem-25-8: NEV-D3 multiplication wraps unreduced 16-bit sums, and rejected honest ciphertexts give the secret key
 
-Severity: High
-Status: Lead
+Severity: Critical
+Status: Probable
 Layer: Implementation
 Affected: NEV-D3 (`PARAMS` 9), reference and AVX2 implementations; AArch64 and NEON share their `poly.c` (by source)
-Discovery: Moderate
-Exploitation: About one honest decapsulation in 790,000 (reference) or 1,200,000 (AVX2) is rejected, depending on the secret key; the reporters' failure-based key recovery, estimated at 2^75–2^79 queries, was not run
+Discovery: Non-trivial
+Exploitation: About one honest decapsulation in 790,000 (reference) or 1,200,000 (AVX2) is rejected, and about 3.1 million rejections, an estimated 2^41.1–2^41.7 honest queries, should give the secret key with a 1.84 GB buffer; single NTT slots were recovered from simulated rejections, one of them with its slot unknown, but the full key and the queries were not run
 Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
 Date: 2026-12-07
 Original source: [GitHub issue #150](https://github.com/ngcc-dev/ngcc-harness/issues/150)
+Follow-up source: [GitHub issue #151](https://github.com/ngcc-dev/ngcc-harness/issues/151)
 
 `poly_mont_mul` multiplies the 16-coefficient polynomials of 128 NTT slots by two levels of Karatsuba (reference `poly.c:951–982`). `mont_mul8` returns blocks 3 and 11 as unreduced nine-term sums of Montgomery products (`:302`, `:366–373`), and `poly_mont_mul` adds four of them in `int16_t` (`:965–979`). `ow_pke_dec` passes the secret key and ciphertext unreduced in [0, q) (`owpke.c:164`), so the sums average +300 to +1,000 with standard deviation about 5,800 and occasionally wrap. As 2^16 is not a multiple of 3329, decryption then fails and `kem_cca_dec` returns 1 (`cca.c:47–51`). AVX2 has the same unreduced blocks (`poly.c:317`, `:2104–2141`).
 
 With GCC 15.2 and the Makefile flags, 38 of 30 million products of six real secret keys with uniform ciphertexts wrapped in the reference (2^-19.6) and 25 in AVX2 (2^-20.2), always in block 3 or 11. Copies with an exact product accepted the rejected honest ciphertexts. Whether one fails depends on the secret key. Table 2 states 2^-301 (physical p. 22), and §4 aims to make a single failure unreachable within 2^80 queries (p. 21). One reference key generation in 800,000 also gave an unusable public key (`owpke.c:118`).
 
-The reporters average ciphertext coordinates over rejected honest ciphertexts, which a bilinear drift ties to the secret key. Their 2^78–2^79 queries for exact recovery (2^75 plus lattice reduction) extrapolate a one-slot simulation at a lowered threshold that reached correlation 0.84. Nothing ran at full scale and the margin under 2^80 is a few bits, hence High and Lead.
+An attacker that encapsulates honestly knows each ciphertext v and learns which are rejected (`cca.c:21–51`); honest coefficients are uniform in [0, q). A rejection means that in one of the 128 slots the block-3/11 sums of the products `montgomery_reduce(f_k·v_k)` and their Karatsuba partial sums left int16, so that slot's products tend to be large. Squared products, summed through value histograms, rank all q² candidates for each adjacent pair of the middle coefficients f[4..11], and a score with the Karatsuba cross term picks the pair from the best 10,000. Each score must be centred on its exact mean under uniform v, which at 128-fold dilution varies between candidates by about 35 times the signal. With every slot's middle known, t0_11 − t2_3 tags each rejection with its slot, and conditioned scores give f[0..3] and f[12..15].
 
-Fix: Barrett-reduce blocks 3 and 11 in `mont_mul8` and `mont_double_mul8`, before block 7 is formed from them.
+Our check simulated rejections for single slots of real keys, keeping uniform v whose block-3/11 sums leave int16; that test agreed with the unmodified `poly_mont_mul` on 100,483 near-boundary products across both trees. An overflow of the block-7 Barrett argument in `mont_mul8` (`poly.c:367`) also gives wrong products but is far rarer. With the slot known, 100–220 rejections gave all 16 coefficients of a slot in both trees. With the slot unknown, 4,687 rejections of one reference slot mixed with 595,249 uniform ones, the reporters' 600,000-ciphertext buffer, also gave all 16; tagging kept 4,582 of the slot's rejections and 1,613 others.
+
+The reporters keep 24,000 rejections per slot, 3.07 million in all, for the first stage; our first-stage scores rose from z = 3.3–5.1 at 4,687 per slot to 5.4–8.4 at 9,374. One key's 128 slots wrapped at rates consistent with being equal. The 128-slot recovery and the queries, which also need about 2^41 offline encapsulations, were not run, hence Probable.
+
+Fix: Barrett-reduce block 3 in `mont_mul4` and `mont_double_mul4` before it is stored (reference `poly.c:302,347`, AVX2 `poly.c:317,446`), so that neither block 7 nor the block-3/11 sums of `poly_mont_mul` can leave int16.
 
 ### Reproducing
 
 ```sh
 sh kem-25/reproduce_d3_karatsuba_wrap.sh
 NGCC_LONG=1 sh kem-25/reproduce_d3_karatsuba_wrap.sh
+sh kem-25/reproduce_d3_wrap_recovery.sh
+NGCC_LONG=1 sh kem-25/reproduce_d3_wrap_recovery.sh
 ```
 
-The script checks the cited lines and builds both trees, and exact-product copies, outside the tree. Pinned honest ciphertexts must be rejected while their neighbours and the exact copies succeed; a pinned reference key must fail three of three round trips. It takes about 2 minutes; the long run repeats the 30-million-product counts in six processes (13 minutes on a loaded host).
+The first script checks the cited lines, builds both trees and exact-product copies outside the tree, and pins honest ciphertexts that are rejected (about 2 minutes; the long run repeats the 30-million-product counts). The second checks its wrap test against the unmodified `poly_mont_mul` on near-boundary products, then for one pinned key per tree simulates 150 rejections of one slot, confirms each with `poly_mont_mul`, and requires all 16 secret coefficients of the slot; the same recovery on uniform samples that do not wrap must fail. It takes about a minute on eight cores; the long run hides 1,000 rejections of a slot among 16,000 (about 6 minutes).

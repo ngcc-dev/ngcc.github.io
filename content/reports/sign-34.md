@@ -186,3 +186,32 @@ python3 sign-34/certify_theta_constant.py
 ```
 
 The certificate parses all six `fpr.h` and `sign.c` files, recomputes the required constant from Table 3's `eta`, and cross-checks `eta` against each tree's own RingSamp constant and `2r` against Table 3's `epsilon`. The 512 trees serve as the matching control; it runs in well under a second.
+
+## sign-34-7: The presampler's zero-centred sampler branches on each perturbation coefficient's sign
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: YuanYang.DSA-512, -1024 and -2048, reference and optimized implementations; recovery simulated at -512 only
+Discovery: Moderate
+Exploitation: A local per-call branch or cache trace reveals the sign of every perturbation coefficient; a simulated perfect trace over 10,000 signatures approximates f f* + g g*, without an exact value, key, forgery or measured channel
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-08
+Original source: [GitHub issue #153](https://github.com/ngcc-dev/ngcc-harness/issues/153)
+
+The presampler (Algorithm 11, physical p. 18) draws the 2d perturbation coefficients x from SamplerZ(0, Lη) (reference `sign.c:164,168`). In `sampler_zero` a zero sign bit returns `-z0` at once (reference 512 `sampler.c:422`); otherwise the code loads `yuanyang_large_zero_berexp[z0]` (`:441`), a 47-entry table over six cache lines, and runs the early-exit `berexp_compare` (`:236–257`). The trace thus shows whether x ≤ 0 or x ≥ 1. All six trees share this code. GCC 15.2 and Clang 21 at `-O2`, and the optimized `-Ofast -march=native -flto` build, keep a `bt`/`jae` branch around a scaled-index load.
+
+Since s1 ≈ (A00 x0 + y0)/L plus noise independent of x0, and key expansion sets |A00(ω)|² = σ² − 1 − |f(ω)|² − |g(ω)|² per Fourier slot (`keygen/perturbation.c:91–98`, `:199–202`), correlating s1 with the signs estimates f f* + g g*. In a perfect-trace simulation on the unmodified 512 reference, 10,000 signatures gave non-constant correlations of 0.990 (A00), 0.981 (A11) and 0.991 (f f* + g g*, RMSE 3.6), against 0.04 for an unrelated key. At 400,000 signatures the error levels off at 1.3 per coefficient with the scale fitted to the key, and at 1.5 even given x itself. Key recovery from f f* + g g* ([ePrint 2019/1180](https://eprint.iacr.org/2019/1180)) needs the exact value; none was obtained.
+
+No attacker-visible channel was measured. In isolation a call returning x ≥ 1 takes 6.6 cycles longer (per-call SD about 11); the reporters found that whole-signature timing does not resolve single signs. The -1024 and -2048 sets were checked by source and machine code only. With no measured channel, no exact recovery and a local constant-time repair, this is Low.
+
+Fix: select the outcome with masks, read the threshold by a masked scan of the whole table, and make `berexp_compare` consume all eight bytes.
+
+### Reproducing
+
+```sh
+sh sign-34/reproduce_sampler_zero_sign.sh
+NGCC_LONG=1 sh sign-34/reproduce_sampler_zero_sign.sh
+```
+
+The script checks the six trees' source and machine code, then signs 10,000 messages (about 90 s; `NGCC_LONG=1`: 100,000, about 11 min) while recording only the branch outcome. Controls: honest verification, an unrelated key, and s1 against the x1 signs.

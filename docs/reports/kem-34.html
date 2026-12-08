@@ -217,6 +217,28 @@ sed -n '139,144p' kem-34/Implementations/Reference_Implementation/lwekem128/mina
 <pre><code class="language-sh">sh kem-34/reproduce_reject_key_branch.sh
 </code></pre>
 <p>The script checks the cited lines and builds optimized lwekem128 with the CMake Release flags under Clang (ThinLTO) and GCC. It requires the <code>verify.c:24</code> report for Clang only, taint reaching the matrix expansion in both builds, and a clean Clang copy with the barrier. It takes about 11 seconds; <code>NGCC_LONG=1</code> adds lwekem256 and lwekem512 in about 26 seconds.</p>
+<h2 class="issue-heading" id="kem-34-10-cortex-m4-decapsulation-returns-the-same-rejection-key-for-every-invalid-ciphertext">kem-34-10: Cortex-M4 decapsulation returns the same rejection key for every invalid ciphertext</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Rudraksh2-128, -256 and -512 Cortex-M4 implementations (<code>kem_dec</code> in <code>KEM_lwekem*.c</code> and <code>api.c</code>); the reference and optimized implementations hash the ciphertext as specified</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Every rejected ciphertext decapsulates to <code>H(z)</code>, so a party that can compare keys from two decapsulations learns which ciphertexts were rejected, and all rejected sessions to a key pair share one key; no key or plaintext recovery demonstrated</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-08</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/152">GitHub issue #152</a></p>
+<p>Algorithm 15, step 5 (physical p. 10), sets the rejection key to <code>K'' ← H(c, z)</code>, and Section 3.3.4 (physical p. 28) derives it "using z and the ciphertext". In the three Cortex-M4 trees, <code>kem_dec</code> calls <code>hash_h(ss, ct, KEM_CIPHERTEXTBYTES)</code> and then <code>hash_h(ss, sk+KEM_SECRETKEYBYTES-KEM_SYMBYTES, KEM_SYMBYTES)</code> on the same buffer (<code>KEM_lwekem128.c:127–128</code>, <code>KEM_lwekem256.c</code> and <code>KEM_lwekem512.c:126–127</code>, <code>api.c:99–100</code>). <code>hash_h</code> is a one-shot <code>pseudoXOF</code> call (<code>symmetric.h:12–13</code>), so the second call overwrites the first, and <code>cmov</code> keeps <code>H(z)</code> whenever re-encryption fails (<code>KEM_lwekem128.c:130</code>).</p>
+<p>Built on x86, each tree decapsulated 50 of 50 honest ciphertexts. Six different invalid ciphertexts, including single-bit changes, all-zero and random bytes, all returned one key, equal to <code>H(z)</code>. The reference tree, and a Cortex-M4 copy that hashes <code>ct‖z</code> as the reference does, returned six distinct keys, each equal to <code>H(c‖z)</code>.</p>
+<p>The rejection key is thus a constant of the key pair. Comparing the keys of two sessions, for example through deterministic key-confirmation values, shows whether both were rejected; a protocol that uses the key with fixed nonces repeats key and nonce across rejected sessions; and exposure of one rejected session's key gives all of them. The validity of a ciphertext that was not honestly encrypted does not depend on its decryption, so this gives no plaintext-checking oracle. Replacing the constant with an error symbol gives the explicit-rejection transform, which has its own proofs, so no IND-CCA attack follows; the defect is the departure from the specified implicit rejection (physical pp. 12, 28).</p>
+<p>Fix: Hash <code>ct‖z</code> into <code>ss</code> as the reference does, with <code>hash_h(ss, ct1, (KEM_CIPHERTEXTBYTES + KEM_SYMBYTES))</code>; without the parentheses the macro multiplies only <code>KEM_SYMBYTES</code> by 8.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-34/reproduce_reject_key_constant.sh
+</code></pre>
+<p>The script checks the cited lines and builds each Cortex-M4 tree, its reference tree and a patched Cortex-M4 copy. It requires 50 of 50 honest round trips in all three, one key equal to <code>H(z)</code> for the six invalid ciphertexts in the Cortex-M4 build, and six distinct <code>H(c‖z)</code> keys in both controls. It takes about 9 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
