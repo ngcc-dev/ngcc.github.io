@@ -201,3 +201,29 @@ sh kem-14/reproduce_stale_encaps_key.sh
 ```
 
 The witness checks the cited lines in all seven sets, builds the seven reference sets and five PACK_PK variants with the candidate Makefile's flags, and fails the first `pseudohash` allocation of the second encapsulation. It takes about 8 seconds.
+
+## kem-14-8: Encapsulation ignores the declared public-key length
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: DTRU, all seven parameter sets, reference (both `PK_PACK_OPT` builds), performance- and resource-optimized and Cortex-M4 implementations (same `kem_enc` contract; source); run for the twelve reference builds
+Discovery: Trivial
+Exploitation: Out-of-bounds read from a caller-supplied short public key; no disclosure shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; over-read by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-09
+Original source: [GitHub issue #161](https://github.com/ngcc-dev/ngcc-harness/issues/161)
+
+`kem_enc` uses `pk_len_bytes` only to bound the copy of the 33- or 65-byte `ID(pk)` prefix (`KEM_AlgorithmInstance.c:81` in DTRU-1024) and then passes `pk` to `pke_enc` (`:90`), which unpacks a full-size public key (`dtru.c:37`; `pack.c:167–175`, or `Decode` at `:64–126` when built with `PK_PACK_OPT=1`). The optimized trees discard the argument with `(void)pk_len_bytes`. None of the 42 `kem_enc` functions in the reference, optimized and Cortex-M4 trees compares it with the public-key size.
+
+A public key one byte short, in a heap buffer of exactly the declared length, produces an AddressSanitizer heap-buffer-overflow read under `pke_enc` in all twelve reference builds (in `unpack_pk`, or in `Decode` with `PK_PACK_OPT=1`); full-length controls are clean. Callers that always pass the advertised public-key size are unaffected.
+
+Fix: return an error unless `pk_len_bytes == kem_get_pk_len_bytes()`.
+
+### Reproducing
+
+```sh
+sh kem-14/reproduce_short_pk.sh
+```
+
+The witness checks that no `kem_enc` tests the declared length, builds the seven reference sets and the five `PK_PACK_OPT=1` variants with AddressSanitizer, and requires a clean full-length call and the over-read for the one-byte-short key. It takes about 30 seconds.

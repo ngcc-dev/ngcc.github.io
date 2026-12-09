@@ -180,6 +180,27 @@ d=&quot;kem-14/Implementations and Test_Vectors/Implementations/Reference_Implem
 <pre><code class="language-sh">sh kem-14/reproduce_stale_encaps_key.sh
 </code></pre>
 <p>The witness checks the cited lines in all seven sets, builds the seven reference sets and five PACK_PK variants with the candidate Makefile's flags, and fails the first <code>pseudohash</code> allocation of the second encapsulation. It takes about 8 seconds.</p>
+<h2 class="issue-heading" id="kem-14-8-encapsulation-ignores-the-declared-public-key-length">kem-14-8: Encapsulation ignores the declared public-key length</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>DTRU, all seven parameter sets, reference (both <code>PK_PACK_OPT</code> builds), performance- and resource-optimized and Cortex-M4 implementations (same <code>kem_enc</code> contract; source); run for the twelve reference builds</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Out-of-bounds read from a caller-supplied short public key; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; over-read by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-09</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/161">GitHub issue #161</a></p>
+<p><code>kem_enc</code> uses <code>pk_len_bytes</code> only to bound the copy of the 33- or 65-byte <code>ID(pk)</code> prefix (<code>KEM_AlgorithmInstance.c:81</code> in DTRU-1024) and then passes <code>pk</code> to <code>pke_enc</code> (<code>:90</code>), which unpacks a full-size public key (<code>dtru.c:37</code>; <code>pack.c:167–175</code>, or <code>Decode</code> at <code>:64–126</code> when built with <code>PK_PACK_OPT=1</code>). The optimized trees discard the argument with <code>(void)pk_len_bytes</code>. None of the 42 <code>kem_enc</code> functions in the reference, optimized and Cortex-M4 trees compares it with the public-key size.</p>
+<p>A public key one byte short, in a heap buffer of exactly the declared length, produces an AddressSanitizer heap-buffer-overflow read under <code>pke_enc</code> in all twelve reference builds (in <code>unpack_pk</code>, or in <code>Decode</code> with <code>PK_PACK_OPT=1</code>); full-length controls are clean. Callers that always pass the advertised public-key size are unaffected.</p>
+<p>Fix: return an error unless <code>pk_len_bytes == kem_get_pk_len_bytes()</code>.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-14/reproduce_short_pk.sh
+</code></pre>
+<p>The witness checks that no <code>kem_enc</code> tests the declared length, builds the seven reference sets and the five <code>PK_PACK_OPT=1</code> variants with AddressSanitizer, and requires a clean full-length call and the over-read for the one-byte-short key. It takes about 30 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
