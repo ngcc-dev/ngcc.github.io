@@ -14,6 +14,7 @@ Exploitation: Moderate
 Credit: Tsinghua Hash Lab <cuihr26@mails.tsinghua.edu.cn>
 Date: 2026-09-22
 Original source: [CryptHashForum report](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/CVL24T5A4ILSD6V2GACF73MENNFQC3JB/)
+Follow-up source: [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/)
 
 The two instances share the same 1536-bit permutation and zero initial state, while moving the rate/capacity feed-forward boundary. Further extension to Tsinghua Hash Lab's analysis: take a common first 704-bit block (zero-extended to 960 bits for the 512 profile), then a zero block. After these two absorptions the states differ only at bits 704–959, by `D = P(B1)[704:960]`. Putting `D` in that region of the 512 profile's third block makes both final permutation inputs equal. Feed-forward leaves their first 704 state bits equal, so the first 64-bit squeeze blocks agree. The first-block counter value 13 gives the four-bit suffix needed to make both final blocks valid under the mandatory `M || 01 || 10*1` padding.
 
@@ -23,7 +24,7 @@ Follow-up analysis: the [Iphe Algorithm Group's cross-rate note, posted by 崔�
 
 ### Proposed fixes
 
-The [ZC-DMC team's response](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/R4Y2U6SYSDUPFSVPGYIYSXGWVGQKVIDJ/) proposes distinct three-bit IV tags for the profiles. This section records the proposal without evaluating it.
+The [ZC-DMC team's response](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/R4Y2U6SYSDUPFSVPGYIYSXGWVGQKVIDJ/) proposes distinct three-bit IV tags for the profiles. This section records the proposal without evaluating it. The [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/) (2026-12-09) adopts it: the final three bits of the initial state are 001, 010 and 100 for the 512-, 768- and 1024-bit digests. The revision was not evaluated; this entry concerns the Round 1 archive.
 
 ### Reproducing
 
@@ -40,7 +41,7 @@ Exploitation: Conditional 2^288 later-round candidate tests for -768 after affin
 Credit: Qinghe Crypto Group; three-round message-modification extension by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-09-29
 Original source: [Qinghe Crypto Group's CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/UPLLMJ35VZ5K7U2BZ7RHJMVYG2ZSRN2Z/)
-Follow-up source: [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/)
+Follow-up source: [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/); [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/)
 
 For ZC-1536, the input difference `Delta A_0[0] = 0x1111111111111111` survives the linear layer. At each of its 16 active bit positions, the sequential χ mapping preserves the difference exactly when the two other input bits are `0,1`, a probability of `1/4`; the one-round trail therefore has weight 32. Capacity-only feed-forward leaves this rate difference unchanged, after which a message-block difference can cancel it and merge the states.
 
@@ -50,7 +51,7 @@ Follow-up: [Niu, Peyrin, Zhang, and Zhou's issue #36](https://github.com/ngcc-de
 
 ### Proposed fixes
 
-The [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/) (2026-11-20) revises the shift offsets in the linear layers of the ZC-1280 and ZC-1536 permutations, which ZC-DMC also uses. It announces a revision of ZC-DM only; no ZC-DMC revision has been posted. The revision was not evaluated.
+The [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/) (2026-11-20) revises the shift offsets in the linear layers of the ZC-1280 and ZC-1536 permutations, which ZC-DMC also uses. The [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/) (2026-12-09) makes the same permutation changes in ZC-DMC. The revision was not evaluated; this entry concerns the Round 1 archive.
 
 ### Reproducing
 
@@ -72,7 +73,7 @@ Discovery: Non-trivial
 Exploitation: Estimated 2^125.1 (-512) and 2^129 (-768) work, conditional on independence over ten probabilistic rounds; collisions executed for three and four rounds only
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-10-31
-Follow-up source: [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/); [OceanWay University's seven-round collisions](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/KHX6YVI3UC32VI7TWT6E6CBTF7U4C3KW/)
+Follow-up source: [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/); [OceanWay University's seven-round collisions](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/KHX6YVI3UC32VI7TWT6E6CBTF7U4C3KW/); [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/)
 
 Fix a bit position `z` and let `D` have plane 0 active on the odd lanes and plane 2 active on the even lanes, all at `z`. The plane-2 ρ offset `(5, 0)` has no z-rotation, so after the first ρ the active bits share columns, θ sees zero column parity, and the second ρ maps the even lanes back onto themselves: the linear layer fixes `D` exactly. Each active χ column keeps its difference with probability 1/4; consecutive rounds are correlated, and the measured rate is 2^-12 per round from every start round.
 
@@ -84,7 +85,7 @@ The 2^-12 rate was measured for single rounds at every start and for windows of 
 
 ### Proposed fixes
 
-The [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/) (2026-11-20) revises the shift offsets in the linear layers of the ZC-1280 and ZC-1536 permutations, which ZC-DMC also uses. It announces a revision of ZC-DM only; no ZC-DMC revision has been posted. The revision was not evaluated.
+The [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/) (2026-11-20) revises the shift offsets in the linear layers of the ZC-1280 and ZC-1536 permutations, which ZC-DMC also uses. The [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/) (2026-12-09) makes the same permutation changes in ZC-DMC. The revision was not evaluated; this entry concerns the Round 1 archive.
 
 ### Reproducing
 
@@ -106,7 +107,7 @@ Exploitation: Conditional 2^144 candidate trials with polynomial generation and 
 Credit: Zhongfeng Niu, Thomas Peyrin, Liu Zhang, and Chunning Zhou
 Date: 2026-11-02
 Original source: [Niu, Peyrin, Zhang, and Zhou's issue #37](https://github.com/ngcc-dev/ngcc-harness/issues/37)
-Follow-up source: [CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/NVJUXBKSSV4OQU7AZCYH5TGLLUUHH4FR/); [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/)
+Follow-up source: [CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/NVJUXBKSSV4OQU7AZCYH5TGLLUUHH4FR/); [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/); [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/)
 
 The ZC-1280-512 state has a 704-bit rate. The reported difference occupies eight distinct χ columns wholly in that rate and is fixed by the submitted linear layer. Each column requires two bit conditions for the difference to persist, giving an exact one-round rate of `2^-16` on a uniform state. A common legal prefix from the zero IV fixes eight capacity conditions; the next message block selects the rate bits. An exact affine construction then enforces the first three rounds, leaving a 274-dimensional family, or `2^273` distinct unordered message pairs. Sampling it costs polynomial work per pair.
 
@@ -114,7 +115,7 @@ ZC-DMC feeds back only capacity bits. After twelve successful rounds, the two ch
 
 ### Proposed fixes
 
-The [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/) (2026-11-20) revises the shift offsets in the linear layers of the ZC-1280 and ZC-1536 permutations, which ZC-DMC also uses. It announces a revision of ZC-DM only; no ZC-DMC revision has been posted. The revision was not evaluated.
+The [ZC-DM team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/FD53WOZRD7B4DESDOW563QRPKPC4O6NC/) (2026-11-20) revises the shift offsets in the linear layers of the ZC-1280 and ZC-1536 permutations, which ZC-DMC also uses. The [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/) (2026-12-09) makes the same permutation changes in ZC-DMC. The revision was not evaluated; this entry concerns the Round 1 archive.
 
 ### Reproducing
 
@@ -134,11 +135,13 @@ Discovery: Moderate
 Exploitation: An implementation that follows the specification computes a different function and reproduces none of the KATs; the twelve constants stay distinct, and no security consequence was identified
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)
 Date: 2026-11-19
-Follow-up source: [Yang et al.'s formal verification report, finding 4](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/7RGEIZ5TI5BTESVHWRVJMTQHX5CMYUB5/attachment/4/FormalVerificationReportonNGCCHashCandidates.pdf)
+Follow-up source: [Yang et al.'s formal verification report, finding 4](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/7RGEIZ5TI5BTESVHWRVJMTQHX5CMYUB5/attachment/4/FormalVerificationReportonNGCCHashCandidates.pdf); [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/)
 
 Table 1.1 (physical p. 9) lists the twelve round constants, and ι XORs c_i into A0[0] in round i = −11, …, 0 (Algorithms 1 and 2, Figure 1.3). The shared permutation headers (`lib/low/ZuD-1280/ZuD1280.h:25–36`, `ZuD-1536/ZuD1536.h:25–36`) define `rc8, rc7, rc6` = 0x120, 0x14, 0x60 and `rc4, rc3, rc2` = 0x380, 0xF0, 0x1A0, and the permutation applies `rc12` down to `rc1`. So c_−7, c_−6, c_−5 and c_−3, c_−2, c_−1 are each rotated by one position against the table's 0x60, 0x120, 0x14 and 0xF0, 0x1A0, 0x380; the other six constants agree.
 
 As shipped, every instance reproduces all 4,097 KAT_2_12 vectors. With only those six definitions put in the Table 1.1 order, every instance reproduces none.
+
+The [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/) (2026-12-09) corrects Table 1.1 to the order the implementation uses; the implementation is unchanged.
 
 ### Reproducing
 

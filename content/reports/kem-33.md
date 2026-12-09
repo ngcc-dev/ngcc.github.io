@@ -13,15 +13,18 @@ documents the submitted reference/in-tree-vector comparison in `kem-33/README.md
 Severity: Medium
 Status: Confirmed
 Layer: Side-channel
-Affected: QUBE reference KEM decapsulation; demonstrated on QUBE-256
+Affected: QUBE reference KEM decapsulation, demonstrated on QUBE-256; optimized QUBE-128, -256, -384 and -512 (`qube-1/3/4/5`)
 Discovery: Trivial
 Exploitation: Secret-seed-dependent execution trace; key recovery not demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; optimized trees reported by Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance
 Date: 2026-09-23
+Follow-up source: [Yan et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/K5A6JF2WDKVJW7LRQHGJNEI7EVHFVYX6/)
 
 `crypto_kem_dec` calls `qube_pke_decrypt`, which regenerates the private support from the persistent PKE seed on every decapsulation. `vect_sample_fixed_weight` draws until it has enough distinct positions and branches on rejected or duplicate positions (`src/ref/vector.c:89-108`). Its work therefore depends on the secret seed even for a fixed public ciphertext. The final FO comparison does not remove this timing dependence. No key-recovery attack from the trace is claimed; see `constant_time.md`.
 
 Follow-up analysis: FO re-encryption also samples from coins derived from recovered `m_prime` (`src/common/kem.c:155-160`, `src/ref/qube.c:124-136`). This resembles the setting of [Guo et al.](https://eprint.iacr.org/2021/1485.pdf), but their HQC/BIKE recovery attack has not been established for QUBE.
+
+The optimized decapsulation re-expands the support the same way: `qube_pke_decrypt` calls `qube_dk_pke_from_string` (`src/x86/qube-3/qube.c:233`, `src/x86/parsing.c:19–22`), whose sampler draws 24-bit values from SHAKE256 seeded with the stored seed, rejects values above a threshold and repeats on duplicate positions (`src/x86/vector.c:71–102`). Its XOF requests depend on the seed: over 256 fixed seeds per set, one request sufficed for 202, 137, 77 and 53 seeds at QUBE-128, -256, -384 and -512, and the rest needed two.
 
 Constant-time fix (moderate, hence Medium): store the expanded support in the private key instead of re-deriving it on every decapsulation, which changes the key format and storage, or sample it with a fixed number of draws and constant-time duplicate handling. Both are well-known techniques with moderate cost.
 
@@ -43,6 +46,14 @@ cc -std=c99 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections \
 ```
 
 It confirms different draw counts for two private seeds (254 versus 231 on this build). The source call chain is `src/common/kem.c:155` → `src/ref/qube.c:182-195` → `src/ref/vector.c:89-108`.
+
+For the optimized trees:
+
+```sh
+sh kem-33/reproduce_opt_ct_sampler.sh
+```
+
+It builds `qube-1/3/4/5` with the CMake flags (without `-flto`, so that the XOF call can be counted) and requires seed-dependent XOF request counts over 256 private seeds per set. It takes about a minute.
 
 ## kem-33-2: Decryption multiplication traverses secret support positions
 
@@ -203,21 +214,24 @@ NGCC_LONG=1 sh kem-33/reproduce_opt_rs_decoder.sh
 
 The script checks the source lines and builds the submitted optimized tree, and a copy with the three fixes, in a temporary directory. For each set it maps the single-error positions, decodes δ random errors and runs an AddressSanitizer build; QUBE-128 and the fixed copies are the controls. It then runs 20,000 honest QUBE-512 round trips in about two minutes. `NGCC_LONG=1` runs the three full counts above, which take about 7 minutes on 12 cores.
 
-## kem-33-8: A failed hash leaves optimized QUBE-384 and -512 encapsulation with zero coins
+## kem-33-8: A failed hash leaves optimized QUBE-384 and -512 encapsulation with zero coins and decapsulation with a zero rejection key
 
 Severity: Medium
 Status: Confirmed
 Layer: Implementation
 Affected: Optimized QUBE-384 and QUBE-512 (`qube-4`, `qube-5`; the unbuilt `qube-7`, `qube-8` share the code); optimized QUBE-128 and -256 return a mismatched key instead; reference implementation unaffected
 Discovery: Moderate
-Exploitation: If one hash allocation fails, encapsulation returns success with zero encryption coins and a shared secret computable from the public key and ciphertext; no remote way to force the failure is shown
-Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance; witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: If one hash allocation fails, encapsulation returns success with zero encryption coins and a shared secret computable from the public key and ciphertext; no remote way to force the failure is shown; one failed allocation while decapsulating an invalid ciphertext returns success with the all-zero key
+Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance; witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; decapsulation case reported in their 2026-12-08 post
 Date: 2026-11-30
 Original source: [Cao et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/7ZGS4AEPO4XLVU6LEDVDWPWXVBCP6M4W/)
+Follow-up source: [Yan et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/K5A6JF2WDKVJW7LRQHGJNEI7EVHFVYX6/)
 
 The optimized `crypto_kem_enc` zero-initialises the 96-byte `K_theta` (`src/common/kem.c:131`) and fills its first 64 bytes with the SHA3-512 `hash_g` (`:141`). It then overwrites the buffer with the contest's `pseudohash` and ignores its status (`:151`). The encryption coins `theta` are bytes 64–95 (`:152`), the shared secret is the first 64 bytes (`:157`), and the function returns 0 (`:182`). At QUBE-384 and -512, `pseudohash` takes its 768-bit branch, which returns without writing its output when its first `malloc` fails (`lib/api_pkc/auxfunc.c:286–290`).
 
 `theta` is then zero. The ciphertext's `u` equals that of the zero message encrypted with zero coins. XORing the two `v` components leaves the codeword of `m`, which the public decoder inverts. The returned key is `hash_g(hash_h(pk), m, salt)`. In both sets, failing that allocation once made encapsulation return 0 with exactly this key, computed from `pk` and `ct` alone, while the receiver's decapsulation disagreed. At QUBE-128 and -256 the keys are 32 bytes and `hash_g` fills all of `K_theta`, so the same failure leaves a secret but mismatched key. The reference implementation checks the hash status.
+
+Decapsulation has the same defect. The rejection key `K_bar` is zero-initialised (`kem.c:208`) and, when the shared secret is 64 bytes, filled by `pseudohash(512, …)` without a status check (`:255`); `pseudohash_512` returns before writing when an allocation fails (`auxfunc.c:229–233,246–250`). At QUBE-384 and -512, failing that allocation once while decapsulating an invalid ciphertext made `crypto_kem_dec` return 0 with the all-zero 64-byte key, while the same ciphertext without the fault gave a non-zero rejection key and a faulted honest decapsulation still agreed with the sender. QUBE-128 and -256 derive the rejection key with `sm3hash(256, …)`, which does not allocate.
 
 The failing allocation is a fixed-size buffer inside the contest's provisional helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.
 
@@ -225,9 +239,12 @@ The failing allocation is a fixed-size buffer inside the contest's provisional h
 
 ```sh
 sh kem-33/reproduce_opt_zero_theta.sh
+sh kem-33/reproduce_opt_zero_kbar.sh
 ```
 
 The script checks the source lines and builds the submitted optimized tree with `malloc` wrapped to fail exactly the first allocation of the size `pseudohash` requests. For each set it runs an unfaulted control and a faulted encapsulation, and recomputes the key from `pk` and `ct` as above. It takes about a minute.
+
+The second script fails exactly one allocation of the size the rejection-key `pseudohash` requests while decapsulating an invalid ciphertext, with an unfaulted control, a faulted honest decapsulation and QUBE-256 as the control set. It takes about 30 seconds.
 
 ## kem-33-9: Concurrent calls share the optimized PRNG context and PKE workspaces, leaving encapsulations that any eavesdropper decodes
 
@@ -259,3 +276,30 @@ NGCC_LONG=1 sh kem-33/reproduce_concurrent_state.sh
 ```
 
 The script checks the declarations, builds the four optimized sets with the CMake flags, and counts publicly decodable encapsulations, wrong keys and shared key pairs against serial controls. Counts vary with scheduling; it takes about 50 seconds, `NGCC_LONG=1` about 110.
+
+## kem-33-10: Optimized QUBE-256, -384 and -512 send the end of the encapsulated message unmasked
+
+Severity: Critical
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized QUBE-256, QUBE-384 and QUBE-512 (`qube-3/4/5`, built by the submitted CMake file); optimized QUBE-128, the unbuilt `qube-6/7/8` and the reference implementation unaffected
+Discovery: Trivial
+Exploitation: Any eavesdropper reads the last 8, 32 and 80 bits of the encapsulated message from each ciphertext, leaving 248, 352 and 432 unknown bits behind the session key; no search was run
+Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance
+Date: 2026-12-09
+Original source: [Yan et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/K5A6JF2WDKVJW7LRQHGJNEI7EVHFVYX6/)
+
+Encryption computes v = trunc(S·F⊤ + e, L) + C.Encode(m) (Fig. 2, physical p. 8). Every specified set has L = n1·n2 < r (Tables 1 and 2, physical pp. 10–11), so all of v is masked. The optimized qube-3/4/5 keep r but use longer codes: `PARAM_N1N2` is 42,240, 86,016 and 145,408 against `PARAM_N` 41,651, 82,757 and 135,851 (`src/x86/qube-{3,4,5}/parameters.h:14–17`). The mask is reduced modulo X^r − 1 (`qube-3/gf2x.c:42–71`) and `vect_truncate` does nothing when L > r (`src/x86/vector.c:299–315`), so the last 589, 3,259 and 9,557 bits of v are the codeword itself (`qube-3/qube.c:182–190`). The systematic Reed–Solomon encoder puts the message bytes in the last symbols (`reed_solomon.c:416`), and whole 128-bit copies of the last 1, 4 and 10 duplicated RM(1,7) blocks lie above bit r.
+
+Through the unmodified `kem_keygen` and `kem_enc`, decoding those blocks from the ciphertext returned the last 1, 4 and 10 bytes of m in 1,000 of 1,000 encapsulations per set; the next, masked symbol matched 1 to 6 times, about the chance rate. The shared secret is a prefix of pseudohash(m ‖ SM3(pk) ‖ salt) (`src/common/kem.c:144–157`), so m is its only secret input, and a candidate m is tested by re-encrypting it and comparing the result with the ciphertext. The remaining 2^248, 2^352 and 2^432 candidates are below the 256-, 384- and 512-bit targets. The PKE, which §5 offers for IND-CPA use (physical p. 25), is distinguished with advantage 1 from one ciphertext.
+
+Fix: use the Table 2 codes in qube-3/4/5 and check `PARAM_N1N2 <= PARAM_N` at compile time.
+
+### Reproducing
+
+```sh
+sh kem-33/reproduce_opt_tail_leak.sh
+NGCC_LONG=1 sh kem-33/reproduce_opt_tail_leak.sh
+```
+
+The script checks the source lines, builds qube-1/3/4/5 with the CMake flags and seeds the optimized PRNG through `prng_init`, which the API never calls. For 100 encapsulations per set (1,000 with `NGCC_LONG=1`) it reads the tail from the ciphertext alone, compares it with the true message, and confirms the key derivation and the re-encryption test. QUBE-128 and the first masked symbol are the controls. It takes about 45 seconds, or a minute with `NGCC_LONG=1`.

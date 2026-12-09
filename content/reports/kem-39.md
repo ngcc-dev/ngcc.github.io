@@ -331,3 +331,32 @@ LATTICE_ESTIMATOR_PATH=../lattice-estimator sage -python kem-39/reproduce_rank1_
 ```
 
 The witness builds the six x86 trees with `malloc` wrapped, fails one or all noise-PRF allocations, and decapsulates an invalid ciphertext with the `rkprf` allocation failing; unfaulted controls must keep k distinct polynomials and must not return the previous key. It takes about 25 seconds. With `NGCC_LONG=1` and fpylll it recovers `s_0` from `pk` at WeaverKEM-128 (about 16 minutes), requiring 8 of 8 decapsulations; for an unfaulted key the solver must find nothing. The estimator script reads (n, k, q, η1, dt) from `params.h` and needs lattice-estimator commit 53da598; it takes about 20 seconds.
+
+## kem-39-12: WeaverKEM-512 adds eight Montgomery products in 16 bits, so honest operations fail far above the stated failure rate
+
+Severity: High
+Status: Proof gap
+Layer: Implementation
+Affected: WeaverKEM-512 (Weaver-2048), reference and optimized implementations; WeaverKEM-128 and -256 multiply pointwise and are not affected
+Discovery: Moderate
+Exploitation: About one honest key generation or encapsulation in 2^63.7, and on average one decapsulation in 2^65.7, wraps and fails with every call returning 0; about 2^14 secret-dependent failures are expected in 2^80 honest decapsulations; none was observed and no key recovery was attempted
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-09
+Original source: [GitHub issue #156](https://github.com/ngcc-dev/ngcc-harness/issues/156)
+
+`polyvec_basemul_acc_montgomery` adds four base products with `poly_add` in `int16_t` and reduces once (reference `polyvec.c:492–498`, `poly.c:252`; optimized `polyvec.c:549–555`, `poly.c:285`). Each `basemul` coefficient sums two Montgomery products (`ntt.c:345–350`; `ntt7681_avx.c:456–460`), so an accumulated one sums eight. In A·ŝ, Aᵀ·r̂ and ŝᵀ·û (`indcpa.c:302,375,413`) one operand is in [0, q) and the other centred; each product lies in [−4284, 4284], so a sum can reach 34,272 and wrap by 2^16 ≡ −4088 mod q. tᵀ·r̂ (`:377`) stays below 32,509.
+
+From the exhaustive law of the shipped `montgomery_reduce`, an odd coefficient wraps with probability 6.39·10^-23 (even ones add 3.2·10^-25 per call): 2^-65.7 per call, 2^-63.7 per key generation or encapsulation. 15.7 million odd sums from 300 real keys and 12,000 round trips matched the law (P(|S| ≥ 20,480): 5.20·10^-4 measured and computed), without wrap or failure; both trees and an exact-sum copy gave identical outputs. With a real key, an in-range û that wraps one coefficient changed 131 of 512 decrypted bits, and one wrap's error in key generation, encryption or decryption failed 50 of 50 round trips.
+
+Table 3 (physical p. 18) states a failure rate of 2^-488.3, §3.3 (physical p. 21) requires at most 2^-128, and the q_D·δ term of Theorem 4.6 (physical p. 31) exceeds 1 near 2^66 queries. Decryption wraps depend on ŝ: across 36 keys the exact per-key rate ranged from 2^-75.5 to 2^-63.1, and about 10% of odd coefficients can wrap in each direction. No failure-based attack is shown.
+
+Fix: Barrett-reduce after each `poly_add` in `polyvec_basemul_acc_montgomery`, or accumulate in `int32_t` and reduce once, in both trees.
+
+### Reproducing
+
+```sh
+sh kem-39/reproduce_weaver512_acc_wrap.sh
+NGCC_LONG=1 sh kem-39/reproduce_weaver512_acc_wrap.sh
+```
+
+The script checks the cited lines, builds both trees outside the tree with their CMake flags and wraps the shipped function with a recorder and an exact copy. It requires an in-range wrong witness, the exact rates, 1,000 identical failure-free round trips per tree, a changed decryption for a chosen wrap, and failures for injected wraps against a clean control. It takes about 40 seconds; the long run adds 12,000 round trips per tree, measured tails and 36 per-key rates (about 2 minutes).

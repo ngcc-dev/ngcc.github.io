@@ -71,16 +71,21 @@
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
 <tr><th>Affected</th><td>All ten Phoenix-SM3 AVX2 parameter sets</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
-<tr><th>Exploitation</th><td>Per-key hash separation specified for the tweakable hashes is absent; no complete forgery or security-bit loss has been established</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
+<tr><th>Exploitation</th><td>Per-key hash separation specified for the tweakable hashes is absent; AVX2 and reference SM3 builds derive different public roots from one seed at all ten sets and reject each other's signatures; no forgery or single-key security loss has been established</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; 4-way paths and interoperability failure reported by Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance</td></tr>
 <tr><th>Date</th><td>2026-10-06</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/HVWF4FETH3YWXDV4F42FLWEDB47XINMU/">LK-PQC-Hunter's PKC Forum post</a></p>
-<p>Phoenix's tweakable hashes take <code>PK.seed</code> as an input (specification physical pp. 9–10). The reference SM3 <code>thash</code> and <code>prf_addr</code> continue from a state pre-absorbing that seed (<code>Reference_Implementation/Phoenix-SM3-512s/thash_sm3_simple.c:13–27</code>). AVX2 instead hashes <code>ADRS || input</code> or <code>ADRS || SK.seed</code> directly; its copied seeded state is unused (<code>Optimized_Implementation/avx2/Phoenix-SM3-512s-avx2/thash_sm3_simple.c:13–27</code>, <code>hash_sm3.c:21–32</code>). The certificate checks the scalar path; the x4/x8 paths are source-inspected but not part of its assertions. Thus the chain/tree hashes and address PRF are no longer separated by public key. Other uses of <code>PK.seed</code>, including message hashing, remain. The consequence for full signature security is unresolved, so no numerical attack claim is made.</p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/HVWF4FETH3YWXDV4F42FLWEDB47XINMU/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/KWNINM6AE4WLQBXHKK62M3K3EHDQZADD/">Yan et al.'s PKC Forum post</a></p>
+<p>Phoenix's tweakable hashes take <code>PK.seed</code> as an input (specification physical pp. 9–10). The reference SM3 <code>thash</code> and <code>prf_addr</code> continue from a state pre-absorbing that seed (<code>Reference_Implementation/Phoenix-SM3-512s/thash_sm3_simple.c:13–27</code>). AVX2 instead hashes <code>ADRS || input</code> or <code>ADRS || SK.seed</code> directly; its copied seeded state is unused (<code>Optimized_Implementation/avx2/Phoenix-SM3-512s-avx2/thash_sm3_simple.c:13–27</code>, <code>hash_sm3.c:21–32</code>). Thus the chain/tree hashes and address PRF are no longer separated by public key. Other uses of <code>PK.seed</code>, including message hashing, remain. The consequence for full signature security is unresolved, so no numerical attack claim is made.</p>
+<p>The 4-way routines the AVX2 signer uses do the same: <code>prf_addrx4</code> hashes <code>ADRS ‖ SK.seed</code> (<code>hash_sm3x4.c:109–134</code>) and <code>thashx4</code> hashes <code>ADRS ‖ input</code> through <code>pseudoXOFx4_avx2_aligned</code> (<code>thash_sm3_simplex4.c:11–42</code>). The 8-way routines are never called (<code>merkle.c:99</code> uses <code>treehashx4</code>). With one SK.seed and two PK.seed values, the scalar and 4-way outputs are identical at all ten sets, while the reference outputs differ.</p>
+<p>The AVX2 and reference SM3 trees therefore compute different functions. From the same seed every AVX2 SM3 build keeps PK.seed but derives another PK.root, and at 128f each implementation rejects the other's signature while both self-verify. Because chain values no longer depend on PK.seed, one SK.seed guess can be checked against the published chain values of many keys at the same address; with U keys this saves up to a factor U, the generic multi-key loss of a scheme without a per-key salt, which is not counted against the per-key level.</p>
 <h3 id="reproducing_2">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 sign-19/reproduce_avx2_findings.py --report-id sign-19-3
+sh sign-19/reproduce_sm3_avx2_seedless.sh
 </code></pre>
+<p>The second script builds each SM3 reference and AVX2 tree, checks the cited lines, requires the AVX2 scalar and 4-way hashes to ignore PK.seed (the reference must not), the same seed to give the same PK.seed and another PK.root at all ten sets, and 128f signatures to self-verify but fail across implementations. It takes about 50 seconds.</p>
 <h2 class="issue-heading" id="sign-19-4-a-256-bit-sm3-prehash-caps-message-retargeting-security">sign-19-4: A 256-bit SM3 prehash caps message-retargeting security</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
@@ -121,7 +126,7 @@
 <pre><code class="language-sh">python3 sign-19/reproduce_sm3_prf_disclosure.py
 </code></pre>
 <p>The script builds and uses all four submitted reference libraries, then prints only match counts, not secret material.</p>
-<h2 class="issue-heading" id="sign-19-6-reference-high-level-sm3-hashes-copy-past-their-digest-buffers">sign-19-6: Reference high-level SM3 hashes copy past their digest buffers</h2>
+<h2 class="issue-heading" id="sign-19-6-reference-high-level-sm3-hashes-copy-past-their-digest-buffers-and-clang-builds-reject-their-own-signatures">sign-19-6: Reference high-level SM3 hashes copy past their digest buffers, and Clang builds reject their own signatures</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
@@ -129,18 +134,20 @@
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
 <tr><th>Affected</th><td>Phoenix-SM3-384s/f and -512s/f reference implementations</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
-<tr><th>Exploitation</th><td>The hash helpers read 16 or 32 bytes beyond a 32-byte stack digest; a reviewed build copied digest-state bytes, with no secret disclosure shown</td></tr>
-<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>Under Clang 21 the four reference sets reject every signature they make, and each signature carries stack addresses; GCC 15.2 builds self-verify; no secret disclosure, forgery or key recovery is shown</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; Clang self-verification failure reported by Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance</td></tr>
 <tr><th>Date</th><td>2026-10-06</td></tr>
 </table></div>
-
+<p>Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/KWNINM6AE4WLQBXHKK62M3K3EHDQZADD/">Yan et al.'s PKC Forum post</a></p>
 <p>The reference <code>thash</code>, <code>thash_fin</code> and <code>prf_addr</code> helpers allocate a 32-byte SM3 output buffer and then copy <code>SPX_N</code> bytes from it (<code>Phoenix-SM3-512s/thash_sm3_simple.c:16–27,47–76</code>; <code>hash_sm3.c:20–37</code>). <code>SPX_N</code> is 48 bytes at the 384-bit level and 64 at the 512-bit level. The extra bytes are read from adjacent stack storage. Another local in these helpers is the completed SM3 state; in a reviewed build the copied excess duplicated digest-state bytes, not a secret. Stack layout is compiler-dependent, so that observation does not make the over-read safe in every build. The AVX2 helpers use an output-length-aware XOF instead, and the lower reference levels have <code>SPX_N≤32</code>.</p>
-<p>This is a source-confirmed out-of-bounds read on normal hash-helper calls. No secret disclosure, independently reproduced sanitizer trace, forgery or key recovery is demonstrated; Low reflects that evidence boundary.</p>
+<p>The excess bytes depend on the compiler. Built with Clang 21.1.8 at the submitted <code>-O3 -std=c99</code> flags on x86-64, <code>thash</code> keeps <code>outbuf</code> directly below the saved registers, so bytes 32 to <code>SPX_N−1</code> of every chain, tree and TFORS node are the caller's register values. Signing and verification call <code>thash</code> from different frames, and all four reference builds reject their own signature from KAT record 0 on. A Phoenix-SM3-384f signature carries about 1,250 eight-byte stack addresses, and a 512s signature about 116. GCC 15.2 builds of the same sources self-verify all ten KAT records, and their signatures contain no such words. Yan et al. saw the failure with Apple Clang on arm64.</p>
+<p>The over-read stops four parameter sets from working in a supported build and discloses process addresses. No secret disclosure, forgery or key recovery is demonstrated, hence Low.</p>
 <h3 id="reproducing_5">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 sign-19/certify_sm3_digest_overread.py
+sh sign-19/reproduce_sm3_clang_selfverify.sh
 </code></pre>
-<p>The certificate checks the digest and copy sizes in all four affected reference trees; it does not execute a signer.</p>
+<p>The certificate checks the digest and copy sizes in all four affected reference trees; it does not execute a signer. The second script builds the four references with GCC and with Clang, signs one message each, and requires the GCC build to self-verify with no stack-address words and the Clang build to reject its own signature with at least one. It takes about 70 seconds and skips without an x86-64 Clang (<code>/usr/bin/clang-21</code> or <code>NGCC_CLANG</code>).</p>
 <h2 class="issue-heading" id="sign-19-7-the-index-sampler-can-run-out-of-randomness-and-the-failure-is-ignored">sign-19-7: The index sampler can run out of randomness, and the failure is ignored</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
@@ -208,6 +215,51 @@
 <pre><code class="language-sh">python3 -B sign-19/reproduce_gwots_checksum_w.py
 </code></pre>
 <p>The script checks the cited lines. In a temporary directory it builds the reference, the AVX2 tree, and an AVX2 copy with only the width corrected. On KAT record 0, the reference must reproduce the submitted key and signature, and the corrected copy the submitted key. The AVX2 build must derive another <code>PK.root</code> and fail cross-verification in both directions. It takes about 20 seconds.</p>
+<h2 class="issue-heading" id="sign-19-10-the-eu-cma-theorems-single-tweak-sm-tcr-term-does-not-cover-the-gwotsc-counter">sign-19-10: The EU-CMA theorem&#x27;s single-tweak SM-TCR term does not cover the GWOTS+C counter</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>Phoenix specification, all parameter sets</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A tweakable hash meeting the theorem's assumptions admits zero-cost GWOTS+C forgeries; no Phoenix forgery with SHAKE256 or SM3 is shown</td></tr>
+<tr><th>Credit</th><td>Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance</td></tr>
+<tr><th>Date</th><td>2026-12-09</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/KWNINM6AE4WLQBXHKK62M3K3EHDQZADD/">Yan et al.'s PKC Forum post</a></p>
+<p>GWOTS+C compresses the signed n-byte message with md = F(PK.seed, cAddr, M), where cAddr carries the key-pair index and a 32-bit counter. The signer increments the counter until the checksum of md falls in [L, U]; the verifier accepts whatever counter the signature carries (Algorithms 2 and 3, physical pp. 16–17; reference <code>sign.c:331,335</code>, <code>gwots.c:151,160</code>). Theorem 7.1 (physical pp. 36–37) covers this step with 3·InSec^SM-TCR(F) + InSec^SM-DSPR(F), and the GWOTS+C argument (physical p. 18) reduces a same-encoding forgery to target-collision resistance. SM-TCR (Definition 8, physical p. 8) asks for a second preimage under the same tweak; a forgery that changes the counter changes the tweak. The specification gives no separate GWOTS+C reduction.</p>
+<p>Take an ideal F0 and set F = F0 except F(P, cAddr(kp, 2), M) = F0(P, cAddr(kp, 1), M ⊕ 1). For each fixed tweak, F is F0 with its message relabelled by a bijection, so its SM-TCR and SM-DSPR advantages stay negligible. Yet every honest GWOTS+C signature whose counter is 1, about 28% at the Phoenix-128f profile, is also valid for M ⊕ 1 with counter 2, at no cost. The theorem's hypotheses therefore do not imply the GWOTS+C security its proof uses.</p>
+<p>GWOTS+C messages in Phoenix are tree roots and TFORS keys the forger cannot choose, so this does not give a Phoenix forgery even for this F, and nothing follows for SHAKE256 or SM3 modelled as random oracles.</p>
+<p>Fix: Prove the GWOTS+C step under a target-collision notion quantified over all counter tweaks (or in the random-oracle model), and count counter trials and H_2 in the query bounds.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 -B sign-19/reproduce_gwots_counter_tweak.py
+</code></pre>
+<p>The script checks the cited verifier lines in the SHAKE and SM3 128f references, then runs GWOTS+C per Algorithms 2 and 3 with the Phoenix-128f profile and SHAKE256 as F0. It checks the relabelling on 256 messages and requires three counter-1 signatures to verify on M ⊕ 1 with counter 2 under F and to fail under F0. It takes under a second.</p>
+<h2 class="issue-heading" id="sign-19-11-a-failed-allocation-in-the-avx2-sm3-hash-yields-a-valid-signature-that-allows-grafting-forgeries">sign-19-11: A failed allocation in the AVX2 SM3 hash yields a valid signature that allows grafting forgeries</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All ten Phoenix-SM3 AVX2 parameter sets; forgery run at Phoenix-SM3-128f</td></tr>
+<tr><th>Discovery</th><td>Non-trivial</td></tr>
+<tr><th>Exploitation</th><td>One signature made while a 32- or 64-byte allocation fails, plus any ordinary signature through the same top-layer key, lets anyone sign new messages; 2^22 counter trials in our 128f run</td></tr>
+<tr><th>Credit</th><td>Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance; grafting forgery by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-09</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/KWNINM6AE4WLQBXHKK62M3K3EHDQZADD/">Yan et al.'s PKC Forum post</a></p>
+<p>The AVX2 SM3 signer computes its 4-way chain, tree and TFORS hashes with <code>thashx4</code>, which calls <code>pseudoXOFx4_avx2_aligned</code> (<code>thash_sm3_simplex4.c:38</code>). That <code>void</code> function allocates a 32-byte buffer per lane (64 bytes at n = 48, 64) and, if one allocation fails, frees the others and returns without writing its outputs (<code>pseudoXOF_avx2.c:68–76</code>). The caller continues with whatever the node buffers held. A 128f signature makes 134,336 such allocations.</p>
+<p>We failed one allocation at a time. When the failure is in the layer-15 tree computation, the stale node enters both the root and the authentication path, so the signature verifies, but the top-layer GWOTS+C key signs a non-canonical root. Every ordinary signature through that key carries the canonical one-time signature, so an observer holds two one-time signatures on different messages. The lower chain value of each pair lets the attacker sign any encoding that dominates both, as in the grafting fault attack on SPHINCS (Castelnovi, Martinelli and Prest, PQCrypto 2018). The attacker builds its own hypertree below the top under the victim's PK.seed, picks messages that route through that key (2^4 tries), and searches counters for its own layer-15 root.</p>
+<p>At 128f our run needed 24 own signatures and 3,994,772 counter trials, and the grafted signature on an unsigned message verified under the victim's key. Per-trial success was 2^-25.6 for this pair and about 2^-37 at the median sampled fault. For random encoding pairs the median cost is about 2^53 at 192f, 2^65 at 256f, 2^72 at 384s and 2^116 at 512s, all below the levels. The grafted key keeps signing new messages without further faults. The allocation size is fixed and the attacker cannot cause it. The scalar <code>sm3_xof</code> also drops the contest <code>pseudoXOF</code> status (<code>sm3_drng.c:229–233</code>).</p>
+<p>Fix: Use stack buffers in <code>pseudoXOFx4_avx2_aligned</code>, and propagate any hash failure so that signing aborts.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-19/reproduce_avx2_alloc_graft.sh
+NGCC_LONG=1 sh sign-19/reproduce_avx2_alloc_graft.sh
+</code></pre>
+<p>The witness builds Phoenix-SM3-128f-avx2 with a <code>malloc</code> wrapper, signs once honestly and once with allocation 123,655 failing, and requires both signatures to verify with different top-layer roots. It then grafts, and requires the attacker's own signature to fail before grafting, the grafted one to verify on the new message, and the same bytes to fail on the victim's message. About 7 seconds; NGCC_LONG=1 rescans 1,060 positions (about 50 seconds).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -62,15 +62,17 @@ The wrapper clones and verifies the pinned attack commit, builds its public-rela
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: DARTS128, DARTS256 and DARTS512 reference versus AVX2 implementations
+Affected: DARTS128, DARTS256 and DARTS512 reference versus AVX2 implementations; DARTS512 reference versus AVX2 in the FIPS202 additional implementation
 Discovery: Moderate
 Exploitation: Honest signatures from either implementation fail verification in the other; no forgery or key recovery follows
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; FIPS202 scope by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-10-06
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PHSEM2FMDUS6IKY4N3GQCIZLFJEWMIVK/)
-Follow-up source: [DARTS version 2.0 announcement](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6V6TNUOGT6DIGDGNEONV7PVACXWUONM4/)
+Follow-up source: [DARTS version 2.0 announcement](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6V6TNUOGT6DIGDGNEONV7PVACXWUONM4/); [GitHub issue #157](https://github.com/ngcc-dev/ngcc-harness/issues/157)
 
 The reference `poly_uniform` initially squeezes nine blocks and retains leftovers using `% 16` (`poly.c:917–945`). AVX2 initially squeezes seven blocks, then uses `% Q_BITS` in its scalar path and a separate four-way refill path (`poly.c:1266–1355`). These differences are consistent with divergent `ExpandA` matrices: the first-record public keys in the submitted reference and AVX2 KATs share their seedA prefix and diverge immediately afterward at all three tiers. The forum reports mutual rejection of honest cross-implementation signatures at all three tiers, 4/4 seeds, while each build verifies its own signatures. Our certificate confirms the divergent source paths, not that runtime experiment. The specification does not fix the `PolyUniform` squeeze schedule, so this is an implementation interoperability finding, not a design or forgery claim.
+
+The SHAKE-based additional implementation (`Additional_Implementation/DARTS_FIPS202`) has the same defect at DARTS512 only. Its reference `poly_uniform` squeezes 14 SHAKE128 blocks first and carries leftover bytes into each refill (`poly.c:925–953`). The AVX2 tree expands all four matrix polynomials through `poly_uniform_4x` (`polymat.c:18–42,55–79`), which squeezes 7 blocks and parses each refill block from bit 0 (`poly.c:1302–1356`). Key generation, signing and verification all re-expand A from the seed. Each tree verifies its own signatures and rejects every signature from the other, 0 of 20 in each direction, while DARTS128 and DARTS256 cross-verify. The submitted FIPS202 KAT follows the AVX2 schedule, so the reference verifier rejects all 100 records of `PQCsignKAT_6016.rsp`. A reference copy with the AVX2 schedule accepts both.
 
 ### Proposed fixes
 
@@ -80,7 +82,10 @@ The forum reports that changing AVX2's expansion read pattern restores reference
 
 ```sh
 python3 sign-08/reproduce_expanda_mismatch.py
+sh sign-08/reproduce_fips202_expanda.sh
 ```
+
+The second script builds the six FIPS202 trees with the Makefiles' flags and a fixed-stream `randombytes`, signs 20 fresh keys per tree and cross-verifies them. Controls are own-tree verification, flipped signatures, the DARTS128 and DARTS256 cross-checks and a reference copy with the AVX2 schedule; it also checks the submitted FIPS202 KAT when present. It needs an AVX2 CPU and takes about 30 seconds.
 
 ## sign-08-4: AVX2 DARTS-512 samples its signing secret from 256 seed bits
 

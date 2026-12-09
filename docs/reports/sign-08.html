@@ -74,21 +74,24 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>DARTS128, DARTS256 and DARTS512 reference versus AVX2 implementations</td></tr>
+<tr><th>Affected</th><td>DARTS128, DARTS256 and DARTS512 reference versus AVX2 implementations; DARTS512 reference versus AVX2 in the FIPS202 additional implementation</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
 <tr><th>Exploitation</th><td>Honest signatures from either implementation fail verification in the other; no forgery or key recovery follows</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; FIPS202 scope by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-10-06</td></tr>
 </table></div>
 <p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PHSEM2FMDUS6IKY4N3GQCIZLFJEWMIVK/">LK-PQC-Hunter's PKC Forum post</a>
-Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6V6TNUOGT6DIGDGNEONV7PVACXWUONM4/">DARTS version 2.0 announcement</a></p>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6V6TNUOGT6DIGDGNEONV7PVACXWUONM4/">DARTS version 2.0 announcement</a>; <a href="https://github.com/ngcc-dev/ngcc-harness/issues/157">GitHub issue #157</a></p>
 <p>The reference <code>poly_uniform</code> initially squeezes nine blocks and retains leftovers using <code>% 16</code> (<code>poly.c:917–945</code>). AVX2 initially squeezes seven blocks, then uses <code>% Q_BITS</code> in its scalar path and a separate four-way refill path (<code>poly.c:1266–1355</code>). These differences are consistent with divergent <code>ExpandA</code> matrices: the first-record public keys in the submitted reference and AVX2 KATs share their seedA prefix and diverge immediately afterward at all three tiers. The forum reports mutual rejection of honest cross-implementation signatures at all three tiers, 4/4 seeds, while each build verifies its own signatures. Our certificate confirms the divergent source paths, not that runtime experiment. The specification does not fix the <code>PolyUniform</code> squeeze schedule, so this is an implementation interoperability finding, not a design or forgery claim.</p>
+<p>The SHAKE-based additional implementation (<code>Additional_Implementation/DARTS_FIPS202</code>) has the same defect at DARTS512 only. Its reference <code>poly_uniform</code> squeezes 14 SHAKE128 blocks first and carries leftover bytes into each refill (<code>poly.c:925–953</code>). The AVX2 tree expands all four matrix polynomials through <code>poly_uniform_4x</code> (<code>polymat.c:18–42,55–79</code>), which squeezes 7 blocks and parses each refill block from bit 0 (<code>poly.c:1302–1356</code>). Key generation, signing and verification all re-expand A from the seed. Each tree verifies its own signatures and rejects every signature from the other, 0 of 20 in each direction, while DARTS128 and DARTS256 cross-verify. The submitted FIPS202 KAT follows the AVX2 schedule, so the reference verifier rejects all 100 records of <code>PQCsignKAT_6016.rsp</code>. A reference copy with the AVX2 schedule accepts both.</p>
 <h3 id="proposed-fixes_1">Proposed fixes</h3>
 <p>The forum reports that changing AVX2's expansion read pattern restores reference-KAT verification. The DARTS team later announced that version 2.0 resolves consistency issues between the reference and optimized implementations, without identifying this ExpandA mismatch specifically. These proposals and reported changes are recorded without evaluating the revised candidate.</p>
 <h3 id="reproducing_2">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 sign-08/reproduce_expanda_mismatch.py
+sh sign-08/reproduce_fips202_expanda.sh
 </code></pre>
+<p>The second script builds the six FIPS202 trees with the Makefiles' flags and a fixed-stream <code>randombytes</code>, signs 20 fresh keys per tree and cross-verifies them. Controls are own-tree verification, flipped signatures, the DARTS128 and DARTS256 cross-checks and a reference copy with the AVX2 schedule; it also checks the submitted FIPS202 KAT when present. It needs an AVX2 CPU and takes about 30 seconds.</p>
 <h2 class="issue-heading" id="sign-08-4-avx2-darts-512-samples-its-signing-secret-from-256-seed-bits">sign-08-4: AVX2 DARTS-512 samples its signing secret from 256 seed bits</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

@@ -191,6 +191,29 @@ sh sign-34/reproduce_delta2_selection.sh
 NGCC_LONG=1 sh sign-34/reproduce_sampler_zero_sign.sh
 </code></pre>
 <p>The script checks the six trees' source and machine code, then signs 10,000 messages (about 90 s; <code>NGCC_LONG=1</code>: 100,000, about 11 min) while recording only the branch outcome. Controls: honest verification, an unrelated key, and s1 against the x1 signs.</p>
+<h2 class="issue-heading" id="sign-34-8-delta1-takes-its-cosine-from-a-polynomial-for-cosc-on-the-unreduced-centre-not-cos2c">sign-34-8: Delta1 takes its cosine from a polynomial for cos(c) on the unreduced centre, not cos(2πc)</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>YuanYang.DSA-512, -1024 and -2048, reference and optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Honest-signing measurement of a centre-dependent Delta1 error of order 10^-7 per sampling attempt; no observable bias, key recovery or forgery</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-09</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/154">GitHub issue #154</a></p>
+<p>The first rejection step of Sample, Delta1, removes the centre-dependent normalisation that RingSamp introduces. Algorithms 12 and 13 multiply by <code>1 + (2cos(2πc) − 2)/(r^-1 + r + 2)</code>, and Algorithm 13, step 2 computes <code>a ← cos(2πc)</code> (Section 4.2.2, physical p. 19); the specification calls this the correction that lets the hybrid sampler work under the weak-smoothness condition (p. 16). <code>theta_div_q62()</code> takes its cosine from <code>fpr_cos_2pi_q62()</code> (reference <code>sign.c:101–117</code>, call at <code>:113</code>; optimized <code>sign.c:102,111</code> at 512 and <code>:88</code> at 1024 and 2048).</p>
+<p><code>fpr_cos_2pi_q62()</code> (reference <code>fpr.c:466–477</code>, optimized <code>fpr.c:468–479</code>, the same code in all six trees) squares the raw centre into an unsigned Q2.62 word and evaluates a Taylor polynomial of cos(x) (<code>fpr.c:350</code>, Horner step <code>:379</code>). There is no 2π factor and no reduction modulo 1: it returns cos(c) for 0 ≤ c &lt; √2 and unrelated values for negative centres and once c² ≥ 2, where the square wraps and the Horner step overflows. On 4,000,001 centres in [−2000, 2000] it misses cos(2πc) by more than 0.01 for 99.5%, by up to 3, while the same file's <code>fpr_cos_2pi()</code> stays within 1.4·10^-12. The reference and optimized trees return different wrong values.</p>
+<p>In honest signing with the unmodified reference trees at their Makefile flags, 97.7–99.0% of calls have |c| &gt; √2, and at 512 about 43% return more than 1, which clamps the factor to 1. Per sampling attempt the cosine error shifts ln Delta1 by a centre-dependent amount with standard deviation 5.9·10^-8, 8.8·10^-8 and 1.2·10^-7 at 512, 1024 and 2048. At 512, where the stored constant is exact, the specified correction itself varies with standard deviation 4.2·10^-8. Theorem 5.2 and Table 4 (p. 30) bound the sampler's Rényi divergence over <code>C_s ~ 2^80</code> samples assuming this factor is removed, so the proof does not cover the implemented sampler at any set; the query range still covered has not been computed. The rejection rate moves by about 10^-6 per attempt, every signature verifies, and an effect of this size is far too small to measure.</p>
+<p>Fix: evaluate cos(2πc) on the reduced centre, as <code>fpr_cos_2pi</code> does.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-34/reproduce_theta_cosine.sh
+NGCC_LONG=1 sh sign-34/reproduce_theta_cosine.sh
+</code></pre>
+<p>The script tests <code>fpr_cos_2pi_q62</code> from all six trees, built with their Makefile flags, against cos(2πc), with <code>fpr_cos_2pi</code> as the control. It then links the unmodified reference trees with a read-only <code>--wrap</code> recorder and signs 300, 150 and 100 messages; the first signature must match an unwrapped build and every signature must verify. It takes about 16 seconds; <code>NGCC_LONG=1</code> signs 2,000, 1,000 and 500 messages (about 40 seconds).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
