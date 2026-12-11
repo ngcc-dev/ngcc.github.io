@@ -218,3 +218,32 @@ NGCC_LONG=1 sh sign-24/reproduce_regularity_planting.sh
 ```
 
 The witness builds copies of all four trees, checks the full-size identity with honest and altered-message controls, then grinds and verifies the scaled forgery (about 50 seconds). `NGCC_LONG=1` adds a 2^20-trial rate measurement against a one-root control.
+
+## sign-24-9: The single-code commitment pads Sigurd-128 and -512 with only Q_VC random coefficients, so a few signatures reveal the witness
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: Sigurd-128 and Sigurd-512 specification (Table 2); the reference and optimized trees use the same tail lengths
+Discovery: Moderate
+Exploitation: With the encoder replaced by the specified single code, the submitted signer's witness was recovered from 4 (Sigurd-128) or 5 (Sigurd-512) ordinary signatures and fresh-message forgeries were accepted
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; end-to-end witness recovery and forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #179](https://github.com/ngcc-dev/ngcc-harness/issues/179)
+
+Algorithm 4.1 (physical p. 19) commits to one Reed–Solomon codeword padded with Q_VC + r random coordinates, which Appendix A.2 (pp. 52–53) needs to hide the Q_VC opened symbols and U(z); here r is the extension degree, 1 in Sigurd's hybrid F_sVOLE^(2^ιτ, 1, n+B) (p. 26), so p. 53 asks for uniformity over Q_VC + 1 values. Table 2 (p. 30) gives TAIL_LEN = 175, 193 and 293, of which tΣ + 5 are masks that other signature fields fix: aux_s through p_poly_s and the syndrome (Sigurd-128 `sig_core.c:1593`), r̂ through G = E + ζF (`:1441–1448`). That leaves 160, 172 and 256 padding coefficients against Q_VC = 160, 171 and 256, as `EXTRA_RANDOM_TAIL = opennum` sets at Sigurd-128 and -512 (`sig_core.h:43`, `:62`; optimized `:28`, `:42`).
+
+At those two sets the dual weights λ_x = 1/(x^j0 · Π_{y≠x}(x − y)) over the opened points and z cancel every padding monomial, so Σ λ_x U(x) is affine in the 6n witness bits: 160 or 512 equations per signature. With the syndrome and one-hot rows the rank reaches 1,302 after 4 signatures and 5,676 after 5.
+
+In the submitted reference code with only `RS_encode` replaced by one code of length N at g^(p+1), a solver given the public key, messages and signatures recovered the witness for three keys per set; its fresh-message forgeries were accepted, and moving one witness block made a forgery reject. Sigurd-256 (172 coefficients) and a Sigurd-128 copy with 161 cancel all but one padding monomial, and their systems are inconsistent. The submitted 32-chunk encoder is not one code; this defect remains once the encoding follows Algorithm 4.1.
+
+Fix: Pad with Q_VC + 1 coefficients at Sigurd-128 and -512 (TAIL_LEN 176 and 294), as Sigurd-256 does.
+
+### Reproducing
+
+```sh
+sh sign-24/reproduce_tail_deficit.sh
+NGCC_LONG=1 sh sign-24/reproduce_tail_deficit.sh
+```
+
+The witness replaces only the encoder in temporary copies, signs through the tree's API, solves from public data and forges with the tree's `Prover` (about 40 seconds). Controls: a one-block-altered forgery, Sigurd-256, and Sigurd-128 with 161 coefficients. `NGCC_LONG=1` uses three keys.

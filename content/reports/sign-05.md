@@ -268,3 +268,32 @@ NGCC_LONG=1 sh sign-05/reproduce_chall3_degree.sh
 ```
 
 The script checks the cited lines in all 28 trees and counts chall3 bits with the shipped decoder. Per reference set, the QuickSilver prover and verifier accept d planted values but no random admissible Δ; one coefficient fewer plants only d − 1; SM4th-d3 and uBlockith-d3 accept an honest proof. A GF(2^14) model compares the grind with key search. About 70 seconds; `NGCC_LONG=1` tests 32 random Δ per check, not 4.
+
+## sign-05-10: The VOLEHash pad reuses the second QuickSilver mask, so each degree-3 signature exposes λF bits of a cubic function of the witness
+
+Severity: Critical
+Status: Probable
+Layer: Implementation
+Affected: The ten degree-3 SM4th, uBlockith and Vistrutith sets, reference and optimized implementations (nine reference sets run)
+Discovery: Moderate
+Exploitation: Each honest signature gives λF public cubic equations in the extended witness; linearization needs at most 2^22.6–2^26.7 signatures and 2^90–2^107 bit operations; only 18-bit windows were solved, with the other witness bits given
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #178](https://github.com/ngcc-dev/ngcc-harness/issues/178)
+
+The signer commits ℓ̂ = ℓ + dλF + B VOLE bits u (Sign line 6, physical p. 60). VOLEHash hashes u[0, ℓ + (d − 1)λF) and xors the last λF + B bits on as a one-time pad, which makes it hiding (pp. 30–31, Lemma 2). The QuickSilver masks are u*0 = u[ℓ, ℓ + λF) and u*1 = u[ℓ + λF, ℓ + 2λF), with ã2 = ZKHash(a2 ∥ u*1) (pp. 58, 60, 71, 92). The code xors the pad from bit ℓ + λF (`sm4th_d3_128f_loose/universal_hashing.c:377`, `ublockith_d3_256f/universal_hashing.c:421`, `vistrutith_d3_512f/universal_hashing.c:325`, and the batched and λF = 160 copies), so with d = 3 its first λF bits are u*1 (`sm4th_sm4_128.c:788,804–805`) and the last λF bits of u are unused.
+
+A signature thus publishes 3λF + B masked bits (ã1, ã2, ũ) driven by 2λF + B mask bits. Given the Q, Δ, d, chall1 and chall2 that any verifier recomputes, λF fixed combinations of them are a public function of the extended witness. On signatures accepted by `sig_verify`, the mask map had rank 272 of 400 (SM4th-d3-128f-lo), 336 of 496 (-ti), 528 of 784 (uBlockith-d3 and -EM-d3-256f) and 1,040 of 1,552 (Vistrutith-d3-512f). The true witness always reproduced the check bits, while another key's witness and one-bit changes never did. With the pad at ℓ + 2λF, the rank was full and signatures verified. The check bits have degree 3 in the witness bits.
+
+Linearizing over all monomials of degree at most 3 gives the costs above, below the 128-, 256- and 512-bit levels. With all other witness bits given, 18 unknown bits of three encryption words, and of three key-schedule words, were solved exactly from 9 signatures each. The full system was not built or solved.
+
+Fix: xor the pad from bit ℓ + (d − 1)λF in `vole_hash` and all its variants.
+
+### Reproducing
+
+```sh
+sh sign-05/reproduce_volehash_pad.sh
+NGCC_LONG=1 sh sign-05/reproduce_volehash_pad.sh
+```
+
+The script checks the cited lines in all 28 trees, signs and verifies through the ICCS API while recording the verifier's values, and compares the check bits for the true witness, another key's witness and one-bit changes; the control moves the pad to ℓ + 2λF. It takes about 45 seconds; `NGCC_LONG=1` runs nine sets, three controls, a degree test and both windows (about 25 minutes).

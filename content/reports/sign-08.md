@@ -31,19 +31,21 @@ The check verifies the DARTS-512 algorithm on physical PDF pages 4, 8, and 12–
 Severity: Critical
 Status: Confirmed
 Layer: Design
-Affected: DARTS-128 as specified and implemented; the other parameter sets were not tested
+Affected: DARTS-128 as specified and implemented (Confirmed); DARTS-256 and DARTS-512 as specified and implemented, in the reference, AVX2, NEON and FIPS202 trees (Probable scope extension, leakage measured but no key recovered)
 Discovery: Non-trivial
-Exploitation: About 20–30 million public signatures, followed by seconds of CPU work
-Credit: Bing Shi <roadicing@gmail.com>
+Exploitation: About 20–30 million public signatures at DARTS-128, followed by seconds of CPU work; an estimated 2^25–2^27 public signatures at DARTS-256 and DARTS-512 (not run)
+Credit: Bing Shi <roadicing@gmail.com>; extension to DARTS-256 and DARTS-512 by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-09-26
 Original source: [Shi's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/62AUZI56IWGEN34OQTD6Z2U6APFMRYWC/) and [public proof of concept](https://github.com/roadicing/darts-key-recovery-attack/tree/5df01ac2b3e4b7a804fae5b3c5b4f8ad531cdaff)
-Follow-up source: [Martin Feussner's independent DARTS-128 recovery](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/J7RWJSD6H5IBCXDBD2XSHKCKGARBT6TA/), [the DARTS team's confirmation](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/3XGOCUUIBO5UJ5C4GQKIIWR3AHAQNI2X/), and [version 2.0 announcement](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6V6TNUOGT6DIGDGNEONV7PVACXWUONM4/)
+Follow-up source: [Martin Feussner's independent DARTS-128 recovery](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/J7RWJSD6H5IBCXDBD2XSHKCKGARBT6TA/), [the DARTS team's confirmation](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/3XGOCUUIBO5UJ5C4GQKIIWR3AHAQNI2X/), [version 2.0 announcement](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6V6TNUOGT6DIGDGNEONV7PVACXWUONM4/), and [GitHub issue #181](https://github.com/ngcc-dev/ngcc-harness/issues/181)
 
 Step 9 of Algorithm 7 accepts every signing attempt when the hidden branch bit is `b=1`, but for `b=0` accepts only when `Comp_d(omega) = Comp_d(omega+c alpha)`. Because `omega=A round(y)`, this asymmetric restart tilts the joint distribution of the published challenge and rounded response by a small key-dependent multiple of the sparse secret. Shi separates that impulse train from a smooth fixed bias, then enumerates the few uncertain coefficients and checks candidates with the exact public relation `e=(q+1)/2 beta-A s mod q`, requiring ternary `e`.
 
 We replayed the pinned PoC's accumulators from 20,000,000 DARTS-128 signatures. The collector derives them only from decoded public signature fields. The full data estimated 19,983,582 samples, measured a `656.87`-sigma signal, and recovered all secret polynomials after 40,342 public-relation candidates. The recovered bytes before the independent signing seed matched the submitted secret-key control exactly. Setting that irrelevant seed to zero still produced a fresh-message signature accepted by the untouched submitted verifier; changing one message byte was rejected. This is therefore equivalent signing-key recovery and an EUF-CMA forgery, not merely a distinguisher.
 
 Feussner independently reports full DARTS-128 recovery and fresh-message forgery from 17,000,000 signatures using negacyclic normal equations, ternary classification, and Kannan/BKZ completion. The DARTS team confirms that both attacks exploit the same omitted factor `2` in Step 9.
+
+Extended on 2026-12-11: DARTS-256 and DARTS-512 run the same Step 9 (`sign.c:187–199`, identical in the reference, AVX2 and NEON trees and present in the six FIPS202 copies; every `poly_mul_1_b` yields `(1-b)c`), and the derivation of Eq. (6) (physical p. 12) states that only `b=0` attempts can fail it. With `(tau,d,q)` = (59, 9, 130817) and (115, 10, 260609), a `b=0` attempt restarts with probability `1-(1-2^d/q)^tau` = 0.207 and 0.364, which reproduces Table 2's `Mcomp` (p. 13). Instrumented reference signers restarted 452 of 2,364 and 570 of 1,653 `b=0` attempts and none of 2,462 and 1,632 `b=1` attempts. In two runs of 40,000 signatures per set, the decoded sum `T = sum z1*c(x^-1)` correlated with the secret `(s0,s1)` at r = −0.11 to −0.14 (Z = −4.2 to −5.5, 1,536 coefficients) and r = −0.13 (Z = −7.2 and −7.4, 3,072 coefficients). An unrelated key gave |Z| ≤ 2.4, and a `(1-2b)c` comparison gave |Z| ≤ 1.1. Rounding `T` coefficient by coefficient, without the bias separation or completion used above, would need about 2^26 signatures at either set to get every coefficient right with probability 1/2; the same estimator gives 2^24.9 at DARTS-128, where the recoveries above used 17–20 million. No DARTS-256 or DARTS-512 key was recovered.
 
 ### Proposed fixes
 
@@ -56,6 +58,13 @@ make -C sign-08 exploit-key-recovery
 ```
 
 The wrapper clones and verifies the pinned attack commit, builds its public-relation checker against this repository's archived DARTS-128 source, replays the published accumulators, and tests a fresh signature with the recovered key. It requires Git, a C compiler, and a Python interpreter with NumPy; set `NGCC_SAGE_PYTHON` when NumPy is available only in a Sage environment. The original 20-million-signature collection is not repeated.
+
+```sh
+sh sign-08/reproduce_restart_bias_all_sets.sh
+NGCC_LONG=1 sh sign-08/reproduce_restart_bias_all_sets.sh
+```
+
+The second script counts Step 9 restarts by `b` in temporary instrumented copies of the three reference sets, 1,000 signatures each, with a `(1-2b)c` control, in about 80 seconds. `NGCC_LONG=1` adds the 40,000-signature correlation at DARTS-256 and DARTS-512 with unrelated-key and `(1-2b)c` controls (19 minutes on two cores); it does not attempt key recovery.
 
 ## sign-08-3: Reference and AVX2 DARTS expand different public matrices
 

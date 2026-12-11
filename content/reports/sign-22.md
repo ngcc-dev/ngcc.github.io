@@ -94,18 +94,21 @@ The checked run measured bias `7.025e-4`, versus the exact raw-CDT value `6.3322
 Severity: Critical
 Status: Confirmed
 Layer: Design
-Affected: A deterministic Rhyme-SHAKE-128 completion using the specification's stated closed-form boundary and a central-first fixed order; the submitted SHAKE signer is excluded
+Affected: A deterministic Rhyme-SHAKE completion at all four levels (128, 256, 384 and 512) using the specification's stated closed-form boundary and a central-first fixed order; the submitted SHAKE signers are excluded, and Rhyme-SM3 completions were not run
 Discovery: Hard
-Exploitation: At most 40,000 chosen-message signatures, followed by seconds of regression
-Credit: Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance
+Exploitation: At most 40,000 (Rhyme-SHAKE-128), 100,000 (-256 and -384) or 120,000 (-512) chosen-message signatures, followed by seconds of regression
+Credit: Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance; extension to Rhyme-SHAKE-256, -384 and -512 by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; recovery and forgery at those levels by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-10-01
 Original source: [Feussner's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/3FOEXR4RO5COXIJ7RQZH2GSXCTAH7V3R/) and [pinned public analysis and reproducer](https://github.com/martinfeussner/NGCC-Signature-Audit/tree/83360df0c060f54c327754a7baa3d7be10acfeeb/Rhyme)
+Follow-up source: [GitHub issue #183](https://github.com/ngcc-dev/ngcc-harness/issues/183)
 
 Appendix A (physical pp. 63–64) first states the correct cumulative-envelope condition for Rhyme's sequential rejection sampler, but then derives a boundary expression and expressly calls that closed form a valid upper bound. It is not: for Rhyme-128 the formula gives about `10^-5`, while the preceding condition needs about `1.002`. Algorithm 3 also requires a fixed enumeration order without defining it. Using that specification-sanctioned closed form with a deterministic central-first order makes the sampler strongly order-dependent: the sampled offset is usually close to the negative public challenge, so each signature exposes a noisy linear equation in the four-polynomial secret tail.
 
 Negacyclic least-squares regression recovers all 1,024 tail coefficients from at most 40,000 chosen-message signatures. The recovered public relation then gives a zero-commitment signature on a fresh message, accepted by the pristine submitted verifier. Our deterministic replay used a fixed key tag and preset checkpoints: all 50,000 generated signatures passed the pristine verifier and decoder, exact recovery held at the preset 30,000-signature checkpoint, the fresh-message forgery was accepted, and wrong-message, perturbed-tail, and wrong-key controls were rejected. The attack harness patches `encoding.c` in its scratch signer to restart the roughly 10% of signing attempts whose encodings do not fit; the verifier used for the forgery remains pristine.
 
 This is a break of a deterministic implementation permitted by one of the submitted specification's conflicting prescriptions, not of the pristine submitted signer. Critical severity rests on the specification explicitly presenting the vulnerable closed form as a valid upper bound; the earlier cumulative condition points to the safe choice instead. The submitted SHAKE source uses ascending arrays and `M = 1.002214572...`, which satisfies the required envelope for its operational CDT distribution; the same-key safe-envelope control does not recover the tail or forge.
+
+Extended on 2026-12-11: the closed form is undersized at every level. Evaluated on the shipped tables (`include/params_tables.h`, standard-deviation convention), it is at most 9.4e-6, 2.0e-6, 2.4e-6 and 2.6e-6 at Rhyme-SHAKE-128, -256, -384 and -512, while the cumulative condition needs 1.00194, 1.00103, 1.00102 and 1.00053; the shipped `RHYME_M_Q60` values (1.00221, 1.00113, 1.00112 and 1.00057) meet it. With that M and a central-first order, `Sample_Z` accepts the first in-range candidate (`src/sampler.c:371–389`), so `v=-c` and `z_bottom = y_bottom - s_tail*c` (`src/sign.c:381–396`). In scratch signers with only these changes and the same encoder restarts, least squares on the public challenge and `z_bottom` recovered all 2,048, 3,072 and 4,096 tail coefficients from 100,000, 100,000 and 120,000 chosen-message signatures. Each recovered tail satisfies the public relation `b = A*s_gen + e_gen (mod q)`, so `z1 = c`, `z_bottom = s_tail*c` gives a zero commitment; at each level such a signature on a fresh message was accepted by the untouched verifier, and a changed message was rejected. The same keys signing with the shipped sampler gave no recovery. Rhyme-SM3 shares Appendix A, and its tables give a closed form of at most 8.9e-6 against 1.0005–1.0020; no SM3 completion was run.
 
 ### Proposed fixes
 
@@ -118,6 +121,13 @@ sh sign-22/reproduce_order_dependent_forgery.sh
 ```
 
 The default replay checks the envelope calculation, the frozen public evidence, the recovered public relation, the accepted forgery, and three negative controls. Set `FULL=1` to generate 50,000 chosen-message signatures and repeat the complete recovery; NumPy is required and the regression uses about 2.5 GiB of memory.
+
+```sh
+sh sign-22/reproduce_closed_form_all_levels.sh
+NGCC_LONG=1 sh sign-22/reproduce_closed_form_all_levels.sh
+```
+
+This script needs no network access. It evaluates the closed form and the cumulative condition from the shipped tables at all four levels, builds the closed-form signer and a shipped-envelope control for the same key, recovers the tail from 40,000 Rhyme-SHAKE-128 signatures and checks the forgery and a changed message with the untouched verifier, in about 80 seconds. `NGCC_LONG=1` repeats the recovery at -256, -384 and -512 with 100,000, 100,000 and 160,000 signatures (33 minutes on two cores).
 
 ## sign-22-5: Valid-bound responses overrun the Rhyme-SHAKE encoder table, so honest signatures fail or crash the signer
 

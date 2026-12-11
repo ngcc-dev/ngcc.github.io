@@ -71,19 +71,21 @@ sign-07/forgery_CS-512 sign-07/lib/libCS-512.so \
 Severity: Critical
 Status: Confirmed
 Layer: Design
-Affected: CS-128 full compressed scheme; higher sets not evaluated
+Affected: CS-128 full compressed scheme (Confirmed); CS-256 and CS-512 (Probable scope extension, leakage measured but no key recovered); reference and optimized implementations (identical by source)
 Discovery: Non-trivial
-Exploitation: 2.3 million ordinary signatures for the demonstrated fixed key; 65.7 aggregate CPU minutes reported
-Credit: Xianhui Lu and Yijian Liu, with AI assistance; practical completion by Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance
+Exploitation: 2.3 million ordinary signatures for the demonstrated fixed key; 65.7 aggregate CPU minutes reported; at CS-256 and CS-512 an estimated 2^32.6 and 2^31.6 signatures at most (about 2^22 at CS-256 when a stage-1 estimate drives stage 2); no recovery was run there
+Credit: Xianhui Lu and Yijian Liu, with AI assistance; practical completion by Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance; extension to CS-256 and CS-512 by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-09-24
 Original source: [NGCC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PNQJ4PBNVDPNY624PDPCOO7ZL2GXIP6H/)
-Follow-up source: [Feussner's PKC Forum post and reproducer](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/YHC7FIZTNPJBTYDCH2H5JAYBR7Z4FEYH/)
+Follow-up source: [Feussner's PKC Forum post and reproducer](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/YHC7FIZTNPJBTYDCH2H5JAYBR7Z4FEYH/) and [GitHub issue #182](https://github.com/ngcc-dev/ngcc-harness/issues/182)
 
 In the full compressed scheme, §3.4 (Correctness) derives the verifier-visible relation `z2' = z2 - c_r·b_0 + (-LowBits_h(w,α)+LSB(w))/2 (mod ±q)`, where `b_0` is the secret low part of the public-key relation and `c_r` aggregates hidden bimodal signing signs. Liu reports estimating `E[c_r | z0,c]` from public signature fields, then using its correlation with `z2'` to recover all coefficients of `b_0`; a second cross moment reportedly recovers `s1`, from which the remaining short key follows. The cited experiment used `2^27` CS-128 signatures and reported exact 768-coefficient recovery after normalization.
 
 Feussner's follow-up turns this into an end-to-end attack on one deterministic, ordinary CS-128 key. One million calibration signatures produce a rough public low-term estimate. For 1.3 million further signatures, posterior scoring tests all 64 hidden block-sign choices and regression produces a nearly correct ternary `s1`; a fixed public ladder completes an equivalent signing key. The submitted verifier accepts its signature on a fresh message. The immediately preceding 1.2-million refinement checkpoint fails.
 
-The frozen sufficient statistics replay against source that is byte-identical to the archive after line-ending normalization. Replacing every secret-dependent diagnostic truth array with unrelated values leaves the first public success, completed key, and forgery unchanged, establishing that the recovery consumes only the public key and ordinary signature fields. We independently rebuilt and replayed that evidence. The experiment covers one preselected key and does not estimate success probability across keys or extend the result to CS-256/512. A practical fresh-message forgery nevertheless violates CS-128's EUF-CMA claim and is Critical.
+The frozen sufficient statistics replay against source that is byte-identical to the archive after line-ending normalization. Replacing every secret-dependent diagnostic truth array with unrelated values leaves the first public success, completed key, and forgery unchanged, establishing that the recovery consumes only the public key and ordinary signature fields. We independently rebuilt and replayed that evidence. The experiment covers one preselected key and does not estimate success probability across keys. A practical fresh-message forgery nevertheless violates CS-128's EUF-CMA claim and is Critical.
+
+Extended on 2026-12-11: CS-256 and CS-512 share the code path (`cs.c:120–129` is identical in all six trees). On ordinary signatures accepted by the unmodified `CS_Verify`, with z2' recomputed from (pk, sig) as in `cs.c:161–205`, both stages were measured on our own keys, on the shipped code and on a copy in which ExpandS gives each polynomial its own nonce. Stage 1 uses chunk signs from z0, which are right 51.0% and 51.4% of the time. It correlates with t0 − s2 at r = −0.63 at CS-256 (60,000 signatures) and −0.17 at CS-512 (20,000); rounding every coefficient would need about 2^32.6 and 2^31.6 signatures. Given t0, stage 2 recovers 96.7% and 69.6% of the chunk signs and correlates with s1 at r = 0.70 and 0.18, with rounding at about 2^21.0 and 2^24.5. At CS-256, a stage-1 estimate from 30,000 signatures gave 81–84% of the signs on other signatures, for about 2^22.1; at CS-512, 10,000 signatures did not. s1 completes the key on its own, because A·s1 − 2^β·t1 = t0 − e is public and small; the completed key's fresh-message signature verified at both sets. Measured the same way, CS-128 gives 2^27.9, 2^21.2 and 2^22.4, where the demonstrated attack used 2^21.1. No recovery was run at the higher sets. All counts are far below the 2^64 signatures per key.
 
 ### Reproducing
 
@@ -103,6 +105,13 @@ CFLAGS='-O3 -flto -fcommon -std=gnu11 -Wno-error=implicit-int' \
 ```
 
 The extra warning flag lets current GCC accept two pre-existing implicit-`int` declarations in the archived source. The replay verifies all evidence and submitted-source hashes, recomputes the posterior/refinement ladder, requires rejection through 1.2 million refinement signatures and an accepted fresh-message forgery at 1.3 million, then repeats with poisoned diagnostic truth. `run_full.sh` performs the approximately 2.3-million-signature collection instead.
+
+```sh
+sh sign-07/reproduce_compressed_leak_higher_sets.sh
+NGCC_LONG=1 sh sign-07/reproduce_compressed_leak_higher_sets.sh
+```
+
+The local script measures both stages at CS-256 on 8,000 signatures against random-sign controls, then completes the signer's own s1 into an accepted forgery at CS-256 and CS-512, with a changed-s1 control, in about 1 minute. `NGCC_LONG=1` adds CS-512 (12,000 signatures) and CS-256 with the ExpandS nonce repaired in a temporary copy, about 5 minutes more.
 
 ## sign-07-4: A missing nonce collapses every secret and error polynomial to one value
 

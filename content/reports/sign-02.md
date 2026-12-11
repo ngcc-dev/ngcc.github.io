@@ -33,18 +33,18 @@ python3 security/design_parameter_audit.py --report-id sign-02-1
 
 The check verifies the normative BiT-512 construction on physical PDF pages 18 and 33–34 and the 64-byte source constant.
 
-## sign-02-2: A shared bimodal sign leaks an equivalent BiT-128 signing key
+## sign-02-2: A shared bimodal sign leaks equivalent BiT-128 and BiT-256 signing keys
 
 Severity: Critical
 Status: Confirmed
 Layer: Design
-Affected: BiT-128; the same shared-sign construction appears in the other sets, but their recovery costs were not established
+Affected: BiT-128 and BiT-256 (Confirmed) and BiT-512 (Probable scope extension, leakage measured but no key recovered); reference and AVX2 implementations
 Discovery: Non-trivial
-Exploitation: Equivalent-key recovery from 200,000 public signatures and a fresh-message forgery accepted by the unmodified verifier; a changed-message control rejects
-Credit: Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance
+Exploitation: Equivalent-key recovery from 200,000 public BiT-128 signatures and 1,200,000 BiT-256 signatures, each followed by a fresh-message forgery accepted by the unmodified verifier; changed-message controls reject; about 2 million signatures are estimated at BiT-512
+Credit: Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance; extension to BiT-256 and BiT-512 by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; BiT-256 recovery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-09-25
 Original source: [Feussner's pqc-forum post and attached analysis](https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/84_EKMOtk_M/m/ZNMqLQ07BAAJ)
-Follow-up source: [BiT team's 2026-10-12 PKC Forum update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/ONSUXJ3MD4PYXHBRPIVGKBXW5CZ7ONIT/)
+Follow-up source: [BiT team's 2026-10-12 PKC Forum update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/ONSUXJ3MD4PYXHBRPIVGKBXW5CZ7ONIT/) and [GitHub issue #180](https://github.com/ngcc-dev/ngcc-harness/issues/180)
 
 Additional reference: [Xiong and Wang, ePrint 2026/2232, 2026-09-29 revision, §8](https://eprint.iacr.org/archive/2026/2232/1790653241.pdf)
 
@@ -53,6 +53,8 @@ BiT uses one hidden sign for the entire response, but its rejection rule correct
 The released public-transcript attack streams 200,000 signatures from an ordinary signing oracle, statistically recovers a candidate key, repairs low-confidence coefficients by a public search when the candidate fails the compressed public-key relation (in our run, 1,596 candidates over 24 search bits), completes an equivalent key that satisfies the relation, and produces a fresh-message signature accepted by the unmodified BiT-128 verifier. A changed-message control rejects. We reproduced its fixed key-0 experiment in 164 CPU-seconds on a single-threaded `Intel Core Processor (Broadwell, IBRS)` validation VM; the attack never reads or compares the generated secret key. This upgrades the finding from Probable to Confirmed. The authors report three of four fixed keys succeeding at 200,000 signatures and the fourth at 250,000; no success-rate claim beyond those experiments is made.
 
 Follow-up analysis: the [BiT team's 2026-09-29 response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/74QWBAYF4KZYN5HDHM2ROENQUDVWAUGT/) confirms this shared-sign issue and says that the distinct compressed-public-key leakage reported for CS also applies to the earlier BiT version. No BiT-specific derivation, transcript, or witness for that second route accompanied the response. Since the confirmed shared-sign route already yields equivalent-key recovery and forgery, the additional statement is retained as follow-up evidence rather than assigned a separate vulnerability ID.
+
+Extended on 2026-12-11: BiT-256 and BiT-512 have the same construction. One sign per attempt (`sign.c:136`; `:135` at BiT-512) negates the whole {0,1} challenge (`sign.c:141`/`:140`, `poly.c:181`/`:176`), and `reject_sample_coeffs` decides each coefficient from |z| and |c·s0| alone (`sample.c:114`/`:100`). The AVX2 trees draw the sign at the same `sign.c` lines, build the challenge at `poly.c:294`/`:283` and reject coefficientwise in `reject_sample_coeffs_pool` (`sample.c:158`/`:154`), and they give byte-identical statistics. From public signatures, the posterior of the sign given z_{1,0} on the challenge support weights the score sign(z)/(γ1 − |z| + 6 or 9) of z_{1,1..3}. The y_0 proposal is triangular, and |z_{1,0,i}| = 15 fixes the sign in 37% of BiT-256 and 59% of BiT-512 signatures. Correlating with c(x^−1) and dividing by the public E[c(x)c(x^−1)] estimates s0 up to scale; from its measured per-signature noise, rounding every coefficient needs about 2^20.7 and 2^21.5 signatures. At BiT-256, 1,200,000 ordinary signatures, half from each tree, left 5 wrong coefficients, all among the 8 least confident. Flipping candidates among the 24 least confident against A_0 s0 − γ_B b_1 = b_0 − e found them after 142 tries; the completed key's fresh-message signature verified, and a changed message was rejected. 1,000,000 signatures left 7 errors, and the search failed. BiT-512 was not run; at the BiT-256 ratio it needs about 2 million signatures. All counts are far below the 2^64 signatures per key.
 
 ### Proposed fixes
 
@@ -65,6 +67,13 @@ sign-02/reproduce_bimodal_key_recovery.sh
 ```
 
 The wrapper downloads and hash-checks both Feussner's [attack package at commit `91f2ddf`](https://github.com/martinfeussner/NGCC-Signature-Audit/tree/91f2ddf0590a24ad39afc2ce2ee4f2627ec54726/BiT) and the official BiT submission archive. It runs the fixed 200,000-signature key-0 experiment and requires equivalent-key recovery, fresh-message acceptance and changed-message rejection.
+
+```sh
+sh sign-02/reproduce_bimodal_higher_sets.sh
+NGCC_LONG=1 sh sign-02/reproduce_bimodal_higher_sets.sh
+```
+
+The second script checks the cited lines in the four higher-level trees. At BiT-256 and BiT-512 it requires the leak statistic at Z > 8, the reporter's statistic at Z > 5, a random-sign control at |Z| ≤ 3.5, byte-identical AVX2 statistics, and the public completion of the signer's own s0 into an accepted forgery, with a one-coefficient wrong-s0 control (about 80 seconds). `NGCC_LONG=1` runs the public BiT-256 recovery from 1,400,000 signatures in two processes, in about 16 minutes.
 
 ## sign-02-3: Mask-seed collisions and an offline mask-seed search recover an equivalent BiT signing key
 

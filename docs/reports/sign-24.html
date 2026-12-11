@@ -201,6 +201,29 @@ NGCC_LONG=1 sh sign-24/reproduce_unjoined_threads.sh
 NGCC_LONG=1 sh sign-24/reproduce_regularity_planting.sh
 </code></pre>
 <p>The witness builds copies of all four trees, checks the full-size identity with honest and altered-message controls, then grinds and verifies the scaled forgery (about 50 seconds). <code>NGCC_LONG=1</code> adds a 2^20-trial rate measurement against a one-root control.</p>
+<h2 class="issue-heading" id="sign-24-9-the-single-code-commitment-pads-sigurd-128-and-512-with-only-q_vc-random-coefficients-so-a-few-signatures-reveal-the-witness">sign-24-9: The single-code commitment pads Sigurd-128 and -512 with only Q_VC random coefficients, so a few signatures reveal the witness</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Sigurd-128 and Sigurd-512 specification (Table 2); the reference and optimized trees use the same tail lengths</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>With the encoder replaced by the specified single code, the submitted signer's witness was recovered from 4 (Sigurd-128) or 5 (Sigurd-512) ordinary signatures and fresh-message forgeries were accepted</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; end-to-end witness recovery and forgery by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/179">GitHub issue #179</a></p>
+<p>Algorithm 4.1 (physical p. 19) commits to one Reed–Solomon codeword padded with Q_VC + r random coordinates, which Appendix A.2 (pp. 52–53) needs to hide the Q_VC opened symbols and U(z); here r is the extension degree, 1 in Sigurd's hybrid F_sVOLE^(2^ιτ, 1, n+B) (p. 26), so p. 53 asks for uniformity over Q_VC + 1 values. Table 2 (p. 30) gives TAIL_LEN = 175, 193 and 293, of which tΣ + 5 are masks that other signature fields fix: aux_s through p_poly_s and the syndrome (Sigurd-128 <code>sig_core.c:1593</code>), r̂ through G = E + ζF (<code>:1441–1448</code>). That leaves 160, 172 and 256 padding coefficients against Q_VC = 160, 171 and 256, as <code>EXTRA_RANDOM_TAIL = opennum</code> sets at Sigurd-128 and -512 (<code>sig_core.h:43</code>, <code>:62</code>; optimized <code>:28</code>, <code>:42</code>).</p>
+<p>At those two sets the dual weights λ_x = 1/(x^j0 · Π_{y≠x}(x − y)) over the opened points and z cancel every padding monomial, so Σ λ_x U(x) is affine in the 6n witness bits: 160 or 512 equations per signature. With the syndrome and one-hot rows the rank reaches 1,302 after 4 signatures and 5,676 after 5.</p>
+<p>In the submitted reference code with only <code>RS_encode</code> replaced by one code of length N at g^(p+1), a solver given the public key, messages and signatures recovered the witness for three keys per set; its fresh-message forgeries were accepted, and moving one witness block made a forgery reject. Sigurd-256 (172 coefficients) and a Sigurd-128 copy with 161 cancel all but one padding monomial, and their systems are inconsistent. The submitted 32-chunk encoder is not one code; this defect remains once the encoding follows Algorithm 4.1.</p>
+<p>Fix: Pad with Q_VC + 1 coefficients at Sigurd-128 and -512 (TAIL_LEN 176 and 294), as Sigurd-256 does.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-24/reproduce_tail_deficit.sh
+NGCC_LONG=1 sh sign-24/reproduce_tail_deficit.sh
+</code></pre>
+<p>The witness replaces only the encoder in temporary copies, signs through the tree's API, solves from public data and forges with the tree's <code>Prover</code> (about 40 seconds). Controls: a one-block-altered forgery, Sigurd-256, and Sigurd-128 with 161 coefficients. <code>NGCC_LONG=1</code> uses three keys.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
