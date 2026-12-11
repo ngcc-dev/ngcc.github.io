@@ -153,30 +153,35 @@ The submitted `drng.c` fixes one working mapping, so this note records a Low det
 python3 security/rbg_protocol_dependency.py --report-id sign-12-4
 ```
 
-## sign-12-5: Reference field arithmetic branches on bits of the secret key
+## sign-12-5: Field arithmetic branches on bits and zero bytes of secret-key-derived values
 
 Severity: Low
 Status: Confirmed
 Layer: Side-channel
-Affected: All eight reference implementations; the optimized implementation is a separate code base and was not checked
+Affected: All eight reference implementations (bit-serial arithmetic and zero tests) and all eight optimized implementations (byte-wise zero tests only)
 Discovery: Trivial
-Exploitation: Local branch trace of secret field elements in key generation and in every signing call; not measured, no key recovery demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: Local branch trace of secret field elements in key generation and in every signing call; in the optimized trees, only the number of leading zero bytes of each tested value; not measured, no key recovery demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; optimized-tree zero tests by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
 Date: 2026-11-15
+Follow-up source: [GitHub issue #163](https://github.com/ngcc-dev/ngcc-harness/issues/163)
+
 The reference GF(2^n) code is bit-serial and skips work on zero bits. `gf_mul` continues past each zero bit of its second operand, `gf_sqr` flips an output bit only when the input bit is set, `gf_reduce_wide` skips zero bits of the product, and `gf_inv` returns early on zero (`galas/gf2n.c:84–102,104–136,147–149`). The file is identical in all eight reference trees.
 
 `galas_owf_eval` uses these functions on the secret key `k` and on the S-box inputs derived from it (`galas/owf.c:56,61,98–100,114`). It runs in key generation and again in every `sig_sign`, which evaluates the one-way function to rebuild the witness (`ngcc/SIG_AlgorithmInstance.c:79–88,282`). The branch pattern of each call is therefore a function of secret bits, fixed per key. The code was not compiled or timed for this entry and no recovery was attempted.
 
-Constant-time fix (easy, hence Low): apply each operand bit as a mask.
+Extended on 2026-12-11: the optimized implementation multiplies with carry-less instructions, but its zero test `bytes_is_zero` returns at the first nonzero byte (`galas_qs_gadgets.hpp:68–72`). Witness generation, which every `faest_sign` runs (`faest.inc:34`; `faest_keys.inc:165,184–186`), applies it to the three wide S-box inputs and z (`galas_qs_gadgets.hpp:303–304,321`), to each inversion input (`:113`) and to each norm input (`:236,251`). Built with the meson options and run under Valgrind with only k marked secret, one key unpacking executed 28 (Galas-160S) and 25 (Galas-256F) secret-dependent branches in `bytes_is_zero`. No other branch depended on k except the check of the two key bits that every valid key fixes. For a random key each test almost always stops at the first byte, but the pattern is fixed per key. The eight optimized trees are identical.
+
+Constant-time fix (easy, hence Low): apply each operand bit as a mask, OR-reduce all bytes in the zero tests, and drop the zero shortcut in inversion, since 0^(2^n−2) = 0.
 
 ### Reproducing
 
 ```sh
 d=sign-12/Implementations/Reference_Implementation/Galas-256F
 sed -n '104,134p' "$d/galas/gf2n.c"; grep -n 'gf_mul\|gf_sqr\|gf_inv' "$d/galas/owf.c"
+sh sign-12/reproduce_opt_zero_tests.sh
 ```
 
-This is a source witness.
+The first two lines are a source witness for the reference trees. The script checks the cited lines in all eight optimized trees and unpacks a Galas-160S and a Galas-256F key under Valgrind with k marked undefined; the unmarked run is the control. It takes about 40 seconds, and `NGCC_LONG=1` covers all eight sets.
 
 ## sign-12-6: Optimized Galas-512 signing and verification overflow the default stack in Clang builds
 
@@ -236,3 +241,61 @@ NGCC_LONG=1 sh sign-12/reproduce_cold_start_race.sh
 ```
 
 The witness checks the cited lines in all eight trees, builds Galas-160F with the Makefile flags, and counts raced verifiers that keep rejecting honest signatures. It then repeats signing races, with serial controls, until a differing status-0 signature appears, recovers the key from it and signs a new message. Here one appeared within 60 to 1,200 processes. The default run stops after 120 seconds of races (about 2.5 minutes in all) and, if no differing signature appeared, confirms only the lasting table corruption; `NGCC_LONG=1` searches up to 30 minutes and requires the key recovery.
+
+## sign-12-8: Key generation fixes two key bits, so exhaustive search needs only 2^(λ−2) Gala evaluations
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: Galas-256S/F, -384S/F and -512S/F, specification and both implementations; Galas-160S/F remain above their 128-bit claim
+Discovery: Trivial
+Exploitation: Signing-key recovery from the public key by exhaustive search over 2^254, 2^382 or 2^510 keys, one Gala evaluation each; the search was not run
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #177](https://github.com/ngcc-dev/ngcc-harness/issues/177)
+
+KeyGen draws k from F_{2^λ} and sets its first two serialized bits to 1 (Algorithm 19 line 2, physical p. 29; the Good predicate, §5.1.4, p. 16). The QuickSilver relation enforces this through constraint C1, k[0]·k[1] + 1 = 0 (§5.3.3, p. 19), so no other key signs. The reference generator rejects other draws (`ngcc/SIG_AlgorithmInstance.c:83–85`), and the optimized witness generation refuses them (`faest_keys.inc:121–125`), in all sixteen trees. The other clauses of Good remove only a negligible fraction of keys.
+
+A valid key therefore has λ − 2 free bits. The public key pk = x ‖ y, with y = Gala_k(x), lets anyone test a candidate key with one Gala evaluation, and any key that maps x to y signs. Exhaustive search finds a key within 2^254, 2^382 or 2^510 evaluations, and in 2^253, 2^381 or 2^509 on average. That is two bits below the 256-, 384- and 512-bit classical claims (Table 1, p. 5), comparing either worst-case or average costs. It is also two bits below the specification's own exhaustive-search baseline (Table 16, p. 43), counted in evaluations. §9.5 (p. 37), §9.7 (p. 38) and §9.9.3 (p. 41) acknowledge the restriction but do not count it against the nominal λ-bit level. The 160-bit sets, with 2^158 keys, stay above their 128-bit claim.
+
+Across 100 key generations per set, every key had both bits set, while the bits of x and key bits 2–7 varied. At Galas-256F, a key with the two bits cleared and y recomputed was rejected, and a key with bit 2 flipped verified.
+
+Fix: sample k from the whole field and adapt the proof, or widen the 256-, 384- and 512-bit fields by at least two bits.
+
+### Reproducing
+
+```sh
+sh sign-12/reproduce_fixed_key_bits.sh
+NGCC_LONG=1 sh sign-12/reproduce_fixed_key_bits.sh
+```
+
+The script checks the cited lines in all sixteen trees and builds the four "F" reference sets with the Makefile flags. It generates 100 keys per set from distinct seeds, with the bits of x and the other key bits as controls. At Galas-256F it signs and verifies with a key whose two fixed bits are cleared and, as a control, with one whose bit 2 is flipped. It takes about 30 seconds; `NGCC_LONG=1` generates 1,000 keys per set and repeats the signing check at every set.
+
+## sign-12-9: The third challenge reserves no bits for the degree-3 QuickSilver check, so a key-free forgery costs 2^(λ−1.58) hash calls
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: Galas-256S/F, -384S/F and -512S/F, specification and both implementations; Galas-160S/F (2^158.42 calls) remain above their 128-bit target
+Discovery: Moderate
+Exploitation: Fresh-message forgery from the public key, succeeding with probability 3/2^λ per third-challenge hash call: about 2^254.42, 2^382.42 or 2^510.42 calls; the full-size search was not run
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; the same rule in ReSolveD-alpha was reported by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #175](https://github.com/ngcc-dev/ngcc-harness/issues/175)
+
+The signer hashes chall2, the check value χQS, the proof θ1 ‖ θ2 and a counter into the λ-bit Δ until its last w_grind bits are zero and the opening fits T_open (Algorithm 21, physical p. 30). The other λ − w_grind bits select the opened leaves (Algorithm 18, p. 29); all of Δ is the QuickSilver challenge. The verifier recomputes χQS at Δ and accepts if the hash reproduces Δ (Algorithms 7 and 22, pp. 23 and 31; `qs_proof_ref.c:638–657`, `SIG_AlgorithmInstance.c:449–451`). The constraints have degree 3 (p. 32; `qs_proof_ref.c:16`; optimized `constants.hpp:260`). In all eight sets the decoder reads exactly λ − w_grind bits and the grinding check the other w_grind (`instances.c:6,9`, `challenge.c:19–50`; optimized `parameters.hpp:233`), so no checked bit lies outside Δ.
+
+A prover without the key commits honestly to another key's witness for the victim's x. The verifier's check value is then f(Δ) + θ1Δ + θ2Δ², where the prover knows the cubic f and its leading coefficient E ≠ 0. Choosing θ1, θ2 and the hashed χQS so that the residual is E(Δ + z1)(Δ + z2)(Δ + z3) makes the check hold at three admissible Δ whose openings fit T_open. These values are hashed before the counter (`SIG_AlgorithmInstance.c:211–223`; optimized `faest.inc:169–171`), so each hash call succeeds with probability 3/2^λ, the term stated in §9.7 (p. 38).
+
+The expected cost is 2^254.42, 2^382.42 and 2^510.42 calls, 1.58 bits below the claimed 256-, 384- and 512-bit levels (Table 1, p. 5).
+
+Fix: lengthen chall3 by at least two zero-checked bits outside Δ; raising w_grind within λ bits does not change the per-call probability.
+
+### Reproducing
+
+```sh
+sh sign-12/reproduce_chall3_degree.sh
+NGCC_LONG=1 sh sign-12/reproduce_chall3_degree.sh
+```
+
+The script checks the cited lines in all sixteen trees and counts the chall3 bits. At Galas-160F and -256F it runs the shipped commitment, opening and QuickSilver code: an honest proof is accepted; the prover refuses another key's witness, which is rejected at random Δ; three planted roots are accepted and other admissible Δ are not; with the honest witness, shifting θ1 and θ2 plants only two. A GF(2^14) model enumerates every admissible Δ. It takes about 60 seconds; `NGCC_LONG=1` tests all eight sets in about 11 minutes.

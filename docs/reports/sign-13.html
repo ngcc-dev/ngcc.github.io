@@ -203,6 +203,29 @@ grep -c ref_gf_mul sign-13/Implementations/Optimized_Implementation/GreatWall128
 <pre><code class="language-sh">sh sign-13/reproduce_opt128_block137_overrun.sh
 </code></pre>
 <p>The script checks the cited lines and builds GreatWall128f and GreatWall128s with GCC AddressSanitizer. It requires the read in <code>sqr137</code> and the write in <code>reduce_clmul137</code> under key generation and signing, with a padded-<code>block137</code> copy as a clean control. It then requires the <code>KAT_SIG</code> output of uninstrumented builds to equal the reference implementation's. It takes about 90 seconds.</p>
+<h2 class="issue-heading" id="sign-13-9-the-third-challenge-reserves-no-bit-for-the-degree-2-quicksilver-check-so-a-key-free-forgery-costs-21-hash-calls">sign-13-9: The third challenge reserves no bit for the degree-2 QuickSilver check, so a key-free forgery costs 2^(λ−1) hash calls</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>GreatWall-128s/f, -256s/f and -512s/f, specification and both implementations; GreatWall-192s/f remain above their 128-bit target</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Fresh-message forgery from the public key, succeeding with probability 2^(1−λ) per third-challenge hash call: about 2^127, 2^255 or 2^511 calls; the full-size search was not run</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; the same rule in ReSolveD-alpha was reported by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/175">GitHub issue #175</a></p>
+<p>The signer hashes chall2, ã, b̃ and a counter into the λ-bit chall3 until its last w_grind bits are zero and the opening fits T_open (Algorithm 2 lines 22–30, physical p. 15). The first λ − w_grind bits select the τ hidden leaves (pp. 13–14, 28), and all of chall3 is the QuickSilver key Δ (Algorithm 15, p. 27). The verifier recomputes b̃ = q̃ − ã·Δ and accepts if the hash reproduces chall3 (p. 25; <code>quicksilver.c:114–124</code>, <code>faest.c:605–631</code>). The constraints have degree 2 (pp. 11–12; <code>quicksilver.h:305–315</code>). In every set and tree, <code>batch_vector_open</code> decodes exactly λ − w_grind bits and rejects a set bit among the other w_grind (<code>vole_params.h:12–18</code>, <code>vector_com.c:701–716,772–786</code>; w_grind = 7/8, 8, 6/7 and 0 in <code>config.h:10</code>). No checked bit lies outside Δ.</p>
+<p>A prover without the key extends another key's witness and commits honestly. The verifier's b̃ then differs from the prover's by a known E·Δ(Δ + 1), E ≠ 0. Adding E(z1 + z2 + 1) to ã and E·z1z2 to b̃ makes the difference E(Δ + z1)(Δ + z2), which vanishes at two admissible z1 and z2. ã and b̃ are hashed before the counter (<code>faest.c:478–482</code>, <code>vector_com.c:616,642–647</code>), so each counter value costs one hash call and succeeds with probability 2^(1−λ); new roots give fresh counters. Definition 2 (p. 54) claims ε_ks ≤ 2^−λ.</p>
+<p>The expected cost is 2^127, 2^255 and 2^511 calls, one bit below the 128-, 256- and 512-bit classical levels (Table 3, p. 31); GreatWall-512 has no grinding bits and decodes all 512. Key search costs more (n &gt; λ key bits, Table 2, p. 10). GreatWall-192 needs about 2^191 calls: above its NGCC Level 1 target, one bit below its own 192-bit claim.</p>
+<p>Fix: require log2 d = 1 more zero bit of a longer chall3, outside Δ; raising w_grind within λ bits does not change the per-call probability.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-13/reproduce_chall3_degree.sh
+NGCC_LONG=1 sh sign-13/reproduce_chall3_degree.sh
+</code></pre>
+<p>The script checks the cited lines in all 16 trees and the specification. Per reference set it counts the chall3 bits that <code>batch_vector_open</code> decodes or rejects and runs the shipped QuickSilver on explicit VOLE correlations: the honest proof is accepted, a false witness leaves E·Δ(Δ + 1), both planted roots are accepted, other admissible Δ are not, and a degree-1 control plants one root. It takes about 80 seconds (GreatWall512s: bit count only); <code>NGCC_LONG=1</code> adds Δ values and the optimized trees.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

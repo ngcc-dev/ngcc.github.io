@@ -102,3 +102,59 @@ python3 sign-09/reproduce_euf_simulation_gap.py
 ```
 
 The certificate checks the frozen MQ definition, the theorem's target-extraction and simulation assertions, the submitted Sign/Verify hash inputs and the singular-system retry. It checks the unsalted pre-query consequence separately; it does not attack the real signer or prove the two signature distributions distinguishable.
+
+## sign-09-5: Discarded pseudoXOF failures give a zero trapdoor, vinegar reuse that reveals the trapdoor, and a stale verification target
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: DOVE-128, -256 and -512, classic and pkc_skc variants; reference and AVX2 trees of both packages (identical `SIG_AlgorithmInstance.c`)
+Discovery: Moderate
+Exploitation: If the contest `pseudoXOF` cannot copy its input, a fresh process's key has T = 0, back-to-back signatures share vinegars that give T, and a verifier accepts an earlier signature for a new message; every failing allocation is inside the contest's hash helper
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; trapdoor recovery and forgeries by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #166](https://github.com/ngcc-dev/ngcc-harness/issues/166)
+
+DOVE ignores every `pseudoXOF` status, and `pseudoXOFwithSeedAndCounter` always returns 0 (`DOVE_classic_ref/SIG_AlgorithmInstance.c:25–33`). `pseudoXOF` returns before writing when it cannot copy its input (`auxfunc.c:486–490`), so each output keeps its buffer's old contents (Figures 3 and 4, physical pp. 8–9).
+
+- Key generation reads seed_pk and T from an unwritten heap buffer (`:104–112`), zero in a fresh process. With T = 0 the oil space {(0, z)} is public, and a key built from the public key signed a fresh message that `sig_verify` accepted.
+- Signing keeps the previous call's vinegar (`:273, :300`); the signature verifies and differs from the previous one by an oil vector (Tδ, δ). From o = 44, 96 or 216 such signatures we solved T and signed a fresh message.
+- Verification keeps the previous target (`:390, :395`): after verifying (A, sig A), sig A verified for B. Under `RLIMIT_AS` a 128 MiB message did this without injection, since DOVE's own copy (m_len + 16 bytes) fit and `pseudoXOF`'s (m_len + 20) did not.
+
+All three classic levels were run end to end; at pkc_skc-128 the public map vanished on {(0, z)} and the solved T matched the one derived from seed_sk. GCC 15.2 and Clang 21 behaved alike. The key-generation and vinegar copies are fixed-size (28 and 74 bytes at DOVE-128); the verifier's is sized by the message. DOVE's own allocations crash on failure. Every allocation whose failure gives these results is inside the contest helper; the candidate's defect is discarding its status.
+
+Fix: Check every `pseudoXOF` status, return it from `pseudoXOFwithSeedAndCounter`, and make key generation, signing and verification fail on error.
+
+### Reproducing
+
+```sh
+sh sign-09/reproduce_pseudoxof_status.sh
+```
+
+The driver fails `pseudoXOF`'s input copy for one chosen call at DOVE-128 (classic and pkc_skc reference, classic AVX2), with unfaulted controls; about 7 seconds. `NGCC_LONG=1` adds DOVE-256 and -512 and the `RLIMIT_AS` check (several minutes).
+
+## sign-09-6: Impossible-length messages wrap the message-copy allocation in signing and verification
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: DOVE-128, -256 and -512, classic and pkc_skc variants; reference and AVX2 trees of both packages (identical `SIG_AlgorithmInstance.c`)
+Discovery: Trivial
+Exploitation: A declared message length of at least 2^64 − 16 bytes wraps the allocation, and the message copy runs past it; no caller can supply such a message, so no realistic write path is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #173](https://github.com/ngcc-dev/ngcc-harness/issues/173)
+
+Signing and verification hash `msg ‖ seed_pk` (Figures 3 and 4, physical pp. 8–9). Both functions copy the two into a heap block of `m_len_bytes + DOVE_PK_SEED_BYTES` bytes, computed in a `size_t` with no overflow check, and then copy `m_len_bytes` bytes of the message into it (`DOVE_classic_ref/SIG_AlgorithmInstance.c:253–256` and `:391–394`; `DOVE_pkc_skc_ref/SIG_AlgorithmInstance.c:175–178` and `:321–324`). The API passes the length as `unsigned long long` (`SIG_AlgorithmInstance.h:107,121`). From 2^64 − 16 upward the sum wraps to 0–15 bytes. The `malloc` result is not checked either.
+
+With AddressSanitizer, a declared length of 2^64 − 8 is reported at the message copy in both functions of both variants at DOVE-128, while a 64-byte control returns 0. A GCC build with the distribution's default `_FORTIFY_SOURCE` aborts before writing; a Clang 21 `-O2` build ended in a segmentation fault (signing) and a heap-corruption abort in `free()` (verification). The trigger requires a caller to declare a message of nearly 2^64 bytes without supplying it, far beyond the 2^63-bit messages the call requires.
+
+Fix: Reject `m_len_bytes > SIZE_MAX − DOVE_PK_SEED_BYTES` (or any length above the supported maximum) and check the allocation, or hash the message and `seed_pk` without copying them.
+
+### Reproducing
+
+```sh
+sh sign-09/reproduce_message_length_wrap.sh
+```
+
+The witness builds DOVE-128 classic and pkc_skc with AddressSanitizer and checks the report at the message copy of `sig_sign` and `sig_verify`, with a 64-byte control; about 5 seconds.

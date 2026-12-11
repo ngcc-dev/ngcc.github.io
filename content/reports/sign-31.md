@@ -216,3 +216,87 @@ sh sign-31/reproduce_thread_race.sh
 ```
 
 The witness builds each reference level with the submission's flags and no sanitizer and counts honest rejections. It then constructs the TSUOV-128 forgery from the public key alone and counts acceptances with no other thread, with honest-key threads, and with attacker-key threads. Counts depend on thread scheduling; a run takes about 30 seconds.
+
+## sign-31-10: The negated signature vector verifies because the verification map is homogeneous
+
+Severity: Medium
+Status: Confirmed
+Layer: Design
+Affected: TSUOV-128, -256 and -512 specification; reference and optimized implementations in both packages
+Discovery: Trivial
+Exploitation: From any valid signature (salt, s), anyone can form (salt, −s), a byte-distinct, canonically encoded signature on the same message; no fresh-message forgery
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #167](https://github.com/ngcc-dev/ngcc-harness/issues/167)
+
+TSUOV's central map is homogeneous (§2.4.1, physical p. 7). Verification (Algorithm 3, physical p. 21) sums only products of two signature blocks, `U_ij[r] = π_ℓ(s_iᵀ P_r) · π_ℓ(s_j)` for i ≤ j, weighted by powers of E. There is no linear or constant term, so P*(a·s) = a²·P*(s), and a = −1 leaves the result unchanged. Neither Unpack nor the verifier fixes a sign for s. The code follows the specification: reference `tsuov_core.c:1017–1042` and optimized `tsuov.c:740–767`, identical in both packages.
+
+With our own keys, we replaced every coefficient c of s by (31 − c) mod 31 and kept the salt. The resulting signatures differed in bytes, every value stayed in 0–30, and all six reference and optimized builds accepted them at all three levels. The negated signature was rejected on a changed message. a·s for a ∈ {2, 11, 20, 29} was rejected, since only a = ±1 satisfies a² = 1 mod 31. Negating only the first of the k blocks was also rejected, because the cross terms change sign.
+
+TSUOV claims EUF-CMA only (Lemma 6.10, physical p. 27; Theorem 6.12, physical p. 30). The alias signs no new message. However, every signature has a second accepted vector that the signer never produced, which breaks protocols that identify a signature by its bytes. The sign freedom is in the specified verification equation, not in a parser, so this is a Medium design issue.
+
+Fix: fix a canonical sign, for example by negating s when its first nonzero coefficient exceeds 15, and have the verifier reject such signatures.
+
+### Reproducing
+
+```sh
+sh sign-31/reproduce_negation_alias.sh
+```
+
+The witness checks the verifier source in all twelve trees. It builds the three reference trees with the Makefile flags and, on AVX2 CPUs, the three optimized trees with the CMake flags. From one fixed-seed key per tree it tests negated signatures and the three controls. It takes about 45 seconds.
+
+## sign-31-11: The TSUOV-512 AVX2 verifier reads 16-bit sums as signed and rejects some honest signatures
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: TSUOV-512 optimized (AVX2) implementation in both packages; TSUOV-128 and -256 and the reference trees are not affected
+Discovery: Moderate
+Exploitation: About 0.3% of honest TSUOV-512 signatures are rejected by the AVX2 verifier and accepted by the reference verifier; no forgery or key recovery follows
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #169](https://github.com/ngcc-dev/ngcc-harness/issues/169)
+
+`VECTOR_mul_MATRIX` (`fast_matrix_opt.c:62–102`) accumulates products with `_mm256_maddubs_epi16` in sixteen 16-bit lanes and forms `final0 = acc00 + 3·acc11` (:96). At TSUOV-512 the 230-entry rows are padded to 256 and summed in eight steps. A lane can therefore reach 59,520, because `Expand_PK` writes public entries as q − r, up to 31. The guard at :63 stops only rows of 291 or more. `hsum_avx2_epi16` then adds the lanes with `_mm256_madd_epi16(x, 1)` (:9), which reads each lane as signed. A lane above 32,767 loses 65,536 ≡ 2 (mod 31). One coefficient of `s_k1ᵀ P_i` in `TSUOV_Verify` (`tsuov.c:740`) is then wrong, and the signature is rejected. At TSUOV-256 and -128 a lane is at most 29,760 and 14,880.
+
+We built the tree with the submitted CMake flags (`-O3 -mavx2 -flto`). Its verifier rejected 6 of 1,800 honest TSUOV-512 signatures (60 own keys; 95% interval 0.12–0.73%). The reference tree, built with its Makefile flags, produced byte-identical keys and signatures and accepted all six. An instrumented copy's lane counts matched an exact model, which predicts 4.5·10⁻³ wrapped lanes per verification. Key generation (`tsuov.c:488–489`) and signing (:592–596) use the same helpers, but the model predicts about 10⁻⁶ wrapped lanes per call. None occurred in 19 million key-generation sums and 63 million signing sums.
+
+Verification uses only public data, so the rejections reveal nothing secret. A signer can grind for a signature that one tree accepts and the other rejects. This is an interoperability failure in a supported build, so it is Low.
+
+Fix: zero-extend the lanes in `hsum_avx2_epi16`, or widen to 32 bits every four steps, and base the guard on the signed range.
+
+### Reproducing
+
+```sh
+sh sign-31/reproduce_avx2_hsum_sign.sh
+```
+
+The witness checks the cited lines. It runs the shipped `VECTOR_mul_MATRIX` on all-30 inputs at N = 230, 119 and 64 against an exact sum. It then replays a fixed-seed key whose sixth signature the AVX2 verifier rejects, with the reference build and a zero-extended copy as controls. It needs AVX2 and takes about 35 seconds.
+
+## sign-31-12: Signing multiplies by E and eliminates rows through GF(31) tables indexed by secret values
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: TSUOV-128, -256 and -512 signing, reference and optimized implementations in both packages (the row table only in the optimized trees)
+Discovery: Trivial
+Exploitation: A local branch or cache trace shows whether each wrapped coefficient in the E-multiplication is at least 16, and the cache line of each elimination multiplier's table row; no measured channel or recovery
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #171](https://github.com/ngcc-dev/ngcc-harness/issues/171)
+
+Signing builds its linear system from the secret oil map and the per-signature vinegar (Algorithm 2, physical p. 20) and multiplies the resulting vectors and matrices by powers of the companion matrix E. Each wrapped coefficient u is multiplied by the constants of g(z) with `(u < 16) ? cX_T0_data[u] : cX_T1_data[u]`. This is at reference `tsuov_core.c:253–255` and `:289–291`, and optimized `multiply_E.c:197–199` and `:288–290`, where the scalar tail handles what the 32-byte vector loop (:160, :261) leaves. GCC 15.2 compiles each select to `cmp reg,0xf` and a conditional jump with the Makefile and CMake flags. In our binaries the two table halves in use lie in different 64-byte lines. The optimized `LU_decompose` also scales and eliminates rows through the 31 × 32-byte table `gf31_mul_lut[scalar]` (`linear_algebra.c:22`), indexed by the pivot inverse (:148) and by each multiplier `EQN(j, c)` (:150–153). One cache line holds two rows.
+
+We marked `seed_sk` or the DRNG state as undefined and signed once at TSUOV-128. Valgrind memcheck reported secret-dependent branches and load addresses at these lines in both trees, and at `gf31_mul_scalar_128` in the optimized tree. It reported nothing when nothing was marked. TSUOV-256 and -512 were checked by source and machine code only. No timing or cache trace was measured, and no route from these bits to the key is known.
+
+The tables equal cX·u mod 31 for every u, so an arithmetic multiply gives identical output. With no measured channel and a local repair, this is Low.
+
+Fix: replace each select with `Fq_mul(cX, u)`, and multiply rows by the secret scalar arithmetically instead of selecting a table row.
+
+### Reproducing
+
+```sh
+sh sign-31/reproduce_multiply_e_tables.sh
+```
+
+The witness checks the source in all twelve trees and the branch in both TSUOV-128 binaries. It runs memcheck on one signature with nothing, `seed_sk` or the DRNG state marked secret; the unmarked run must be clean. Valgrind and AVX2 are required, and it takes about 30 seconds.

@@ -209,6 +209,29 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 NGCC_LONG=1 sh sign-05/reproduce_dropped_message.sh
 </code></pre>
 <p>The script checks the silent return in all 28 copies of <code>random_oracle.c</code> and the message update in <code>hash_mu</code>, then builds the seven "f" reference sets with their Makefile flags and <code>realloc</code> wrapped to fail the 2 MiB message buffer once per call. It takes about 30 seconds; <code>NGCC_LONG=1</code> adds the "s" sets and the <code>RLIMIT_AS</code> check at two sets (about 2 minutes, 1.2 GB of memory).</p>
+<h2 class="issue-heading" id="sign-05-9-the-third-challenge-reserves-no-bit-for-the-degree-d-quicksilver-check-so-a-key-free-forgery-costs-2f-log2-d-hash-calls">sign-05-9: The third challenge reserves no bit for the degree-d QuickSilver check, so a key-free forgery costs 2^(λF − log2 d) hash calls</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SM4th-d3-128s/f-lo, SM4th-EM-d2-128s/f-lo, uBlockith(-EM)-d3-256s/f and Vistrutith-d3-512s/f; specification, and both implementations once ã0 is hashed; the -ti sets remain above 128 bits</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Fresh-message forgery from the public key alone, succeeding with probability d/2^λF per hash call (2^126.4 to 2^510.4 calls); not run at full size</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; the same rule in ReSolveD-alpha was reported by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/175">GitHub issue #175</a></p>
+<p>The signer hashes chall2, ã0, …, ãd−1 and a counter into the λF-bit chall3 until its last w_grind bits are zero (Sign, physical pp. 60, 71, 92). The other bits open the τ trees (p. 11); Δ is all of chall3. The verifier recomputes ã0 = q̃(Δ) + Σ ãi·Δ^i and accepts if the hash reproduces chall3 (pp. 59, 63). The degree d is 3 (2 for SM4th-EM; Table 1, p. 12). In all 28 trees the decoder reads exactly λF − w_grind bits, the grinding check the rest, and the verifier loads all of chall3 as Δ (<code>sm4th_d3_128f_loose/params.c:54–61</code>, <code>vole.c:41–76</code>, <code>sig_impl.c:482,543</code>, <code>sm4th_sm4_128.c:1282,1313–1315</code>).</p>
+<p>A keyless prover commits honestly to another key's witness and, knowing every VOLE value, can evaluate q̃ at any Δ. It picks d admissible values zi whose openings fit T_open and sends as ã0, …, ãd−1 the coefficients of the polynomial of degree below d through (zi, q̃(zi)); the check then holds at every zi. Each counter value costs one hash call and succeeds with probability d/2^λF, the term in Theorem 1 (p. 101); new roots give fresh counters. The submitted code does not hash ã0 (<code>sig_impl.c:104–113</code>); hashing it as specified turns the verifier's ã0 into exactly this check.</p>
+<p>This is 1.58 bits (d = 3) or 1 bit (d = 2) below the 128-, 256- and 512-bit levels; the -ti sets need about 2^158.4 or 2^159 calls. A forgery attempt succeeds 2.25 or 1.5 times as often as a key-search trial over the 3·2^(λF−2) allowed keys (p. 101).</p>
+<p>Fix: hash chall3 to λF + ⌈log2 d⌉ bits and require the bits outside Δ to be zero.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-05/reproduce_chall3_degree.sh
+NGCC_LONG=1 sh sign-05/reproduce_chall3_degree.sh
+</code></pre>
+<p>The script checks the cited lines in all 28 trees and counts chall3 bits with the shipped decoder. Per reference set, the QuickSilver prover and verifier accept d planted values but no random admissible Δ; one coefficient fewer plants only d − 1; SM4th-d3 and uBlockith-d3 accept an honest proof. A GF(2^14) model compares the grind with key search. About 70 seconds; <code>NGCC_LONG=1</code> tests 32 random Δ per check, not 4.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

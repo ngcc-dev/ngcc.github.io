@@ -198,10 +198,11 @@ Status: Confirmed
 Layer: Implementation
 Affected: Origami-128, -256, -384 and -512; reference and optimized implementations
 Discovery: Moderate
-Exploitation: If the squeeze helper's buffer allocation in the verifier's target derivation fails, the all-zero signature verifies for any message; no remote way to force the failure is shown
-Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance
+Exploitation: If the squeeze helper's buffer allocation in the verifier's target derivation fails, the all-zero signature verifies for any message; in signing, a failed sign-known allocation returns a valid signature with zero vinegar that marks one zone's sampled positions; no remote way to force either failure is shown
+Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance; signing-side consequence by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-22
 Original source: [Hao Yan et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MCYELT5NR67TJ7P7ZERR5NPFRSUXE7TC/)
+Follow-up source: [GitHub issue #172](https://github.com/ngcc-dev/ngcc-harness/issues/172)
 
 Verification hashes the message digest and salt into a target vector and compares it with the public map at the signature (`origami_ref.c:860–864`; `origami_opt.c` is identical there). The target comes from `shake_squeeze` (`:526`). Despite their names, Origami's `shake_*` functions are not SHAKE, and the submission contains no Keccak code. Every tree's Makefile builds `symmetric_iccs.c`, the candidate's adapter that buffers the absorbed input and calls the contest's `pseudoXOF`; there is no other build path. Because `pseudoXOF` returns its whole output in one call, the squeeze helper allocates a buffer for it (`symmetric_iccs.c:25`). The helper zero-fills the output and returns nothing when that allocation or `pseudoXOF` fails (`:21–38`), and `pseudoXOF` fails when either of its two internal allocations does. The public map has only quadratic terms (`origami_ref.c:469–514`), so the all-zero vector maps to zero and matches a zeroed target. The API wrapper checks the message hash and the key expansion (`SIG_AlgorithmInstance.c:80–85`) but cannot see this failure.
 
@@ -209,10 +210,69 @@ In the witness, failing any one of the three allocations made the all-zero signa
 
 The failing allocations are fixed-size buffers in the candidate's squeeze helper and the contest's `pseudoXOF`. An ideal replacement for `pseudoXOF` need not allocate, so its two failure points depend on the placeholder; the helper's own allocation does not, and it alone gives the forgery. A caller cannot choose the failure, and memory pressure or a resource limit is needed. The candidate's defects are allocating at all and then discarding the failure: in target derivation the buffer is a fixed `BYTES_HASH` bytes (`origami_ref.c:518`), so it can be a local array, and verification should reject whenever target derivation fails.
 
+The same helper feeds the signer's per-zone `sign-known` stream through `derive_bytes` and `gf_stream_refill`, which return no status (`origami_ref.c:115–132, 255–267`). If its 4,096-byte buffer allocation fails on a zone's first refill, the stream is zero: the zone's vinegar elements become zero, and its sampled oil coordinates become (1, 0, …, 0) through the normalisation at `:554`, where Algorithm 4 samples both afresh. For zones after the first the local system usually stays full rank, and `sig_sign` returns 0 with a signature that verifies (`SIG_AlgorithmInstance.c:60–66`). Undoing the public permutation shows the zero vinegar block, and the zone's secret sampled positions lie among the oil positions reading 0 or 1 (12–13 of 40 at Origami-128 and 28 of 100 at Origami-256 in our runs). The signature is valid for the requested message, carries no vinegar or hidden-algebra values, and gave no forgery or key recovery; signing should fail whenever a stream derivation fails.
+
 Reclassified from High to Medium on 2026-11-23. The forgery works only in a verification whose allocation fails. That allocation has a fixed size, so the attacker cannot cause the failure, and nothing persists afterwards.
 
 ### Reproducing
 
 ```sh
 sh sign-18/reproduce_zero_target.sh
+sh sign-18/reproduce_zero_vinegar.sh
 ```
+
+The second script fails only the helper's allocation on one zone's first sign-known refill, at Origami-128 in both trees, with an unfaulted signature and 40 unfaulted signatures as controls; it takes about 40 seconds, and `NGCC_LONG=1` adds Origami-256.
+
+## sign-18-9: Theorem 14 charges a constant bad-set density per signing query, so its bound exceeds one after a few queries
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: Origami-128, -256, -384 and -512 specification (Theorem 14, Lemma 15, Assumption 9); every submitted parameter set has square zone systems
+Discovery: Moderate
+Exploitation: Proof gap; the stated EUF-CMA bound exceeds one after about 5, 3, 3 and 2–3 signing queries at the four levels; no forgery follows from it
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #164](https://github.com/ngcc-dev/ngcc-harness/issues/164)
+
+Theorem 14 (physical p. 44) bounds the EUF-CMA advantage by `Adv_HP-OV + Adv_MT-MQ + q^-M + Qs·B_bad + (Qh + Qs)Qs·2^-λsalt`. The `Qs·B_bad` term pays for Lemma 15's Game 2 to Game 3 hop (eq. 115, p. 45), which replaces signatures sampled from GoodSig by uniform vectors. Assumption 9 (p. 43) defines `B_bad` as a bound on `Pr[σ ∉ GoodSig]` for uniform σ, and GoodSig (eq. 107) requires every zone matrix `A_j(X_j)` to have full row rank.
+
+Every submitted zone system is square (`ORIGAMI_MAIN_DELTA 0`, `ORIGAMI_TAIL_DELTA 0`, `origami_params.h:25,34` in all four sets), although Remark 16 (p. 46) describes a rectangular full-row-rank system. A uniform square matrix over GF(16) is singular with probability about 0.066, so a uniform σ misses GoodSig with probability about 0.240, 0.382, 0.461 and 0.497 for the 4, 7, 9 and 10 zones. Building the zone matrices with the candidate's code from uniform vectors and testing rank independently, we measured 0.243, 0.367, 0.467 and 0.51 (2,000, 300, 150 and 100 samples); the candidate's solver agreed in every case, and honest signatures were always in GoodSig. `Qs·B_bad` therefore exceeds one after about 5, 3, 3 and 2–3 signing queries.
+
+Section 4.3 (p. 47) makes security conditional on the loss terms being small but never evaluates them, and eq. (124) (p. 48) counts `B_bad^-1`, about 4 at Origami-128, among its lower bounds on attack cost. The submitted reduction therefore covers only a handful of signing queries against the 2^64-message requirement and the 2^80 query budget. It gives no forgery.
+
+Fix: Give a signing simulation without a constant per-query loss, or use rectangular zone systems (δ_j > 0) whose rank failure is negligible, and evaluate every loss term at `Qs = 2^80`.
+
+### Reproducing
+
+```sh
+sh sign-18/reproduce_bad_set_density.sh
+```
+
+The witness checks the theorem text and the square-system parameters, then measures `Pr[σ ∉ GoodSig]` at Origami-128 with 1,000 samples, with honest-signature and solver-agreement controls; about 16 seconds. `NGCC_LONG=1` adds Origami-256.
+
+## sign-18-10: The Origami-128 EUF-CMA proof loses its bound at 2^64 salt trials
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: Origami-128 specification and its reference and optimized parameter sets
+Discovery: Trivial
+Exploitation: Proof gap; no concrete forgery follows from the term alone
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #164](https://github.com/ngcc-dev/ngcc-harness/issues/164)
+
+Origami-128 uses a 128-bit signature salt (Table 2, physical p. 32; `origami_params.h:15`). Theorem 14 (p. 44) and Lemma 15 (eq. 114, p. 45) bound the salt-collision game hop by `(Qh + Qs)Qs·2^-λsalt` with `λsalt = 128`. At `Qs = 2^64` the term is at least one even with `Qh = 0`, and at the `2^80` evaluation budget it is at least `2^32`. The bound becomes vacuous at the required per-key capacity of `2^64` messages. The other three sets use salts as long as their level (32, 48 and 64 bytes), and their term stays negligible at `2^80`.
+
+This is a shortfall in the submitted reduction; it does not establish a collision attack or a forgery against Origami-128.
+
+Fix: Use a salt long enough that the term stays negligible at `Qs = 2^80` (at least 192 bits).
+
+### Reproducing
+
+```sh
+sh sign-18/reproduce_bad_set_density.sh
+```
+
+The script's last check reads `ORIGAMI_SALT_BYTES` and evaluates the term.

@@ -228,3 +228,91 @@ python3 sign-33/reproduce_wedge_estimate.py
 ```
 
 The certificate recomputes the truncated-Hilbert-series coefficients and gate conversions for all four estimates quoted above. It confirms the paper's arithmetic, not its semi-regularity or generic-rank heuristics.
+
+## sign-33-10: Concurrent key generations share static buffers and return public keys that anyone can sign for
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: VDOO-128, -256 and -512, reference and optimized implementations (source); forgery measured in the VDOO-128 and -256 reference trees
+Discovery: Moderate
+Exploitation: With three threads generating keys at once, every reference key pair was inconsistent and about one public key in three accepted keyless signatures on any message
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; end-to-end keyless forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #165](https://github.com/ngcc-dev/ngcc-harness/issues/165)
+
+`generate_public_key` builds F∘T in four function-static arrays (`vdoo_keypair.c:299–300,311,344` reference, `:297–298,309,327` optimized), reads `FT` to form P = S∘F∘T and then clears it (`:352,354`; `:335,337`). Nothing locks them, so a concurrent call overwrites or clears `FT` mid-read, and `sig_keygen` still returns success. The reference `apply_S_to_FT` walks the monomials in the verifier's order (`:326–339`), so a clear in row r zeroes every later coefficient: P vanishes on span(e_{r+1}, …, e_{n−1}) and, once x_0, …, x_r are fixed, is affine in the remaining variables.
+
+With the CMake flags (GCC 15.2) and the ICCS `get_random_number` serialised, three threads called `sig_keygen` together. All 228 VDOO-128 and 24 VDOO-256 key pairs rejected their owner's signatures. Under 73 and 8 of these public keys, a fresh-message signature computed from the public key alone verified; it was rejected under an honest key and on a changed message. Serial calls and a thread-local copy gave only consistent keys. The optimized trees accumulate P column by column: 56 of 60 VDOO-128 keys were wrong, none forgeable this way.
+
+The API does not promise thread safety, and the single-threaded game is unaffected. No attacker input is needed; the damage lasts if the owner publishes the key without a sign-and-verify check, which the API does not perform.
+
+Fix: Keep the four arrays in per-call storage.
+
+### Reproducing
+
+```sh
+sh sign-33/reproduce_concurrent_keygen.sh
+NGCC_LONG=1 sh sign-33/reproduce_concurrent_keygen.sh
+```
+
+The script checks the buffers in all six trees, builds reference VDOO-128 with the CMake flags and a serialised DRBG, runs ten rounds of three simultaneous key generations and forges under each zero-tail key. Controls are serial calls, a thread-local copy, and the forgery under an honest key and on a changed message. It takes about 35 seconds; `NGCC_LONG=1` adds VDOO-256 (2.5 minutes in all).
+
+## sign-33-11: Honest signatures avoid the diagonal layer's secret hyperplanes, so the EUF-CMA proof's signing simulation does not hold
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: VDOO-128, -256 and -512 specification and proof; reference and optimized implementations
+Discovery: Moderate
+Exploitation: Honest signatures are at statistical distance at least 0.577 (VDOO-128) and 0.038 (VDOO-256, -512) from the simulated ones; bias measured with the signer's key; no forgery or key recovery
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #168](https://github.com/ngcc-dev/ngcc-harness/issues/168)
+
+Each diagonal polynomial contains its variable x_k only in A_k(x)·x_k, where A_k = Σ_{i<k} α_{i,k} x_i is a secret linear form (§4.3, physical p. 7). When Algorithm 2 line 4 (p. 8) meets A_k = 0, the equation has q solutions or none; `solve_diagonal_eq` picks x_k at random or fails (`vdoo_sign.c:42–56`), and the signer redraws the vinegar and then the salt (`:177–196`, `:274–289`); §4.5 (p. 8) redraws the salt. Either way a preimage y is output with weight q^−z(y), where z(y) counts the A_k(y) that vanish. Among signatures Pr[A_k = 0] is 1/241 at q = 16 and 1/65281 at q = 256, not 1/q. Since y = T·s, each A_k(T·s) is a secret linear form of the signature.
+
+The main security claim (§5.7, p. 19) simulates signing by sampling a uniform s and programming the hash to P(s); its bound has no term for the real-versus-simulated distance. A uniform s meets some A_k = 0 with probability 0.644 at VDOO-128 (d = 16) and 0.038 at VDOO-256/-512 (d = 10), an honest signature with at most 0.067 and 0.00016. The simulation fails after one VDOO-128 signing query.
+
+Through the API, A_k(T·s) = 0 held in 22 of 4,800 signature–equation pairs at VDOO-128 and 0 of 3,000 at VDOO-256, against 305 and 13 for uniform s and 270 and 11 for another key's forms. Every signature verified.
+
+The forms are hidden, and learning one is a noisy hidden-hyperplane problem with no known efficient solver: the reduction is incomplete, but no EUF-CMA attack follows.
+
+Fix: Bound the real-versus-simulated distance in the proof, or sign so that signatures are provably close to uniform preimages.
+
+### Reproducing
+
+```sh
+sh sign-33/reproduce_diagonal_bias.sh
+NGCC_LONG=1 sh sign-33/reproduce_diagonal_bias.sh
+```
+
+The script checks the retry code in all six trees and the §4.5 and §5.7 text, builds reference VDOO-128 with the CMake flags, signs 300 messages and counts zeros of the secret forms against uniform s and another key's forms; every signature must verify. It takes 40 seconds; `NGCC_LONG=1` signs 1,000 and adds VDOO-256 (about 4 minutes).
+
+## sign-33-12: Key generation leaves F∘T in a static buffer, and the compiler removes its wipes of S and T
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: VDOO-128, -256 and -512, reference and optimized implementations; residue run for reference VDOO-128
+Discovery: Trivial
+Exploitation: A party that can later read the key-generating process's memory obtains F∘T, which with the public key gives S and shows the layer structure; no disclosure channel is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #170](https://github.com/ngcc-dev/ngcc-harness/issues/170)
+
+Section 7.3 states that "once the public key is assembled, the transient factors S and T are zeroized" (physical p. 22). `apply_T_to_F` builds F∘T in the function-static `A_prime_tri` and copies it to `FT` (`vdoo_keypair.c:311–314` reference, `:309–312` optimized). `FT`, `tmp` and `A_prime` are cleared afterwards; `A_prime_tri` is cleared only before its next use. `generate_private_key` and `generate_keypair` clear their stack copies of S⁻¹, T⁻¹, S and T with `memset` just before returning (`:285–286,368–369`; `:283–284,351–352`). These are dead stores. GCC 15.2 at `-O2` (CMake and harness flags) and `-O3` (optimized flags), and Clang 21 at `-O2`, emit the same `.text` with and without the four lines; at `-O0` it differs.
+
+After one `sig_keygen` in reference VDOO-128, all 330,855 bytes of `A_prime_tri` equalled S⁻¹∘P computed from the returned key pair, that is F∘T, and remained after the caller cleared its secret key. With the public key, F∘T determines S by linear algebra. Its polynomials keep the layer ranks (polar-form rank 68 to 98, against 132 to 136 for the public polynomials), which S exists to hide; recovering a signing key from it was not attempted. A copy that clears `A_prime_tri` after the copy left no residue and gave the same public key.
+
+The residue stays until the next key generation in the process. Reading it needs a core dump, swap or another memory disclosure; a network attacker gains nothing.
+
+Fix: Clear `A_prime_tri` after use, and wipe S, T, S⁻¹, T⁻¹ and the L and U factors with a clear the compiler cannot remove.
+
+### Reproducing
+
+```sh
+sh sign-33/reproduce_keygen_residue.sh
+```
+
+The script checks the cited lines in all six trees and the §7.3 text, builds reference VDOO-128 with the CMake flags and compares the static buffer after `sig_keygen` with S⁻¹∘P, with a buffer-clearing copy as the control. It then compiles `vdoo_keypair.c` with and without the four wipes and compares the code at `-O2` and, as a control, at `-O0`. It takes about 10 seconds.

@@ -225,3 +225,32 @@ sh sign-13/reproduce_opt128_block137_overrun.sh
 ```
 
 The script checks the cited lines and builds GreatWall128f and GreatWall128s with GCC AddressSanitizer. It requires the read in `sqr137` and the write in `reduce_clmul137` under key generation and signing, with a padded-`block137` copy as a clean control. It then requires the `KAT_SIG` output of uninstrumented builds to equal the reference implementation's. It takes about 90 seconds.
+
+## sign-13-9: The third challenge reserves no bit for the degree-2 QuickSilver check, so a key-free forgery costs 2^(λ−1) hash calls
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: GreatWall-128s/f, -256s/f and -512s/f, specification and both implementations; GreatWall-192s/f remain above their 128-bit target
+Discovery: Moderate
+Exploitation: Fresh-message forgery from the public key, succeeding with probability 2^(1−λ) per third-challenge hash call: about 2^127, 2^255 or 2^511 calls; the full-size search was not run
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; the same rule in ReSolveD-alpha was reported by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #175](https://github.com/ngcc-dev/ngcc-harness/issues/175)
+
+The signer hashes chall2, ã, b̃ and a counter into the λ-bit chall3 until its last w_grind bits are zero and the opening fits T_open (Algorithm 2 lines 22–30, physical p. 15). The first λ − w_grind bits select the τ hidden leaves (pp. 13–14, 28), and all of chall3 is the QuickSilver key Δ (Algorithm 15, p. 27). The verifier recomputes b̃ = q̃ − ã·Δ and accepts if the hash reproduces chall3 (p. 25; `quicksilver.c:114–124`, `faest.c:605–631`). The constraints have degree 2 (pp. 11–12; `quicksilver.h:305–315`). In every set and tree, `batch_vector_open` decodes exactly λ − w_grind bits and rejects a set bit among the other w_grind (`vole_params.h:12–18`, `vector_com.c:701–716,772–786`; w_grind = 7/8, 8, 6/7 and 0 in `config.h:10`). No checked bit lies outside Δ.
+
+A prover without the key extends another key's witness and commits honestly. The verifier's b̃ then differs from the prover's by a known E·Δ(Δ + 1), E ≠ 0. Adding E(z1 + z2 + 1) to ã and E·z1z2 to b̃ makes the difference E(Δ + z1)(Δ + z2), which vanishes at two admissible z1 and z2. ã and b̃ are hashed before the counter (`faest.c:478–482`, `vector_com.c:616,642–647`), so each counter value costs one hash call and succeeds with probability 2^(1−λ); new roots give fresh counters. Definition 2 (p. 54) claims ε_ks ≤ 2^−λ.
+
+The expected cost is 2^127, 2^255 and 2^511 calls, one bit below the 128-, 256- and 512-bit classical levels (Table 3, p. 31); GreatWall-512 has no grinding bits and decodes all 512. Key search costs more (n > λ key bits, Table 2, p. 10). GreatWall-192 needs about 2^191 calls: above its NGCC Level 1 target, one bit below its own 192-bit claim.
+
+Fix: require log2 d = 1 more zero bit of a longer chall3, outside Δ; raising w_grind within λ bits does not change the per-call probability.
+
+### Reproducing
+
+```sh
+sh sign-13/reproduce_chall3_degree.sh
+NGCC_LONG=1 sh sign-13/reproduce_chall3_degree.sh
+```
+
+The script checks the cited lines in all 16 trees and the specification. Per reference set it counts the chall3 bits that `batch_vector_open` decodes or rejects and runs the shipped QuickSilver on explicit VOLE correlations: the honest proof is accepted, a false witness leaves E·Δ(Δ + 1), both planted roots are accepted, other admissible Δ are not, and a degree-1 control plants one root. It takes about 80 seconds (GreatWall512s: bit count only); `NGCC_LONG=1` adds Δ values and the optimized trees.

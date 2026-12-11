@@ -226,3 +226,32 @@ sh sign-14/reproduce_thread_race.sh
 ```
 
 The witness checks the cache in all eight reference trees and builds Lynxer-160f with the Makefile flags and the DRBG serialised. It runs signing next to verification with single-thread and thread-local-cache controls, then counts forged inputs accepted during concurrent verification. It takes 30–45 seconds.
+
+## sign-14-9: The third challenge reserves no bit for the degree-2 QuickSilver check, so a key-free forgery costs 2^(λ−1) hash calls
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: Lynxer-256s/f, -384s/f and -512s/f, specification and both implementations; the 160-bit sets remain above their 128-bit target
+Discovery: Moderate
+Exploitation: Fresh-message forgery from the public key, succeeding with probability 2^(1−λ) per third-challenge hash call: about 2^255, 2^383 or 2^511 calls; the full-size search was not run
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; the same rule in ReSolveD-alpha was reported by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #175](https://github.com/ngcc-dev/ngcc-harness/issues/175)
+
+The signer hashes chall2, ã1, ã0 and a counter into the λ-bit chall3 until its last w_grind bits are zero (Lynxer.Sign lines 20–30, physical p. 27). The other λ − w_grind bits open the τ instances (§5.3.1, pp. 29–30; §6.2, p. 54), and all of chall3 is the QuickSilver key Δ. The verifier recomputes ã0 = q̃(Δ) + ã1·Δ and accepts if the hash reproduces chall3 (p. 28; `quicksilver.c:951–977`, `voleith_impl.c:430,497–504`). The constraints have degree 2 (§5.6.1, p. 41; `voleith_impl.c:17–20`; optimized `constants.hpp:169`). In all eight sets the decoder reads exactly λ − w_grind bits and the grinding check the other w_grind (`instances.c:33,37`; optimized `parameters.hpp:272`). No checked bit lies outside Δ.
+
+A prover without the key extends another key's witness and commits honestly. The verifier's q̃(Δ) is then EΔ² + e1Δ + e0, with E ≠ 0 and every coefficient known to the prover. Setting ã1 = E(z1 + z2) + e1 and ã0 = E·z1z2 + e0 makes the check hold at two admissible values z1 and z2 whose openings fit T_open. ã1 and ã0 are absorbed before the counter (`voleith_impl.c:219–238`; optimized `voleith.inc:342–346`), so each counter value costs one hash call and succeeds with probability 2^(1−λ). Theorem 9.2 (p. 76) states this error as ε3 = 2/2^λ, while §6.1 (p. 53) requires soundness at the classical level.
+
+The expected cost is 2^255, 2^383 and 2^511 calls, one bit below the 256-, 384- and 512-bit levels. Exhaustive key search has the same mean, but within any budget well below 2^λ calls this forger succeeds about twice as often. The 160-bit sets need about 2^159 calls, above their 128-bit NGCC target.
+
+Fix: require log2 d = 1 more zero bit of a longer chall3, outside Δ; raising w_grind within λ bits does not change the per-call probability.
+
+### Reproducing
+
+```sh
+sh sign-14/reproduce_chall3_degree.sh
+NGCC_LONG=1 sh sign-14/reproduce_chall3_degree.sh
+```
+
+The script checks the cited lines in all 16 trees and counts the decoded and zero-checked chall3 bits. For each reference set it runs the shipped QuickSilver prover and verifier: an honest proof is accepted; another key's witness leaves the residual EΔ² with E ≠ 0; both planted roots are accepted, other admissible Δ are not, and a degree-1 control plants one root. A GF(2^14) model compares the grind with key search. It takes about 100 seconds; `NGCC_LONG=1` tests 32 random Δ per check instead of 4.

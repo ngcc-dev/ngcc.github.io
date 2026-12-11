@@ -54,6 +54,8 @@ Publication update: [ePrint 2026/1821](https://eprint.iacr.org/2026/1821) was re
 
 [HyperSolver, ePrint 2026/1823](https://eprint.iacr.org/2026/1823), revised on 2026-12-03, gives its own figure for this prime: `2^126.28` to `2^126.78` Fp multiplications. The square-root attack alone therefore falls below `2^143` gates if an Fp multiplication can be built from fewer than `2^16.22` gates.
 
+[Jao and Mamah, ePrint 2026/3138](https://eprint.iacr.org/2026/3138) (posted 2026-12-01, revised 2026-12-10) speed up list construction in the same claw search. For the SQIsign v2.0 level-I prime (`p ≈ 2^251`, the prime above) their cost model reduces it by 3.1 to 4.9 bits relative to the original algorithm with the same smoothness bound and list bound, and by 6.8 to 8.6 bits if their word-size arithmetic gain carries over (Table 8, physical p. 28). They give no revised full-attack cost, and leave the claw probability, the choice of `B` and memory-bounded variants open, so the interval above has not been recomputed.
+
 [SQIsign v3](https://sqisign.org/spec/sqisign-20260901.pdf) now uses approximately 326-, 505- and 669-bit primes for 128-, 192- and 256-bit targets. This is independent parameter-selection evidence, not an attack threshold for SQIsignTriangle. The 160-, 256- and 512-bit profiles use the same superseded sizing rule, but Mamah's practical-memory study does not give candidate-specific below-target costs for them. No full-size key recovery or forgery was run.
 
 Reclassified from Medium to Critical on 2026-10-16. The status remains Lead because the estimate is model-dependent and straddles the target.

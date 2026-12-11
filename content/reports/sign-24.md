@@ -189,3 +189,32 @@ NGCC_LONG=1 sh sign-24/reproduce_unjoined_threads.sh
 ```
 
 The witness checks the join loop in both trees and builds them with the Makefile's `OPT_CFLAGS`. It compares the VmSize growth of genuine and rejected verifications, and shows an address-space limit being exhausted. It also prints the AddressSanitizer report for information. It takes about 30 seconds. `NGCC_LONG=1` adds the crash step, which loads every CPU, uses a genuine-signature control, and counts worker-thread crashes; their number depends on scheduling.
+
+## sign-24-8: The degree-6 regularity check has no margin at ιτ = λ, so Sigurd-256 and -512 forgeries cost less than their targets
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: Sigurd-256 and Sigurd-512 specification, reference and optimized implementations
+Discovery: Moderate
+Exploitation: A key-free forgery needs about 2^253.4 (Sigurd-256) or 2^509.4 (Sigurd-512) Fiat–Shamir trials, each one hash and one XOF call; scaled runs produced accepted forgeries
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; scaled end-to-end forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #174](https://github.com/ngcc-dev/ngcc-harness/issues/174)
+
+The regularity proof (Algorithm 5.2, physical pp. 25–26) checks an identity of degree B = 6 in the challenge Δ ∈ F_{2^ιτ}. Lemma 5.2 (p. 26) gives soundness error (B+1)/2^ιτ, but the parameter rule asks only ιτ ≥ λ (p. 15), and Table 2 (p. 30) takes ιτ = λ = 256 and 512. Δ is hashed from the response coefficients G (reference Sigurd-256 `sig_core.c:1929–1932`, identity at `:1954`; the other trees match).
+
+A forger solves He = y from the public key for a binary e that is not block-regular and runs the commitment and syndrome layers honestly. The Δ^6 coefficient E = Σ τ_i F(e_i) is then nonzero. Sending G' = G + E·(X^6 + Π_k (X + z_k)) leaves a difference E·Π_k (Δ + z_k), so exactly six chosen values of Δ are accepted. Fresh roots give a fresh Δ, so each trial succeeds with probability 6/2^λ: 2^253.42 or 2^509.42 trials. Theorem 8.2's own bound, ε_reg + ε_Σ = 2^-252.83 or 2^-508.83 (p. 44), also misses the claim. Sigurd-128 (ιτ = 160) needs 2^157.4.
+
+At full size, such an e passed the opening and syndrome checks and failed only the identity, which a planted G' satisfies at exactly its six roots. With Δ restricted to GF(2^16) in copies of signer and verifier, grinding hit a root after 12,398 (Sigurd-256) and 2,625 (Sigurd-512) trials, and both trees' scaled verifiers accepted the forgery. The margin counts hash calls; charging the roughly 13 or 33 SM3 compressions per trial would close it.
+
+Fix: Require ιτ ≥ λ + ⌈log2(B+1)⌉, by enlarging τ or grinding three bits before Δ.
+
+### Reproducing
+
+```sh
+sh sign-24/reproduce_regularity_planting.sh
+NGCC_LONG=1 sh sign-24/reproduce_regularity_planting.sh
+```
+
+The witness builds copies of all four trees, checks the full-size identity with honest and altered-message controls, then grinds and verifies the scaled forgery (about 50 seconds). `NGCC_LONG=1` adds a 2^20-trial rate measurement against a one-root control.

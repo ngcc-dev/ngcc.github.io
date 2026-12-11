@@ -106,6 +106,53 @@
 <pre><code class="language-sh">python3 sign-09/reproduce_euf_simulation_gap.py
 </code></pre>
 <p>The certificate checks the frozen MQ definition, the theorem's target-extraction and simulation assertions, the submitted Sign/Verify hash inputs and the singular-system retry. It checks the unsalted pre-query consequence separately; it does not attack the real signer or prove the two signature distributions distinguishable.</p>
+<h2 class="issue-heading" id="sign-09-5-discarded-pseudoxof-failures-give-a-zero-trapdoor-vinegar-reuse-that-reveals-the-trapdoor-and-a-stale-verification-target">sign-09-5: Discarded pseudoXOF failures give a zero trapdoor, vinegar reuse that reveals the trapdoor, and a stale verification target</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>DOVE-128, -256 and -512, classic and pkc_skc variants; reference and AVX2 trees of both packages (identical <code>SIG_AlgorithmInstance.c</code>)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If the contest <code>pseudoXOF</code> cannot copy its input, a fresh process's key has T = 0, back-to-back signatures share vinegars that give T, and a verifier accepts an earlier signature for a new message; every failing allocation is inside the contest's hash helper</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; trapdoor recovery and forgeries by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/166">GitHub issue #166</a></p>
+<p>DOVE ignores every <code>pseudoXOF</code> status, and <code>pseudoXOFwithSeedAndCounter</code> always returns 0 (<code>DOVE_classic_ref/SIG_AlgorithmInstance.c:25–33</code>). <code>pseudoXOF</code> returns before writing when it cannot copy its input (<code>auxfunc.c:486–490</code>), so each output keeps its buffer's old contents (Figures 3 and 4, physical pp. 8–9).</p>
+<ul>
+<li>Key generation reads seed_pk and T from an unwritten heap buffer (<code>:104–112</code>), zero in a fresh process. With T = 0 the oil space {(0, z)} is public, and a key built from the public key signed a fresh message that <code>sig_verify</code> accepted.</li>
+<li>Signing keeps the previous call's vinegar (<code>:273, :300</code>); the signature verifies and differs from the previous one by an oil vector (Tδ, δ). From o = 44, 96 or 216 such signatures we solved T and signed a fresh message.</li>
+<li>Verification keeps the previous target (<code>:390, :395</code>): after verifying (A, sig A), sig A verified for B. Under <code>RLIMIT_AS</code> a 128 MiB message did this without injection, since DOVE's own copy (m_len + 16 bytes) fit and <code>pseudoXOF</code>'s (m_len + 20) did not.</li>
+</ul>
+<p>All three classic levels were run end to end; at pkc_skc-128 the public map vanished on {(0, z)} and the solved T matched the one derived from seed_sk. GCC 15.2 and Clang 21 behaved alike. The key-generation and vinegar copies are fixed-size (28 and 74 bytes at DOVE-128); the verifier's is sized by the message. DOVE's own allocations crash on failure. Every allocation whose failure gives these results is inside the contest helper; the candidate's defect is discarding its status.</p>
+<p>Fix: Check every <code>pseudoXOF</code> status, return it from <code>pseudoXOFwithSeedAndCounter</code>, and make key generation, signing and verification fail on error.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-09/reproduce_pseudoxof_status.sh
+</code></pre>
+<p>The driver fails <code>pseudoXOF</code>'s input copy for one chosen call at DOVE-128 (classic and pkc_skc reference, classic AVX2), with unfaulted controls; about 7 seconds. <code>NGCC_LONG=1</code> adds DOVE-256 and -512 and the <code>RLIMIT_AS</code> check (several minutes).</p>
+<h2 class="issue-heading" id="sign-09-6-impossible-length-messages-wrap-the-message-copy-allocation-in-signing-and-verification">sign-09-6: Impossible-length messages wrap the message-copy allocation in signing and verification</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>DOVE-128, -256 and -512, classic and pkc_skc variants; reference and AVX2 trees of both packages (identical <code>SIG_AlgorithmInstance.c</code>)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A declared message length of at least 2^64 − 16 bytes wraps the allocation, and the message copy runs past it; no caller can supply such a message, so no realistic write path is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/173">GitHub issue #173</a></p>
+<p>Signing and verification hash <code>msg ‖ seed_pk</code> (Figures 3 and 4, physical pp. 8–9). Both functions copy the two into a heap block of <code>m_len_bytes + DOVE_PK_SEED_BYTES</code> bytes, computed in a <code>size_t</code> with no overflow check, and then copy <code>m_len_bytes</code> bytes of the message into it (<code>DOVE_classic_ref/SIG_AlgorithmInstance.c:253–256</code> and <code>:391–394</code>; <code>DOVE_pkc_skc_ref/SIG_AlgorithmInstance.c:175–178</code> and <code>:321–324</code>). The API passes the length as <code>unsigned long long</code> (<code>SIG_AlgorithmInstance.h:107,121</code>). From 2^64 − 16 upward the sum wraps to 0–15 bytes. The <code>malloc</code> result is not checked either.</p>
+<p>With AddressSanitizer, a declared length of 2^64 − 8 is reported at the message copy in both functions of both variants at DOVE-128, while a 64-byte control returns 0. A GCC build with the distribution's default <code>_FORTIFY_SOURCE</code> aborts before writing; a Clang 21 <code>-O2</code> build ended in a segmentation fault (signing) and a heap-corruption abort in <code>free()</code> (verification). The trigger requires a caller to declare a message of nearly 2^64 bytes without supplying it, far beyond the 2^63-bit messages the call requires.</p>
+<p>Fix: Reject <code>m_len_bytes &gt; SIZE_MAX − DOVE_PK_SEED_BYTES</code> (or any length above the supported maximum) and check the allocation, or hash the message and <code>seed_pk</code> without copying them.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-09/reproduce_message_length_wrap.sh
+</code></pre>
+<p>The witness builds DOVE-128 classic and pkc_skc with AddressSanitizer and checks the report at the message copy of <code>sig_sign</code> and <code>sig_verify</code>, with a 64-byte control; about 5 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

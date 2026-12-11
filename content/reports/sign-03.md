@@ -36,12 +36,13 @@ sign-03/reproduce_forgery sign-03/lib/libCEDRUSC-160f.so
 Severity: High
 Status: Confirmed
 Layer: Design
-Affected: CEDRUS+C-160f and CEDRUS+C-160s specification
+Affected: All eight CEDRUS+C parameter sets (specification)
 Discovery: Moderate
-Exploitation: A concrete forgery falls below the target with 2^71–2^76 signatures, but no below-target route is known within the call's 2^64 per-key operational requirement
-Credit: Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance
+Exploitation: A concrete forgery falls below each set's claimed level just beyond 2^64 signatures (from 2^64.01–2^64.13), and below the 128-bit target of the 160-bit sets with 2^71–2^76 signatures; no below-target route is known within the call's 2^64 per-key operational requirement
+Credit: Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance; extension to the 256-, 384- and 512-bit sets by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-10-04
 Original source: [Feussner's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/KIMAVVYXPRBYTA4VPSKYF6XKVMMLT23J/)
+Follow-up source: [GitHub issue #176](https://github.com/ngcc-dev/ngcc-harness/issues/176)
 
 The [pinned analysis and reproducer](https://github.com/martinfeussner/NGCC-Signature-Audit/tree/6ebb3b4ab00c68d8e72b1c08ba839ed7056dc166/CEDRUS%2BC) validates the following result.
 
@@ -49,13 +50,18 @@ Ordinary independently randomized signatures that reach one complete bottom addr
 
 For the two 128-bit-target sets, constant-success strategies use about `2^71.220` signing queries plus `2^66.934` target trials for 160f, or `2^75.587` plus `2^71.982` for 160s. This is the few-time degradation already parameterized by `q_sig` in §3.2, combined into a concrete forgery. At exactly `2^64` signatures, however, the one-target success probabilities are only about `2^-160.09` and `2^-160.49`; roughly `2^159.6` and `2^160.0` public target trials are needed for 50% success. We found no specification-only route below `2^128` within the call's `2^64` per-key operational requirement. The broader attack remains inside the separate `2^80` evaluation ceiling, so it is retained as High while that mismatch remains unresolved.
 
+The same evaluation of §3.2, eq. (3.2), with the Table 1.1 parameters (physical pp. 38 and 45; the headers of both submitted trees agree) covers all eight sets. At exactly 2^64 signatures each set is at or above its claimed level: one public trial succeeds with probability 2^-160.49 (160s), 2^-160.09 (160f), 2^-256.17 (256s), 2^-256.70 (256f), 2^-384.86 (384s), 2^-384.78 (384f), 2^-512.30 (512s) or 2^-512.69 (512f). The sets fall below their claims from 2^64.130, 2^64.010, 2^64.022, 2^64.062, 2^64.108, 2^64.044, 2^64.023 and 2^64.054 signatures respectively. At 2^65 signatures the 256-, 384- and 512-bit sets need about 2^248.0, 2^244.8, 2^376.4, 2^365.7, 2^498.4 and 2^499.2 trials; storing those signatures takes 2^79.6 to 2^81.9 bytes. The specification states no per-key signature limit.
+
 The full attack is certificational rather than physically practical. For 160f the fully provisioned table is about `2^79.27` bytes and returned signatures about `2^88.49` bits; for 160s they are about `2^79.73` bytes and `2^91.80` bits. A scaled strict-verifier forgery and native full-parameter coordinate-splicing checks pass.
 
 ### Reproducing
 
 ```sh
 sh sign-03/reproduce_fors_accumulation.sh
+python3 sign-03/reproduce_fors_qsig.py
 ```
+
+The second script reads (h, k, a, a') from all 16 parameter headers, checks them against Table 1.1, reproduces the 160-set values at 2^64 as a control, and evaluates eq. (3.2) exactly for every set in under a second.
 
 ## sign-03-3: The WOTS+C zero-bit test checks bits the encoding already uses
 

@@ -287,6 +287,73 @@ Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/144">
 <pre><code class="language-sh">sh sign-21/reproduce_thread_race.sh
 </code></pre>
 <p>The witness checks the cache in all eight reference trees and builds ReSolveD-alpha-160f with the Makefile flags and the DRBG serialised. It runs signing and key generation next to verification, with single-thread and thread-local-cache controls, then counts forged inputs accepted during concurrent verification. It takes about 50 seconds.</p>
+<h2 class="issue-heading" id="sign-21-7-noise-sampling-reads-a-table-and-stores-noise-bits-at-addresses-derived-from-the-secret-noise-positions">sign-21-7: Noise sampling reads a table and stores noise bits at addresses derived from the secret noise positions</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All eight ReSolveD-alpha parameter sets: the table in the optimized implementation, the store in both implementations</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Local cache or address trace of the secret noise positions during key generation and every signing call; not measured, no key recovery demonstrated</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/162">GitHub issue #162</a></p>
+<p>RSD.SampleNoise expands seed_sk into the regular noise vector e, the signing witness. It reduces one λ-bit PRG output per block modulo ℓbs = 6 and sets that position (physical p. 40). Key generation runs it, and so does every signature, which rebuilds the witness from the secret key (reference <code>SIG_AlgorithmInstance.c:58,91,94</code>; optimized <code>voleith.inc:94</code>, <code>voleith_keys.inc:21,48</code>, <code>rsd_owf.hpp:513</code>).</p>
+<p>The optimized <code>reduce_mod_block_size</code> reduces the output one byte at a time through a 6 × 256-byte table, <code>r = table[r][bytes[i]]</code> (<code>rsd_owf.hpp:64–83</code>). Each PRG byte and each intermediate residue therefore selects the address, within a table that spans 24 cache lines. Both implementations then set the bit with <code>ptr_set_bit(e, 6i + pos, 1)</code>, a read-modify-write of byte (6i + pos)/8 (optimized <code>rsd_owf.hpp:57–62,117,145,159</code>; reference <code>rsd.c:44</code>, <code>utils.h:35–40</code>). The reference reduction is arithmetic and showed no secret-dependent operation. Each file is identical in its eight trees.</p>
+<p>With the Makefile flags and only seed_sk marked secret, Valgrind Memcheck reported one secret-indexed load per PRG byte in the optimized <code>sample_noise</code>: 6,200, 15,936, 35,616 and 63,360 at 160f, 256f, 384f and 512f (noise weight × λ/8). With the table replaced by arithmetic, one secret-addressed store per block remained (310 at 160f). The reference 512f expansion gave 990, one per block. Unmarked runs gave none. A byte-granular address trace gives the noise positions directly, and a cache observer sees lines selected by the residues and the PRG bytes. No timing was measured and no recovery was attempted.</p>
+<p>Fix: reduce arithmetically, for example by multiplying with a reciprocal of 6, and set the bit through masks over the two bytes that block i can occupy.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-21/reproduce_noise_sampling_ct.sh
+NGCC_LONG=1 sh sign-21/reproduce_noise_sampling_ct.sh
+</code></pre>
+<p>The script checks the cited lines in all 16 trees. It runs the optimized <code>sample_noise</code> of the four "f" sets and the reference 512f noise expansion under Valgrind, with the secret seed marked undefined. Unmarked runs are the controls, and a table-free copy isolates the store. It takes about 100 seconds; <code>NGCC_LONG=1</code> adds the "s" sets.</p>
+<h2 class="issue-heading" id="sign-21-8-the-reference-aes-and-rijndael-256-index-a-256-byte-s-box-table-with-secret-keys">sign-21-8: The reference AES and Rijndael-256 index a 256-byte S-box table with secret keys</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ReSolveD-alpha-160, -256 and -384 (s and f) reference implementations; the 512-bit sets use SHACAL-2, and the optimized trees use AES instructions</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Local cache observation of S-box lines indexed by seed_sk during key generation and signing, and by secret tree seeds during signing; not measured, no key recovery demonstrated</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/162">GitHub issue #162</a></p>
+<p>The reference block cipher <code>enc()</code> implements AES-192, AES-256 and Rijndael-256 with the table <code>aes_sbox[256]</code> (<code>enc.c:46</code>). <code>sub_bytes</code> substitutes every state byte through it (<code>:74–80</code>), and the key expansion substitutes key words (<code>sub_words</code>, <code>:122–127</code>, called at <code>:157,162</code>). <code>enc()</code> also compares each key with the previous one, kept in static storage, using <code>memcmp</code> (<code>:566</code>).</p>
+<p>The PRG and the TCCR hash call <code>enc()</code> with secret keys (<code>prg.c:24–50</code>, <code>tccr.c:13–51</code>). These are seed_sk when sampling the RSD noise (<code>rsd.c:42</code>), in key generation and every signature, and the secret BAVC tree nodes and leaf seeds in every signature (<code>bavc.c:58,63,90</code>). <code>enc.c</code> is identical in all eight reference trees. The 512-bit sets call SHACAL-2 before reaching the table (<code>enc.c:554–557</code>).</p>
+<p>With the Makefile flags and only the PRG key marked secret, Valgrind Memcheck reported 813, 1,003 and 1,309 secret-dependent table addresses and branches for two PRG calls at 160f, 256f and 384f. All were in <code>enc.c</code>: in <code>sub_bytes</code>, the key expansion and the key comparison. Unmarked runs and the 512f SHACAL-2 PRG gave none. A co-resident cache observer therefore sees S-box lines selected by key and state bytes in every signature. No timing was measured and no recovery was attempted.</p>
+<p>Fix: use the AES instructions or a bitsliced S-box, as the optimized trees do, and compare keys without an early exit or drop the cache.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-21/reproduce_reference_aes_sbox.sh
+</code></pre>
+<p>The script checks the cited lines in all eight reference trees and runs two PRG calls of the 160f, 256f, 384f and 512f trees under Valgrind with the key marked undefined. The unmarked runs and the SHACAL-2 set are the controls. It takes about 15 seconds.</p>
+<h2 class="issue-heading" id="sign-21-9-the-third-challenge-reserves-no-bit-for-the-degree-2-quicksilver-check-so-a-key-free-forgery-costs-21-hash-calls">sign-21-9: The third challenge reserves no bit for the degree-2 QuickSilver check, so a key-free forgery costs 2^(λ−1) hash calls</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ReSolveD-alpha-256s/f, -384s/f and -512s/f, specification and both implementations; the 160-bit sets remain above their 128-bit target</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Fresh-message forgery from the public key, succeeding with probability 2^(1−λ) per third-challenge hash call: about 2^255, 2^383 or 2^511 calls; the full-size search was not run</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/175">GitHub issue #175</a></p>
+<p>The signer hashes chall2, ã1, ã0 and a counter into the λ-bit chall3, repeating until the last w_grind bits of chall3 are zero (physical p. 28). The remaining λ − w_grind bits open the τ instances, and Δ = chall3 is the QuickSilver challenge (pp. 29–30; §5.3, p. 53). The verifier recomputes ã0 = q̃(Δ) + ã1·Δ and accepts if the hash reproduces chall3 (<code>quicksilver.c:276–296</code>, <code>voleith_impl.c:393,462–466</code>). The constraints have degree 2 (§5.2, p. 53; <code>voleith_impl.c:18–21</code>; optimized <code>constants.hpp:209</code>). In all eight sets, the decoder reads exactly λ − w_grind bits and the grinding check reads the other w_grind (<code>instances.c:33–37</code>; optimized <code>parameters.hpp:273</code>). No checked bit lies outside Δ.</p>
+<p>A prover with a non-regular syndrome solution builds every commitment honestly. The verifier's residual is then EΔ² + e1Δ + e0, with E ≠ 0 and every coefficient known to the prover. Setting ã1 = E(z1 + z2) + e1 and ã0 = E·z1z2 + e0 makes the residual vanish at two admissible values z1 and z2. ã1 and ã0 are absorbed before the counter (<code>voleith_impl.c:228–247</code>), so each counter value costs one hash call and succeeds with probability 2^(1−λ). Choosing new roots gives fresh counter values. Theorem 8.2 (p. 73) states this error as ε3 = 2/2^λ, while §5.1 (p. 52) requires 2^λ expected work for such a forgery.</p>
+<p>The expected cost is 2^255, 2^383 and 2^511 calls, one bit below the 256-, 384- and 512-bit levels. Exhaustive search over a λ-bit key also averages 2^(λ−1) trials, but within any budget well below 2^λ calls this forger succeeds about twice as often. The 160-bit sets need about 2^159 calls. That is above their 128-bit NGCC target (addition specification, Table 24) and one bit below the 160-bit level of §5.2.</p>
+<p>Fix: require log2 d = 1 more zero bit of a longer chall3, outside Δ; raising w_grind within λ bits does not change the per-call probability.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-21/reproduce_chall3_degree.sh
+</code></pre>
+<p>The script checks the cited lines in all 16 trees. For each reference set it links the shipped decoder and field arithmetic and counts the decoded and zero-checked chall3 bits. It then plants two roots in a random degree-2 residual: both are accepted, no random admissible Δ is, and a degree-1 control accepts one value. An exact GF(2^14) model compares the grind with a 14-bit key search. The script takes about 20 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

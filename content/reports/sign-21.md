@@ -305,3 +305,88 @@ sh sign-21/reproduce_thread_race.sh
 ```
 
 The witness checks the cache in all eight reference trees and builds ReSolveD-alpha-160f with the Makefile flags and the DRBG serialised. It runs signing and key generation next to verification, with single-thread and thread-local-cache controls, then counts forged inputs accepted during concurrent verification. It takes about 50 seconds.
+
+## sign-21-7: Noise sampling reads a table and stores noise bits at addresses derived from the secret noise positions
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: All eight ReSolveD-alpha parameter sets: the table in the optimized implementation, the store in both implementations
+Discovery: Trivial
+Exploitation: Local cache or address trace of the secret noise positions during key generation and every signing call; not measured, no key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-11
+Original source: [GitHub issue #162](https://github.com/ngcc-dev/ngcc-harness/issues/162)
+
+RSD.SampleNoise expands seed_sk into the regular noise vector e, the signing witness. It reduces one λ-bit PRG output per block modulo ℓbs = 6 and sets that position (physical p. 40). Key generation runs it, and so does every signature, which rebuilds the witness from the secret key (reference `SIG_AlgorithmInstance.c:58,91,94`; optimized `voleith.inc:94`, `voleith_keys.inc:21,48`, `rsd_owf.hpp:513`).
+
+The optimized `reduce_mod_block_size` reduces the output one byte at a time through a 6 × 256-byte table, `r = table[r][bytes[i]]` (`rsd_owf.hpp:64–83`). Each PRG byte and each intermediate residue therefore selects the address, within a table that spans 24 cache lines. Both implementations then set the bit with `ptr_set_bit(e, 6i + pos, 1)`, a read-modify-write of byte (6i + pos)/8 (optimized `rsd_owf.hpp:57–62,117,145,159`; reference `rsd.c:44`, `utils.h:35–40`). The reference reduction is arithmetic and showed no secret-dependent operation. Each file is identical in its eight trees.
+
+With the Makefile flags and only seed_sk marked secret, Valgrind Memcheck reported one secret-indexed load per PRG byte in the optimized `sample_noise`: 6,200, 15,936, 35,616 and 63,360 at 160f, 256f, 384f and 512f (noise weight × λ/8). With the table replaced by arithmetic, one secret-addressed store per block remained (310 at 160f). The reference 512f expansion gave 990, one per block. Unmarked runs gave none. A byte-granular address trace gives the noise positions directly, and a cache observer sees lines selected by the residues and the PRG bytes. No timing was measured and no recovery was attempted.
+
+Fix: reduce arithmetically, for example by multiplying with a reciprocal of 6, and set the bit through masks over the two bytes that block i can occupy.
+
+### Reproducing
+
+```sh
+sh sign-21/reproduce_noise_sampling_ct.sh
+NGCC_LONG=1 sh sign-21/reproduce_noise_sampling_ct.sh
+```
+
+The script checks the cited lines in all 16 trees. It runs the optimized `sample_noise` of the four "f" sets and the reference 512f noise expansion under Valgrind, with the secret seed marked undefined. Unmarked runs are the controls, and a table-free copy isolates the store. It takes about 100 seconds; `NGCC_LONG=1` adds the "s" sets.
+
+## sign-21-8: The reference AES and Rijndael-256 index a 256-byte S-box table with secret keys
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: ReSolveD-alpha-160, -256 and -384 (s and f) reference implementations; the 512-bit sets use SHACAL-2, and the optimized trees use AES instructions
+Discovery: Trivial
+Exploitation: Local cache observation of S-box lines indexed by seed_sk during key generation and signing, and by secret tree seeds during signing; not measured, no key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-11
+Original source: [GitHub issue #162](https://github.com/ngcc-dev/ngcc-harness/issues/162)
+
+The reference block cipher `enc()` implements AES-192, AES-256 and Rijndael-256 with the table `aes_sbox[256]` (`enc.c:46`). `sub_bytes` substitutes every state byte through it (`:74–80`), and the key expansion substitutes key words (`sub_words`, `:122–127`, called at `:157,162`). `enc()` also compares each key with the previous one, kept in static storage, using `memcmp` (`:566`).
+
+The PRG and the TCCR hash call `enc()` with secret keys (`prg.c:24–50`, `tccr.c:13–51`). These are seed_sk when sampling the RSD noise (`rsd.c:42`), in key generation and every signature, and the secret BAVC tree nodes and leaf seeds in every signature (`bavc.c:58,63,90`). `enc.c` is identical in all eight reference trees. The 512-bit sets call SHACAL-2 before reaching the table (`enc.c:554–557`).
+
+With the Makefile flags and only the PRG key marked secret, Valgrind Memcheck reported 813, 1,003 and 1,309 secret-dependent table addresses and branches for two PRG calls at 160f, 256f and 384f. All were in `enc.c`: in `sub_bytes`, the key expansion and the key comparison. Unmarked runs and the 512f SHACAL-2 PRG gave none. A co-resident cache observer therefore sees S-box lines selected by key and state bytes in every signature. No timing was measured and no recovery was attempted.
+
+Fix: use the AES instructions or a bitsliced S-box, as the optimized trees do, and compare keys without an early exit or drop the cache.
+
+### Reproducing
+
+```sh
+sh sign-21/reproduce_reference_aes_sbox.sh
+```
+
+The script checks the cited lines in all eight reference trees and runs two PRG calls of the 160f, 256f, 384f and 512f trees under Valgrind with the key marked undefined. The unmarked runs and the SHACAL-2 set are the controls. It takes about 15 seconds.
+
+## sign-21-9: The third challenge reserves no bit for the degree-2 QuickSilver check, so a key-free forgery costs 2^(λ−1) hash calls
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: ReSolveD-alpha-256s/f, -384s/f and -512s/f, specification and both implementations; the 160-bit sets remain above their 128-bit target
+Discovery: Moderate
+Exploitation: Fresh-message forgery from the public key, succeeding with probability 2^(1−λ) per third-challenge hash call: about 2^255, 2^383 or 2^511 calls; the full-size search was not run
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #175](https://github.com/ngcc-dev/ngcc-harness/issues/175)
+
+The signer hashes chall2, ã1, ã0 and a counter into the λ-bit chall3, repeating until the last w_grind bits of chall3 are zero (physical p. 28). The remaining λ − w_grind bits open the τ instances, and Δ = chall3 is the QuickSilver challenge (pp. 29–30; §5.3, p. 53). The verifier recomputes ã0 = q̃(Δ) + ã1·Δ and accepts if the hash reproduces chall3 (`quicksilver.c:276–296`, `voleith_impl.c:393,462–466`). The constraints have degree 2 (§5.2, p. 53; `voleith_impl.c:18–21`; optimized `constants.hpp:209`). In all eight sets, the decoder reads exactly λ − w_grind bits and the grinding check reads the other w_grind (`instances.c:33–37`; optimized `parameters.hpp:273`). No checked bit lies outside Δ.
+
+A prover with a non-regular syndrome solution builds every commitment honestly. The verifier's residual is then EΔ² + e1Δ + e0, with E ≠ 0 and every coefficient known to the prover. Setting ã1 = E(z1 + z2) + e1 and ã0 = E·z1z2 + e0 makes the residual vanish at two admissible values z1 and z2. ã1 and ã0 are absorbed before the counter (`voleith_impl.c:228–247`), so each counter value costs one hash call and succeeds with probability 2^(1−λ). Choosing new roots gives fresh counter values. Theorem 8.2 (p. 73) states this error as ε3 = 2/2^λ, while §5.1 (p. 52) requires 2^λ expected work for such a forgery.
+
+The expected cost is 2^255, 2^383 and 2^511 calls, one bit below the 256-, 384- and 512-bit levels. Exhaustive search over a λ-bit key also averages 2^(λ−1) trials, but within any budget well below 2^λ calls this forger succeeds about twice as often. The 160-bit sets need about 2^159 calls. That is above their 128-bit NGCC target (addition specification, Table 24) and one bit below the 160-bit level of §5.2.
+
+Fix: require log2 d = 1 more zero bit of a longer chall3, outside Δ; raising w_grind within λ bits does not change the per-call probability.
+
+### Reproducing
+
+```sh
+sh sign-21/reproduce_chall3_degree.sh
+```
+
+The script checks the cited lines in all 16 trees. For each reference set it links the shipped decoder and field arithmetic and counts the decoded and zero-checked chall3 bits. It then plants two roots in a random degree-2 residual: both are accepted, no random admissible Δ is, and a degree-1 control accepts one value. An exact GF(2^14) model compares the grind with a 14-bit key search. The script takes about 20 seconds.
