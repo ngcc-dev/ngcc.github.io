@@ -45,7 +45,7 @@ NGCC rating is evidence, not a rating that automatically transfers here.</p>
 </tr>
 <tr>
 <td><span class="sev sev-high">High</span></td>
-<td>A serious failure short of a required-property break: for example, a well-supported recovery/forgery path with one material gap, an end-to-end side-channel recovery without an explicit resistance claim, failure of a claimed SUF-CMA property when EUF-CMA remains intact, or a demonstrated break confined to non-recommended alternative parameter sets.</td>
+<td>A serious failure short of a required-property break: for example, a well-supported recovery/forgery path with one material gap, an end-to-end timing/cache side-channel recovery without an explicit constant-time claim, failure of a claimed SUF-CMA property when EUF-CMA remains intact, or a demonstrated break confined to non-recommended alternative parameter sets.</td>
 </tr>
 <tr>
 <td><span class="sev sev-medium">Medium</span></td>
@@ -57,7 +57,7 @@ NGCC rating is evidence, not a rating that automatically transfers here.</p>
 </tr>
 <tr>
 <td><span class="sev sev-info">Info</span></td>
-<td>Historical context, a withdrawn claim, a loss generic to a proof technique, or an observation without an established attack and with no candidate-specific security consequence on the evaluated submission version.</td>
+<td>Historical context, a withdrawn claim, a loss generic to a proof technique, a non-timing physical side-channel attack (such as power, electromagnetic, or fault analysis) against unhardened/unmasked code that makes no resistance claim for that channel, or an observation without an established attack and with no candidate-specific security consequence on the evaluated submission version.</td>
 </tr>
 </tbody>
 </table></div>
@@ -96,8 +96,10 @@ never produces stays Informational until such a consequence is demonstrated.
 A candidate-specific false premise or invalid proof step is Low / Proof gap
 even without a numeric boundary; the absence of a formal proof for a claimed
 property is not by itself Low. Informational remains for losses generic to a
-proof technique, historical or withdrawn records, and the misuse cases rated
-Informational by the randomness-reuse rule below.</p>
+proof technique, historical or withdrawn records, the misuse cases rated
+Informational by the randomness-reuse rule below, and non-timing physical
+side-channel attacks against code without a matching resistance claim under the
+physical side-channel rule below.</p>
 <p>The <code>2^64</code> chosen-message figure is an estimation assumption, not a hard
 boundary on relevant attacks. NIST's call §4.B.2 (physical p.14) says that
 attacks using more messages may also be considered and that NIST is primarily
@@ -162,7 +164,7 @@ timing measurement or a constant-time certification.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th>Evidence and consequence</th>
+<th>Evidence and consequence (timing/cache constant-time channel)</th>
 <th>Usual severity</th>
 </tr>
 </thead>
@@ -180,19 +182,43 @@ timing measurement or a constant-time certification.</p>
 <td>High may be justified</td>
 </tr>
 <tr>
-<td>Stable oracle and candidate-specific recovery path with one channel or scale gap</td>
+<td>Stable timing/cache oracle and candidate-specific recovery path with one channel or scale gap</td>
 <td><span class="sev sev-high">High</span></td>
 </tr>
 <tr>
-<td>End-to-end recovery/forgery without an explicit resistance claim</td>
+<td>End-to-end timing/cache recovery/forgery without an explicit constant-time claim</td>
 <td><span class="sev sev-high">High</span></td>
 </tr>
 <tr>
-<td>End-to-end recovery/forgery contradicting an explicit relevant resistance claim</td>
+<td>End-to-end timing/cache recovery/forgery contradicting an explicit constant-time claim</td>
 <td><span class="sev sev-critical">Critical</span></td>
 </tr>
 </tbody>
 </table></div>
+<h3 id="non-timing-physical-side-channels-power-em-and-fault-analysis">Non-timing physical side channels (power, EM, and fault analysis)</h3>
+<p>NIST submissions are expected to provide portable/reference and optimized
+software implementations, not masked or physically hardened hardware
+implementations, unless submitted code explicitly claims physical side-channel
+or fault resistance. Grading unhardened reference code at <code>High</code> or <code>Critical</code>
+for power, electromagnetic (EM), or physical fault attacks is unfair when no
+resistance to those physical channels was claimed. Accordingly:</p>
+<ul>
+<li>A power, EM, or physical fault attack against submitted code that makes <strong>no</strong>
+  explicit claim of resistance to that physical channel (whether unmasked or
+  containing only ad-hoc/partial mitigations) is rated <strong>Informational</strong>. Here
+  <code>Informational</code> means the physical threat model is outside the submission's
+  claims, not that the code is immune; the report still retains the verified
+  leakage surface, algebraic reconstruction, and masking or hardening guidance
+  for implementers.</li>
+<li>Only when submitted code explicitly claims resistance to a non-timing
+  physical channel (such as a submitted masked, power-hardened, or
+  fault-resistant implementation) is an attack graded against that claim, using
+  the same evidence ladder as timing side channels: <code>Low</code> for a source-level
+  countermeasure defect without a measured channel, <code>Medium</code> for measured
+  leakage or a defeated countermeasure without recovery, <code>High</code> for a recovery
+  path with a remaining gap, and <code>Critical</code> for an end-to-end key recovery or
+  forgery directly refuting the explicit physical-resistance claim.</li>
+</ul>
 <p>Remediation does not mechanically set severity. Local normally supports Low;
 a Moderate rewrite supports Medium only when the report independently
 establishes repeated finer-grained leakage and explains why the affected trace

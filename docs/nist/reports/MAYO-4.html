@@ -16,9 +16,9 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-4</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>MAYO1, MAYO2, MAYO3 and MAYO5; a property of the On-Ramp Round 3 Algorithm 7 shared by all submitted trees (reference build run)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Software-simulated fault: valid signatures from a vinegar-zeroing fault give the secret oil space from one to three signatures; no physical fault was performed</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Vinegar fault model and the partial-zero case: Thomas Aulbach, Fabio Campos and Juliane Krämer; vinegar-seed faults: Sönke Jendral and Elena Dubrova; Round 3 all-zero evaluation: Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-4</code><br><small>source: <code>nist/MAYO/reproduce_mayo_4.py</code> · SHA-256 <code class="digest">9b0f6739<wbr>69b84bb1<wbr>8c00e1b5<wbr>60a99574<wbr>a7b88620<wbr>33cfd6ea<wbr>63b97c28<wbr>9527b9f7</code></small><br><small>clean-checkout build of the reference signer with a one-line fault patch made in a temporary copy, unmodified verifier, and a Round 2 control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>MAYO1, MAYO2, MAYO3 and MAYO5; a property of the On-Ramp Round 3 Algorithm 7 shared by all submitted trees (reference build run)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Software-simulated fault: valid signatures from a vinegar-zeroing fault give the secret oil space from one to three signatures; no physical fault was performed</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Vinegar fault model and the partial-zero case: Thomas Aulbach, Fabio Campos and Juliane Krämer; vinegar-seed faults: Sönke Jendral and Elena Dubrova; Round 3 all-zero evaluation: Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-4</code><br><small>source: <code>nist/MAYO/reproduce_mayo_4.py</code> · SHA-256 <code class="digest">9b0f6739<wbr>69b84bb1<wbr>8c00e1b5<wbr>60a99574<wbr>a7b88620<wbr>33cfd6ea<wbr>63b97c28<wbr>9527b9f7</code></small><br><small>clean-checkout build of the reference signer with a one-line fault patch made in a temporary copy, unmodified verifier, and a Round 2 control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="mayo-4-low-round-3-linear-term-turns-an-all-zero-vinegar-fault-into-valid-signatures-in-the-oil-space">MAYO-4 — Low: Round 3 linear term turns an all-zero-vinegar fault into valid signatures in the oil space</h1>
+<h1 id="mayo-4-informational-round-3-linear-term-turns-an-all-zero-vinegar-fault-into-valid-signatures-in-the-oil-space">MAYO-4 — Informational: Round 3 linear term turns an all-zero-vinegar fault into valid signatures in the oil space</h1>
 <h2 id="prior-work">Prior work</h2>
 <p>Vinegar faults on MAYO are known. Aulbach, Campos and Krämer
 (<a href="https://eprint.iacr.org/2024/1818">SoK: On the Physical Security of UOV-based Signature Schemes</a>,
@@ -91,12 +91,20 @@ signer side (Round 2 behaviour) every faulty call fails; unfaulted signatures
 verify and are not in the oil space; with both switches off the patched build
 is byte-identical to the unmodified one.</p>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Confirmed / Side-channel (fault model). It extends the known
-vinegar-fault attacks to the all-zero case that earlier MAYO versions handled
-safely. Fault attacks are outside EUF-CMA; the specification says the salt "brings some protection" against
-fault attacks (physical p.31). No physical fault was attempted, and partial
-faults (some vinegar vectors zero, or known non-zero vinegar) were not
-re-tested here; they are covered by the prior work above.</p>
+<p>Informational / Confirmed / Side-channel (fault model). Under the project's
+<a href="../classification.html">classification policy</a> for non-timing physical
+side channels, a fault attack against submitted code that includes no fault
+countermeasures and makes no explicit fault-resistance claim is rated
+<strong>Informational</strong>. The specification's remark that the salt "brings some
+protection" against fault attacks (physical p.31) is not a resistance claim
+covering an all-zero-vinegar fault. This report was rated Low until
+2026-12-12 on that remark and on the Round 2 to Round 3 regression; the
+classification policy does not treat either as a fault-resistance claim.</p>
+<p>The finding still extends the known vinegar-fault attacks to the all-zero case
+that earlier MAYO versions handled safely. Fault attacks are outside EUF-CMA.
+No physical fault was attempted, and partial faults (some vinegar vectors zero,
+or known non-zero vinegar) were not re-tested here; they are covered by the
+prior work above.</p>
 <p>A local check that rejects an attempt whose vinegar is zero addresses this
 exact fault; general fault resistance needs the usual countermeasures, such as
 re-deriving the vinegar or checking that a signature does not lie in the oil

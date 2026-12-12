@@ -265,8 +265,19 @@ fresh synthetic test keys, recovers <code>Q</code> in pure Python without readin
 <p>Bind an explicit domain-separation header encoding <code>(q, v, o, l, r, m_1,
 public_expansion_id)</code>, a usage tag (<code>"SNOVA-T12"</code> vs. <code>"SNOVA-VINEGAR"</code>), and
 <code>s_public</code> / <code>pkd</code> into both <code>expand_T12</code> (Algorithm 4) and the vinegar XOF
-(Algorithm 14), and qualify Section 1.5.3 to forbid reusing <code>s_secret</code> across
-keys (and reusing <code>salt</code> across related keys or &gt;64-byte internal-API digests).</p>
+(Algorithm 14) — analogous to
+<a href="https://doi.org/10.6028/NIST.FIPS.204">NIST FIPS 204 (ML-DSA)</a> Algorithm 6,
+which appends parameter dimensions <code>(k, l)</code> to the 32-byte seed in <code>SHAKE256</code>
+to distinguish variants — and qualify Section 1.5.3 to forbid reusing
+<code>s_secret</code> across keys (and reusing <code>salt</code> across related keys or &gt;64-byte
+internal-API digests). As documented in <a href="UOV-11.html">UOV-11</a> and
+<a href="MAYO-7.html">MAYO-7</a>, the same unlabelled <code>SHAKE256(s_secret)</code> stream
+in <code>expand_T12</code> also overlaps byte-for-byte with <code>UOV</code> (<code>Is/Ip/III/V</code>) and
+<code>MAYO3</code> under a shared 32-byte private seed: publishing a same-seed <code>MAYO3</code> or
+<code>UOV-pkc</code> public key directly exposes the first 16 bytes (<code>128</code> bits) of
+SNOVA's <code>T12</code>, and <code>T12</code> recovered via <code>SNOVA-17</code> linearly completes <code>UOV</code> and
+transfers fresh-message signing across <code>UOV</code>, <code>MAYO3</code>, and all nine recommended
+<code>SNOVA</code> profiles.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SNOVA/reproduce_snova_17.py
 </code></pre>

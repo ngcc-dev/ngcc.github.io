@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: UOV-11</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-11</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Key-generation seed expansion across all four On-Ramp Round 3 UOV parameter sets (Is, Ip, III, and V across classic, pkc, and pkc_skc in all 60 Reference_Implementation and Optimized_Implementation directories) when a raw 32-byte private seed is shared across UOV parameter sets or across UOV, MAYO3, and recommended q = 16 SNOVA keys</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Conditional cross-parameter and cross-scheme signing-key transfer under shared raw 32-byte private seeds: UOV-pkc public keys directly expose 128 bits (first 16 bytes) of a same-seed SNOVA key's secret T12 from public keys alone, and disclosing 64 to 230 bytes of original oil material (or any equivalent oil-space basis) from one same-seed UOV, MAYO3, or SNOVA key linearly completes the full original UOV oil graph (Is/Ip/III/V) and transfers fresh-message signing capability across UOV, MAYO3, and all nine recommended SNOVA profiles</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; 2v - m UOV completion threshold, public-key-only 128-bit SNOVA T12 exposure, arbitrary-basis systematic-form uniqueness, within-UOV cross-parameter transfer, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-11</code><br><small>source: <code>nist/UOV/reproduce_uov_11.py</code> · SHA-256 <code class="digest">1cc494c4<wbr>b0f0527f<wbr>283d6d40<wbr>055bffa6<wbr>0bab2663<wbr>3064562c<wbr>1caf7f05<wbr>ce722391</code></small><br><small>all-60-directory ov_keypair.c SHA-256 check and clean-checkout builds with separately compiled unmodified target verifiers confirming 2v-m (64/103/170/230 B) linear completion across Is/Ip/III/V, 128-bit public-key-only SNOVA T12 leak, MAYO3&lt;-&gt;UOV&lt;-&gt;SNOVA(I_K,I_B,I_S,V_S) fresh forgeries, 1-byte flip rejections, and unmodified QR-UOV/FIPS-204-style domain-separation controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="uov-11-low-unlabelled-shake256-key-expansion-links-all-parameter-sets-and-transfers-signing-keys-across-same-seed-uov-mayo3-and-snova-keys">UOV-11 — Low: Unlabelled SHAKE256 key expansion links all parameter sets and transfers signing keys across same-seed UOV, MAYO3, and SNOVA keys</h1>
+<p>Freeman Slaughter reported on 12 December 2026 that UOV (<code>Is</code>, <code>Ip</code>, <code>III</code>,
+<code>V</code>), <code>MAYO3</code>, and the recommended <code>q = 16</code> <code>SNOVA</code> parameter sets all expand a
+raw 32-byte private seed <code>K</code> directly through unlabelled <code>SHAKE256(K)</code> with no
+algorithm or parameter-set domain separator, allowing disclosed original oil
+material to transfer signing capability across same-seed keys (with <code>QR-UOV</code>
+serving as a negative control because it appends <code>BE16(0)</code> and <code>BE16(1)</code>).
+Here we add a self-contained clean-checkout witness across all four UOV sets
+and the cross-scheme transfers, tighten UOV's linear completion threshold from
+two full columns (<code>2v</code> elements: <code>96 / 148 / 242 / 326</code> bytes) to <code>2v - m</code>
+elements (<code>64 / 103 / 170 / 230</code> bytes), note the 128-bit public-key-only leak
+from <code>UOV-pkc</code> <code>pk_seed</code> into <code>SNOVA</code>'s secret <code>T12</code>, and show that any
+recovered oil-space basis uniquely yields the exact original oil bytes via
+systematic reduction.</p>
+<h2 id="defect">Defect</h2>
+<p>All 60 submitted UOV directories (<code>Reference_Implementation</code> and
+<code>Optimized_Implementation/{amd64,avx2,gfni,neon}</code> across <code>Is</code>, <code>Ip</code>, <code>III</code>, and
+<code>V</code> in <code>classic</code>, <code>pkc</code>, and <code>pkc_skc</code>) ship byte-identical
+<code>ov_keypair.c</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov_keypair.c#L30-L43</code>)
+(<code>SHA-256</code> <code>3dc87864782255a148d60251ea4776c339f66d33772060da40faf8cbb6a4fb46</code>).
+In <code>generate_keypair</code>, <code>derive_sk_from_seed</code>, and <code>generate_keypair_pkc</code>, every
+parameter set expands a 32-byte <code>sk_seed = K</code> through unlabelled <code>SHAKE256(K)</code>
+into <code>pk_seed || O</code> (<code>16</code> bytes followed by <code>3,072</code>, <code>3,330</code>, <code>8,712</code>, or
+<code>15,648</code> bytes for <code>Is</code>, <code>Ip</code>, <code>III</code>, and <code>V</code>) with no algorithm or
+parameter-set identifier.</p>
+<p>Let <code>X = SHAKE256(K)</code> for a shared 32-byte seed <code>K</code>:</p>
+<ul>
+<li><strong>UOV (<code>Is</code>, <code>Ip</code>, <code>III</code>, <code>V</code>):</strong> <code>pk_seed = X[0:16]</code>; column-major secret
+  oil matrix <code>O = X[16 : 16 + len(O)]</code> (<code>3,072 / 3,330 / 8,712 / 15,648</code> B).
+  All four UOV parameter sets therefore share the identical <code>pk_seed</code> and
+  nested prefixes of <code>O</code>.</li>
+<li><strong><code>MAYO3</code> (<a href="MAYO-7.html"><code>MAYO-7</code></a>):</strong> <code>seed_pk = X[0:16]</code>; packed
+  <code>GF(16)</code> oil matrix <code>O = X[16:556]</code> (<code>540</code> B, low nibble first).</li>
+<li><strong><code>SNOVA</code> (all 9 recommended <code>q = 16</code> profiles, cf. <a href="SNOVA-17.html"><code>SNOVA-17</code></a>):</strong>
+  <code>expand_T12</code> unpacks <code>X[0:L]</code> (<code>L = 174</code> to <code>600</code> B) starting at byte <code>0</code>
+  into <code>T12coef</code>, mapped through the full-rank public <code>S</code>-power basis
+  <code>S^0, ..., S^{l-1}</code> (column rank <code>4/4</code> for Cat I/III, <code>5/5</code> for Cat V).
+  Original <code>T12</code> therefore inverts linearly to the exact stream prefix <code>X[0:L]</code>.</li>
+<li><strong>Domain-separated controls:</strong> <code>QR-UOV</code> absorbs <code>K || BE16(1)</code> for <code>seed_pk</code>
+  and <code>K || BE16(0)</code> for <code>sd</code>, while standardized
+  <a href="https://doi.org/10.6028/NIST.FIPS.204">NIST FIPS 204 (ML-DSA)</a> Algorithm 6
+  (<code>ML-DSA.KeyGen_internal</code>) absorbs
+  <code>H(xi || IntegerToBytes(k, 1) || IntegerToBytes(l, 1), 128)</code> with matrix
+  dimensions <code>(k, l) in {(4, 4), (6, 5), (8, 7)}</code> specifically so ML-DSA-44,
+  ML-DSA-65, and ML-DSA-87 produce independent expanded key material even if a
+  seed is reused across variants.</li>
+</ul>
+<p>This missing domain separation creates three concrete consequences under a
+shared 32-byte seed <code>K</code>:</p>
+<ol>
+<li><strong>Public-key-only 128-bit leak into <code>SNOVA</code> (zero secret oil bytes needed):</strong>
+   Because <code>UOV-{Is,Ip,III,V}-{pkc,pkc_skc}</code> publishes <code>pk_seed = X[0:16]</code> in
+   the public key while <code>SNOVA</code> begins its secret <code>T12</code> stream at byte <code>0</code>,
+   publishing a same-seed <code>UOV-pkc</code> public key immediately exposes the first
+   <code>16</code> bytes (<code>128</code> bits = <code>32</code> nibbles = <code>8</code> complete <code>4 x 4</code> blocks of <code>T12</code>
+   in <code>SNOVA_I_K</code> / Cat I–III, or <code>6</code> full <code>5 x 5</code> blocks + <code>2</code> nibbles in
+   Cat V) of <code>SNOVA</code>'s secret trapdoor from public keys alone.</li>
+<li><strong>Tightened <code>2v - m</code> linear public-key completion in UOV:</strong>
+   Writing each public quadratic component in vinegar/oil coordinates as
+   <code>f_i(x, y) = x^T A_i x + x^T B_i y + y^T C_i y</code> with <code>x = O y</code>, every pair
+   of oil columns <code>(O_j, O_k)</code> obeys <code>m</code> linear equations
+   <code>((A_i + A_i^T) O_j + B_i[:, j])^T O_k = C_i[j, k] + O_j^T B_i[:, k]</code>
+   (<code>i = 0, ..., m - 1</code>). Two full columns (<code>2v</code> elements = <code>96 / 148 / 242 /
+   326</code> B) yield <code>2m &gt; v</code> linear equations per remaining column (<code>rank v/v</code>).
+   More tightly, because column <code>O_0</code> (<code>v</code> elements) already supplies <code>m</code>
+   linear equations on column <code>O_1</code> (<code>v</code> unknowns), knowing only <code>O_0</code> plus the
+   first <code>v - m</code> entries of <code>O_1</code> — <strong><code>2v - m</code> field elements (<code>64</code> B for <code>Is</code>,
+   <code>103</code> B for <code>Ip</code>, <code>170</code> B for <code>III</code>, <code>230</code> B for <code>V</code>)</strong> — determines the
+   rest of <code>O_1</code> linearly (<code>rank m/m</code>) and then all remaining columns
+   (<code>rank v/v</code>). Thus <code>SNOVA_I_B</code> (<code>200</code> B of UOV <code>O</code>) completes <code>UOV III</code>
+   directly and <code>SNOVA_I_S</code> (<code>254</code> B) and all Cat III/V SNOVA sets complete
+   <strong>all four UOV sets</strong> in a single hop without an intermediate <code>Ip</code> key.</li>
+<li><strong>Uniqueness of original oil bytes from any recovered oil-space basis:</strong>
+   For a fixed public key, the secret oil subspace <code>colspan([O; I_o])</code> is
+   unique, so reducing any recovered basis <code>B = [O; I_o] * M</code> via
+   <code>B_top * B_bot^-1</code> uniquely recovers the exact original <code>O</code> bytes (and
+   similarly for <code>MAYO</code> and <code>SNOVA</code>). Existing repository witnesses such as
+   <a href="SNOVA-17.html">SNOVA-17</a> (matched-salt public signatures recovering
+   <code>T12</code>), <a href="MAYO-4.html">MAYO-4</a> (vinegar-fault oil-space recovery on
+   <code>MAYO3</code>), or partial memory disclosure (<a href="UOV-8.html">UOV-8</a>,
+   <a href="SNOVA-16.html">SNOVA-16</a>) therefore supply exact original bytes for
+   the cascade without touching <code>K</code>.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>ov_keypair.c</code> across all 60 UOV directories
+(plus <code>MAYO</code>, <code>SNOVA</code>, and <code>QR-UOV</code> sources), builds clean temporary helpers
+and <strong>separately compiled unmodified target verifiers</strong> (omitting <code>K</code> and the
+target secret key from every attacker stage), and verifies fresh-message
+forgeries and controls:</p>
+<ul>
+<li><strong>Within-UOV (<code>Is</code>, <code>Ip</code>, <code>III</code>, <code>V</code>) tightened <code>2v - m</code> completion:</strong>
+  all four sets match <code>X[0 : 16 + len(O)]</code> identically; given only
+  <code>64 / 103 / 170 / 230</code> B of <code>O</code> plus target <code>pk</code>, linear completion achieves
+  full rank (<code>64/64</code> &amp; <code>96/96</code>, <code>45/45</code> &amp; <code>74/74</code>, <code>72/72</code> &amp; <code>121/121</code>,
+  <code>96/96</code> &amp; <code>163/163</code>), recovers 100% exact <code>O</code>, and signs fresh messages
+  accepted (<code>0</code>) by unmodified <code>crypto_sign_open</code> on all 4 sets; flipping 1
+  source byte causes rejection (<code>-1</code>) on all 4 sets.</li>
+<li><strong>Public-key-only 128-bit leak:</strong> <code>UOV Ip-pkc</code> <code>pk[0:16]</code> reproduces the
+  exact first <code>8</code> full <code>4 x 4</code> blocks of same-seed <code>SNOVA_I_K</code> <code>T12</code>.</li>
+<li><strong><code>MAYO3 &lt;-&gt; UOV</code>:</strong> <code>MAYO3</code> <code>O</code> (<code>540</code> B, verified identical after
+  arbitrary invertible <code>10 x 10</code> basis scrambling and <code>B_top * B_bot^-1</code>
+  reduction) directly completes all four <code>UOV Is/Ip/III/V</code> keys and passes
+  unmodified verification; conversely, <code>UOV Ip O[:540]</code> signs fresh <code>MAYO3</code>
+  messages accepted by unmodified <code>mayo_open</code> (1-byte flip rejected <code>-1</code>).</li>
+<li><strong><code>SNOVA &lt;-&gt; UOV</code> and 3-scheme cascade:</strong> inverting <code>SNOVA_I_K</code> <code>T12</code>
+  (<code>174</code> B -&gt; <code>158</code> B UOV <code>O</code>) completes <code>UOV Ip</code> and cascades to <code>UOV V</code>;
+  <code>SNOVA_I_B</code> (<code>200</code> B) completes <code>UOV III</code> directly and <code>SNOVA_I_S</code> (<code>254</code> B)
+  completes <code>UOV V</code> directly; <code>MAYO3</code> (<code>556</code> B) -&gt; <code>UOV Ip</code> (<code>3,346</code> B) -&gt;
+  <code>SNOVA_V_S</code> (<code>600</code> B) and <code>UOV Ip-pkc</code> -&gt; <code>SNOVA_I_K</code> (with an independent
+  SNOVA <code>pk_seed</code>) both forge fresh messages accepted by unmodified <code>SNOVA</code>
+  <code>crypto_sign_open</code> (1-byte flip controls rejected <code>-1</code>).</li>
+<li><strong>Negative and remediation controls:</strong> unmodified <code>QR-UOV</code> <code>1q127L3</code>
+  (<code>prepare_seed_pk_from_seed</code>) outputs <code>SHAKE256(K || BE16(1))[:16] != X[0:16]</code>;
+  FIPS 204-style domain-separated tags (<code>K || "UOV-Ip"</code>, <code>K || "MAYO-3"</code>,
+  <code>K || "SNOVA-I_K"</code>) break all prefix overlaps and reject transfer signing
+  (<code>-1</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design. Single-key honest-RNG EUF-CMA is intact: no
+independent <code>crypto_sign_keypair</code> API creates cross-parameter or cross-scheme
+seed reuse, and full signing-key transfer additionally requires disclosing an
+original oil graph (or equivalent oil-space basis) from a same-seed source key.
+The Low rating rests on the absence of normative key-expansion domain
+separation across all four UOV parameter sets and across multivariate
+candidates, the 128-bit public-key-only <code>pk_seed -&gt; SNOVA T12</code> overlap, the
+availability of a trivial local domain-separation fix, and the standardization
+precedent of <a href="https://doi.org/10.6028/NIST.FIPS.204">NIST FIPS 204 (ML-DSA)</a>
+Algorithm 6, which explicitly distinguishes ML-DSA variants by appending
+parameter dimensions <code>(k, l)</code> to the 32-byte seed in <code>SHAKE256</code>.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Append an unambiguous domain-separation tag identifying the algorithm and
+parameter set (for example <code>UOV || (q, n, m)</code> or a fixed domain prefix,
+analogous to FIPS 204 ML-DSA's <code>H(xi || IntegerToBytes(k, 1) ||
+IntegerToBytes(l, 1), 128)</code> and <code>QR-UOV</code>'s <code>BE16</code> tags) to <code>sk_seed</code> in
+<code>SHAKE256</code> key expansion (<code>ov_keypair.c</code>), and explicitly forbid sharing raw
+private seeds across parameter sets or algorithms (updating KATs accordingly).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 UOV/reproduce_uov_11.py
+</code></pre>
+<p>Requires Python 3, a C99 compiler, OpenSSL development headers (<code>-lcrypto</code>),
+and the official Round 3 <code>UOV</code>, <code>MAYO</code>, <code>SNOVA</code>, and <code>QR-UOV</code> source trees
+(<code>make -C nist fetch</code> in the public harness). Builds strictly in a temporary
+directory and modifies no submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py UOV-11
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

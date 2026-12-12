@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MAYO-7</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-7</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Key-generation seed expansion in all five submitted C trees (Reference_Implementation, Optimized_Implementation, and Additional_Implementations/{AVX2,GFNI,NEON}; byte-identical src/mayo.c): MAYO1 and MAYO2 under a shared 24-byte seed, and MAYO3 under a shared 32-byte seed with UOV (Is/Ip/III/V) or recommended q = 16 SNOVA keys</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Conditional cross-parameter and cross-scheme signing-key transfer under shared raw private seeds: MAYO1 and MAYO2 share a 24-byte SHAKE256(seed_sk) prefix so MAYO2's oil matrix directly yields 100% of MAYO1's oil matrix and forges fresh MAYO1 signatures; under a shared 32-byte seed, MAYO3's public key alone exposes 128 bits (first 16 bytes) of a same-seed SNOVA key's secret T12, and recovering MAYO3's oil space (from any basis) transfers fresh-message signing across UOV Is/Ip/III/V and all nine recommended SNOVA profiles (and vice versa from UOV to MAYO3)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; arbitrary-basis systematic-form uniqueness, public-key-only 128-bit SNOVA T12 exposure, within-MAYO MAYO2-to-MAYO1 direct oil transfer, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-7</code><br><small>source: <code>nist/MAYO/reproduce_mayo_7.py</code> · SHA-256 <code class="digest">c1c8a80a<wbr>fcb442aa<wbr>24d8f92b<wbr>e4dd7fa3<wbr>ec68be6e<wbr>d8cf9f00<wbr>f0274c62<wbr>4218af79</code></small><br><small>five-tree src/mayo.c SHA-256 check and clean-checkout builds with separately compiled unmodified target verifiers confirming within-MAYO MAYO2-to-MAYO1 fresh forgery, arbitrary-basis B_top*B_bot^-1 uniqueness, 128-bit public-key-only SNOVA T12 leak, MAYO3&lt;-&gt;UOV_Ip&lt;-&gt;SNOVA(I_K,V_S) fresh forgeries, 1-byte flip rejections, and QR-UOV/FIPS-204-style domain-separation controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mayo-7-low-unlabelled-shake256-key-expansion-links-mayo1mayo2-and-transfers-signing-keys-across-same-seed-mayo3-uov-and-snova-keys">MAYO-7 — Low: Unlabelled SHAKE256 key expansion links MAYO1/MAYO2 and transfers signing keys across same-seed MAYO3, UOV, and SNOVA keys</h1>
+<p>Freeman Slaughter reported on 12 December 2026 that <code>MAYO3</code>, <code>UOV</code>
+(<code>Is/Ip/III/V</code>), and all nine recommended <code>q = 16</code> <code>SNOVA</code> parameter sets
+expand a raw 32-byte private seed <code>K</code> through unlabelled <code>SHAKE256(K)</code>,
+allowing disclosed original oil material to transfer signing capability across
+same-seed schemes (with <code>QR-UOV</code> as a negative control). Earlier design review
+in this project (<span class="citation-path"><code>analysis/design-review</code></span>)
+had separately noted <code>MAYO1</code>/<code>MAYO2</code> shared 24-byte seed misuse under repeated
+signing randomizers. Here we register MAYO's unlabelled key-expansion defect
+alongside <a href="UOV-11.html">UOV-11</a> and <a href="SNOVA-17.html">SNOVA-17</a>, add
+a self-contained clean-checkout reproducer covering both the within-MAYO
+24-byte <code>MAYO2 -&gt; MAYO1</code> oil transfer and the 32-byte <code>MAYO3 &lt;-&gt; UOV &lt;-&gt; SNOVA</code>
+cascade, document the 128-bit public-key-only <code>MAYO3 cpk -&gt; SNOVA T12</code> leak,
+and show that systematic basis reduction <code>B_top * B_bot^-1</code> uniquely recovers
+the exact original <code>O</code> bytes from any oil-space basis (such as a
+<a href="MAYO-4.html">MAYO-4</a> vinegar-fault basis).</p>
+<h2 id="defect">Defect</h2>
+<p>All five submitted MAYO C trees (<code>Reference_Implementation</code>,
+<code>Optimized_Implementation</code>, and <code>Additional_Implementations/{AVX2,GFNI,NEON}</code>)
+ship byte-identical
+<code>src/mayo.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/mayo.c#L367-L369</code>)
+(<code>SHA-256</code> <code>d57c77dff3bafad3e063e000544eedb4390197e56762cb8b10d5758cede54645</code>).
+Both <code>expand_sk_internal</code> (<code>mayo.c:367-369</code>) and <code>mayo_keypair_compact</code>
+(<code>mayo.c:671-677</code>) expand <code>seed_sk</code> directly through unlabelled <code>SHAKE256</code>:</p>
+<pre><code class="language-c">shake256(S, param_pk_seed_bytes + param_O_bytes, seed_sk, param_sk_seed_bytes);
+decode(S + param_pk_seed_bytes, O, param_v * param_o);
+</code></pre>
+<p>No algorithm name or parameter-set identifier enters <code>SHAKE256</code>. By contrast,
+<a href="https://doi.org/10.6028/NIST.FIPS.204">NIST FIPS 204 (ML-DSA)</a> Algorithm 6
+(<code>ML-DSA.KeyGen_internal</code>) absorbs
+<code>H(xi || IntegerToBytes(k, 1) || IntegerToBytes(l, 1), 128)</code> with
+<code>(k, l) in {(4, 4), (6, 5), (8, 7)}</code> to distinguish ML-DSA-44, ML-DSA-65, and
+ML-DSA-87 under any shared seed, and <code>QR-UOV</code> appends <code>BE16(1)</code> and <code>BE16(0)</code>
+to its 32-byte seed.</p>
+<p>Because <code>pk_seed_bytes = 16</code> across all four MAYO sets while <code>sk_seed_bytes</code> is
+<code>24</code> for <code>MAYO1</code> and <code>MAYO2</code>, <code>32</code> for <code>MAYO3</code>, and <code>40</code> for <code>MAYO5</code>
+(<code>mayo_constants.h:138-238</code> (<code>MAYO/submission/MAYO/Reference_Implementation/include/mayo_constants.h#L138-L238</code>)):</p>
+<ol>
+<li><strong>Within-MAYO 24-byte overlap (<code>MAYO1</code> and <code>MAYO2</code>):</strong> For a shared 24-byte
+   seed <code>K24</code> (<code>X24 = SHAKE256(K24)</code>), <code>MAYO1</code> (<code>O_bytes = 320</code>) and <code>MAYO2</code>
+   (<code>O_bytes = 475</code>) share the identical <code>seed_pk = X24[0:16]</code>, and <code>MAYO1</code>'s
+   entire 320-byte oil matrix <code>O</code> is an exact prefix of <code>MAYO2</code>'s 475-byte <code>O</code>
+   (640 of <code>MAYO2</code>'s 949 nibbles = 49 full rows + 3 entries of <code>MAYO2</code>'s 73-row
+   <code>O</code>). Recovering <code>MAYO2</code>'s oil space from any basis immediately yields 100%
+   of <code>MAYO1</code>'s <code>O</code> with zero linear completion.</li>
+<li><strong>Public-key-only 128-bit leak (<code>MAYO3 -&gt; SNOVA</code>, zero oil leak needed):</strong>
+   For a shared 32-byte seed <code>K32</code> (<code>X32 = SHAKE256(K32)</code>), <code>MAYO3</code> publishes
+   <code>seed_pk = X32[0:16]</code> as the first 16 bytes of <code>cpk</code>, while <code>SNOVA</code>
+   <code>expand_T12</code> reads <code>X32[0:L]</code> from byte <code>0</code>. Merely publishing a <code>MAYO3</code>
+   public key sharing <code>K32</code> with a <code>SNOVA</code> key therefore reveals the first 16
+   bytes (<code>128</code> bits = <code>32</code> nibbles = <code>8</code> complete <code>4 x 4</code> blocks of <code>T12</code> in
+   <code>SNOVA_I_K</code> / Cat I–III, or <code>6</code> complete <code>5 x 5</code> blocks + <code>2</code> nibbles in
+   Cat V) directly from public keys alone.</li>
+<li><strong>Cross-scheme <code>MAYO3 &lt;-&gt; UOV &lt;-&gt; SNOVA</code> transfer and basis uniqueness:</strong>
+   <code>MAYO3</code>'s 540-byte <code>O = X32[16:556]</code> matches the prefix of <code>UOV</code>'s
+   <code>O = X32[16 : 16 + len(O)]</code> across all four UOV parameter sets (<code>Is</code>, <code>Ip</code>,
+   <code>III</code>, <code>V</code>) and (together with <code>MAYO3 cpk[0:16]</code>) supplies <code>X32[0:556]</code> for
+   <code>SNOVA</code>. Because the oil subspace <code>colspan([O; I_o])</code> is uniquely fixed by
+   the public key, reducing any recovered oil-space basis <code>B = [O; I_o] * M</code>
+   via <code>B_top * B_bot^-1</code> uniquely reproduces the exact original <code>O</code> bytes
+   (bridging oil-space recovery such as <a href="MAYO-4.html">MAYO-4</a> directly into the
+   cross-scheme cascade). Completing <code>UOV Ip</code> from just <code>103</code> bytes of <code>MAYO3</code>
+   <code>O</code> extends <code>X32</code> from <code>556</code> bytes to <code>3,346</code> bytes, exceeding <code>SNOVA_V_S</code>'s
+   <code>600</code>-byte requirement and transferring fresh-message signing to all nine
+   recommended <code>SNOVA</code> profiles; conversely, <code>UOV Ip O[:540]</code> directly signs
+   fresh <code>MAYO3</code> messages.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>src/mayo.c</code> across all five MAYO trees (plus
+<code>UOV</code>, <code>SNOVA</code>, and <code>QR-UOV</code> sources), builds clean temporary attacker helpers
+and <strong>separately compiled unmodified target verifiers</strong> (omitting the victim
+seed <code>K</code> and target secret key from every attacker stage), and verifies:</p>
+<ul>
+<li><strong>Within-MAYO (<code>MAYO2 -&gt; MAYO1</code>, 24-byte <code>K24</code>):</strong> <code>MAYO1</code> and <code>MAYO2</code> share
+  <code>seed_pk = X24[0:16]</code> and <code>MAYO1 O (320 B) == MAYO2 O[:320]</code>. After
+  scrambling <code>MAYO2</code>'s <code>[O; I_13]</code> by an invertible <code>13 x 13</code> <code>GF(16)</code> matrix
+  and recovering <code>O</code> via <code>B_top * B_bot^-1</code>, slicing the first 320 bytes signs
+  a fresh <code>MAYO1</code> message accepted (<code>0</code>) by unmodified <code>mayo_open(&amp;MAYO_1, ...)</code>;
+  flipping 1 byte is rejected (<code>-1</code>).</li>
+<li><strong>Public-key-only 128-bit leak:</strong> <code>MAYO3 cpk[0:16]</code> reproduces the exact
+  first <code>8</code> full <code>4 x 4</code> blocks (<code>128</code> bits) of same-seed <code>SNOVA_I_K</code> <code>T12</code>.</li>
+<li><strong><code>MAYO3</code> basis uniqueness and direct <code>MAYO3 -&gt; SNOVA_I_K</code>:</strong> scrambling
+  <code>MAYO3</code>'s <code>[O; I_10]</code> by an invertible <code>10 x 10</code> <code>GF(16)</code> matrix and reducing
+  <code>B_top * B_bot^-1</code> recovers the exact 540-byte <code>O</code>; combining
+  <code>cpk[0:16] || O[0:158]</code> (<code>174</code> B) signs a fresh <code>SNOVA_I_K</code> message (under an
+  independent <code>SNOVA</code> <code>pk_seed</code>) accepted (<code>0</code>) by unmodified <code>SNOVA_I_K</code>
+  <code>crypto_sign_open</code> (1-byte flip rejected <code>-1</code>).</li>
+<li><strong>Three-scheme cascade (<code>MAYO3 -&gt; UOV Ip -&gt; SNOVA_V_S</code>) and reverse
+  (<code>UOV Ip -&gt; MAYO3</code>):</strong> <code>MAYO3 O[:103]</code> + <code>UOV Ip pk</code> linearly completes
+  <code>UOV Ip</code> (<code>3,330</code> B <code>O</code>), passes unmodified <code>UOV Ip</code> <code>crypto_sign_open</code>,
+  extends <code>X32</code> to <code>3,346</code> B, and signs a fresh <code>SNOVA_V_S</code> message accepted
+  (<code>0</code>) by unmodified <code>SNOVA_V_S</code> <code>crypto_sign_open</code> (1-byte flip rejected
+  <code>-1</code>). Conversely, <code>UOV Ip O[:540]</code> + <code>MAYO3 cpk</code> signs a fresh <code>MAYO3</code>
+  message accepted (<code>0</code>) by unmodified <code>mayo_open(&amp;MAYO_3, ...)</code> (1-byte flip
+  rejected <code>-1</code>).</li>
+<li><strong>Negative and remediation controls:</strong> <code>QR-UOV</code> <code>SHAKE256(K || BE16(1))</code>
+  mismatches <code>X32[:16]</code>, and FIPS 204-style domain-separated tags (<code>K ||
+  "MAYO-1"</code>, <code>"MAYO-2"</code>, <code>"MAYO-3"</code>, <code>"UOV-Ip"</code>) eliminate all prefix overlaps
+  and cause cross-set forgery attempts to fail (<code>-1</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design. Single-key honest-RNG EUF-CMA is intact: no
+independent <code>crypto_sign_keypair</code> API produces cross-parameter or cross-scheme
+seed reuse, and full signing-key transfer additionally requires disclosing an
+original oil matrix (or equivalent oil-space basis) from a same-seed source
+key. The Low rating rests on the missing normative domain separation across
+MAYO parameter sets (<code>MAYO1/2</code>) and across multivariate candidates
+(<code>MAYO3/UOV/SNOVA</code>), the 128-bit public-key-only <code>MAYO3 cpk -&gt; SNOVA T12</code>
+exposure, the trivial local domain-separation fix, and the precedent of
+<a href="https://doi.org/10.6028/NIST.FIPS.204">NIST FIPS 204 (ML-DSA)</a> Algorithm 6,
+which appends <code>(k, l)</code> to distinguish variants during <code>SHAKE256</code> seed
+expansion.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Append an unambiguous domain-separation tag identifying the algorithm and
+parameter set (for example <code>MAYO || (n, m, o, k)</code>, analogous to FIPS 204
+ML-DSA's <code>H(xi || IntegerToBytes(k, 1) || IntegerToBytes(l, 1), 128)</code> and
+<code>QR-UOV</code>'s <code>BE16</code> tags) to <code>seed_sk</code> in <code>SHAKE256</code> inside <code>mayo_keypair_compact</code>
+and <code>expand_sk_internal</code>, and explicitly prohibit reusing raw private seeds
+across parameter sets or algorithms (updating KATs accordingly).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MAYO/reproduce_mayo_7.py
+</code></pre>
+<p>Requires Python 3, a C99 compiler, OpenSSL development headers (<code>-lcrypto</code>),
+and the official Round 3 <code>MAYO</code>, <code>UOV</code>, <code>SNOVA</code>, and <code>QR-UOV</code> source trees
+(<code>make -C nist fetch</code> in the public harness). Builds strictly in a temporary
+directory and modifies no submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MAYO-7
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>
