@@ -13,7 +13,7 @@
 <nav><a href="../index.html">Home</a><a href="../reports/index.html">Security</a><a href="../performance/index.html">Performance</a><a href="../constant-time/index.html">Side-Channel</a></nav>
 </header>
 <main class="">
-<p class="crumb"><a href="../reports/index.html">Security</a> › <code>sign-10</code> · <a href="../constant-time/sign-10.html">Constant-time review</a> · Performance: <a href="../performance/x86_1/sign-10.html">x86_1</a> · <a href="../performance/arm_1/sign-10.html">arm_1</a></p>
+<p class="crumb"><a href="../reports/index.html">Security</a> › <code>sign-10</code> · <a href="../constant-time/sign-10.html">Constant-time review</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-10/pseudocode.md">Pseudocode</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-10/pseudocode.md#implementation-vs-specification">Spec vs. implementation</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-10/fixing_cost.md">Fixing cost</a> · Performance: <a href="../performance/x86_1/sign-10.html">x86_1</a> · <a href="../performance/arm_1/sign-10.html">arm_1</a></p>
 
 <h1 id="facto-dsa-sign-10">Facto-DSA (sign-10)</h1>
 <div class="table-wrap"><table class="meta">
@@ -21,6 +21,8 @@
 <tr><th>Family</th><td>Multivariate (cubic factorisation)</td></tr>
 <tr><th>Archive</th><td><a href="https://www.niccs.org.cn/niccs/Proposal/Public-Key%20Cryptographic%20Algorithms/Round%201%20candidates/Facto-DSA.zip">Facto-DSA.zip</a> (SHA-256: <code>b3de38fcc2d92ce83290d17cb250dde61f95d3326a49ada36fad3c578f2fc509</code>)</td></tr>
 <tr><th>Specification</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/raw/dc66c6cb3c06e75bdea0048e21fa4e13c63f00af/sign-10/sign-10-spec.pdf" title="Download sign-10-spec.pdf from GitHub">sign-10-spec.pdf</a>&nbsp;<a class="pdf-link" href="https://cdn.jsdelivr.net/gh/ngcc-dev/ngcc-harness@dc66c6cb3c06e75bdea0048e21fa4e13c63f00af/sign-10/sign-10-spec.pdf" title="Open the sign-10 specification PDF">PDF</a></td></tr>
+<tr><th>Pseudocode</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-10/pseudocode.md" title="Extracted parameters and algorithm summary in ngcc-harness">pseudocode.md</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-10/pseudocode.md#implementation-vs-specification" title="Implementation vs. specification comparison in ngcc-harness">Implementation vs. specification</a></td></tr>
+<tr><th>Fixing cost</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-10/fixing_cost.md" title="Size and speed cost estimate for repairing Critical findings">fixing_cost.md</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/security/FIXING_COST_ANALYSIS.md" title="Fixing-cost assessment methodology">methodology</a></td></tr>
 <tr><th>Performance</th><td><a href="../performance/x86_1/sign-10.html">x86_1</a> · <a href="../performance/arm_1/sign-10.html">arm_1</a></td></tr>
 </table></div>
 
@@ -78,20 +80,27 @@ sign-10/cryptanalysis/build/attack1 7 12 1 12
 <tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
 <tr><th>Scope</th><td>design</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>Facto-DSA-128 and Facto-DSA-512</td></tr>
+<tr><th>Affected</th><td>Facto-DSA-128, -256 and -512 (specification and all nine submitted trees)</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
-<tr><th>Exploitation</th><td>About 2^104.23 and 2^496.22 target evaluations at 50% collision success, respectively, followed by one signing query and a fresh-message signature transfer</td></tr>
-<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>About 2^96.23, 2^248.23 and 2^488.22 target evaluations at 50% success to find two messages whose targets agree up to a scalar, followed by one signing query and a rescaled signature on the fresh message</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to proportional targets and Facto-DSA-256 by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-10-06</td></tr>
 </table></div>
-
-<p>Algorithms 10 and 11 hash <code>pkh || M</code> to the same unsalted vector <code>h</code> in <code>F_q^m</code>. The parameter table sets <code>q=65519</code> and <code>m=13,32,62</code>, giving target spaces of about 208, 512 and 992 bits. At 50% success, a collision between distinct messages under a fixed public key costs about <code>sqrt(2 ln 2)·q^(m/2)</code>: 2^104.23 for Facto-DSA-128 and 2^496.22 for Facto-DSA-512, below their 128- and 512-bit classical claims. Ask the signer for one of the colliding messages; its signature also verifies for the other, since verification has no later message-dependent input. The 256-bit set's corresponding cost is 2^256.23 and does not fall below its target.</p>
+<p>Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/186">GitHub issue #186</a></p>
+<p>Algorithms 10 and 11 hash <code>pkh || M</code> to the same unsalted vector <code>h</code> in <code>F_q^m</code>. The parameter table sets <code>q=65519</code> and <code>m=13,32,62</code>, giving target spaces of about 208, 512 and 992 bits. At 50% success, a collision between distinct messages under a fixed public key costs about <code>sqrt(2 ln 2)·q^(m/2)</code>: 2^104.23 for Facto-DSA-128 and 2^496.22 for Facto-DSA-512, below their 128- and 512-bit classical claims. Ask the signer for one of the colliding messages; its signature also verifies for the other, since verification has no later message-dependent input. Equal targets alone cost 2^256.23 at the 256-bit set, which is not below its target.</p>
 <p>The submitted Facto-DSA reference verifier follows this construction (<code>SIG_AlgorithmInstance.c:2065–2081</code>). The cost is an analytic birthday bound against the specified target space, not a completed full-size collision search. It persists with an ideal replacement for the contest <code>pseudoXOF</code>, because the vector space itself is too small.</p>
+<p>Extended on 2026-12-11: targets only have to agree up to a scalar. The public key is a system of homogeneous cubic forms (physical p. 1; Algorithm 8, p. 10), and <code>eval_public_key</code> sums only cubic monomials (<code>SIG_AlgorithmInstance.c:1739–1769</code>), so <code>P(λz) = λ³·P(z)</code>. Because <code>q − 1 = 2·17·41·47</code> is prime to 3, every <code>c ∈ F_q^*</code> has exactly one cube root, <code>c^43679</code>, and a signature <code>z</code> for target <code>h</code> becomes the signature <code>c^43679·z</code> for target <code>c·h</code>. A transfer therefore needs only two messages whose targets lie on one of the <code>(q^m − 1)/(q − 1)</code> lines through the origin. At 50% success this costs 2^96.23, 2^248.23 and 2^488.22 target evaluations, 8.0 bits less than for equal targets, and puts Facto-DSA-256 7.8 bits below its claim (2^249.14 at the optimal work per success). For one key per set in all nine trees, the verifier's evaluation of the scaled signature equalled <code>c·h</code> for 64 of 64 values of <code>c</code>, and the scaled signature was rejected on the original message. With the reference source compiled at <code>n = 2, m = 3</code>, 262,144 messages gave 7 proportional target pairs and no equal pair; the scaled signature of one signed message passed <code>sig_verify</code> on a message that was never signed.</p>
+<h3 id="proposed-fixes">Proposed fixes</h3>
+<p>Bhabani Sankar Das proposes a signer-chosen salt of at least λ bits in the target, a target space with √(q^(m−1)) ≥ 2^λ, or a public map that is not homogeneous (<a href="https://github.com/ngcc-dev/ngcc-harness/issues/186">GitHub issue #186</a>). These proposals are recorded and not evaluated.</p>
 <h3 id="reproducing_2">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 sign-10/reproduce_target_width.py
 </code></pre>
 <p>The certificate checks the source dimensions and the shared unsalted signing/verifying input, then recomputes the three collision bounds.</p>
+<pre><code class="language-sh">sh sign-10/reproduce_projective_targets.sh
+NGCC_LONG=1 sh sign-10/reproduce_projective_targets.sh
+</code></pre>
+<p>The second script checks the verifier lines in all nine trees. For one key per set and tree it scales an honest signature by 64 cube roots and compares the verifier's <code>eval_public_key</code> with the scaled target. It then compiles the unmodified reference source at <code>n = 2, m = 3</code> through a forced header, finds proportional targets among 262,144 messages, and verifies the transferred signature, with the unscaled signature and the original message as controls (about 40 seconds). <code>NGCC_LONG=1</code> uses <code>n = 3, m = 4</code> and 2^25 messages (about 3 minutes, 1.6 GB).</p>
 <h2 class="issue-heading" id="sign-10-4-honest-signatures-fix-values-of-secret-linear-forms">sign-10-4: Honest signatures fix values of secret linear forms</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
@@ -166,6 +175,27 @@ sign-10/cryptanalysis/build/attack1 7 12 1 12
 <pre><code class="language-sh">sh sign-10/reproduce_concurrent_keygen.sh
 </code></pre>
 <p>The script checks the pool declarations in all nine trees and builds Facto-DSA-128 reference with the Makefile flags. It runs about 300 four-thread trials, several processes at once, with sequential and per-thread-pool controls. It takes about 10 seconds; <code>NGCC_LONG=1</code> runs 1,500 trials.</p>
+<h2 class="issue-heading" id="sign-10-7-the-homogeneous-public-map-breaks-assumption-1-so-theorem-1-gives-no-bound">sign-10-7: The homogeneous public map breaks Assumption 1, so Theorem 1 gives no bound</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>Facto-DSA-128, -256 and -512 specification (Assumption 1 and Theorem 1)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Proof gap: one query to the target-excluding oracle inverts the challenge target, so the reduction certifies nothing; no further attack on the scheme follows</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance (the equal-target BadH event); inversion through the target-excluding oracle by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/186">GitHub issue #186</a></p>
+<p>The proof with signing queries reduces to Assumption 1 (physical p. 22): given (P, h<em>) and an oracle O_pre that returns a preimage of any target h ≠ h</em> and ⊥ on h<em>, no feasible algorithm finds z</em> with P(z<em>) = h</em>. The public map is a system of homogeneous cubic forms (p. 1; Algorithm 8, p. 10; <code>eval_public_key</code> sums only cubic monomials, <code>SIG_AlgorithmInstance.c:1739–1769</code>), so P(λz) = λ³·P(z). The query 8·h<em> differs from h</em>, so O_pre answers it with some z where P(z) = 8·h<em>, and then P(z/2) = P(z)/8 = h</em>. Because gcd(3, q − 1) = 1 for q = 65519, every c in F_q^* has a cube root, so any c ≠ 1 serves. The assumption is false for the submitted key distribution after one oracle query, and Theorem 1 (p. 24), which rests on it, gives no bound. The BadH event (p. 22) also counts only equal targets, although targets equal up to a scalar already let one signature answer for another message.</p>
+<p>For one key per parameter set in all nine trees, the verifier's evaluation of c^(1/3)·z equalled c·h for 64 of 64 random c. Salting the hash target does not repair the assumption, which concerns inversion of P itself. This is a defect of the reduction; no further attack on the scheme follows from it.</p>
+<p>Fix: Exclude the whole line {c·h<em> : c ∈ F_q^</em>} from O_pre and count scalar-equivalent targets in BadH, or state the assumption for a public map without this scaling symmetry.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-10/reproduce_projective_targets.sh
+</code></pre>
+<p>The script checks the verifier lines in all nine trees and, for one key per set and tree, checks P(c^(1/3)·z) = c·P(z) for 64 values of c; the oracle step above is the case c = 8 followed by scaling by 1/2.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-8</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-8</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Key generation and signing in the reference, broadwell, and arm64 trees for p324_3, p500_27, and p664_17 (shared sqisign.c and sign.c; reference builds run at all three levels)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Residue witness: after crypto_sign_keypair and crypto_sign return, the dead stack holds all three secret-ideal integers and all four secret basis-change matrix entries of secret_key_t, while PRNG state wiped with sqisign_secure_clear is absent; reading the residue requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-8</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_8.py</code> · SHA-256 <code class="digest">37232580<wbr>e2489d90<wbr>7acbda47<wbr>44543bc9<wbr>1450a986<wbr>8c1cf332<wbr>0424e1c3<wbr>acf0c0d6</code></small><br><small>clean-checkout reference builds at three levels with driver-owned pthread stack scans after keypair and sign, secret-key reassembly and fresh-message verification, and prefill and wipes-added controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-8-low-key-generation-and-signing-leave-the-unpacked-secret-key-on-the-stack">SQIsign-8 — Low: Key generation and signing leave the unpacked secret key on the stack</h1>
+<h2 id="defect">Defect</h2>
+<p>The package defines an explicit memory-zeroization helper
+<code>sqisign_secure_clear</code>
+(<code>mem.c:18-35</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/common/generic/mem.c#L18</code>))
+and calls it in
+<code>prng.c:54,87</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/common/generic/prng.c#L54</code>)
+to erase <code>prng_root</code> and domain-separated PRNG contexts before returning.
+Nowhere else in the codebase is <code>sqisign_secure_clear</code> called.</p>
+<p>Both <code>sqisign_keypair</code>
+(<code>sqisign.c:12-24</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/sqisign.c#L12</code>))
+and <code>sqisign_sign_signature</code>
+(<code>sqisign.c:41-52</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/sqisign.c#L41</code>))
+allocate <code>secret_key_t skt</code> on the stack, populate or decode the full secret
+key (<code>skt.secret_ideal.{norm,x,y}</code> and <code>skt.mat_BAcan_to_BA0_two</code>), and return
+without clearing <code>skt</code>. Inside <code>protocols_sign</code>
+(<code>sign.c:193-375</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L193</code>)),
+secret signing ideals and quaternion elements (<code>ideal_skchall</code>, <code>ideal_commit</code>,
+<code>resp_quat</code>, <code>elem_skchall</code>) are likewise left on the stack. All three
+implementation trees (<code>Reference_Implementation</code>, <code>broadwell</code>, <code>arm64</code>) share
+byte-identical <code>sqisign.c</code>, <code>keygen.c</code>, <code>sign.c</code>, <code>mem.c</code>, and <code>prng.c</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer builds the unmodified reference libraries for <code>p324_3</code>,
+<code>p500_27</code>, and <code>p664_17</code> at <code>-O2</code> and runs <code>crypto_sign_keypair</code> and
+<code>crypto_sign</code> on a driver-allocated thread stack (<code>pthread_attr_setstack</code>),
+then inspects that stack buffer after each call returns:</p>
+<ul>
+<li>At all three levels, all three secret-ideal integers (<code>norm</code>, <code>x</code>, <code>y</code>) and
+  all four entries of the secret basis-change matrix <code>M_sk</code> are present
+  verbatim in the dead stack after <code>crypto_sign_keypair</code> and again after
+  <code>crypto_sign</code>.</li>
+<li>Reassembling a <code>CRYPTO_SECRETKEYBYTES</code> buffer from the public key and the
+  seven integers recovered from the dead stack reproduces the exact secret key
+  and produces valid signatures accepted by <code>crypto_sign_open</code> on a fresh
+  message.</li>
+<li>By contrast, the 48-byte root PRNG seed cleared via <code>sqisign_secure_clear</code> in
+  <code>prng_clear</code> is absent from the dead stack.</li>
+<li>Controls: scanning the pattern-filled stack before the calls finds zero
+  matches; a temporary copy of <code>sqisign.c</code> and <code>sign.c</code> that clears <code>skt</code> and
+  secret signing locals with <code>sqisign_secure_clear</code> removes the <code>skt</code> matches.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: a missing-zeroization defect in a codebase
+that provides and uses <code>sqisign_secure_clear</code> for PRNG state, leaving the
+complete unpacked secret key recoverable from dead stack frames after both key
+generation and signing.</p>
+<ul>
+<li>Reading the dead stack requires a separate in-process memory-disclosure bug
+  or post-return stack reuse leak, which is not shown.</li>
+<li>The scan locates each limb slice against the known secret key; blind
+  extraction from an arbitrary memory dump without field offsets was not
+  tested, though <code>secret_key_t</code> has a fixed <code>struct</code> layout adjacent to the
+  public curve in <code>skt</code>.</li>
+<li>Only the reference tree was built; <code>broadwell</code> and <code>arm64</code> share identical
+  signing and API wrapper sources.</li>
+</ul>
+<p>Clear <code>skt</code> with <code>sqisign_secure_clear(&amp;skt, sizeof(skt))</code> on all exit paths of
+<code>sqisign_keypair</code> and <code>sqisign_sign_signature</code>, and clear secret-derived ideal
+and quaternion locals before returning from <code>protocols_keygen</code> and
+<code>protocols_sign</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_8.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-8
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

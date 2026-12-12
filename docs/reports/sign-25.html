@@ -13,7 +13,7 @@
 <nav><a href="../index.html">Home</a><a href="../reports/index.html">Security</a><a href="../performance/index.html">Performance</a><a href="../constant-time/index.html">Side-Channel</a></nav>
 </header>
 <main class="">
-<p class="crumb"><a href="../reports/index.html">Security</a> › <code>sign-25</code> · <a href="../constant-time/sign-25.html">Constant-time review</a> · Performance: <a href="../performance/x86_1/sign-25.html">x86_1</a> · <a href="../performance/arm_1/sign-25.html">arm_1</a></p>
+<p class="crumb"><a href="../reports/index.html">Security</a> › <code>sign-25</code> · <a href="../constant-time/sign-25.html">Constant-time review</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-25/pseudocode.md">Pseudocode</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-25/pseudocode.md#implementation-vs-specification">Spec vs. implementation</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-25/fixing_cost.md">Fixing cost</a> · Performance: <a href="../performance/x86_1/sign-25.html">x86_1</a> · <a href="../performance/arm_1/sign-25.html">arm_1</a></p>
 
 <h1 id="sqisign2d2-sign-25">SQIsign2D2 (sign-25)</h1>
 <div class="table-wrap"><table class="meta">
@@ -21,6 +21,8 @@
 <tr><th>Family</th><td>Isogeny</td></tr>
 <tr><th>Archive</th><td><a href="https://www.niccs.org.cn/niccs/Proposal/Public-Key%20Cryptographic%20Algorithms/Round%201%20candidates/SQIsign2D2.zip">SQIsign2D2.zip</a> (SHA-256: <code>cf635de5eebbdeb7b2212e84f349da4ca878889e0a4a59b463d0c8cdfdb8eeab</code>)</td></tr>
 <tr><th>Specification</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/raw/dc66c6cb3c06e75bdea0048e21fa4e13c63f00af/sign-25/sign-25-spec.pdf" title="Download sign-25-spec.pdf from GitHub">sign-25-spec.pdf</a>&nbsp;<a class="pdf-link" href="https://cdn.jsdelivr.net/gh/ngcc-dev/ngcc-harness@dc66c6cb3c06e75bdea0048e21fa4e13c63f00af/sign-25/sign-25-spec.pdf" title="Open the sign-25 specification PDF">PDF</a></td></tr>
+<tr><th>Pseudocode</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-25/pseudocode.md" title="Extracted parameters and algorithm summary in ngcc-harness">pseudocode.md</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-25/pseudocode.md#implementation-vs-specification" title="Implementation vs. specification comparison in ngcc-harness">Implementation vs. specification</a></td></tr>
+<tr><th>Fixing cost</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-25/fixing_cost.md" title="Size and speed cost estimate for repairing Critical findings">fixing_cost.md</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/security/FIXING_COST_ANALYSIS.md" title="Fixing-cost assessment methodology">methodology</a></td></tr>
 <tr><th>Performance</th><td><a href="../performance/x86_1/sign-25.html">x86_1</a> · <a href="../performance/arm_1/sign-25.html">arm_1</a></td></tr>
 </table></div>
 
@@ -189,6 +191,73 @@ prints each one's fresh, primed and scrubbed verdicts, and takes about 20 second
 <pre><code class="language-sh">sh sign-25/reproduce_short_signature.sh
 </code></pre>
 <p>The script checks the wrapper and <code>fp_decode</code> in all 16 source directories, then builds Level1-eff in both variants with <code>sign-25/reproduce_short_signature.c</code> and verifies a full-length, a one-byte-short and a one-byte signature placed before a <code>PROT_NONE</code> page. It needs GMP and runs in about 20 seconds.</p>
+<h2 class="issue-heading" id="sign-25-7-every-signature-runs-variable-time-gmp-arithmetic-on-the-secret-ideal-and-its-norm">sign-25-7: Every signature runs variable-time GMP arithmetic on the secret ideal and its norm</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All sixteen instances (Levels 1, 2, 3 and 5; eff and sec; compressed and uncompressed), reference and optimized implementations, by source</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Source-level branch and loop trace of the secret ideal and its norm, repeated in every signing attempt; no channel measured, no key recovery</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+
+<p>Key generation picks the secret ideal's norm N_sk as a random prime (<code>sqisign/keygen.c:53,60</code>); it is not part of the public key. Every signing attempt calls <code>auxiliary_path</code> (<code>sqisign/sign.c:820</code> in Level1-eff), which calls <code>computing_mu</code> on the secret ideal (<code>:529</code>). That function inverts a value modulo N_sk and takes a square root modulo N_sk (<code>:466,469</code>). <code>ibz_invmod</code> is GMP's <code>mpz_invert</code> (<code>intbig.c:913–915</code>). <code>ibz_sqrt_mod_p</code> (<code>intbig.c:1048</code>) chooses its method by N_sk mod 4 and mod 8 (<code>:1093,1098</code>) and runs loops whose counts depend on the 2-adic valuation of N_sk − 1 and on the least non-residue modulo N_sk (<code>:1121,1127</code>). Its <code>mpz_powm</code> exponents are derived from N_sk. Every signature also intersects the commitment–challenge ideal with the conjugate of the secret ideal (<code>sqisign/sign.c:798–800</code> in Level1-eff). The intersection's Hermite normal form (<code>lattice.c:342</code>; <code>ibz_mat_4x8_hnf_core</code>, <code>dim4.c:265–296</code>) eliminates with <code>ibz_xgcd</code>, which is GMP's <code>mpz_gcdext</code> (<code>intbig.c:875–877</code>). All sixteen source directories contain these calls.</p>
+<p>The trace is fixed per key and repeats in every signature. A branch or timing observer learns N_sk mod 8, the 2-adic valuation of N_sk − 1 and the size of the least non-residue, together with GMP's inversion trace. No timing was measured and no key material was recovered. The specification makes no constant-time claim and notes that side-channel resistance of signing is hard to build (§1.2.2, physical p. 8). The inverse and square root have a local repair, but the Hermite normal form over the secret ideal does not: a constant-time version over fixed-width integers is a moderate rewrite, which sets the rating.</p>
+<p>Fix: Compute the secret-ideal intersection's Hermite normal form with constant-time fixed-width arithmetic, and use GMP's side-channel-silent <code>mpn_sec_invert</code> and a fixed square-root path (<code>mpz_powm_sec</code>, with a non-residue stored alongside the key).</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-25/reproduce_secret_norm_arith.sh
+</code></pre>
+<p>This is a source witness. It checks the cited calls, including the Hermite normal form, in all sixteen directories and prints them; no timing is measured.</p>
+<h2 class="issue-heading" id="sign-25-8-a-crafted-public-key-keeps-the-compressed-verifier-in-an-endless-basis-search">sign-25-8: A crafted public key keeps the compressed verifier in an endless basis search</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All eight compressed SQIsign2D2 instances (Levels 1, 2, 3 and 5; eff and sec), reference and optimized implementations by source, run on the reference libraries; the uncompressed verifiers reject the same keys promptly</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Any public key whose curve coefficient is not a valid one, together with any signature, keeps sig_verify running on one core; the attacker must supply the public key; no forgery, disclosure or memory corruption</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+
+<p><code>public_key_from_bytes</code> decodes the curve coefficient and hint without checking the curve (<code>pack.c:190–205</code>), and <code>sig_verify</code> passes the key on unchanged (<code>sqisign/SIG_AlgorithmInstance.c:58–66</code>). In the compressed verifier the challenge comparison only updates <code>verif</code> (<code>sqisign/sign.c:1205</code> in Level1-eff). The function then always calls <code>ec_curve_to_basis_3(&amp;B3, &amp;pk-&gt;curve)</code> (<code>:1208</code>). That routine (<code>basis.c:339–449</code>) tries x = 1 + i·k for k = 1, 2, …, multiplies each rational point by (p+1)/3^b, and leaves its <code>while (1)</code> loops only when at most <code>POWER_OF_3</code> triplings reach the identity. Such a point is guaranteed only on the scheme's supersingular curves. On other curves the cleared point generally keeps an order prime to 3, and nothing bounds the loop. All sixteen source directories contain this code.</p>
+<p>We changed only the public key, using the libraries built with the candidate's release flags (<code>-O2 -DNDEBUG</code>). The honest key and signature verified in 0.05–0.81 s at all eight compressed instances; a changed message, and a signature whose curve coefficient was edited, were rejected. Public keys with the real part of A increased by one, with A = 3, or with A a random F_{p^2} element did not return within 5 s at Levels 1–3, or within 20–24 s at Level 5. This held with the honest signature and with an all-zero signature. A debugger stopped the call in <code>xTPL</code> under <code>ec_curve_to_basis_3</code>. The uncompressed instances rejected the same edited key within 0.05 s.</p>
+<p>No valid signature is needed; the loop uses one core and constant memory. An application that verifies signatures under keys received from others can be stalled by one crafted key. An honest key with a crafted signature does not trigger it.</p>
+<p>Fix: Validate public keys (for example, check that the decoded basis has full order) and bound the search, returning failure when it is exhausted. Return as soon as the challenge comparison fails.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 sign-25/reproduce_public_key_loop.py
+NGCC_LONG=1 python3 sign-25/reproduce_public_key_loop.py
+</code></pre>
+<p>The script checks the cited code in all sixteen directories and runs every case in a child process with a timeout, using the libraries in <code>sign-25/lib</code>. The default covers Level1-eff and Level2-eff in about 11 seconds; <code>NGCC_LONG=1</code> covers all eight levels in about 100 seconds.</p>
+<h2 class="issue-heading" id="sign-25-9-a-torsion-basis-hint-that-needs-index-128-or-more-is-encoded-as-0-and-cannot-be-decoded">sign-25-9: A torsion-basis hint that needs index 128 or more is encoded as 0 and cannot be decoded</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All sixteen instances (Levels 1, 2, 3 and 5; eff and sec; compressed and uncompressed), reference and optimized implementations, and Algorithms 2.1 and 2.2 of the specification</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>No attacker action: about one honest 2^a basis in 2^58 (Level1-eff) to 2^70 (Level5-sec) gets hint index 0, and the signature, or in compressed mode every signature under such a public key, does not verify; no forgery</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+
+<p>Algorithm 2.1 (physical p. 17) derives the 2^a-torsion basis from a search index h and sets h ← 0 when h ≥ 128 (lines 18–19). Algorithm 2.2 has no fallback. It decodes every h directly, as x_P = −A/(1 + i·h) when A is a square and x_P = h·A otherwise. For h = 0 this gives x_Q = −x_P − A = 0, or x_P = 0: the point (0, 0) of order 2. A verifier written from the specification therefore cannot rebuild the basis. The code encodes in the same way: <code>find_nA_x_coord</code> and <code>find_nqr_factor</code> return 0 when the index exceeds 127 (<code>basis.c:502,566</code>), and signing and key generation store the hint unchecked (<code>sqisign/sign.c:893,895,960</code> and <code>sqisign/keygen.c:150</code> in Level1-eff). Its decoder returns 0 for index 0 without writing the basis (<code>basis.c:638</code>). The four verifier calls ignore that result (<code>sqisign/sign.c:1054,1056,1141,1142</code> in Level1-eff) and continue with the unwritten basis.</p>
+<p>When A is a square, only indices b with 1 + b² a non-residue modulo p can succeed. Below 128 there are 57, 65, 60, 67, 64, 60, 60 and 69 of them at Level1-eff, Level1-sec, Level2-eff, Level2-sec, Level3-eff, Level3-sec, Level5-eff and Level5-sec. If each succeeds with probability one half, a basis falls back with probability about 2^-57 to 2^-69, or about 2^-127 when A is not a square. The 206 square-coefficient hints among 400 honest Level1-eff bases support that model: 103, 58, 23, 9, 7, 3 and 3 of them were at the first to seventh usable index. A signature carries two such hints when uncompressed and one when compressed, and about half the coefficients are squares. Over the 2^64 signatures a key must support, Level1-eff therefore expects about 128 (uncompressed) or 64 (compressed) honest signatures that do not verify. Level2-eff, Level3-sec and Level5-eff expect about 8–16, and the other levels at most one. A compressed public key falls back with probability about 2^-58 at Level1-eff, and then no signature under it verifies.</p>
+<p>No honest fallback was produced. Built with the release flags, the Level1-eff decoder returned 0 for index 0 on honest curves and left a pattern-filled basis untouched, and signatures with the index cleared were rejected.</p>
+<p>Fix: Specify and implement a decodable fallback (for example, resume the search at index 128 when the index is 0), and reject when decoding fails.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-25/reproduce_hint_fallback.sh
+NGCC_LONG=1 sh sign-25/reproduce_hint_fallback.sh
+</code></pre>
+<p>The script checks the cited code in all sixteen directories and the specification text, and counts the usable indices for the eight primes. It then builds Level1-eff in both modes with the release flags and <code>sign-25/reproduce_hint_fallback.c</code>, decodes index 0 on honest curves, and verifies honest and cleared-index signatures in child processes. It tabulates the hints of 24 signatures per mode (200 with <code>NGCC_LONG=1</code>). It needs GMP and takes about 15 seconds (30 with <code>NGCC_LONG=1</code>).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

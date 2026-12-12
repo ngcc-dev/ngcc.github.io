@@ -13,7 +13,7 @@
 <nav><a href="../index.html">Home</a><a href="../reports/index.html">Security</a><a href="../performance/index.html">Performance</a><a href="../constant-time/index.html">Side-Channel</a></nav>
 </header>
 <main class="">
-<p class="crumb"><a href="../reports/index.html">Security</a> › <code>sign-14</code> · <a href="../constant-time/sign-14.html">Constant-time review</a> · Performance: <a href="../performance/x86_1/sign-14.html">x86_1</a> · <a href="../performance/arm_1/sign-14.html">arm_1</a></p>
+<p class="crumb"><a href="../reports/index.html">Security</a> › <code>sign-14</code> · <a href="../constant-time/sign-14.html">Constant-time review</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-14/pseudocode.md">Pseudocode</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-14/pseudocode.md#implementation-vs-specification">Spec vs. implementation</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-14/fixing_cost.md">Fixing cost</a> · Performance: <a href="../performance/x86_1/sign-14.html">x86_1</a> · <a href="../performance/arm_1/sign-14.html">arm_1</a></p>
 
 <h1 id="lynxer-sign-14">Lynxer (sign-14)</h1>
 <div class="table-wrap"><table class="meta">
@@ -21,6 +21,8 @@
 <tr><th>Family</th><td>VOLE-in-the-head signature</td></tr>
 <tr><th>Archive</th><td><a href="https://www.niccs.org.cn/niccs/Proposal/Public-Key%20Cryptographic%20Algorithms/Round%201%20candidates/Lynxer.zip">Lynxer.zip</a> (SHA-256: <code>34d863f7df8979c4a5e27fcfe657ed54e81905115c0afc8ef749f50af432f928</code>)</td></tr>
 <tr><th>Specification</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/raw/dc66c6cb3c06e75bdea0048e21fa4e13c63f00af/sign-14/sign-14-spec.pdf" title="Download sign-14-spec.pdf from GitHub">sign-14-spec.pdf</a>&nbsp;<a class="pdf-link" href="https://cdn.jsdelivr.net/gh/ngcc-dev/ngcc-harness@dc66c6cb3c06e75bdea0048e21fa4e13c63f00af/sign-14/sign-14-spec.pdf" title="Open the sign-14 specification PDF">PDF</a></td></tr>
+<tr><th>Pseudocode</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-14/pseudocode.md" title="Extracted parameters and algorithm summary in ngcc-harness">pseudocode.md</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-14/pseudocode.md#implementation-vs-specification" title="Implementation vs. specification comparison in ngcc-harness">Implementation vs. specification</a></td></tr>
+<tr><th>Fixing cost</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-14/fixing_cost.md" title="Size and speed cost estimate for repairing Critical findings">fixing_cost.md</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/security/FIXING_COST_ANALYSIS.md" title="Fixing-cost assessment methodology">methodology</a></td></tr>
 <tr><th>Performance</th><td><a href="../performance/x86_1/sign-14.html">x86_1</a> · <a href="../performance/arm_1/sign-14.html">arm_1</a></td></tr>
 </table></div>
 
@@ -40,7 +42,7 @@
 Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/TJ3HPFROBMZMNMEHDEC3IQRO7R7QHQAQ/">Lynxer team's confirmation and fix</a></p>
 <p>Additional reference: <a href="https://eprint.iacr.org/2026/2235">Liu et al., ePrint 2026/2235</a></p>
 <p>The specified QuickSilver relation fails to enforce two nonzero conditions. Set the purported Lynx key to the public constant <code>c3</code> and the first S-box output <code>v1</code> to zero. Every term in the first constraint then vanishes; the final constraint loses the public target because both its products contain either <code>v1</code> or <code>k+c3</code>. The attacker publicly evaluates the second S-box to satisfy the sole remaining constraint. This gives a false witness for every public key and message without a signing query or Lynx preimage.</p>
-<p>We reran the pinned attack against all six affected full reference parameter sets. Each secret-key buffer was erased before attack construction, direct Lynx evaluation confirmed that the forged key was not a victim preimage, the ordinary submitted verifier accepted the fresh-message signature, and a changed-message control rejected. The 160-bit relations differ and are not claimed to be vulnerable.</p>
+<p>We reran the pinned attack against all six affected full reference parameter sets. Each secret-key buffer was erased before attack construction, direct Lynx evaluation confirmed that the forged key was not a victim preimage, the ordinary submitted verifier accepted the fresh-message signature, and a changed-message control rejected. The 160-bit relations differ and do not have this branch.</p>
 <p>The Lynxer team confirms the flaw and reports that the Center for Cryptology Study at Tsinghua University found it independently. The archived Round 1 submission remains the target of this finding.</p>
 <p>Liu et al. independently formalize the same null-branch witness mechanism, prove public-key-only forgery for the affected 256-, 384-, and 512-bit Lynxer relations, and report accepted fresh-message forgeries. Their separate Lynx-192 analysis concerns another upstream variant and does not extend this finding to the archived NGCC 160-bit sets.</p>
 <p>On 2026-09-29 the Lynxer team also <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/3HMAZXK7HD6JDLF5BJVYWDECM2SF5N3M/">released a targeted modification note</a> for its later revision, not the archived Round 1 package tested here.</p>
@@ -226,6 +228,29 @@ Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/144">
 NGCC_LONG=1 sh sign-14/reproduce_chall3_degree.sh
 </code></pre>
 <p>The script checks the cited lines in all 16 trees and counts the decoded and zero-checked chall3 bits. For each reference set it runs the shipped QuickSilver prover and verifier: an honest proof is accepted; another key's witness leaves the residual EΔ² with E ≠ 0; both planted roots are accepted, other admissible Δ are not, and a degree-1 control plants one root. A GF(2^14) model compares the grind with key search. It takes about 100 seconds; <code>NGCC_LONG=1</code> tests 32 random Δ per check instead of 4.</p>
+<h2 class="issue-heading" id="sign-14-10-the-lynxer-160-s2-constraint-holds-for-any-output-at-a-zero-input-so-most-public-keys-admit-a-key-free-forgery">sign-14-10: The Lynxer-160 S2 constraint holds for any output at a zero input, so most public keys admit a key-free forgery</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Lynxer-160s and Lynxer-160f as specified; the reference and optimized trees encode the same constraint, but the submitted build reads L0 at rank 100 and does not reach the branch; the 256-, 384- and 512-bit S2 constraints have the same form (specification reading only)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Fresh-message forgery from the public key alone, at about the cost of one signature, for 61% of keys; 100 of 100 full forgeries accepted by the reference verifier with L0 read as sampled</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/187">GitHub issue #187</a></p>
+<p>For λ = 160, QS.LynxProve and QS.LynxVerify check z1 = v1·(k + c1) + 1, z2 = (L0(k) + c2)·v2 + L0(k)^(2^67) + c2^(2^67) and z3 = L1(v1)·L2(v2) + L3(k + v1 + v2) + t (lines 9, 15 and 21, physical pp. 41–42; lines 14, 20 and 26, p. 44). With x = L0(k) + c2, z2 = x·v2 + x^(2^67) fixes v2 only for x ≠ 0. §4.1 requires honest keys to avoid zero S-box inputs (p. 23); the relation does not. L0 is invertible and derived from iv_owf (§5.5.1, pp. 38–39), so k<em> = L0^−1(c2) is public, z1 fixes v1 = (k</em> + c1)^−1, and z3 becomes the GF(2)-linear system L1(v1)·L2(v2) + L3(v2) = t + L3(k<em> + v1). If it is consistent, (k</em>, v1, v2) satisfies all three constraints without a Lynx preimage. Both reference trees (<code>quicksilver.c:366–372,428–438</code>) and both optimized trees (<code>owf_proof.inc:290–300</code>) encode z2 this way. The S2 constraints of the 256-, 384- and 512-bit sets (pp. 42–43, lines 33, 52 and 72) also vanish at a zero input; this was read from the specification and not run.</p>
+<p>A random 160 × 160 system is consistent with probability 0.610. In copies of Lynxer-160f with L0 to L2 read as stored, 4,896 of 8,000 keys (61.2%) gave a witness, and 4,885 of 8,000 (61.1%) with c2 in S2 as specified; the ranks matched random matrices. For 60 such keys at Lynxer-160f and 40 at -160s, the tree's prover signed a fresh message with the witness and the public t, and its verifier accepted every signature; a flipped message bit and a flipped bit of v2 were rejected, and k* was never a preimage of t.</p>
+<p>The submitted code reads L0 with three words per row from rows stored with eight (<code>owf.c:595</code>, <code>quicksilver.c:325,392</code>), so L0 has rank 100 as read, and c0 lay outside its image for all 2,000 keys tested. Any reader that uses the sampled matrices reaches the branch. The other 39% of keys are not forged this way.</p>
+<p>Fix: Constrain the S2 input to be nonzero, for example by committing to (L0(k) + c2)^−1 and checking that its product with L0(k) + c2 is one, or use an S-box whose constraint is strict.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-14/reproduce_lynx160_null_branch.sh
+NGCC_LONG=1 sh sign-14/reproduce_lynx160_null_branch.sh
+</code></pre>
+<p>The script checks the cited lines in the 160-bit reference and optimized trees and builds temporary copies of Lynxer-160f as submitted, with L0 to L2 read as stored, and also with c2 in S2. From each public key alone it solves for the witness, forges with the tree's prover and verifier, and runs the controls; the submitted build must show no zero S2 input. It takes about 30 seconds; <code>NGCC_LONG=1</code> runs 2,000 keys and 20 forgeries per mode and adds Lynxer-160s (about 11 minutes).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

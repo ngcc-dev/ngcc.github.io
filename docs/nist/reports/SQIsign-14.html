@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-14</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-14</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Verification in the reference, broadwell, and arm64 trees for p324_3, p500_27, and p664_17 (shared basis.c and verify.c; reference build run)</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Denial of service through the submitted API: one crafted signature under an honest public key, or one crafted public key, makes crypto_sign_open run without end on one CPU core; no forgery, memory corruption, or key disclosure</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent reproduction and runtime witness by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-14</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_14.py</code> · SHA-256 <code class="digest">ce68018c<wbr>dc414e88<wbr>9aeac80c<wbr>26ca5099<wbr>87bb0350<wbr>709d5666<wbr>e1571afa<wbr>325e059e</code></small><br><small>pinned-source runtime witness at three levels under a timeout, counter-space check, and five controls per level</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-14-low-verification-does-not-return-for-a-crafted-auxiliary-curve-or-public-key">SQIsign-14 — Low: verification does not return for a crafted auxiliary curve or public key</h1>
+<p>Freeman Slaughter reported this defect on 9 December 2026 from source
+inspection and a finite-field argument. The runtime witness and its controls
+were added here.</p>
+<h2 id="defect">Defect</h2>
+<p>The verifier rebuilds three torsion bases from one-byte hints. A hint is
+<code>2h + hA</code>: <code>hA</code> says whether the Montgomery coefficient <code>A</code> is a square, and
+<code>h</code> is a search index. When <code>h = 0</code> the decoder
+<code>ec_curve_to_basis_2f_from_hint</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L336</code>)
+does not use a direct formula. It runs the generation search from index 128,
+and for <code>hA = 1</code> that search is
+<code>find_nqr_factor</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L89</code>):</p>
+<pre><code class="language-c">do {
+    while (qr_b) { /* next b = n - 1 with 1 + b^2 a non-residue in Fp */ }
+    /* t0 = A^2 * (i*b) - (1 + i*b)^2 */
+    found = !fp2_is_square(&amp;t0);
+    qr_b = 1;
+} while (!found);
+</code></pre>
+<p>The tested value is <code>(b^2 - b*Im(A^2) - 1) + i*b*(Re(A^2) - 2)</code>. If the real
+part of <code>A^2</code> is 2, it lies in Fp for every <code>b</code>.
+<code>fp2_is_square</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/lvlx/fp2.c#L154</code>)
+tests the norm, which for an element of Fp is its square, and the base-field
+test also returns true for zero. No iteration can succeed. The counter <code>n</code> is
+a <code>uint16_t</code> that wraps, and the loop has no exhaustion check.</p>
+<p>Nothing stops such an input from reaching the search:</p>
+<ul>
+<li>The decoder takes <code>hA</code> from the hint byte and does not compare it with the
+  curve.</li>
+<li>The curve check
+  <code>ec_curve_verify_A</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/ec.c#L175</code>)
+  excludes only <code>A = 2</code> and <code>A = -2</code>.</li>
+<li><code>protocols_verify</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L169</code>)
+  decodes the public-key hint and then the two signature hints before the
+  two-dimensional isogeny and the challenge-hash comparison.</li>
+</ul>
+<p>About <code>p</code> of the <code>p^2</code> possible coefficients have <code>Re(A^2) = 2</code>. The simplest
+is <code>A = sqrt(2)</code> in Fp, which exists at all three levels because
+<code>p = 7 mod 8</code>. The auxiliary curve coefficient and its hint are fields of the
+signature, so a signature alone is enough: the public key can be honest.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer builds the three unmodified reference libraries, generates a
+key and a signature, and calls <code>crypto_sign_open</code> in child processes under a
+timeout of at least 10 s and 100 times the honest call. One run gave:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Input</th>
+<th>p324_3</th>
+<th>p500_27</th>
+<th>p664_17</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Honest signed message</td>
+<td>accepted, 0.08 s</td>
+<td>accepted, 0.12 s</td>
+<td>accepted, 0.13 s</td>
+</tr>
+<tr>
+<td>Signature with auxiliary coefficient <code>sqrt(2)</code>, hint <code>0x01</code></td>
+<td>no return at 10.0 s</td>
+<td>no return at 11.5 s</td>
+<td>no return at 13.4 s</td>
+</tr>
+<tr>
+<td>Signature with a second such coefficient (nonzero imaginary part), hint <code>0x01</code></td>
+<td>no return</td>
+<td>no return</td>
+<td>no return</td>
+</tr>
+<tr>
+<td>Public key with coefficient <code>sqrt(2)</code>, hint <code>0x01</code></td>
+<td>no return</td>
+<td>no return</td>
+<td>no return</td>
+</tr>
+<tr>
+<td>Five controls</td>
+<td>rejected in at most 0.2 s</td>
+<td>rejected</td>
+<td>rejected</td>
+</tr>
+</tbody>
+</table></div>
+<p>The times include process start. Each call that did not return had used CPU
+time equal to the whole timeout. The five controls are the same coefficient
+with a direct hint (<code>0x03</code>) or the other fallback byte (<code>0x00</code>) in the
+signature, a coefficient with <code>Re(A^2) = 3</code> and hint <code>0x01</code>, the honest
+auxiliary coefficient with hint <code>0x01</code>, and the same public-key coefficient
+with hint <code>0x03</code>.</p>
+<p>For both crafted coefficients at each level the script also evaluates the
+tested value for every value the wrapping 16-bit counter can produce. It lies
+in Fp every time.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: a hang reachable through the submitted API
+with one crafted signature or public key. The call uses one CPU core and no
+growing memory. It does not help forge or recover a key.</p>
+<ul>
+<li>"Does not return" is observed up to the timeout. The counter-space check is
+  the argument that the call never returns.</li>
+<li>Only the reference tree is built. The broadwell and arm64 trees contain
+  byte-identical <code>basis.c</code>, <code>ec.c</code>, <code>fp2.c</code> and <code>verify.c</code> and were not run.</li>
+<li>The witness replaces two fields of a valid signature. A signature that
+  fails an earlier check, such as the range check on the response matrix,
+  is rejected before the search.</li>
+<li>Key generation and signing use the same search on honest curves, where
+  <code>Re(A^2) = 2</code> has probability about <code>1/p</code>. Note that <code>A = sqrt(2)</code> in Fp is
+  itself a square in Fp2 (<code>N(A) = 2</code> is a square in Fp because <code>p = 7 mod 8</code>),
+  so its true branch bit is <code>hA = 1</code>: checking <code>hA</code> against <code>fp2_is_square(&amp;A)</code>
+  alone does not reject <code>A = sqrt(2)</code>, and normative Algorithm 4.94
+  (<code>TorsionBasisToHint</code>) would likewise fail to terminate on any curve with
+  <code>Re(A^2) = 2</code> and <code>A</code> a square in Fp2.</li>
+</ul>
+<p>Bound the search and return failure when it is exhausted, and reject a hint
+whose branch bit disagrees with the curve. The specification should state the
+same bound and the retry rule for key generation and signing.
+<a href="SQIsign-15.html">SQIsign-15</a> describes how the fallback bytes that select this
+search differ between the specification and the code.
+<a href="SQIsign-3.html">SQIsign-3</a> concerns a different error path in verification.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_14.py
+</code></pre>
+<p>The script needs a C compiler and <code>make</code>, and runs for about 25 s. It pins
+<code>basis.c</code>, <code>ec.c</code>, <code>fp2.c</code>, <code>verify.c</code> and the three generated field files,
+and patches no submitted source.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-14
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

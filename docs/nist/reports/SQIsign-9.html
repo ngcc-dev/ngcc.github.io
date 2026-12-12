@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-9</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-9</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Section 3.1.1, Algorithm 3.24, and Chapter 6 against encode_public.c and encode_secret.c; signature verification interoperability for p500_27 (NIST-III) and secret-key matrix encoding for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability failure: a verifier decoding M_chl as Chapter 6's 38-byte two's-complement integers rejects about 7/8 of honest p500_27 signatures at Algorithm 3.24 Step 3, and M_sk overflows CHALLENGE_BYTES-byte two's complement for about 7/8 of keys at all three levels; no forgery or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-9</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_9.py</code> · SHA-256 <code class="digest">76232782<wbr>54911454<wbr>4ffe8865<wbr>bf0e326c<wbr>e5e845e3<wbr>0fcab6d2<wbr>4543de20<wbr>45d85025</code></small><br><small>specification-text and source check, plus two&#x27;s-complement versus unsigned decoding of 16 deterministic reference keypairs and signatures at each of the three levels</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-9-low-twos-complement-wire-integer-specification-rejects-most-honest-nist-iii-signatures-and-overflows-secret-key-matrices">SQIsign-9 — Low: Two's-complement wire integer specification rejects most honest NIST-III signatures and overflows secret-key matrices</h1>
+<h2 id="defect">Defect</h2>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 3.1.1</a> (physical page 16) defines <code>Int</code> as a signed
+integer and specifies: <em>"When integers and derived types need to be converted
+from / to byte arrays, we always use two's complement little-endian encoding."</em>
+Section 3.1.2 defines <code>Matrix</code> as a $2 \times 2$ matrix of <code>Int</code> entries, and
+<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Chapter 6</a> (physical pages 98–99) repeats:</p>
+<ul>
+<li><em>"Integers in $\mathbb{Z}$ are encoded in little-endian two's complement
+  representation; the number of bytes is fixed on a per-instance basis by the
+  specification."</em></li>
+<li>Each entry of the signature matrix <code>M_chl</code> is encoded as an integer of
+  <code>RESPONSE_BYTES</code> bytes (<code>25</code>, <code>38</code>, <code>51</code> at NIST Levels I, III, V), and
+  Algorithm 3.24 Step 3 (<code>SQIsign.Verify</code>, physical page 24) checks that all
+  four entries of <code>M_chl</code> lie in $0 \mathinner{..} 2^{e_{\text{rsp}} + 2}[$.</li>
+<li>Each entry of the secret-key matrix <code>M_sk</code> is encoded in <code>CHALLENGE_BYTES</code>
+  bytes (<code>16</code>, <code>24</code>, <code>32</code> at Levels I, III, V), with entries in
+  $[0 \mathinner{..} 2^\lambda[$.</li>
+</ul>
+<p>The submitted C code instead encodes and decodes every wire integer (<code>M_chl</code>,
+<code>M_sk</code>, <code>I_sk = (N, x, y)</code>, and <code>chl</code>) as an <strong>unsigned</strong> little-endian integer
+([<code>encode_public.c:137-174</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/encode_public.c#L137</code>),
+<code>encode_secret.c:47-85</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/encode_secret.c#L47</code>)).</p>
+<p>At <strong>NIST Level III (<code>p500_27</code>)</strong>, $e_{\text{rsp}} = 302$, so
+$e_{\text{rsp}} + 2 = 304 = 8 \times \text{RESPONSE_BYTES}$ (<code>38</code> bytes),
+leaving <strong>zero spare sign bit</strong>. A 38-byte two's-complement integer represents
+$[-2^{303}, 2^{303} - 1]$ and cannot represent $[2^{303}, 2^{304} - 1]$.
+Because <code>NormalizeMatrix(M_chl, 304)</code> constrains only the first nonzero entry
+$m_1 &lt; 2^{303}$, the remaining three entries $m_2, m_3, m_4$ are approximately
+uniform on $[0, 2^{304})$, so at least one entry has bit 303 set with
+probability $\approx 1 - (1/2)^3 = 7/8 = 87.5\%$. A verifier written from
+Chapter 6 and Algorithm 3.24 decodes any such entry as negative and rejects the
+signature at Step 3.</p>
+<p>At <strong>all three levels (<code>p324_3</code>, <code>p500_27</code>, <code>p664_17</code>)</strong>,
+$\lambda = 8 \times \text{CHALLENGE_BYTES}$ (<code>128</code>, <code>192</code>, <code>256</code> bits), also
+with zero spare sign bit, so $\approx 7/8$ of honest secret keys have at least
+one <code>M_sk</code> entry $\ge 2^{\lambda - 1}$ that overflows <code>CHALLENGE_BYTES</code>-byte
+two's complement.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks the quoted lines on physical pages 16, 24, 98, and 99 of
+the pinned specification, verifies the pinned C encoders, and generates 16
+deterministic keypairs and signatures at each of the three parameter sets with
+the unmodified reference libraries:</p>
+<ul>
+<li><strong><code>p500_27</code> (<code>e_rsp + 2 = 304</code>, <code>38</code> bytes = <code>304</code> bits):</strong> 12 of 16 honest
+  reference signatures have at least one <code>M_chl</code> entry $\ge 2^{303}$ and are
+  rejected by Algorithm 3.24 Step 3 under Chapter 6's 38-byte two's-complement
+  decoding, while all 16 of 16 are accepted by <code>crypto_sign_open</code> and by
+  unsigned decoding (control).</li>
+<li><strong><code>p324_3</code> and <code>p664_17</code> (<code>198 &lt; 200</code> and <code>402 &lt; 408</code> bits):</strong> 2 and 6 spare
+  bits keep every honest <code>M_chl</code> entry below $2^{8\cdot\text{RESPONSE_BYTES}-1}$,
+  so 0 of 16 signatures overflow two's complement (control).</li>
+<li><strong>Secret-key matrix <code>M_sk</code> (<code>128</code>, <code>192</code>, <code>256</code> bits in <code>16</code>, <code>24</code>, <code>32</code>
+  bytes):</strong> 14 of 16 (<code>p324_3</code>), 14 of 16 (<code>p500_27</code>), and 15 of 16 (<code>p664_17</code>)
+  honest secret keys have at least one <code>M_sk</code> entry $\ge 2^{\lambda - 1}$ that
+  decodes as negative under Chapter 6's two's-complement rule.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design: a normative wire-format contradiction between the
+specification and the reference code/KATs that causes an independent
+specification-compliant verifier to reject roughly seven-eighths of honest
+NIST-III signatures. No forgery or key-recovery consequence follows, because
+the submitted C code and KATs consistently use unsigned little-endian encoding.</p>
+<p>Update Section 3.1.1 and Chapter 6 of the specification to state that all
+non-negative wire integers (<code>M_chl</code>, <code>M_sk</code>, <code>I_sk = (N, x, y)</code>, and <code>chl</code>) are
+encoded as unsigned little-endian integers.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_9.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-9
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

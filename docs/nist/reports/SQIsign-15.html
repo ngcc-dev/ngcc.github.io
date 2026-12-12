@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-15</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-15</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Algorithms 4.94 and 4.95 against basis.c in the reference, broadwell, and arm64 trees; p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None for honest use at practical volumes: the bytes differ only when no search index below 128 works, with estimated probability 2^-62 to 2^-67 per square-branch basis; the reference rejects a signature whose hint is replaced by 0x00, which Algorithm 4.95 decodes to the same basis</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent reproduction, runtime witness and fallback-probability estimate by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-15</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_15.py</code> · SHA-256 <code class="digest">b697480f<wbr>10d2b08a<wbr>4f72791f<wbr>11514bd4<wbr>458bdb91<wbr>a216f6f8<wbr>9577c5db<wbr>687e5735</code></small><br><small>specification-text and source check, driver calls to the submitted hint functions on 48 honest curves per level, API controls, and index count</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-15-informational-fallback-basis-hints-have-different-meanings-in-the-specification-and-the-reference-code">SQIsign-15 — Informational: fallback basis hints have different meanings in the specification and the reference code</h1>
+<p>Freeman Slaughter reported this mismatch on 9 December 2026 by comparing the
+two fallback bytes in the specification and the C decoder. The runtime
+witness and the probability estimate were added here.</p>
+<h2 id="mismatch">Mismatch</h2>
+<p>A basis hint is one byte, <code>2h + hA</code>: <code>hA</code> says whether the Montgomery
+coefficient is a square and <code>h</code> is the index at which the basis search
+succeeded. <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 3.4.3</a> (physical page 21) says that
+compliant implementations must implement hint generation and decoding exactly
+as specified. Algorithms 4.94 and 4.95 are on physical page 59.</p>
+<p>The two sides agree while <code>h</code> is below 128. They differ when it is not:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>Specification</th>
+<th>Reference code (<code>basis.c</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L321</code>))</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Generation, no index below 128</td>
+<td>Algorithm 4.94 lines 27–28: the hint is <code>0</code></td>
+<td>the index bits are <code>0</code> and the branch bit is kept: <code>0x00</code> or <code>0x01</code></td>
+</tr>
+<tr>
+<td>Decoding <code>0x00</code></td>
+<td>Algorithm 4.95 lines 1–3: generate again, recomputing the branch and searching from 1</td>
+<td>non-square branch, search from 128</td>
+</tr>
+<tr>
+<td>Decoding <code>0x01</code></td>
+<td>lines 4–7: direct formula with <code>h = 0</code></td>
+<td>square branch, search from 128</td>
+</tr>
+</tbody>
+</table></div>
+<p>Two consequences follow from the text:</p>
+<ul>
+<li>A fallback on the square branch is encoded as <code>0x01</code> by the reference
+  signer. Algorithm 4.95 then uses <code>R = (-A : 1)</code>, so
+  <code>S = (-(X_R + A*Z_R) : Z_R) = (0 : 1)</code>, a point of order two. A verifier
+  that follows the specification cannot rebuild the basis.</li>
+<li>A signer that follows the specification encodes the same fallback as
+  <code>0x00</code>. The reference decoder then runs the non-square-branch search, which
+  is the wrong construction for that curve.</li>
+</ul>
+<p>For a fallback on the non-square branch both sides use <code>0x00</code> and reach the
+same first success.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer builds the three reference libraries with a small driver that
+calls the submitted generation and decoding functions and returns the
+normalized basis. At each level it uses 24 public-key curves and 24
+auxiliary curves from honest keys and signatures.</p>
+<ul>
+<li>Controls: the driver's generated hint equals the published hint for all
+  48 curves, and decoding the published hint returns the generated basis.</li>
+<li>Decoding <code>0x00</code> returns a different basis for all 48 curves at each level,
+  although Algorithm 4.95 defines the byte <code>0</code> as "generate again". <code>0x00</code>
+  and <code>0x01</code> also decode to different bases.</li>
+<li>Through <code>crypto_sign_open</code>: all 24 honest signed messages are accepted,
+  and replacing either signature hint by <code>0x00</code> is rejected every time.</li>
+</ul>
+<p>The fallback is more likely than the code comment suggests. On the square
+branch an index <code>b</code> is usable only if <code>1 + b^2</code> is a non-residue in Fp, and
+only 67, 64 and 62 of the indices below 128 are (p324_3, p500_27, p664_17).
+If each usable index succeeds with probability one half, a square-branch basis
+reaches the fallback with probability about <code>2^-67</code>, <code>2^-64</code> and <code>2^-62</code>. The
+<code>2^-128</code> in the source comment applies to the non-square branch, where it is
+<code>2^-127</code>. Every square-branch hint observed in the run was one of the usable
+indices. The first usable index was the hit for 25 of 45, 17 of 35 and 17 of
+37 such hints, and the second for 12, 8 and 10, which fits one half per step.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation. The reference code does not
+implement the fallback that Section 3.4.3 makes normative, but no consequence
+for honest use was shown:</p>
+<ul>
+<li>No honest fallback hint was produced. That needs a curve on which every
+  index below 128 fails.</li>
+<li>The rejected <code>0x00</code> signatures are not ones an honest signer emits.</li>
+<li>The specification's decoder is read from the pinned text; it was not
+  implemented or run.</li>
+</ul>
+<p>The reporter proposed Low. The point in favour is the probability: with
+about <code>2^64</code> square-branch bases among the signatures NIST allows per key, the
+expected number of fallbacks is about four at p664_17, one at p500_27 and one
+eighth at p324_3. The estimate assumes independent trials.</p>
+<p>Specify one bounded fallback rule, implement it in both directions, and test
+both bytes for conformance. <a href="SQIsign-14.html">SQIsign-14</a> is the unbounded search
+that the code's <code>0x01</code> reading reaches. <a href="SQIsign-1.html">SQIsign-1</a> covers
+signature non-uniqueness from alternative hints that decode to a valid basis.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_15.py
+</code></pre>
+<p>The script needs a C compiler, <code>make</code> and <code>pdftotext</code>, and runs for about
+25 s. It pins the specification and <code>basis.c</code> and patches no submitted source.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-15
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

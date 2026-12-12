@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: UOV-8</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-8</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All 60 directories across Reference_Implementation and Optimized_Implementation (amd64, avx2, gfni, and neon), including unwiped heap sk_t buffers in all 20 _pkc_skc directories (utils_malloc.h:14-17)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Residue witness: ov_free frees the heap-allocated expanded secret key sk_t (272 KiB to 2.67 MiB, holding sk_seed, O, P1, and S) without clearing it in all _pkc_skc variants, and key generation and signing leave sk_seed, O, vinegar, and x_o1 on the dead stack across all variants; reading the residue requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-8</code><br><small>source: <code>nist/UOV/reproduce_uov_8.py</code> · SHA-256 <code class="digest">3743caeb<wbr>f379aa2a<wbr>e134e981<wbr>86b7891f<wbr>5d45314f<wbr>e13ea418<wbr>52675982<wbr>02f83a5e</code></small><br><small>all-60-directory source check and clean-checkout Ip_pkc_skc and Ip builds with --wrap=free heap snapshots, driver-owned pthread stack scans, sk_seed key reconstruction and fresh-message verification, and explicit_bzero controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="uov-8-low-key-generation-and-signing-leave-secret-keys-and-oil-vectors-unwiped-in-heap-and-stack-memory">UOV-8 — Low: Key generation and signing leave secret keys and oil vectors unwiped in heap and stack memory</h1>
+<h2 id="defect">Defect</h2>
+<p>The submitted UOV package contains zero secret-zeroization calls across all 60
+implementation directories (<code>Reference_Implementation</code> and
+<code>Optimized_Implementation/{amd64,avx2,gfni,neon}</code>, each with 12 parameter/format
+directories; byte-identical <code>utils_malloc.h</code>, <code>sign.c</code>, <code>ov.c</code>, and
+<code>ov_keypair.c</code>):</p>
+<ol>
+<li>
+<p><strong>Unwiped heap secret-key buffers in all 20 <code>*_pkc_skc</code> directories.</strong>
+   <code>utils_malloc.h:14-17</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip_pkc_skc/utils_malloc.h#L14-L17</code>)
+   defines a length-parameterized deallocator that discards its <code>len</code> argument
+   and calls <code>free(ptr)</code> directly:
+   <code>c
+   static inline void ov_free(void *ptr, size_t len){
+       (void) len;
+       free(ptr);
+   }</code>
+   Both <code>generate_keypair_pkc_skc</code>
+   (<code>ov_keypair.c:216-228</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip_pkc_skc/ov_keypair.c#L216-L228</code>))
+   and <code>ov_expand_and_sign</code>
+   (<code>ov.c:240-255</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip_pkc_skc/ov.c#L240-L255</code>))
+   allocate <code>sk_t *sk = ov_malloc(sizeof(sk_t))</code> (<code>278,087</code> bytes = <code>271.6 KiB</code>
+   in <code>Ip_pkc_skc</code>, <code>348,704</code> bytes = <code>340.5 KiB</code> in <code>Is_pkc_skc</code>, <code>1,167,440</code>
+   bytes = <code>1.11 MiB</code> in <code>III_pkc_skc</code>, and <code>2,801,024</code> bytes = <code>2.67 MiB</code> in
+   <code>V_pkc_skc</code>), populate <code>sk-&gt;sk_seed</code>, <code>sk-&gt;O</code>, <code>sk-&gt;P1</code>, and <code>sk-&gt;S</code> (<code>S</code> in
+   key generation; <code>P2</code> in <code>expand_sk_implicit_s</code>), and pass the buffer to
+   <code>ov_free(sk, sizeof(sk_t))</code>, returning the expanded secret material intact to
+   the libc heap allocator.</p>
+</li>
+<li>
+<p><strong>Unwiped stack secrets across all 60 directories (<code>classic</code>, <code>_pkc</code>, and
+   <code>_pkc_skc</code>).</strong>
+   <code>crypto_sign_keypair</code> leaves <code>sk_seed[32]</code> on the stack
+   (<code>sign.c:28</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c#L28</code>)),
+   and <code>generate_keypair</code>, <code>derive_sk_from_seed</code>, and <code>generate_keypair_pkc</code>
+   leave <code>buf[LEN_PKSEED + sizeof(sk-&gt;O)]</code> (<code>pk_seed || O</code>, e.g., <code>16 + 3,330</code>
+   bytes in <code>Ip</code>) on the stack
+   (<code>ov_keypair.c:34,117,174</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov_keypair.c#L34</code>)).
+   During signing, <code>ov_sign_core</code>
+   (<code>ov.c:97-189</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.c#L97-L189</code>))
+   leaves <code>vinegar</code>, <code>x_o1</code>, <code>y</code> (whose first <code>_V_BYTE</code> bytes hold <code>O * x_o1</code>),
+   and <code>mat_l1</code> unwiped on the stack; in <code>_pkc_skc</code> signing,
+   <code>derive_sk_from_seed</code> additionally leaves <code>pk_seed || O</code> on the stack.</p>
+</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks all 60 directories, then compiles unmodified
+<code>Reference_Implementation/Ip_pkc_skc</code> and <code>Reference_Implementation/Ip</code> at <code>-O2</code>
+with <code>-Wl,--wrap=free</code> and a driver-owned 8 MiB <code>pthread</code> stack prefilled with
+<code>0xA5</code>:</p>
+<ul>
+<li><strong>Freed heap block (<code>Ip_pkc_skc</code>):</strong> <code>__wrap_free</code> snapshots the freed
+  <code>278,087</code>-byte <code>sk_t</code> block immediately before calling <code>__real_free(ptr)</code>.
+  After both <code>crypto_sign_keypair</code> and <code>crypto_sign</code>, <code>sk_seed</code> (<code>32</code> bytes) and
+  <code>O</code> (<code>(119 - 45) * 45 = 3,330</code> bytes) are 100% intact at their exact <code>sk_t</code>
+  offsets in the freed heap block.</li>
+<li><strong>Dead thread stack (<code>Ip</code> and <code>Ip_pkc_skc</code>):</strong> after <code>crypto_sign_keypair</code>
+  returns and the caller's <code>sk</code> buffer is zeroed, <code>sk_seed</code> (<code>32</code> bytes) and <code>O</code>
+  (<code>3,330</code> bytes) remain intact in the dead stack buffer of <code>Ip</code> (and <code>sk_seed</code>
+  on <code>Ip_pkc_skc</code>, where later matrix buffers reuse part of <code>buf</code>'s stack
+  region while <code>O</code> remains intact in the freed heap block). After <code>crypto_sign</code>
+  returns, <code>vinegar</code> (<code>74</code> bytes), <code>x_o1</code> (<code>45</code> bytes), and <code>O * x_o1</code> (<code>74</code>
+  bytes) remain intact on the dead stack in both <code>Ip</code> and <code>Ip_pkc_skc</code>.</li>
+<li><strong>Key reconstruction and forgery verification:</strong> reconstructing the <code>32</code>-byte
+  compressed secret key (or expanding the <code>278,087</code>-byte classic secret key via
+  <code>expand_sk</code>) from the recovered <code>sk_seed</code> alone signs a fresh message that
+  unmodified <code>crypto_sign_open</code> accepts under <code>pk</code>.</li>
+<li><strong>Controls:</strong> the <code>0xA5</code>-prefilled stack before the calls has <code>0</code> matches, and
+  a temporary copy replacing <code>(void) len;</code> in <code>ov_free</code> with
+  <code>explicit_bzero(ptr, len);</code> and wiping stack locals with <code>explicit_bzero</code>
+  leaves <code>0</code> matches in both the freed heap block and the dead stack while
+  producing byte-identical keys and signatures.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: missing secret zeroization across heap and
+stack buffers, despite <code>ov_free(void *ptr, size_t len)</code> already accepting the
+exact byte length to clear.</p>
+<ul>
+<li>Reading freed heap chunks or dead stack frames requires a separate in-process
+  memory-disclosure bug or allocator/stack-reuse leak, which is not shown.</li>
+<li>Only <code>Reference_Implementation/Ip</code> and <code>Reference_Implementation/Ip_pkc_skc</code>
+  were compiled and run; the remaining 58 directories are covered by exact
+  source checks (<code>utils_malloc.h</code>, <code>sign.c</code>, <code>ov.c</code>, and <code>ov_keypair.c</code> are
+  byte-identical across all 60 directories).</li>
+</ul>
+<p>Replace <code>(void) len;</code> in <code>ov_free</code> with a compiler-barrier zeroization such as
+<code>explicit_bzero(ptr, len)</code> (guarded for <code>ptr != NULL</code>), and clear <code>sk_seed</code>,
+<code>buf</code>, <code>vinegar</code>, <code>x_o1</code>, <code>r_l1_F1</code>, <code>y</code>, and <code>mat_l1</code> before returning from
+key-generation and signing functions.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 UOV/reproduce_uov_8.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py UOV-8
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

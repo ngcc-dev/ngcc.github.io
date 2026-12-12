@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-7</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-7</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>crypto_sign and crypto_sign_open in all 24 Reference_Implementation and Optimized_Implementation directories (byte-identical generator/sign.c; reference sdith_cat1_fast run)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Interoperability and correctness failure on overlapping SUPERCOP/NIST API buffers: partial overlap m = sm + offset (1 &lt;= offset &lt; CRYPTO_BYTES) overwrites signature bytes before sdith_verify runs and makes crypto_sign_open reject every honest signature, while in-place sm == m calls invoke overlapping-memcpy undefined behavior</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-7</code><br><small>source: <code>nist/SDitH/reproduce_sdith_7.py</code> · SHA-256 <code class="digest">6a1b6340<wbr>e6cc1172<wbr>9a175d4f<wbr>9b6a21d1<wbr>acfe531a<wbr>f029eb0d<wbr>8362c6cd<wbr>781744bb</code></small><br><small>24-directory generator/sign.c hash check and clean-checkout reference cat1_fast runs on disjoint, partially overlapping, and in-place buffers (with a --wrap=memcpy overlap trap and a verify-before-memmove repaired control)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-7-low-nist-api-wrapper-uses-overlapping-memcpy-and-overwrites-the-signature-before-verification">SDitH-7 — Low: NIST API wrapper uses overlapping memcpy and overwrites the signature before verification</h1>
+<h2 id="defect">Defect</h2>
+<p>All 24 parameter-set directories across <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> ship the same NIST API wrapper
+(<code>generator/sign.c</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c</code>)).
+Both <code>crypto_sign</code> and <code>crypto_sign_open</code> copy the message with <code>memcpy</code> before
+running the cryptographic operation:</p>
+<ul>
+<li>In <code>crypto_sign</code>
+  (<code>generator/sign.c:44-45</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c#L44</code>)):
+  <code>memcpy(sm, m, mlen);</code> followed by
+  <code>sdith_sign(&amp;SIGNATURE_PARAMS, sm + mlen, m, mlen, sk, entropy, tmp_space);</code>.</li>
+<li>In <code>crypto_sign_open</code>
+  (<code>generator/sign.c:59-63</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c#L59</code>)):
+  <code>*mlen = smlen - CRYPTO_BYTES; memcpy(m, sm, *mlen);</code> followed by
+  <code>res = sdith_verify(&amp;SIGNATURE_PARAMS, sm + *mlen, m, *mlen, pk, tmp_space); return !res;</code>.</li>
+</ul>
+<p>In the SUPERCOP / eBATS <code>crypto_sign</code> convention referenced by
+<code>doc/NIST-API-notes.pdf</code> (<code>doc/NIST-API-notes.pdf</code>) (p. 1), <code>sm</code> exposes the
+message followed by the <code>CRYPTO_BYTES</code> signature trailer (<code>sm[0 .. mlen)</code> and
+<code>sm[mlen .. mlen + CRYPTO_BYTES)</code>), and callers are permitted to pass aliased
+or overlapping <code>m</code> and <code>sm</code> buffers (for example, in-place <code>sm == m</code>). This
+creates two concrete defects:</p>
+<ol>
+<li><strong>Deterministic verification failure on partially overlapping buffers.</strong>
+   When a caller opens an attached signed message into <code>m = sm + offset</code> for
+   <code>1 &lt;= offset &lt; CRYPTO_BYTES</code> (with <code>mlen &gt; offset</code>), <code>memcpy(m, sm, *mlen)</code>
+   writes across <code>sm + *mlen</code> and clobbers up to <code>min(offset, CRYPTO_BYTES)</code>
+   leading bytes of the signature <em>before</em> <code>sdith_verify</code> reads <code>sm + *mlen</code>.
+   <code>sdith_verify</code> then reads the overwritten signature bytes and rejects every
+   honest signature (returning <code>res = 0</code>, so <code>crypto_sign_open</code> returns
+   <code>!res = 1</code>; note also that <code>!res</code> is <code>+1</code> rather than <code>-1</code>), while leaving
+   unauthenticated bytes written to <code>m</code> and <code>*mlen</code> nonzero. (Similarly,
+   <code>crypto_sign</code> with <code>sm = m + offset</code> for <code>1 &lt;= offset &lt; mlen</code> clobbers <code>m</code>
+   before <code>sdith_sign</code> reads <code>m</code>.)</li>
+<li><strong>Undefined behavior on in-place <code>sm == m</code> calls.</strong> Under C11 §7.24.2.1,
+   <code>memcpy(dst, src, n)</code> with <code>dst == src</code> and <code>n &gt; 0</code> has undefined behavior
+   because the objects overlap.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_7.py</code> verifies that all 24 <code>generator/sign.c</code> files have the
+pinned SHA-256 hash, compiles unmodified
+<code>Reference_Implementation/cat1_fast</code> in a temporary directory, and runs four
+checks on 16 honest signed messages (<code>mlen = 128</code> bytes):</p>
+<ul>
+<li><strong>Disjoint control:</strong> with separate <code>m</code> and <code>sm</code> buffers, unmodified
+  <code>crypto_sign_open</code> accepts <code>16/16</code> (<code>rc == 0</code>) and recovers the exact message.</li>
+<li><strong>Partial overlap (<code>m = buf + offset</code>, <code>offset in {1, 32, 64}</code>):</strong> on honest
+  signed messages in <code>buf</code>, unmodified <code>crypto_sign_open</code> rejects <strong><code>16/16</code></strong> at
+  every tested offset (<code>rc == 1 != 0</code>) because <code>memcpy(m, sm, 128)</code> overwrites
+  the start of the trailing signature at <code>buf + 128</code> before <code>sdith_verify</code>
+  executes, while leaving <code>*mlen == 128</code>.</li>
+<li><strong>In-place <code>sm == m</code> overlap trace (<code>-Wl,--wrap=memcpy</code>):</strong> calling
+  <code>crypto_sign(buf, &amp;smlen, buf, 128, sk)</code> and
+  <code>crypto_sign_open(buf, &amp;mlen, buf, smlen, pk)</code> invokes <code>memcpy</code> with
+  <code>dst == src</code> and <code>len == 128</code> on both calls (<code>2/2</code> overlapping-<code>memcpy</code> UB
+  invocations recorded).</li>
+<li><strong>Repaired temporary copy:</strong> verifying <code>(sm, sm + m_len)</code> in place <em>before</em>
+  modifying <code>m</code> or <code>*mlen</code>, copying with <code>memmove</code> only when <code>res != 0</code> (and
+  returning <code>res ? 0 : -1</code>), and using <code>memmove(sm, m, mlen)</code> before signing
+  <code>sm</code> in <code>crypto_sign</code> accepts <code>16/16</code> partial-overlap and in-place honest
+  signatures, rejects <code>16/16</code> 1-bit-corrupted signatures with <code>rc == -1</code>
+  without modifying <code>m</code> or <code>*mlen</code>, and triggers <code>0</code> overlapping <code>memcpy</code> calls.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: an API-compliance and buffer-aliasing defect
+in the NIST wrapper that breaks correctness on overlapping buffers and writes
+unauthenticated message bytes before verification, with no forgery or
+key-recovery consequence. Only <code>cat1_fast</code> from <code>Reference_Implementation</code> was
+executed; the other 23 directories share a byte-identical <code>generator/sign.c</code>.</p>
+<p>Replace <code>memcpy</code> with <code>memmove</code> in <code>crypto_sign</code> (and pass <code>sm</code> to
+<code>sdith_sign</code>), and in <code>crypto_sign_open</code> run <code>sdith_verify</code> on <code>sm</code> and
+<code>sm + m_len</code> first, writing <code>*mlen</code> and <code>memmove(m, sm, m_len)</code> only after
+verification succeeds (and returning <code>-1</code> on failure).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_7.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-7
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

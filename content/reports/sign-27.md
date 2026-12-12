@@ -3,15 +3,15 @@ Candidate: SQIsignTriangle
 Family: Isogeny/quaternion signature
 Archive: [SQIsignTriangle.zip](https://www.niccs.org.cn/niccs/Proposal/Public-Key%20Cryptographic%20Algorithms/Round%201%20candidates/SQIsignTriangle.zip) (SHA-256: `f4afa484e450e2adf4b5f9c867fb199d0d0e22d66a3eafbc8c4738744fb62c58`)
 
-## sign-27-1: Malformed signatures abort or hang the verifier
+## sign-27-1: Malformed signatures or public keys abort or hang the verifier
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: All four parameter sets, reference and optimized implementations; the abort needs assertions, the hang occurs in the submitted Release build
+Affected: All four parameter sets, reference and optimized implementations; the aborts need assertions (the bundled project's documented default build and the harness build); the hangs occur in the submitted Release build and, for auxiliary coefficients with Re(A^2) = 2, also with assertions
 Discovery: Trivial
-Exploitation: One unauthenticated signature aborts a verifier built with assertions or keeps the submitted release verifier in an endless loop; no forgery or key recovery shown
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; singular-curve and release-build extension by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Exploitation: One unauthenticated signature, or one crafted public key, aborts a verifier built with assertions or keeps the verifier in an endless loop on one core; for coefficients with Re(A^2) = 2 the loop occurs with and without assertions; no forgery or key recovery shown
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; singular-curve and release-build extension by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; extension to Re(A^2) = 2 coefficients, the public-key route and assertion builds by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-09-23
 Follow-up source: [GitHub issue #71](https://github.com/ngcc-dev/ngcc-harness/issues/71)
 
@@ -21,7 +21,11 @@ The submitted `build.sh` and `CMakeLists.txt` select CMake's Release type, which
 
 We built copies of all eight trees with their own CMake files. Honest signatures verified within 1.3 s, and a changed message was rejected. The same signatures with `E_aux_A` set to 2 or −2 were still running when stopped after 20–60 s, and after 300 s at level 6, where the honest call took 0.92 s. A debugger placed the loop in `find_nqr_factor`. With assertions, all eight trees aborted at line 220. A single signature thus terminates the verifier or occupies a core indefinitely.
 
-Fix: Return an error from signature decoding for an out-of-range `e_rsp` or a singular `E_aux_A`, and bound the search loop.
+Extended on 2026-12-11: the loop is not limited to the singular curves. For z = 1 + ib the tested value is A^2(z − 1) − z^2 = (b^2 − b·Im(A^2) − 1) + ib(Re(A^2) − 2). When Re(A^2) = 2 it lies in F_p for every b. Every element of F_p is a square in F_{p^2}, so `find_nqr_factor` never succeeds (`basis.c:189–217`), and its `uint16_t` counter wraps with no exhaustion check. The search runs whenever A is a square in F_{p^2}. About p of the p^2 coefficients have Re(A^2) = 2; one example is A = √2 ∈ F_p, which exists because p ≡ 7 mod 8. `ec_curve_verify_A` rejects only A = ±2 (`ec.c:169–181`), so such a signature also passes the assertion. A public key with this A and hint byte 0x01 reaches the same loop from b = 128 through `ec_curve_to_basis_2f_from_hint` (`basis.c:358–366`, called at `verify.c:38`). The decoder also trusts the hint's low bit as the branch: with hint 0x00 on a key whose A is a square, `find_nA_x_coord` fails its assertion (`basis.c:239`).
+
+We built each level's reference tree with the Release flags (`-O3 -DNDEBUG`) and with the bundled project's default flags, which keep assertions. A signature with E_aux_A = √2, a signature with another square coefficient with Re(A^2) = 2, and a public key A = √2 with hint 0x01 under an honest signature were each still running after 5 s, having used 5 s of CPU, in both builds at all four levels. For both crafted coefficients the tested value had zero imaginary part for all 65,536 counter values. The honest signature, a changed message, E_aux_A = 2 + i (Re(A^2) = 3), and the A = √2 key with hint 0x03 returned at once. An honest key with hint 0x00 aborted the assertion builds at `basis.c:239` and was rejected by the Release builds.
+
+Fix: Return an error from decoding for an out-of-range `e_rsp` or a singular `E_aux_A`, bound both basis searches and fail when they are exhausted (rejecting A = ±2 alone does not stop the Re(A^2) = 2 loop), and check the public-key hint's branch bit against the curve instead of asserting it.
 
 ### Reproducing
 
@@ -33,6 +37,13 @@ sh sign-27/reproduce_singular_aux_curve.sh
 ```
 
 The third command intentionally aborts with `encode_verification.c:216` and exit status 134; `make -C sign-27 test-SQIsignTriangle_lvl1` is the honest control. The script builds a copy of the level-1 reference tree with its CMake files, once as Release and once with assertions, and links a driver in place of `KAT_SIG.c`. It requires the honest and changed-message results, `-DNDEBUG` in the Release compile commands, the abort at line 220, and a Release call still running after 10 s. It takes about 45 seconds. `NGCC_LONG=1` covers all eight trees in about 6.5 minutes.
+
+```sh
+sh sign-27/reproduce_crafted_curve_hang.sh
+NGCC_LONG=1 sh sign-27/reproduce_crafted_curve_hang.sh
+```
+
+The last script checks the cited lines in all eight trees and builds the Level-1 reference tree with the Release flags and with assertions enabled. It runs every case in a child process with a 5-second limit (`NGCC_HANG_SECS`). It takes about 20 seconds; `NGCC_LONG=1` adds Levels 2, 5 and 6, about 3 minutes. Unlike the script above, it does not need the CMake files.
 
 ## sign-27-2: Triangle prime sizing relies on the former square-root attack cost
 
@@ -197,3 +208,82 @@ pdftotext -f 55 -l 55 -layout sign-27/sign-27-spec.pdf - | grep -B1 'guessing te
 ```
 
 This is a source and specification witness: the routine's `byte_len = SECURITY_BITS / 16`, the proof's sampling interval and its challenge-space statement.
+
+## sign-27-8: Theorem 4's commitment-replacement term leaves the EUF-CMA bound vacuous within the query budget at Levels 1 and 2
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: SQIsignTriangle Level 1 (λ = 128) and Level 2 (λ = 160); the term stays negligible at Levels 5 and 6
+Discovery: Trivial
+Exploitation: Proof gap; at Level 1 the term reaches 1 with 2^61.2 hash queries and 2^64 signatures; no forgery follows from the term
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+
+Theorem 4 (§6.4, physical p. 54) bounds a forger's advantage by (q+1)(Adv^{s-hint-OneEnd} + Adv^{s-hint-dist} + s/√p + 2^-λ) + (q+s+1)s·15/p, where q and s count random-oracle and signing queries. The s/√p term is Theorem 2's commitment-replacement loss (physical p. 53): each honest commitment is replaced by a curve from the stationary distribution at a cost of (1/2)√(p/Dmix), loosened to 1/√p using Dmix > p^2. Dmix is the smallest prime above 2^(4λ) (Lemma 1, physical p. 51); the code samples commitments of norm COM_DEGREE = 2^512 + 75 at Level 1 and 2^640 + 115 at Level 2 (`sign.c:23`, `precomp/ref/lvlN/torsion_constants.c`).
+
+With p = 5·2^248 − 1 (log2 p = 250.32), the Level-1 term (q+1)s/√p is 2^18.8 at q = 2^80 and s = 2^64, and 2^34.8 at q = s = 2^80. It reaches 1 at q = 2^61.2 hash queries for s = 2^64. Without the loosening, (q+1)s·(1/2)√(p/Dmix) is still 2^28.2 at q = s = 2^80. At Level 2 (log2 p = 312.17) the printed term is 2^3.9 at q = s = 2^80 and 2^-12.1 at s = 2^64. Within the 2^80 evaluation budget the theorem therefore certifies nothing at Levels 1 and 2. At Levels 5 and 6 the term stays below 2^-92.
+
+The specification's "Remark on signing limits" (physical p. 55) computes the Level-2 value as 2^-16, using p ≈ 2^320, and says it "is not sufficient to give an 80-bit concrete security margin". It proposes Dmix ≥ p^3, but the submitted parameters and code keep Dmix ≈ 2^(4λ). This is a shortfall of the reduction for the submitted parameters. No forgery or key recovery follows from the term.
+
+Fix: Choose Dmix so that (q+1)s·√(p/Dmix) stays negligible at q = s = 2^80 (the specification's Dmix ≥ p^3 suffices), in both the specification and COM_DEGREE.
+
+### Reproducing
+
+```sh
+python3 sign-27/reproduce_commitment_replacement_bound.py
+```
+
+The script checks the theorem, lemma and remark text on physical pp. 51 and 53–55. It reads each level's prime and COM_DEGREE from the source, checks that COM_DEGREE is a prime less than 2^12 above 2^(4λ) and exceeds p^2, and evaluates the term. It needs pdftotext and runs in about a second.
+
+## sign-27-9: Negated auxiliary-basis coefficients, or the −A model of the auxiliary curve, give another valid signature
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: SQIsignTriangle Levels 1, 2, 5 and 6, reference and optimized implementations (`encode_verification.c` is byte-identical in all eight trees)
+Discovery: Moderate
+Exploitation: Public transformation of any valid signature into byte-distinct signatures on the same message; no fresh-message forgery
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+
+A signature holds E_aux_A, four coefficients r1, r2, s1, s2 of the auxiliary basis relative to E_aux's canonical basis, and q (`encode_verification.c:173–199,269–281`). The decoder recomputes the canonical basis from E_aux_A and rebuilds x(P_aux), x(Q_aux) and x(P_aux − Q_aux) from (r1, r2), (s1, s2) and their difference (`:201–241`). Two further encodings of the same response verify. First, x-only points do not carry a common sign, so (−r1, −r2, −s1, −s2) mod 2^e_rsp gives the same basis. Second, A and −A define isomorphic curves via (x, y) ↦ (−x, iy). Mapping the decoded basis by x ↦ −x and re-encoding it with the submitted `new_signature_to_bytes` gives a new curve field and new coefficients. All these coefficients are below 2^e_rsp, so rejecting coefficient bits at or above e_rsp removes neither alias.
+
+We built the reference trees with the harness Makefile flags, made one signature per level and verified each case in a separate child process. Both transformed signatures verified for the original message at all four levels, and were rejected for a changed message. Negating only r1 and r2, and writing −A without transporting the basis, were rejected. The negated signatures differ from the original in 112, 140, 224 and 448 bytes, the −A ones in 118, 217, 352 and 704 bytes (Levels 1, 2, 5, 6). The other Montgomery models of E_aux were not tried.
+
+The submission states EUF-CMA security (§6.4, physical p. 54) and lists "strong EUF-CMA security" among its features (physical p. 60). These are new valid signatures on already signed messages, so they violate that claim; they give no signature on a new message.
+
+Fix: Serialise canonically: fix one Montgomery model of E_aux, fix the sign of the coefficients (for example, require the first nonzero coefficient to be below 2^(e_rsp−1)), and reject every other encoding.
+
+### Reproducing
+
+```sh
+sh sign-27/reproduce_aux_basis_aliases.sh
+```
+
+The script checks the cited decoder lines in all eight trees, then builds each level's reference tree with `sign-27/reproduce_aux_basis_aliases.c` into a temporary directory and runs the honest, transformed and control verifications in child processes. It needs GMP and takes about 30 seconds.
+
+## sign-27-10: Signing runs variable-time GMP arithmetic on secret ideals, although the specification lists constant-time signing
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: SQIsignTriangle Levels 1, 2, 5 and 6, reference and optimized implementations, by source (byte-identical in all eight trees)
+Discovery: Moderate
+Exploitation: Source-level trace of secret-ideal lattices and a secret-derived norm processed with GMP in key generation, every commitment and every signature; no channel measured, no key recovery
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+
+Signing builds `lideal_cra` from the secret ideal (`sign.c:101,109`) and translates it to an isogeny (`:111`), as do the commitment (`:28`) and key generation (`keygen.c:39`). The translation, `dim2id2iso_ideal_to_isogeny_clapotis`, inverts the secret-derived norm d1 modulo 2^f with `ibz_invmod` (`dim2id2iso.c:433,483`), which is GMP's `mpz_invert` (`intbig.c:621–623`). The intersection at `sign.c:109` (`quat_lideal_inter`, `ideal.c:183–193`) computes a Hermite normal form of the lattice (`lattice.c:138`) that eliminates with `ibz_xgcd_with_u_not_0` (`hnf/hnf.c:154,164`), which calls GMP's `mpz_gcdext` (`hnf/ibz_division.c:11`). GMP's inversion and extended Euclid branch and loop on their operands.
+
+The specification lists among its features that signing "can be performed in constant time" (physical p. 60). The cited inversion and Hermite normal form are not constant-time in the submitted code. No timing was measured and no key material was recovered. The inversion has a local repair, but the Hermite normal form over secret ideals does not: a constant-time version over fixed-width integers is a moderate rewrite, which sets the rating.
+
+Fix: Compute the Hermite normal forms of secret-ideal lattices with constant-time fixed-width arithmetic, and replace the inversion modulo 2^f with a fixed-iteration 2-adic Newton inverse.
+
+### Reproducing
+
+```sh
+sh sign-27/reproduce_secret_norm_inverse.sh
+```
+
+This is a source witness. It checks the cited calls, including the Hermite normal form, in all eight trees and prints them; no timing is measured.

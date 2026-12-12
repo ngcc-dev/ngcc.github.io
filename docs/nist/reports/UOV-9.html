@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: UOV-9</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-9</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All 60 directories across Reference_Implementation and Optimized_Implementation in their default <em>UTILS_OPENSSL</em> configuration (config.h, utils_hash.c, utils_randombytes.c, ov.c, and ov_keypair.c)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Environment-fault witness: EVP_MD_CTX_new returning NULL terminates key generation, signing, or verification with SIGSEGV, while an ignored EVP_DigestInit_ex, EVP_MD_CTX_copy, or RAND_bytes failure makes key generation or signing return 0 using uninitialized stack or caller buffers</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-9</code><br><small>source: <code>nist/UOV/reproduce_uov_9.py</code> · SHA-256 <code class="digest">91e00d08<wbr>fb88cdec<wbr>74db07c2<wbr>c737cff4<wbr>adfb2cd9<wbr>72e24a75<wbr>f017244e<wbr>6ed1c2e9</code></small><br><small>all-60-directory source check and clean-checkout Ip and Ip_pkc_skc builds with linker --wrap fault injection on EVP_MD_CTX_new, EVP_DigestInit_ex, EVP_MD_CTX_copy, and RAND_bytes in isolated child processes, plus status-checking and bundled-fips202 controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="uov-9-low-default-openssl-backend-ignores-xof-and-rng-failures-crashing-or-using-uninitialized-buffers">UOV-9 — Low: Default OpenSSL backend ignores XOF and RNG failures, crashing or using uninitialized buffers</h1>
+<h2 id="defect">Defect</h2>
+<p>Unlike optional OpenSSL integrations such as <code>-DUSE_OPENSSL</code> in SNOVA, UOV
+enables <code>#define _UTILS_OPENSSL_</code> <strong>by default</strong> in all 60 implementation
+directories
+(<code>config.h:50-56</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/config.h#L50-L56</code>),
+or lines 51–57 in the 12 <code>gfni</code> directories). In that default configuration,
+neither the SHAKE256 XOF callers nor the <code>RAND_bytes</code> wrapper propagate or act
+on OpenSSL failure statuses (<code>utils_hash.c</code>, <code>utils_randombytes.c</code>, <code>ov.c</code>, and
+<code>ov_keypair.c</code> are byte-identical across all 60 directories):</p>
+<ol>
+<li>
+<p><strong>Unchecked <code>hash_*</code> return values lead to <code>NULL</code> dereference (<code>SIGSEGV</code>) or
+   silent use of unwritten stack buffers.</strong>
+   In <code>utils_hash.c:15-48</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/utils_hash.c#L15-L48</code>),
+   <code>hash_init</code>, <code>hash_update</code>, <code>hash_ctx_copy</code>, and <code>hash_final_digest</code> return
+   <code>0</code> on success and <code>-1</code> on failure. Every caller in
+   <code>ov_keypair.c:40-42,123-125,180-182</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov_keypair.c#L40-L42</code>)
+   and
+   <code>ov.c:115-130,170,203-206</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.c#L115-L130</code>)
+   discards those return values:
+   - When <code>EVP_MD_CTX_new()</code> returns <code>NULL</code> in <code>hash_init</code> or <code>hash_ctx_copy</code>,
+     <code>ctx-&gt;x</code> is left <code>NULL</code> and the next <code>hash_update</code> or <code>hash_final_digest</code>
+     call passes <code>NULL</code> to <code>EVP_DigestUpdate</code> or <code>EVP_DigestFinalXOF</code>, crashing
+     the process with <code>SIGSEGV</code> in key generation, signing, or verification
+     (additionally, if <code>EVP_DigestInit_ex</code> or <code>EVP_MD_CTX_copy</code> fails after
+     <code>EVP_MD_CTX_new()</code> succeeds, <code>hash_init</code> / <code>hash_ctx_copy</code> does not free
+     <code>ctx-&gt;x</code> before returning <code>-1</code>).
+   - When <code>EVP_MD_CTX_new()</code> succeeds (<code>ctx-&gt;x != NULL</code>) and
+     <code>EVP_DigestInit_ex</code> returns <code>0</code> (for example under a provider or
+     allocation fault), subsequent <code>EVP_DigestUpdate</code> and <code>EVP_DigestFinalXOF</code>
+     calls return <code>0</code> without writing to their destination buffers while
+     <code>EVP_MD_CTX_free(ctx-&gt;x)</code> frees the uninitialized context cleanly. Key
+     generation returns <code>0</code> after expanding <code>(pk_seed, O)</code> from unwritten stack
+     <code>buf</code> (yielding stack-residue-dependent keys in <code>Ip</code>, and an inconsistent
+     <code>(pk, sk)</code> pair in <code>Ip_pkc_skc</code> whose signatures <code>crypto_sign_open</code>
+     rejects), and <code>crypto_sign</code> returns <code>0</code> with a non-verifying signature
+     computed from unwritten stack <code>y</code> and <code>vinegar</code>.
+   - When <code>EVP_MD_CTX_copy</code> returns <code>0</code> in <code>ov_sign_core</code>
+     (<code>ov.c:118,128</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.c#L118</code>)),
+     <code>vinegar</code> is left unwritten on the stack while <code>ov_sign_core</code> solves the
+     linear system and returns <code>0</code> using uninitialized stack vinegar bytes.</p>
+</li>
+<li>
+<p><strong>Discarded <code>RAND_bytes</code> failure status.</strong>
+   In <code>utils_randombytes.c:29-31</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/utils_randombytes.c#L29-L31</code>),
+   <code>randombytes</code> calls <code>RAND_bytes(x, xlen);</code> and discards its <code>int</code> return
+   value (<code>&lt;= 0</code> on error). When <code>RAND_bytes</code> fails, <code>crypto_sign_keypair</code>
+   (<code>sign.c:28-29</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c#L28-L29</code>))
+   returns <code>0</code> with keys derived from uninitialized stack <code>sk_seed[32]</code>, and
+   <code>crypto_sign</code> (<code>ov.c:100-101</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.c#L100-L101</code>))
+   returns <code>0</code> using uninitialized stack <code>salt[16]</code>.</p>
+</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks all 60 directories, compiles unmodified
+<code>Reference_Implementation/Ip</code> and <code>Reference_Implementation/Ip_pkc_skc</code> in their
+default <code>_UTILS_OPENSSL_</code> configuration with linker wrappers
+<code>-Wl,--wrap=EVP_MD_CTX_new -Wl,--wrap=EVP_DigestInit_ex -Wl,--wrap=EVP_MD_CTX_copy -Wl,--wrap=RAND_bytes</code>,
+and runs each test in an isolated child process:</p>
+<ol>
+<li><strong>Healthy OpenSSL (control):</strong> <code>crypto_sign_keypair</code>, <code>crypto_sign</code>, and
+   <code>crypto_sign_open</code> all return <code>0</code>.</li>
+<li><strong>Forced <code>EVP_MD_CTX_new() == NULL</code>:</strong> in <code>crypto_sign_keypair</code>,
+   <code>crypto_sign</code>, and <code>crypto_sign_open</code>, the child process terminates by signal
+   (<code>SIGSEGV</code>).</li>
+<li><strong>Forced <code>EVP_DigestInit_ex() == 0</code> and <code>EVP_MD_CTX_copy() == 0</code>:</strong>
+   - In <code>crypto_sign_keypair</code> on <code>Ip_pkc_skc</code>, <code>crypto_sign_keypair</code> returns <code>0</code>
+     while <code>pk</code> is generated from unwritten stack <code>buf</code> and <code>sk</code> stores
+     <code>sk_seed</code>; signing under healthy OpenSSL returns <code>0</code>, and unmodified
+     <code>crypto_sign_open</code> rejects (<code>-1</code>) the signature due to the inconsistent
+     keypair. On <code>Ip</code>, <code>crypto_sign_keypair</code> returns <code>0</code> with keys determined by
+     prior stack residue rather than <code>SHAKE256(sk_seed)</code>.
+   - In <code>crypto_sign</code> on <code>Ip</code>, forcing <code>EVP_DigestInit_ex() == 0</code> returns <code>0</code>
+     with a bogus signature that <code>crypto_sign_open</code> rejects (<code>-1</code>), and forcing
+     <code>EVP_MD_CTX_copy() == 0</code> returns <code>0</code> with <code>vinegar</code> taken from
+     uninitialized stack residue instead of <code>sk_seed</code>.</li>
+<li><strong>Forced <code>RAND_bytes() &lt;= 0</code>:</strong> <code>crypto_sign_keypair</code> returns <code>0</code> with keys
+   derived from uninitialized stack <code>sk_seed</code> (varying with pre-call stack
+   bytes).</li>
+<li><strong>Controls:</strong> (a) a temporary status-checking copy of <code>Ip</code> and <code>Ip_pkc_skc</code>
+   that propagates <code>RAND_bytes</code> and <code>hash_*</code> errors returns <code>-1</code> cleanly (no
+   crash and no <code>0</code> return) under every injected failure while producing
+   byte-identical outputs when healthy; and (b) disabling <code>#define _UTILS_OPENSSL_</code>
+   in a temporary copy so <code>utils_hash.c</code> uses the bundled <code>fips202.c</code> SHAKE256
+   backend makes zero <code>EVP_*</code> calls, succeeds under injected <code>EVP_*</code> faults, and
+   produces byte-identical keys and signatures.</li>
+</ol>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: unchecked external-library failures in the
+default <code>_UTILS_OPENSSL_</code> configuration across all 60 directories, turning an
+OpenSSL context allocation failure into a <code>SIGSEGV</code> crash and turning XOF
+initialization/copy or CSPRNG failures into silent <code>0</code> returns over
+uninitialized memory.</p>
+<ul>
+<li>All OpenSSL failures are injected via linker wrappers; under healthy OpenSSL
+  3.x on a normal host, <code>EVP_shake256()</code> and <code>RAND_bytes</code> succeed.</li>
+<li>Only <code>Reference_Implementation/Ip</code> and <code>Reference_Implementation/Ip_pkc_skc</code>
+  were compiled; the other 58 directories share identical <code>utils_hash.c</code>,
+  <code>utils_randombytes.c</code>, <code>ov.c</code>, <code>ov_keypair.c</code>, and <code>sign.c</code>, and all 60
+  <code>config.h</code> files enable <code>_UTILS_OPENSSL_</code> by default.</li>
+</ul>
+<p>Change <code>randombytes</code> (or an internal status-returning wrapper) to check
+<code>RAND_bytes(x, xlen) == 1</code>, free <code>ctx-&gt;x</code> inside <code>hash_init</code> and <code>hash_ctx_copy</code>
+when <code>EVP_DigestInit_ex</code> or <code>EVP_MD_CTX_copy</code> fails, and propagate nonzero
+<code>hash_*</code> and RNG statuses to return <code>-1</code> from key generation, signing, and
+verification (or use the bundled <code>fips202.c</code> SHAKE256 backend).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 UOV/reproduce_uov_9.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py UOV-9
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

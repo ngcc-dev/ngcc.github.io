@@ -198,3 +198,114 @@ sh sign-26/reproduce_nrsp_chain_length.sh
 ```
 
 The script builds Level 1 with the Makefile flags, Level 2 with the CMake Release flags and Level 1 with AddressSanitizer, and verifies each edited signature in a child process with a 5-second limit. It requires the honest, changed-message and n = 3 controls, the hangs and SIGFPE at Level 1, SIGSEGV at Level 2 and the ASan write; with gdb it also prints the corrupted pointers. It takes about 45 seconds; `NGCC_LONG=1` adds Level 2 with the Makefile flags and Level 1 with the CMake flags.
+
+## sign-26-8: Every signature runs GMP's variable-time extended Euclid on the secret ideal
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: SQIsign2D-push1/2 Levels 1–4, by source (byte-identical `sign.c`)
+Discovery: Moderate
+Exploitation: Source-level branch and loop trace of the secret ideal's Hermite normal form, repeated in every signature; no channel measured, no key recovery
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+
+Every signature evaluates the secret 3-adic matrix at the challenge vector (`sign.c:820`) and intersects the challenge ideal with the secret ideal `sk->secret_ideal_two` through `quat_lideal_inter` (`sign.c:823`; `ideal.c:312–323`). The intersection runs `quat_lattice_intersect` and `quat_lattice_hnf` (`lattice.c:101–116,329–345`). That Hermite normal form (`ibz_mat_4x8_hnf_core`) eliminates with `ibz_xgcd`, which is GMP's `mpz_gcdext` (`dim4.c:296`; `intbig.c:841–843`). GMP's extended Euclid branches and loops on its operands.
+
+The trace depends on the secret ideal and repeats in every signature. No timing was measured and no key material was recovered. The specification makes no constant-time claim. The rest of the signer's GMP-based quaternion arithmetic on the secret ideal is also variable-time; this entry rates the cited call site, whose repair is not local: a Hermite normal form over fixed-width integers in constant time is a moderate rewrite.
+
+Fix: Compute the intersection's Hermite normal form with constant-time fixed-width arithmetic, without GMP's data-dependent extended Euclid.
+
+### Reproducing
+
+```sh
+sh sign-26/reproduce_secret_ideal_hnf.sh
+```
+
+This is a source witness. It checks the cited calls in the four level directories and prints them; no timing is measured.
+
+## sign-26-9: The verifier omits Algorithm 28's condition (a), so the special-soundness theorem does not cover it
+
+Severity: Medium
+Status: Proof gap
+Layer: Implementation
+Affected: SQIsign2D-push1/2 Levels 1–4 (byte-identical `sign.c`)
+Discovery: Moderate
+Exploitation: The shipped verifier accepts transcripts that violate condition (a) for the public statement E0, whose endomorphism ring is known; two of them with distinct challenges extract only a scalar; no forgery under an honest key is demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #188](https://github.com/ngcc-dev/ngcc-harness/issues/188)
+
+Section 4.5 (physical p. 32) requires the verifier to reject when ker(φ̂rsp ∘ φchl) contains Epk[3]. Algorithm 28 implements this by pushing K3, a generator of Echl[3] ∩ ker φ̂chl, through both chains and rejecting K3′ = O (lines 9, 15, 20 and 22, p. 35). The proof of Theorem 3 uses that test (p. 40). The submitted `protocols_verif` evaluates the challenge isogeny on no point (`src/sqisigndim2/ref/sqisigndim2x/sign.c:1048`), feeds only 2-power torsion to the 2^nrsp step and the (2,2)-chain (`:1077–1114`), and accepts on the challenge comparison alone (`:1124–1133`).
+
+For the public statement E0 we built transcripts whose commitment is E0 and whose response is the challenge isogeny composed with a small odd scalar. The shipped verifier accepted 4 of 4 at each of the four levels; a copy whose `protocols_verif` adds lines 9, 15, 20 and 22 rejected them with K3′ = O, while it accepted every honest signature tested (309 across Levels 1–4), with K3 of order 3 and K3′ ≠ O. Changed messages were rejected by both. Two such transcripts with one commitment and distinct challenges give only a scalar endomorphism, so Theorem 3 does not hold for the shipped acceptance predicate.
+
+We did not produce a forgery under an honest key.
+
+Fix: Implement Algorithm 28 lines 9, 15, 20 and 22, which needs one extra point evaluated through the (2,2)-chain.
+
+### Reproducing
+
+```sh
+sh sign-26/reproduce_condition_a.sh
+NGCC_LONG=1 sh sign-26/reproduce_condition_a.sh
+```
+
+The script checks the cited lines, builds the submitted verifier and a copy with lines 9, 15, 20 and 22 added, and verifies honest signatures and E0 transcripts with both, with one-bit message changes as the control. The default covers Level 1 (20 honest signatures and 4 E0 transcripts, about 15 seconds); `NGCC_LONG=1` adds Levels 2, 3 and 4 (about 5 minutes).
+
+## sign-26-10: Algorithm 28 picks the wrong kernel generator, so a verifier written from the specification rejects honest signatures
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: SQIsign2D-push1/2 specification, all four levels; the submitted signer and verifier agree with each other
+Discovery: Moderate
+Exploitation: A verifier following Algorithm 28 as printed rejected 77 of 309 honest signatures across Levels 1–4; no forgery or key recovery
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #189](https://github.com/ngcc-dev/ngcc-harness/issues/189)
+
+When nrsp ≠ 0, Algorithm 28 (physical p. 35) multiplies P_chl when `Mrsp[0][0]` or `Mrsp[0][1]` is even and Q_chl otherwise (lines 11–14). Line 8 forms `(P_chl, Q_chl) = (P̃_chl, Q̃_chl)·Mrsp`, so P_chl = M00·P̃ + M10·Q̃. When M00 and M10 are both even, P_chl has reduced order and the resulting 2^nrsp-isogeny is wrong. The rule also fails under the row convention of Algorithm 6 (p. 11). The submitted verifier instead uses Q_chl exactly when M00 and M10 are both even (`src/sqisigndim2/ref/sqisigndim2x/sign.c:1092`), and the signer produces matrices consistent with that rule.
+
+We made honest signatures through the ICCS API and verified each one in a fresh process, with the shipped verifier and with a copy in which only that condition follows lines 11–14. The shipped verifier accepted all 309. The spec-rule copy rejected 50 of 200 at Level 1, 14 of 45 at Level 2, 6 of 40 at Level 3 and 7 of 24 at Level 4. Every rejection was a signature with nrsp ≠ 0 whose first column was even. Signatures on which the rules disagree the other way, where both points have full order, were accepted, and changed messages were rejected.
+
+An independent implementation of the specification therefore fails on honest traffic. There is no security consequence.
+
+Fix: In line 11, test M00 and M10 (use P_chl when either is odd), and state the matrix index convention.
+
+### Reproducing
+
+```sh
+sh sign-26/reproduce_kernel_rule.sh
+NGCC_LONG=1 sh sign-26/reproduce_kernel_rule.sh
+```
+
+The script checks the cited lines, builds the submitted verifier and a copy in which only line 1092 follows Algorithm 28 lines 11–14, and verifies honest signatures (one key per process) in child processes with both, with one-bit message changes as the control. The default covers Level 1 (4 keys × 10 signatures, about 20 seconds); `NGCC_LONG=1` adds Levels 2, 3 and 4 (about 5 minutes).
+
+## sign-26-11: Honest signing dies with SIGFPE or never returns when the auxiliary degree is negative or too small
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: SQIsign2D-push Levels 1–4 (byte-identical `sign.c`); measured at Level 2 (3.8% of signatures), Level 1 (0.16%) and Level 3 (about 0.06%, preliminary), non-termination only at Levels 1 and 3
+Discovery: Moderate
+Exploitation: About one honest Level-2 signature in 26 kills the signer with SIGFPE or never returns, for any key; anyone who can request signatures stops a Level-2 signing process after a few dozen requests; no wrong signature or disclosure
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+
+`protocols_sign` sets `q_aux = 2^(e_rsp+v−nrsp) − q_odd` without checking it (`src/sqisigndim2/ref/sqisigndim2x/sign.c:863,869`), and `composed_rand_isog_faster` asks `represent_integer` for an element of norm `n = q_aux·q_odd·T` (`:312–316`). When 50 draws find no response below `2^e_rsp`, `sample_response` keeps the LLL vector (`:714–717`). At Level 2 (`e_rsp` = 188, `√p ≈ 2^189`) its degree can exceed the bound; `n` is then negative and `mpz_sqrt` raises SIGFPE (`src/klpt/ref/klptx/tools.c:458–459`). For large `nrsp`, or `q_odd` just below the bound, `n` is too small: `represent_integer` fails, its result is ignored (`sign.c:316`; only an `assert` at `:318`), and `quat_to_isog_power_of_odd_minus` (`:337`) searches a degenerate ideal for a generator up to norm 1024 (`src/quaternion/ref/generic/ideal.c:207`). If `4n < p`, the first sampling interval is empty and `ibz_rand_interval` never returns (`src/intbig/ref/generic/intbig.c:452–466`).
+
+With the Makefile flags, one fresh key per process and up to 20 honest signatures through `sig_sign`, Level 2 failed in 66 of 1,730 attempts: 12 SIGFPE and 54 without a result after 30 s (the slowest of 2,481 completed signatures took 12.4 s). 66 of 120 keys failed, at signature indices spread over 0–19, as a per-signature rate predicts. A copy of `sign.c` that only adds prints followed the same path on 60 of these keys: each SIGFPE came after a fallback with `q_aux < 0`, each hang after `represent_integer` failed (25; `nrsp` 3–12) or `4n < p` (2). At Level 1, 8 of 4,863 attempts (200 keys) never returned, all after `represent_integer` failed (`nrsp` 4–13). At Level 3, 2 of about 3,460 attempts (157 keys) gave no result within 60 s in a run still in progress, and 40 Level-4 signatures (8 keys) all completed.
+
+The outcome depends on the signer's randomness, not on the message or key. No wrong signature was produced.
+
+Fix: Restart with a new commitment when `sample_response` finds no response below the bound, when `q_aux ≤ 0`, or when `represent_integer` fails.
+
+### Reproducing
+
+```sh
+sh sign-26/reproduce_signing_sigfpe.sh
+NGCC_LONG=1 sh sign-26/reproduce_signing_sigfpe.sh
+```
+
+The script builds Level 2 with the Makefile flags and a copy of `sign.c` that only adds prints. Three fixed keys die with SIGFPE and two give no result within 30 seconds; a control key makes eight verifying signatures. It takes about 75 seconds; `NGCC_LONG=1` adds a non-terminating Level-1 signature, a non-terminating Level-3 signature, an empty-interval case and a 30-key Level-2 sample (about 14 minutes in all).

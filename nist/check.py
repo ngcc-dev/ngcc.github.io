@@ -115,7 +115,7 @@ def check_badge_contrast() -> int:
     return problems
 
 
-def check_links(output: Path) -> tuple[int, int]:
+def check_links(output: Path, expected_dated_footer: str) -> tuple[int, int]:
     pages = sorted(output.rglob("*.html"))
     validators: dict[Path, DocumentValidator] = {}
     for page in pages:
@@ -141,11 +141,11 @@ def check_links(output: Path) -> tuple[int, int]:
             problems += 1
         relative_page = page.relative_to(output)
         is_report = relative_page.parts and relative_page.parts[0] == "reports"
-        expected_footer = build.REPORT_FOOTER if is_report else build.DATED_FOOTER
+        expected_footer = build.REPORT_FOOTER if is_report else expected_dated_footer
         if text.count(f"<p>{expected_footer}</p>") != 1:
             print(f"{relative_page}: missing or repeated site footer")
             problems += 1
-        if is_report and "Updated 2026-10-18 16:38:32 UTC" in text:
+        if is_report and "<p>Updated " in text:
             print(f"{relative_page}: finding page carries the site update timestamp")
             problems += 1
         for tag in ("div", "table", "tbody", "thead"):
@@ -533,7 +533,8 @@ def main() -> int:
             if revision != harness_revision:
                 print(f"{page.relative_to(output)}: mixed public harness revision {revision}")
                 problems += 1
-    links, link_problems = check_links(output)
+    expected_dated_footer = build.dated_footer(build.latest_finding_date(findings))
+    links, link_problems = check_links(output, expected_dated_footer)
     problems += link_problems
 
     deterministic = "skipped"

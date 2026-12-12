@@ -36,6 +36,7 @@ KEEP = {"CNAME", ".nojekyll", "nist"}
 KEEP_PATTERNS = ("*.pdf",)
 SITE = "ngcc.dev"
 HARNESS = "https://github.com/ngcc-dev/ngcc-harness"
+HARNESS_BLOB = f"{HARNESS}/blob/main"
 HARNESS_REV = "dc66c6cb3c06e75bdea0048e21fa4e13c63f00af"
 HARNESS_RAW = f"https://cdn.jsdelivr.net/gh/ngcc-dev/ngcc-harness@{HARNESS_REV}"
 MAINTAINER = "markku-juhani.saarinen@tuni.fi"
@@ -419,7 +420,23 @@ def report_page(r, prefix):
         v = markdown.markdown(m[k])[3:-4]
         rows.append(f"<tr><th>{html.escape(k)}</th><td>{v}</td></tr>")
     cid = r["cid"]
+    pseudocode_href = f"{HARNESS_BLOB}/{cid}/pseudocode.md"
+    mismatch_href = f"{pseudocode_href}#implementation-vs-specification"
+    fixing_cost_href = f"{HARNESS_BLOB}/{cid}/fixing_cost.md"
+    fixing_rules_href = f"{HARNESS_BLOB}/security/FIXING_COST_ANALYSIS.md"
     rows.append(f'<tr><th>Specification</th><td>{pdf_download_link(cid)}&nbsp;{pdf_link({"id": cid})}</td></tr>')
+    rows.append(
+        f'<tr><th>Pseudocode</th><td>'
+        f'<a href="{pseudocode_href}" title="Extracted parameters and algorithm summary in ngcc-harness">pseudocode.md</a> · '
+        f'<a href="{mismatch_href}" title="Implementation vs. specification comparison in ngcc-harness">Implementation vs. specification</a>'
+        f'</td></tr>'
+    )
+    rows.append(
+        f'<tr><th>Fixing cost</th><td>'
+        f'<a href="{fixing_cost_href}" title="Size and speed cost estimate for repairing Critical findings">fixing_cost.md</a> · '
+        f'<a href="{fixing_rules_href}" title="Fixing-cost assessment methodology">methodology</a>'
+        f'</td></tr>'
+    )
     perf = [sid for sid in performance_systems()
             if (CONTENT / "performance" / sid / f'{cid}.md').is_file()]
     perf_links = " · ".join(
@@ -431,6 +448,11 @@ def report_page(r, prefix):
     crumb = f'<p class="crumb"><a href="{prefix}reports/index.html">Security</a> › <code>{r["cid"]}</code>'
     if (CONTENT / "constant-time" / f'{r["cid"]}.md').is_file():
         crumb += f' · <a href="{prefix}constant-time/{r["cid"]}.html">Constant-time review</a>'
+    crumb += (
+        f' · <a href="{pseudocode_href}">Pseudocode</a>'
+        f' · <a href="{mismatch_href}">Spec vs. implementation</a>'
+        f' · <a href="{fixing_cost_href}">Fixing cost</a>'
+    )
     if perf:
         crumb += f' · Performance: {perf_links}'
     crumb += '</p>'
@@ -475,13 +497,16 @@ def add_no_finding_reports(reports, cands):
         perf = [sid for sid in performance_systems()
                 if (CONTENT / "performance" / sid / f"{cid}.md").is_file()]
         perf_links = " · ".join(f"[{sid}](../performance/{sid}/{cid}.md)" for sid in perf)
+        perf_clause = f" and the performance reports ({perf_links})" if perf else ""
         body = (
             "### Review status\n\n"
             "No vulnerability finding is currently published for this candidate. "
             "This is not a security endorsement: it records only the present state of the public "
             "finding inventory, and the candidate remains under review.\n\n"
-            f"See the [constant-time review](../constant-time/{cid}.md)"
-            f" and the performance reports ({perf_links}).{official}"
+            f"See the [constant-time review](../constant-time/{cid}.md), "
+            f"[pseudocode]({HARNESS_BLOB}/{cid}/pseudocode.md) "
+            f"([implementation vs. specification]({HARNESS_BLOB}/{cid}/pseudocode.md#implementation-vs-specification)), "
+            f"{'' if perf else 'and '}[fixing-cost estimate]({HARNESS_BLOB}/{cid}/fixing_cost.md){perf_clause}.{official}"
         )
         reports[cid] = {"cid": cid, "meta": meta, "body": body, "issues": [], "generated": True}
     return reports

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-13</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-13</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Cold-start concurrent calls in all 18 Reference_Implementation sets (snova_ref.c:227-247), all 18 Optimized_Implementation sets (snova_opt_16.c:237-241 and snova_opt_16_5.c:133,237-241, with P22=0 keygen on the six Category V l=5 sets), Additional_Implementations/generic, and Additional_Implementations/AVX2 and GFNI (snova_rect.h:465,761)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Overlapping first calls race on unsynchronized lazy initialization (clearing first_time before populating field, S-matrix, and ABQ tables); concurrent cold-start key generation in Reference_Implementation and Category V Optimized_Implementation outputs P22 = 0 public keys under which any message can be signed from pk alone without the secret key</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; cold-start and concurrent-keygen race patterns in NGCC by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-13</code><br><small>source: <code>nist/SNOVA/reproduce_snova_13.py</code> · SHA-256 <code class="digest">b44f2c53<wbr>6a32a236<wbr>05d66197<wbr>36e7fb6e<wbr>f4dbf09b<wbr>37395163<wbr>73511032<wbr>dff2b23f</code></small><br><small>four-tree cold-start source check, ThreadSanitizer race runs, and clean-checkout -O3 Reference SNOVA_I_K and Optimized SNOVA_V_K cold-start concurrent keygen witnesses producing P22=0 keys and separate-process pk-only fresh-message acceptance, with serial and pthread_once controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-13-medium-unsynchronized-cold-start-table-initialization-corrupts-concurrent-calls-and-produces-keyless-forgeable-public-keys">SNOVA-13 — Medium: Unsynchronized cold-start table initialization corrupts concurrent calls and produces keyless-forgeable public keys</h1>
+<h2 id="defect">Defect</h2>
+<p>Unlike <a href="SNOVA-6.html">SNOVA-6</a> (where single-threaded <code>Reference_Implementation</code>
+<code>crypto_sign_open</code> omits <code>snova_init()</code> in <code>pk_expand</code> and fails closed on the
+first verification), every submitted SNOVA implementation tree initializes
+process-global field, <code>S</code>-power, and <code>ABQ</code> tables lazily on first entry without
+synchronization:</p>
+<ol>
+<li><strong><code>Reference_Implementation</code> (all 18 directories) and
+   <code>Additional_Implementations/generic/snova_ref.c</code>:</strong> <code>snova_init</code>
+   (<code>snova_ref.c:227-247</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L227</code>))
+   clears <code>first_time = 0</code> at line 228 <em>before</em> populating the zero-initialized
+   globals <code>gf_multtab</code>, <code>gf_invtab</code>, <code>gf_addtab</code> (<code>init_gf_tables</code>), <code>gf_S</code>
+   (<code>gen_S_array</code>), and <code>fixed_abq</code> (<code>gen_fixed_ABQ</code>):
+   <code>c
+   static void snova_init(void) {
+       first_time = 0;
+       init_gf_tables();
+       gen_S_array();
+       gen_fixed_ABQ("SNOVA_ABQ");
+   }</code></li>
+<li><strong><code>Optimized_Implementation</code> (all 18 directories) and
+   <code>Additional_Implementations/generic/snova_opt_*.c</code>:</strong> the <code>SNOVA_INIT</code> macro
+   (<code>snova_opt_16.c:237-241</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/snova_opt_16.c#L237</code>)
+   and
+   <code>snova_opt_16_5.c:237-241</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_V_K/snova_opt_16_5.c#L237</code>);
+   likewise <code>snova_opt_16_2.c:315,339</code>, <code>snova_opt_q_r.c:156,164</code>, and
+   <code>snova_opt_q_s.c:156,164</code>) clears <code>first_time = 0</code> before calling
+   <code>snova_init()</code>. On the twelve Category I and III <code>l = 4</code> sets
+   (<code>snova_opt_16.c</code>), <code>gf_multtab</code> and <code>gf_Sx</code> are compile-time constants while
+   <code>snova_init()</code> populates <code>fixed_abq</code> / <code>fixedAm</code> / <code>fixedBm</code> / <code>fixedq1</code> /
+   <code>fixedq2</code>; on the six Category V <code>l = 5</code> sets (<code>snova_opt_16_5.c:129-133</code>),
+   <code>gf_multtab</code>, <code>gf_invtab</code>, <code>gf_addtab</code>, <code>gf_S</code>, and <code>gf_Sx</code> are
+   zero-initialized at startup and populated at runtime inside <code>snova_init()</code>.</li>
+<li><strong><code>Additional_Implementations/AVX2</code> and <code>GFNI</code> (all 18 directories each):</strong>
+   <code>rct_init</code>
+   (<code>snova_rect.h:738-762</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L738</code>))
+   tests <code>if (rct_inited) return;</code> without atomic or mutex synchronization,
+   rewrites global lookup tables including <code>memset(rct_S, 0, sizeof(rct_S))</code> at
+   <code>snova_rect.h:465</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L465</code>),
+   and sets <code>rct_inited = 1</code> at line 761.</li>
+</ol>
+<h3 id="keyless-forgeable-p22-0-public-keys-from-cold-start-key-generation">Keyless-forgeable <code>P22 = 0</code> public keys from cold-start key generation</h3>
+<p>When two or more threads concurrently make the process's first call to
+<code>crypto_sign_keypair</code> in any of the 18 <code>Reference_Implementation</code> sets or any of
+the 6 Category V (<code>l = 5</code>) <code>Optimized_Implementation</code> sets, Thread A clears
+<code>first_time = 0</code> on entry and begins computing <code>gf_multtab</code>, <code>gf_S</code>/<code>gf_Sx</code>, and
+<code>fixed_abq</code> (including <code>SHAKE256("SNOVA_ABQ")</code>). Thread B observes
+<code>first_time == 0</code>, skips initialization, and executes <code>expand_T12</code> and the
+<code>F12</code> / <code>P22</code> matrix multiplications while <code>gf_S</code>/<code>gf_Sx</code> and/or <code>gf_multtab</code>
+are still zero:</p>
+<ul>
+<li>Every product in <code>gen_a_FqS</code> (<code>expand_T12</code>) or <code>P22</code> evaluates to <code>0</code>.</li>
+<li><code>crypto_sign_keypair</code> returns <code>0</code> (success) and emits
+  <code>pk = seed_public || 0</code> (<code>P22 = 0</code>) together with
+  <code>sk = seed_public || seed_private || SHAKE256(pk)</code>.</li>
+</ul>
+<p>Because <code>P22 = -T12^T P11 T12 - T12^T P12 - P21 T12 = 0</code> is the <strong>exact,
+algebraically valid SNOVA public key corresponding to the zero trapdoor
+<code>T12 = 0</code></strong>, any party holding <code>pk</code> alone can sign arbitrary messages without
+<code>sk</code> by running the standard SNOVA signing equation with <code>T12 = 0</code>
+(<code>F12 = P12</code>, <code>F21 = P21</code>, both expanded from <code>pk[0..16)</code>). Conversely, once
+<code>snova_init()</code> finishes, the legitimate owner's <code>sk</code> expands to a nonzero
+<code>T12 != 0</code> that no longer matches <code>pk</code>, so all subsequent signatures generated
+by the key owner fail verification.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks pinned SHA-256 digests across all four trees and runs two
+independent sets of runtime checks:</p>
+<ul>
+<li><strong>ThreadSanitizer (<code>-fsanitize=thread</code>) cold-start checks:</strong> on both
+  unmodified <code>Reference_Implementation/SNOVA_I_K</code> and unmodified
+  <code>Optimized_Implementation/SNOVA_V_K</code> linked with a thread-safe <code>randombytes</code>,
+  2-thread cold-start <code>crypto_sign_keypair</code> and 2-thread cold-start
+  <code>crypto_sign</code> immediately report <code>ThreadSanitizer: data race</code> on <code>first_time</code>
+  and the global field/<code>S</code>/<code>ABQ</code> tables. Single-threaded controls and temporary
+  copies guarding <code>snova_init()</code> with <code>pthread_once</code> report zero TSan warnings.</li>
+<li><strong>Unmodified <code>-O3</code> cold-start <code>P22 = 0</code> keygen and keyless signing:</strong> in a
+  <code>fork()</code>-before-init harness on both <code>Reference_Implementation/SNOVA_I_K</code> and
+  <code>Optimized_Implementation/SNOVA_V_K</code>, concurrent cold-start
+  <code>crypto_sign_keypair</code> calls return <code>0</code> with <code>P22 = 0</code>. Post-init verification
+  confirms that (1) the owner's <code>crypto_sign(..., sk)</code> signature is rejected by
+  unmodified <code>crypto_sign_open(..., pk)</code> (<code>-1</code>), and (2) after wiping <code>sk</code>,
+  signing a fresh ephemeral message from <code>pk</code> alone with <code>T12 = 0</code> produces a
+  signature accepted by unmodified <code>crypto_sign_open(..., pk)</code> (<code>0</code>), while
+  failing under an honest public key (<code>-1</code>) and on a 1-bit-altered message
+  (<code>-1</code>). Serial cold-start runs and <code>pthread_once</code>-guarded controls produce
+  <code>0</code> <code>P22 = 0</code> or inconsistent keypairs.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Medium / Confirmed / Implementation: NIST's C API does not require thread
+safety and single-threaded initialization is unaffected (apart from
+<a href="SNOVA-6.html">SNOVA-6</a>), but clearing <code>first_time</code> before populating global
+tables turns a narrow cold-start concurrency window in <code>crypto_sign_keypair</code>
+into silent generation of <code>P22 = 0</code> public keys that are universally signable
+from <code>pk</code> alone.</p>
+<p>Precompute the constant <code>GF(q)</code>, <code>S</code>, and <code>SNOVA_ABQ</code> tables at compile time
+(<code>static const</code>), or guard one-time initialization with <code>pthread_once</code> /
+C11 <code>call_once</code> so no caller can observe <code>first_time == 0</code> (or <code>rct_inited</code>)
+before every table is initialized and published with release-acquire ordering.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_13.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-13
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

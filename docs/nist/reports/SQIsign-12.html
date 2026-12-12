@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-12</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-12</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Internal helpers normalise (mp.c), ec_is_equal (ec.c), and ec_normalize_montgomery (normalize.c) in the reference, broadwell, and arm64 trees for p324_3, p500_27, and p664_17, together with Algorithm 4.99 (TwoIsogenyChain) of the specification</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: all three defects are confirmed on direct helper calls, but top-level keygen, sign, and verify callers leave bitlen headroom, test truthiness rather than full 32-bit masks, and pass no points to TwoIsogenyChain or ec_normalize_montgomery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-12</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_12.py</code> · SHA-256 <code class="digest">0da1392f<wbr>5a741513<wbr>dfe2e0e8<wbr>45dbb7d7<wbr>3b0da06d<wbr>68c15afd<wbr>8ba5d730<wbr>eee96e9b</code></small><br><small>specification-text and source check, plus direct driver calls to ibz_set_bound/ibz_abs, ec_is_equal, and ec_normalize_montgomery on unmodified p324_3 with passing controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-12-informational-latent-arithmetic-mask-and-point-transport-defects-in-mpc-ecc-normalizec-and-algorithm-499">SQIsign-12 — Informational: Latent arithmetic, mask, and point-transport defects in mp.c, ec.c, normalize.c, and Algorithm 4.99</h1>
+<h2 id="defects">Defects</h2>
+<p>Three confirmed implementation and pseudocode defects affect internal helpers
+shared across all three trees and security levels, without changing top-level
+<code>crypto_sign_*</code> behavior on current call paths:</p>
+<ol>
+<li><strong>Dead <code>-2^(bitlen - 1)</code> boundary check in <code>normalise</code>
+   (<code>mp.c:108-130</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/lvlx/mp.c#L108</code>)).</strong>
+   Definition 4.1.1 (<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 4.1.2</a>, physical page 28)
+   requires $|a| &lt; 2^{b - 1}$ for <code>b = a-&gt;bitlen</code>, and <code>normalise</code> documents
+   <em>"if a is equal to <code>-2^(bitlen-1)</code>, a is set to zero."</em> Its scan writes
+   <code>int i = 0; while (i &lt; n - 1 &amp;&amp; !a-&gt;limbs[i]) ++i; if (i == n) { ... }</code>.
+   Because the loop stops at <code>n - 1</code> and never checks <code>a-&gt;limbs[n - 1]</code>,
+   <code>if (i == n)</code> is unreachable dead code. Shrinking $-2^{b - 1}$ to bound $b$
+   via <code>ibz_set_bound</code> leaves $-2^{b - 1}$ intact, on which <code>ibz_abs</code> and
+   <code>ibz_neg</code> overflow back to $-2^{b - 1} &lt; 0$.</li>
+<li><strong>Operator typo (<code>*</code> for <code>&amp;</code>) in <code>ec_is_equal</code>
+   (<code>ec.c:120-138</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/ec.c#L120</code>)).</strong>
+   <code>ec_is_equal</code> documents <code>Returns 0xFFFFFFFF (true) if P=Q, 0 (false) otherwise</code>,
+   matching the <code>0xFFFFFFFF</code> constant-time mask convention of <code>fp_is_equal</code>,
+   <code>fp2_is_equal</code>, and <code>ec_is_zero</code>. Line 137 computes
+   <code>(l_zero &amp; r_zero) | (~l_zero &amp; ~r_zero * lr_equal)</code> (<code>*</code> instead of <code>&amp;</code>).
+   Because <code>0xFFFFFFFFu * 0xFFFFFFFFu == 1u</code> modulo $2^{32}$, <code>ec_is_equal</code>
+   returns <code>0x00000001</code> for every pair of equal finite points and <code>0xFFFFFFFF</code>
+   only when both points are $\mathcal{O}$.</li>
+<li><strong>Untransported / mismatched point normalization in Algorithm 4.99 and
+   <code>ec_normalize_montgomery</code>
+   (<code>normalize.c:124-137</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/normalize.c#L124</code>),
+   <code>isog.c:130</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/isog.c#L130</code>)).</strong>
+   In <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Algorithm 4.99</a> (<code>TwoIsogenyChain</code>, physical page 62),
+   Line 24 evaluates <code>pts</code> onto the un-normalized codomain of the last
+   4-isogeny, and Line 26 sets <code>(A'_{24} : C'_{24}) &lt;- NormalizeMontgomery(Q)</code>—
+   both assigning an <code>(A_{\max} : 1)</code> curve to an <code>(A_{24} : C_{24})</code> variable
+   and returning <code>pts</code> without applying the normalizing curve isomorphism. In
+   C, <code>ec_normalize_montgomery(E, four_torsion, B)</code> passes the Montgomery
+   4-torsion point <code>four_torsion</code> directly as a 1D theta null-point to
+   <code>ec_theta_to_montgomery(E, &amp;M, four_torsion)</code>: while the six candidate
+   Montgomery coefficients are identical up to permuting indices 0 and 1, <code>M</code>
+   is a 1D-theta-to-Montgomery transform ($c = \pm b \ne 0$, mapping
+   $\mathcal{O} = (1:0)$ to $(1:\pm 1)$) rather than a Montgomery curve
+   isomorphism, so the <code>if (B != NULL)</code> branch maps <code>B</code> off $\mathcal{O}$-fixing
+   Montgomery coordinates.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks the pinned specification pages and source lines, builds
+the unmodified reference <code>p324_3</code> library with a small driver calling the
+submitted <code>ibz_set_bound</code>, <code>ibz_abs</code>, <code>ec_is_equal</code>, and
+<code>ec_normalize_montgomery</code>, and verifies:</p>
+<ul>
+<li><code>ibz_set_bound(-2^63, 64)</code> leaves the value equal to $-2^{63}$ (non-zero,
+  negative), and <code>ibz_abs</code> of that value remains negative ($-2^{63} &lt; 0$),
+  whereas <code>ibz_set_bound(-(2^63 - 1), 64)</code> gives a positive <code>ibz_abs</code>
+  (control).</li>
+<li><code>ec_is_equal(&amp;P, &amp;P)</code> on a finite point returns <code>0x00000001</code> rather than
+  <code>0xFFFFFFFF</code>, whereas <code>ec_is_equal(&amp;O, &amp;O)</code> returns <code>0xFFFFFFFF</code> and distinct
+  points return <code>0</code> (controls).</li>
+<li>Passing a non-<code>NULL</code> basis <code>B</code> whose first point is $\mathcal{O} = (1 : 0)$
+  into <code>ec_normalize_montgomery</code> maps $\mathcal{O}$ to a finite point with
+  $Z \ne 0$ (<code>ec_is_zero</code> becomes <code>0</code>), whereas <code>E-&gt;A</code> still matches
+  Algorithm 4.96's maximal Montgomery coefficient (control).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation: confirmed bugs in shared internal
+helpers and pseudocode that are currently unreached in top-level NIST API calls
+(<code>ibz_set_bound</code> callers maintain extra bit headroom; <code>ec_is_equal</code> callers
+test boolean truthiness; <code>isog.c:130</code> passes <code>B = NULL</code> and Algorithm 3.24
+passes an empty <code>pts</code> list to <code>TwoIsogenyChain</code>). Any future caller using
+<code>ec_is_equal</code> as a selection mask (<code>fp2_select</code>), passing <code>B != NULL</code> to
+<code>ec_normalize_montgomery</code>, or hitting <code>-2^(bitlen - 1)</code> in <code>ibz_set_bound</code>
+would silently miscompute.</p>
+<p>Check <code>i == n - 1 &amp;&amp; a-&gt;limbs[n - 1] == ((digit_t)1 &lt;&lt; (b - 1))</code> in
+<code>normalise</code> (and its constant-time counterpart <code>ibz_set_bound_ct</code>), replace <code>*</code>
+with <code>&amp;</code> in <code>ec_is_equal</code>, and either remove the unused <code>B</code> / <code>pts</code> parameter
+from <code>ec_normalize_montgomery</code> and <code>TwoIsogenyChain</code> or apply the true
+Montgomery curve isomorphism $(X : Z) \mapsto (u X + r Z : Z)$.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_12.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-12
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

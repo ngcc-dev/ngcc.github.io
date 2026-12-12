@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-11</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-11</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Key generation in the reference, broadwell, and arm64 trees for p324_3, p500_27, and p664_17 when built with the operating-system randomness path (shared sqisign.c, keygen.c, prng.c, and encode_public.c; reference builds run)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Environment-fault witness: when OS randomness fails, Release and RelWithDebInfo builds still return -1 after zeroing pk and sk, while assertion-enabled builds (Debug or unset CMAKE_BUILD_TYPE) abort on assert(!fp2_is_zero(z)) instead of returning -1</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-11</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_11.py</code> · SHA-256 <code class="digest">62492832<wbr>f952b5f6<wbr>5ce93cfc<wbr>fcb8bc17<wbr>57265957<wbr>fbc5f1ec<wbr>4c78e550<wbr>5a7e7c08</code></small><br><small>clean-checkout assertion-enabled and NDEBUG reference builds at three levels run under an LD_PRELOAD getrandom fault, with healthy-RNG and crypto_sign controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-11-informational-key-generation-ignores-a-randomness-failure-when-serializing-outputs-aborting-or-encoding-unwritten-state">SQIsign-11 — Informational: Key generation ignores a randomness failure when serializing outputs, aborting or encoding unwritten state</h1>
+<h2 id="defect">Defect</h2>
+<p>In <code>sqisign_keypair</code>
+(<code>sqisign.c:12-24</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/sqisign.c#L12</code>)),
+<code>public_key_t pkt = { 0 };</code> leaves the projective denominator <code>pkt.curve.C</code>
+equal to zero, while <code>secret_key_init(&amp;skt)</code> initializes <code>skt</code> to zeroed
+integers and the base curve $E_0$:</p>
+<pre><code class="language-c">int ret = 0;
+secret_key_t skt;
+public_key_t pkt = { 0 };
+secret_key_init(&amp;skt);
+
+ret = -!protocols_keygen(&amp;pkt, &amp;skt);
+
+secret_key_to_bytes(sk, &amp;skt, &amp;pkt);
+public_key_to_bytes(pk, &amp;pkt);
+return ret;
+</code></pre>
+<p>When the operating-system entropy source (<code>getrandom</code> / <code>/dev/urandom</code> in
+<code>randombytes_system.c:56-98</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/common/generic/randombytes_system.c#L56</code>))
+returns an error, <code>prng_seed</code> returns nonzero and <code>protocols_keygen</code>
+(<code>keygen.c:25-26</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/keygen.c#L25</code>))
+immediately returns <code>0</code> without populating <code>pkt</code> or <code>skt</code>. Unlike
+<code>sqisign_sign</code>
+(<code>sqisign.c:66-69</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/sqisign.c#L66</code>)),
+which checks <code>if (ret) return ret;</code> before writing output buffers,
+<code>sqisign_keypair</code> unconditionally calls <code>secret_key_to_bytes</code> and
+<code>public_key_to_bytes</code> on the failed state:</p>
+<ul>
+<li>In builds without <code>-DNDEBUG</code> (the submission's CMake configuration when
+  <code>CMAKE_BUILD_TYPE</code> is unset or <code>Debug</code>; <code>Release</code> and <code>RelWithDebInfo</code> both
+  define <code>NDEBUG</code>, as noted in
+  <code>CMakeLists.txt:17-22</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/CMakeLists.txt#L17</code>)),
+  <code>proj_to_bytes</code>
+  (<code>encode_public.c:64</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/encode_public.c#L64</code>))
+  aborts the process on <code>assert(!fp2_is_zero(z))</code> instead of returning <code>-1</code>.</li>
+<li>In <code>-DNDEBUG</code> builds (<code>Release</code> and <code>RelWithDebInfo</code>), <code>fp2_inv</code> inverts zero
+  to zero and <code>sqisign_keypair</code> overwrites the caller's <code>pk</code> and <code>sk</code> buffers
+  with all-zero curve and key bytes before returning <code>-1</code>.</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer builds the unmodified reference libraries for <code>p324_3</code>,
+<code>p500_27</code>, and <code>p664_17</code> with <code>randombytes_system.c</code> in both assertion-enabled
+and <code>-DNDEBUG</code> modes, and runs them in child processes with a preloaded
+<code>getrandom</code> that fails with <code>EAGAIN</code>:</p>
+<ul>
+<li>Assertion-enabled build under failing <code>getrandom</code>: <code>crypto_sign_keypair</code>
+  terminates with <code>SIGABRT</code> on <code>assert(!fp2_is_zero(z))</code> in <code>encode_public.c</code>
+  at all three levels.</li>
+<li><code>-DNDEBUG</code> build under failing <code>getrandom</code>: <code>crypto_sign_keypair</code> returns
+  <code>-1</code> after overwriting non-zero prefilled <code>pk</code> and <code>sk</code> buffers with all-zero
+  bytes at all three levels.</li>
+<li>Controls: without the preloaded <code>getrandom</code> fault, both builds return <code>0</code> and
+  produce valid, verifying keypairs; under the same <code>getrandom</code> fault,
+  <code>crypto_sign</code> returns <code>-1</code> cleanly without aborting even in the
+  assertion-enabled build.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation: an unchecked failure path in
+<code>crypto_sign_keypair</code> (earlier recorded as <code>SE-SQIsign-3</code> in the 15 November
+2026 review). <code>Release</code> and <code>RelWithDebInfo</code> builds define <code>NDEBUG</code> and still
+return <code>-1</code> to the caller (unlike <code>FAEST-5</code>, which returned success), while the
+assertion abort requires both an operating-system entropy failure and an
+assertion-enabled (<code>Debug</code> or unset <code>CMAKE_BUILD_TYPE</code>) build.</p>
+<ul>
+<li>The trigger is an operating-system randomness failure rather than attacker
+  input, and <code>-DNDEBUG</code> builds still return <code>-1</code> to callers that check the
+  return code.</li>
+<li>Only the reference tree was built; <code>broadwell</code> and <code>arm64</code> share identical
+  <code>sqisign.c</code>, <code>keygen.c</code>, <code>prng.c</code>, <code>randombytes_system.c</code>, and
+  <code>encode_public.c</code>.</li>
+</ul>
+<p>If <code>ret != 0</code> in <code>sqisign_keypair</code>, clear <code>skt</code>, <code>pk</code>, and <code>sk</code> via
+<code>sqisign_secure_clear</code> and return <code>ret</code> without calling <code>secret_key_to_bytes</code>
+or <code>public_key_to_bytes</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_11.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-11
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

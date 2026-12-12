@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-7</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-7</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference field conditional swap for p324_3, p500_27, and p664_17 (64-bit and 32-bit generated field files, which Section 7.3 also designates as the optimized implementation), and shared mp/ref/lvlx/modqx.c in the reference, broadwell, and arm64 trees</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>ThreadSanitizer witness through the submitted API: concurrent crypto_sign_keypair, crypto_sign, or pure concurrent crypto_sign_open calls race on unsynchronized static R in modcsw; no single-threaded corruption or key disclosure</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-7</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_7.py</code> · SHA-256 <code class="digest">aba6676c<wbr>c7f16d73<wbr>fb8d3d59<wbr>67fb3d9d<wbr>825d362a<wbr>d9a7ffdf<wbr>10672399<wbr>db6f1989</code></small><br><small>pinned-source check and ThreadSanitizer p324_3 runs of concurrent crypto_sign_open and ibz_pow_mod, with serial and _Thread_local-repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-7-low-unsynchronized-static-blinding-state-in-reference-field-and-modular-swaps-causes-a-c11-data-race">SQIsign-7 — Low: Unsynchronized static blinding state in reference field and modular swaps causes a C11 data race</h1>
+<h2 id="defect">Defect</h2>
+<p>The submission explicitly supports and tests multi-threaded execution: PRNG
+globals are declared <code>SQISIGN_THREAD_LOCAL</code>
+(<code>prng.c:28-30</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/common/generic/prng.c#L28</code>)),
+and the test suite includes a parallel regression test
+(<code>test_threadsafety.c:1-26</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/test/test_threadsafety.c#L1</code>)).
+However, the sanitizer configuration
+(<code>sanitizers.cmake:1-32</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/.cmake/sanitizers.cmake#L1</code>))
+defines ASan, LSan, MSan, and UBSan builds without ThreadSanitizer.</p>
+<p>In the reference finite-field layer—which <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 7.3</a>
+(physical page 101) also designates as the submission's optimized
+implementation—all six generated conditional-swap routines (<code>modcsw</code> in
+<code>fp_p324_3_64.inc:427-445</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/p324_3/fp_p324_3_64.inc#L427</code>),
+<code>fp_p324_3_32.inc:693-711</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/p324_3/fp_p324_3_32.inc#L693</code>),
+<code>fp_p500_27_64.inc:567-585</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/p500_27/fp_p500_27_64.inc#L567</code>),
+<code>fp_p500_27_32.inc:1088-1106</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/p500_27/fp_p500_27_32.inc#L1088</code>),
+<code>fp_p664_17_64.inc:653-671</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/p664_17/fp_p664_17_64.inc#L653</code>),
+and
+<code>fp_p664_17_32.inc:1561-1579</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/p664_17/fp_p664_17_32.inc#L1561</code>))
+declare an unsynchronized, non-thread-local, non-atomic mutable <code>static spint R = 0;</code>
+and increment it on every call:</p>
+<pre><code class="language-c">static spint R = 0;
+spint c0, c1, s, t, w, v, aux;
+R += 0x3cc3c33c5aa5a55au;
+w = R;
+c0 = (~b) &amp; (w + 1);
+c1 = b + w;
+</code></pre>
+<p><code>fp_cswap</code> calls <code>modcsw</code> on every elliptic-curve Montgomery ladder step in
+<code>crypto_sign_keypair</code>, <code>crypto_sign</code>, and <code>crypto_sign_open</code>. Under C11
+(<code>-std=c11</code>, §5.1.2.4p25), concurrent calls on separate threads—even pure
+concurrent signature verifications on independent inputs—have undefined
+behavior due to a data race on <code>R</code>. Moreover, <code>modcsw</code> computes
+<code>f[i] = (c0 * t + c1 * s) - w * (t + s)</code>, relying on exact algebraic
+cancellation of <code>w</code>; torn reads or compiler reloads of <code>R</code> under data-race
+undefined behavior break that cancellation.</p>
+<p>The same unsynchronized <code>static spint R</code> pattern appears in <code>modcmv</code> and
+<code>modcsw</code> of the shared dynamic-modulus Montgomery module
+(<code>modqx.c:465-505</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/lvlx/modqx.c#L465</code>)),
+compiled into the reference, broadwell, and arm64 trees and reached through
+<code>ibz_pow_mod</code>, <code>modqx_modcipolla</code>, and <code>modqx_modxpowe*</code>. By contrast, the
+submitted Cortex-M4 field generator
+(<code>code_p324_3_mont.c:866-893</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/armv7e-m/p324_3/code_p324_3_mont.c#L866</code>))
+uses an automatic local constant <code>spint r = 0x5aa5a55a;</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks the pinned source files and builds <code>p324_3</code> from
+unmodified reference sources under <code>-fsanitize=thread</code>:</p>
+<ul>
+<li>Two threads concurrently calling <code>crypto_sign_open</code> on a valid signed message
+  immediately trigger <code>ThreadSanitizer: data race</code> on <code>R</code> in <code>modcsw</code>
+  (<code>fp_p324_3_64.inc:432</code>).</li>
+<li>Two threads concurrently calling <code>ibz_pow_mod</code> immediately trigger
+  <code>ThreadSanitizer: data race</code> on <code>R</code> in <code>modqx.c</code> (<code>modcsw</code> / <code>modcmv</code>).</li>
+<li>Controls: single-threaded <code>crypto_sign_keypair</code>, <code>crypto_sign</code>,
+  <code>crypto_sign_open</code>, and <code>ibz_pow_mod</code> under <code>-fsanitize=thread</code> report zero
+  races; a temporary copy qualifying <code>static spint R</code> with <code>_Thread_local</code>
+  completes both parallel tests under <code>-fsanitize=thread</code> with zero races and
+  valid verification.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: C11 data-race undefined behavior reachable
+through all three submitted NIST API functions in the reference/optimized tree
+under multi-threaded use, violating the package's thread-safety design.</p>
+<ul>
+<li>Only <code>p324_3</code> (64-bit) is compiled under ThreadSanitizer; <code>p500_27</code>,
+  <code>p664_17</code>, and the 32-bit <code>.inc</code> files contain the identical <code>static spint R</code>
+  update in source.</li>
+<li>The <code>broadwell</code> and <code>arm64</code> trees replace <code>gf/ref</code> with assembly/saturated
+  field arithmetic and currently reach <code>ibz_sqrt_mod_p</code> via <code>modxpowe_non_ct</code>
+  rather than <code>ibz_pow_mod</code>, leaving the <code>modqx.c</code> race latent in their
+  top-level NIST API calls.</li>
+<li>No output corruption was observed on 64-bit x86-64 in this run, where 8-byte
+  loads and stores happen to be naturally aligned.</li>
+</ul>
+<p>Replace <code>static spint R</code> in <code>gf/ref/p*/fp_p*_{64,32}.inc</code> and
+<code>mp/ref/lvlx/modqx.c</code> with a fixed local constant (as in <code>gf/armv7e-m</code>) or
+<code>SQISIGN_THREAD_LOCAL</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_7.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-7
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

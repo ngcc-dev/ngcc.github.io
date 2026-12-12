@@ -16,41 +16,101 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-5</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification text for all 12 parameter sets; the submitted code and KATs are internally consistent</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability failures; no forgery or key-recovery consequence shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-5</code><br><small>source: <code>nist/SDitH/reproduce_sdith_5.py</code> · SHA-256 <code class="digest">0410adf0<wbr>1c1735f2<wbr>1d3b90f9<wbr>a7e1c157<wbr>84320cf9<wbr>15eb7ee1<wbr>ae6f9672<wbr>1f7322dc</code></small><br><small>clean-checkout reference builds testing each item against its cited specification page, with the code&#x27;s own layout as control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification text for all 12 parameter sets; the submitted code and KATs are internally consistent</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability and pseudocode correctness failures; no forgery or key-recovery consequence shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Items 1-5 by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; items 6-8 identified in ePrint 2026/3185 by Xiangzheng Zhao, Yihang Cheng, Zhiyu Zhang, and Siwei Sun and independently verified against the submitted C package by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-5</code><br><small>source: <code>nist/SDitH/reproduce_sdith_5.py</code> · SHA-256 <code class="digest">517eda48<wbr>7a1851a5<wbr>48cd29db<wbr>e21db40f<wbr>f0d70e92<wbr>b189e14f<wbr>a6df6551<wbr>0f02dbea</code></small><br><small>clean-checkout reference builds testing all eight items against their cited specification pages, with the submitted C convention as control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sdith-5-low-five-further-places-where-the-code-and-kats-depart-from-the-literal-specification">SDitH-5 — Low: Five further places where the code and KATs depart from the literal specification</h1>
+<h1 id="sdith-5-low-eight-further-places-where-the-code-and-kats-depart-from-the-literal-specification">SDitH-5 — Low: Eight further places where the code and KATs depart from the literal specification</h1>
 <h2 id="inconsistencies">Inconsistencies</h2>
-<p>Each item compares the v3.0 specification text (printed pages) with the
-submitted reference code. <a href="SDitH-2.html">SDitH-2</a> is a separate verifier hash
-omission.</p>
+<p>Each item compares the v3.0 specification text (printed pages; physical PDF
+pages are two higher) with the submitted C implementation.
+<a href="SDitH-2.html">SDitH-2</a> is a separate verifier <code>Hashlines</code> omission, and
+<a href="SDitH-6.html">SDitH-6</a> covers the cipher-grinding pseudocode remark discrepancy.
+Items 6–8 were noted in §2.2 and Appendix D.1 of Zhao, Cheng, Zhang, and Sun
+(<a href="https://eprint.iacr.org/2026/3185">ePrint 2026/3185</a>) and are verified here
+against the submitted C package.</p>
 <ol>
-<li><strong>Witness encoding.</strong> Algorithm 1 lines 10-11 (p.11) drop the last
-   coordinate of each chunk, but the mux circuit (§3.2.6, p.34) reads an
-   all-zero digit as position 0. A secret key re-encoded as Algorithm 1 writes
-   it is rejected (0 of 24 keys accepted).</li>
-<li><strong>Gray map.</strong> Algorithms 11 and 12 line 4 (pp.29-30) print
-   <code>Delta_inv = psi(istar)</code>, while Algorithm 12 lines 14 and 21 need
-   <code>psi(phi_Gray(istar))</code>. A build without the Gray map rejects its own
-   signatures (0 of 3).</li>
-<li><strong>ExpandH.</strong> The specification (pp.17-18) describes one sequential PRG
-   stream; the code places column i at blocks 4i to 4i+3. Only column 0 of the
-   tested columns matches the sequential stream; all 12 match the code layout.</li>
-<li><strong>Challenge and grinding layout.</strong> ExpandEvaluationChallenge (p.19) places
-   bits differently from the code: with the specification's layout the
-   grinding condition holds in 32 of 400 honest signatures, about chance.</li>
-<li><strong>Signature field order.</strong> Algorithm 3 line 9 (p.13) orders the fields
-   differently from <code>map_signature</code>: with <code>hpiop</code> read from the position
-   Algorithm 3 gives, grinding holds in 20 of 400 signatures, about chance.</li>
+<li><strong>Witness encoding.</strong> Algorithm 1 lines 10–11 (p.11) drop the last
+   coordinate of each chunk (<code>e_0 .. e_{mu_j - 2}</code>), whereas <code>rsd.c:269</code> omits
+   coordinate 0 and the mux circuit (§3.2.6, p.34) reads an all-zero digit as
+   position 0. A secret key re-encoded as Algorithm 1 writes it is rejected (0
+   of 24 keys accepted across <code>cat1_fast</code>, <code>cat3_fast</code>, and <code>cat5_fast</code>).</li>
+<li><strong>Gray map.</strong> Algorithms 11 and 12 line 4 (pp.29–30) print
+   <code>Delta_inv = psi([i*[0], ..., i*[tau-1]])</code>, while Algorithm 12 lines 14 and
+   21 and <code>delta1_from_delta0_ref</code> need <code>psi(phi_Gray(i*))</code>. A build without
+   the Gray map rejects its own signatures (0 of 3 accepted).</li>
+<li><strong>ExpandH.</strong> The specification (pp.17–18) describes one sequential PRG
+   stream; the code places column <code>i</code> at counter blocks <code>4i</code> to <code>4i + 3</code> for
+   <code>cat1_fast</code>. Only column 0 of the 12 tested columns matches the sequential
+   stream; all 12 match the code layout.</li>
+<li><strong>Challenge and grinding layout.</strong> <code>ExpandEvaluationChallenge</code> (pp.18–19)
+   draws <code>tau</code> 32-bit words before <code>v_pow</code>, whereas <code>sdith_prng.c</code> packs <code>tau</code>
+   <code>kappa</code>-bit indices tightly before <code>v_pow</code>: under the specification's layout
+   the grinding condition holds in 20 of 400 honest <code>cat1_fast</code> signatures
+   (25.0 expected by chance; 400 of 400 under the code layout).</li>
+<li><strong>Signature field order.</strong> Algorithm 3 line 9 (p.13) serializes <code>h_piop</code>
+   immediately after <code>salt</code>, whereas <code>map_signature</code>
+   (<code>sdith_signature.c:238-250</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L238</code>))
+   places <code>hash_piop</code> immediately before the 4-byte grinding counter at the
+   tail of the signature: reading <code>h_piop</code> at Algorithm 3's offset satisfies
+   grinding in 25 of 400 signatures (about chance; 400 of 400 at the code tail).</li>
+<li><strong>Uninitialized <code>r_share[e]</code> accumulator in Algorithm 12.</strong> Verifier
+   Algorithm 12 line 10 (p.30 / PDF p.32) initializes an unused variable
+   <code>r_eval[e] = 0</code>, leaving <code>r_share[e]</code> uninitialized before lines 14 and 16
+   accumulate <code>r_share[e] += ...</code> (with line 12 also printing <code>seed[e][i]</code>
+   instead of <code>seeds[e][i]</code> and line 16 printing undefined <code>phi_{mu_e}</code> instead
+   of <code>phi_Gray</code>) and line 17 forms <code>Q &lt;- [r_share[0], ..., r_share[tau-1]]</code>.
+   In the submitted C verifier,
+   <code>vole_expansion.c:433</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L433</code>)
+   explicitly zeroes the accumulator via <code>memset(q, 0, TAU * KAPPA * Lslice)</code>.
+   Omitting that <code>memset</code> rejects 8 of 8 honest <code>cat1_fast</code> signatures when the
+   caller's scratch buffer contains non-zero prior bytes (8 of 8 accepted by
+   the unmodified build).</li>
+<li><strong><code>BAVC.Open</code> and <code>BAVC.Reconstruct</code> queue and padding guards in Algorithms 8 and 9.</strong>
+   On pp.23–24 (PDF pp.25–26):
+   - Both Algorithm 8 line 8 and Algorithm 9 line 8 test <code>if |queue| &gt;= 2</code>
+     <em>after</em> popping <code>node_idx &lt;- queue.Dequeue()</code> at line 7 and omit the C
+     code's climb-to-root loop
+     (<code>ggm.c:211-214</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/ggm.c#L211</code>),
+     <code>vole_expansion.c:376-378</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L376</code>),
+     <code>vole_expansion.c:657-665</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L657</code>)).
+     Whenever all hidden paths merge in a proper subtree below the root or the
+     last two active nodes sit at different depths, sibling seeds are silently
+     dropped: 14 of the 400 tested <code>cat1_fast</code> signatures (3.5%, omitting up to
+     768 opened leaves) and 134 of 4,566 valid <code>cat1_fast</code> challenges in a
+     20,000-trial sweep (2.93%, omitting up to 1,024 opened leaves; 12.3% and
+     up to 14,336 leaves on <code>cat1_short</code>).
+   - Algorithm 8 line 17 right-pads <code>path</code> with zeros to <code>T_open * lambda</code> bits,
+     and Algorithm 9 line 12 guards sibling extraction with
+     <code>else if |path| &lt; T_open * lambda</code> — which is already false on the very
+     first sibling when <code>|path| == T_open * lambda</code>, rejecting 400 of 400
+     padded <code>cat1_fast</code> openings (0% accepted). In addition, Algorithm 9 lines
+     5 and 13 populate <code>tree[...]</code>, whereas lines 20–21 test <code>if tree[i] != empty</code>
+     and expand uninitialized <code>nodes[i]</code> into <code>nodes[2i], nodes[2i+1]</code> (0 of
+     400 openings reconstruct).</li>
+<li><strong>Hidden-leaf commitment serialization order in Algorithms 8 and 9.</strong>
+   Algorithm 8 line 18 and Algorithm 9 lines 22–29 (pp.23–24 / PDF pp.25–26)
+   serialize and consume <code>commit_{i*}</code> in repetition order <code>e = 0, ..., tau - 1</code>.
+   The submitted C implementation
+   (<code>ggm.c:155-161</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/ggm.c#L155</code>),
+   <code>vole_expansion.c:465-472</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L465</code>),
+   <code>vole_expansion.c:725-729</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L725</code>))
+   sorts <code>hidden_leaves_idx</code> with <code>quickSort</code> and serializes
+   <code>ggm_hidden_leaf_cmt</code> in increasing GGM leaf-index order
+   <code>L + i*[e] * tau + e</code>. Across 400 honest <code>cat1_fast</code> signatures, 0 of 400
+   have monotone <code>L + i*[e] * tau + e</code> (0% order match), and permuting
+   <code>ggm_hidden_leaf_cmt</code> into Algorithm 8's repetition order causes unmodified
+   <code>crypto_sign_open</code> to reject 16 of 16 signatures (16 of 16 accepted when
+   restored to sorted leaf-index order).</li>
 </ol>
-<p>Each check has a control that uses the code's own convention and succeeds in
-every case.</p>
+<p>Each check includes a passing control using the submitted C convention.</p>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Confirmed / Design: specification/code mismatches that break
-interoperability for an implementation written from the text. No security
-consequence is shown. Items 2 to 5 were run on cat1_fast only; the sources
-are identical across the 12 sets. The cipher-grinding half of item 4 is a
-source check. Other editorial discrepancies in the specification outside these
-five interoperability items are not enumerated here.</p>
+<p>Low / Confirmed / Design: specification/code mismatches and pseudocode bugs
+that break literal-specification correctness and interoperability against the
+submitted C code and KATs. No forgery or key-recovery consequence is shown.
+Runtime tests for items 2–8 were run on <code>cat1_fast</code> (and <code>cat1_fast</code>,
+<code>cat3_fast</code>, <code>cat5_fast</code> for item 1); the relevant C sources are byte-identical
+across all 12 reference parameter sets (and <code>ggm.c</code>, <code>vole_expansion.c</code>,
+<code>sdith_signature.c</code> are also identical across all 12 optimized sets). The
+cipher-grinding half of item 4 is a source check.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SDitH/reproduce_sdith_5.py
 </code></pre>

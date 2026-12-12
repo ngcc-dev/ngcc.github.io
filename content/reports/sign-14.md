@@ -20,7 +20,7 @@ Additional reference: [Liu et al., ePrint 2026/2235](https://eprint.iacr.org/202
 
 The specified QuickSilver relation fails to enforce two nonzero conditions. Set the purported Lynx key to the public constant `c3` and the first S-box output `v1` to zero. Every term in the first constraint then vanishes; the final constraint loses the public target because both its products contain either `v1` or `k+c3`. The attacker publicly evaluates the second S-box to satisfy the sole remaining constraint. This gives a false witness for every public key and message without a signing query or Lynx preimage.
 
-We reran the pinned attack against all six affected full reference parameter sets. Each secret-key buffer was erased before attack construction, direct Lynx evaluation confirmed that the forged key was not a victim preimage, the ordinary submitted verifier accepted the fresh-message signature, and a changed-message control rejected. The 160-bit relations differ and are not claimed to be vulnerable.
+We reran the pinned attack against all six affected full reference parameter sets. Each secret-key buffer was erased before attack construction, direct Lynx evaluation confirmed that the forged key was not a victim preimage, the ordinary submitted verifier accepted the fresh-message signature, and a changed-message control rejected. The 160-bit relations differ and do not have this branch.
 
 The Lynxer team confirms the flaw and reports that the Center for Cryptology Study at Tsinghua University found it independently. The archived Round 1 submission remains the target of this finding.
 
@@ -255,3 +255,32 @@ NGCC_LONG=1 sh sign-14/reproduce_chall3_degree.sh
 ```
 
 The script checks the cited lines in all 16 trees and counts the decoded and zero-checked chall3 bits. For each reference set it runs the shipped QuickSilver prover and verifier: an honest proof is accepted; another key's witness leaves the residual EΔ² with E ≠ 0; both planted roots are accepted, other admissible Δ are not, and a degree-1 control plants one root. A GF(2^14) model compares the grind with key search. It takes about 100 seconds; `NGCC_LONG=1` tests 32 random Δ per check instead of 4.
+
+## sign-14-10: The Lynxer-160 S2 constraint holds for any output at a zero input, so most public keys admit a key-free forgery
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: Lynxer-160s and Lynxer-160f as specified; the reference and optimized trees encode the same constraint, but the submitted build reads L0 at rank 100 and does not reach the branch; the 256-, 384- and 512-bit S2 constraints have the same form (specification reading only)
+Discovery: Moderate
+Exploitation: Fresh-message forgery from the public key alone, at about the cost of one signature, for 61% of keys; 100 of 100 full forgeries accepted by the reference verifier with L0 read as sampled
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #187](https://github.com/ngcc-dev/ngcc-harness/issues/187)
+
+For λ = 160, QS.LynxProve and QS.LynxVerify check z1 = v1·(k + c1) + 1, z2 = (L0(k) + c2)·v2 + L0(k)^(2^67) + c2^(2^67) and z3 = L1(v1)·L2(v2) + L3(k + v1 + v2) + t (lines 9, 15 and 21, physical pp. 41–42; lines 14, 20 and 26, p. 44). With x = L0(k) + c2, z2 = x·v2 + x^(2^67) fixes v2 only for x ≠ 0. §4.1 requires honest keys to avoid zero S-box inputs (p. 23); the relation does not. L0 is invertible and derived from iv_owf (§5.5.1, pp. 38–39), so k* = L0^−1(c2) is public, z1 fixes v1 = (k* + c1)^−1, and z3 becomes the GF(2)-linear system L1(v1)·L2(v2) + L3(v2) = t + L3(k* + v1). If it is consistent, (k*, v1, v2) satisfies all three constraints without a Lynx preimage. Both reference trees (`quicksilver.c:366–372,428–438`) and both optimized trees (`owf_proof.inc:290–300`) encode z2 this way. The S2 constraints of the 256-, 384- and 512-bit sets (pp. 42–43, lines 33, 52 and 72) also vanish at a zero input; this was read from the specification and not run.
+
+A random 160 × 160 system is consistent with probability 0.610. In copies of Lynxer-160f with L0 to L2 read as stored, 4,896 of 8,000 keys (61.2%) gave a witness, and 4,885 of 8,000 (61.1%) with c2 in S2 as specified; the ranks matched random matrices. For 60 such keys at Lynxer-160f and 40 at -160s, the tree's prover signed a fresh message with the witness and the public t, and its verifier accepted every signature; a flipped message bit and a flipped bit of v2 were rejected, and k* was never a preimage of t.
+
+The submitted code reads L0 with three words per row from rows stored with eight (`owf.c:595`, `quicksilver.c:325,392`), so L0 has rank 100 as read, and c0 lay outside its image for all 2,000 keys tested. Any reader that uses the sampled matrices reaches the branch. The other 39% of keys are not forged this way.
+
+Fix: Constrain the S2 input to be nonzero, for example by committing to (L0(k) + c2)^−1 and checking that its product with L0(k) + c2 is one, or use an S-box whose constraint is strict.
+
+### Reproducing
+
+```sh
+sh sign-14/reproduce_lynx160_null_branch.sh
+NGCC_LONG=1 sh sign-14/reproduce_lynx160_null_branch.sh
+```
+
+The script checks the cited lines in the 160-bit reference and optimized trees and builds temporary copies of Lynxer-160f as submitted, with L0 to L2 read as stored, and also with c2 in S2. From each public key alone it solves for the witness, forges with the tree's prover and verifier, and runs the controls; the submitted build must show no zero S2 input. It takes about 30 seconds; `NGCC_LONG=1` runs 2,000 keys and 20 forgeries per mode and adds Lynxer-160s (about 11 minutes).

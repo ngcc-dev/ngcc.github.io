@@ -1,8 +1,8 @@
 # NIST additional-signature subsite
 
-This directory independently builds `https://ngcc.dev/nist/`. It is deliberately
-absent from the main ngcc.dev navigation while the NIST additional-signature
-review is in progress.
+This directory independently builds `https://ngcc.dev/nist/`. It keeps its own
+header navigation separate from the main NGCC candidate pages, while the front
+page links to `/nist/` and `/nist/on-ramp.html`.
 
 The public source registry, report Markdown, classification policy, and
 reproduction references live in `ngcc-harness/nist/`. `/nist/` is the general
@@ -20,14 +20,14 @@ make clean                         # remove ../docs/nist only
 ```
 
 The parent site’s `make build` and `make check` invoke these targets after the
-main generator. The subsite generator owns only `docs/nist/`; it does not add a
-link to the main index or navigation.
+main generator. The subsite generator owns only `docs/nist/` and does not modify
+the main site's top navigation bar.
 
 Builds are written to a temporary sibling and replace `docs/nist/` only after
 all pages render successfully. The cleaner and builder reject output paths
 outside that exact directory. The checker uses a separate non-destructive
 fresh-build function for isolated temporary trees. Generated pages are public
-and indexable even though the main site does not currently link them.
+and indexable.
 
 The reproduction page always links to the `ngcc-dev/ngcc-harness` repository
 root. Until `HARNESS_REV` names a 40-character lowercase commit, individual

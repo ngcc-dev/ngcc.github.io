@@ -202,3 +202,84 @@ sh sign-25/reproduce_short_signature.sh
 ```
 
 The script checks the wrapper and `fp_decode` in all 16 source directories, then builds Level1-eff in both variants with `sign-25/reproduce_short_signature.c` and verifies a full-length, a one-byte-short and a one-byte signature placed before a `PROT_NONE` page. It needs GMP and runs in about 20 seconds.
+
+## sign-25-7: Every signature runs variable-time GMP arithmetic on the secret ideal and its norm
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: All sixteen instances (Levels 1, 2, 3 and 5; eff and sec; compressed and uncompressed), reference and optimized implementations, by source
+Discovery: Moderate
+Exploitation: Source-level branch and loop trace of the secret ideal and its norm, repeated in every signing attempt; no channel measured, no key recovery
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+
+Key generation picks the secret ideal's norm N_sk as a random prime (`sqisign/keygen.c:53,60`); it is not part of the public key. Every signing attempt calls `auxiliary_path` (`sqisign/sign.c:820` in Level1-eff), which calls `computing_mu` on the secret ideal (`:529`). That function inverts a value modulo N_sk and takes a square root modulo N_sk (`:466,469`). `ibz_invmod` is GMP's `mpz_invert` (`intbig.c:913–915`). `ibz_sqrt_mod_p` (`intbig.c:1048`) chooses its method by N_sk mod 4 and mod 8 (`:1093,1098`) and runs loops whose counts depend on the 2-adic valuation of N_sk − 1 and on the least non-residue modulo N_sk (`:1121,1127`). Its `mpz_powm` exponents are derived from N_sk. Every signature also intersects the commitment–challenge ideal with the conjugate of the secret ideal (`sqisign/sign.c:798–800` in Level1-eff). The intersection's Hermite normal form (`lattice.c:342`; `ibz_mat_4x8_hnf_core`, `dim4.c:265–296`) eliminates with `ibz_xgcd`, which is GMP's `mpz_gcdext` (`intbig.c:875–877`). All sixteen source directories contain these calls.
+
+The trace is fixed per key and repeats in every signature. A branch or timing observer learns N_sk mod 8, the 2-adic valuation of N_sk − 1 and the size of the least non-residue, together with GMP's inversion trace. No timing was measured and no key material was recovered. The specification makes no constant-time claim and notes that side-channel resistance of signing is hard to build (§1.2.2, physical p. 8). The inverse and square root have a local repair, but the Hermite normal form over the secret ideal does not: a constant-time version over fixed-width integers is a moderate rewrite, which sets the rating.
+
+Fix: Compute the secret-ideal intersection's Hermite normal form with constant-time fixed-width arithmetic, and use GMP's side-channel-silent `mpn_sec_invert` and a fixed square-root path (`mpz_powm_sec`, with a non-residue stored alongside the key).
+
+### Reproducing
+
+```sh
+sh sign-25/reproduce_secret_norm_arith.sh
+```
+
+This is a source witness. It checks the cited calls, including the Hermite normal form, in all sixteen directories and prints them; no timing is measured.
+
+## sign-25-8: A crafted public key keeps the compressed verifier in an endless basis search
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All eight compressed SQIsign2D2 instances (Levels 1, 2, 3 and 5; eff and sec), reference and optimized implementations by source, run on the reference libraries; the uncompressed verifiers reject the same keys promptly
+Discovery: Trivial
+Exploitation: Any public key whose curve coefficient is not a valid one, together with any signature, keeps sig_verify running on one core; the attacker must supply the public key; no forgery, disclosure or memory corruption
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+
+`public_key_from_bytes` decodes the curve coefficient and hint without checking the curve (`pack.c:190–205`), and `sig_verify` passes the key on unchanged (`sqisign/SIG_AlgorithmInstance.c:58–66`). In the compressed verifier the challenge comparison only updates `verif` (`sqisign/sign.c:1205` in Level1-eff). The function then always calls `ec_curve_to_basis_3(&B3, &pk->curve)` (`:1208`). That routine (`basis.c:339–449`) tries x = 1 + i·k for k = 1, 2, …, multiplies each rational point by (p+1)/3^b, and leaves its `while (1)` loops only when at most `POWER_OF_3` triplings reach the identity. Such a point is guaranteed only on the scheme's supersingular curves. On other curves the cleared point generally keeps an order prime to 3, and nothing bounds the loop. All sixteen source directories contain this code.
+
+We changed only the public key, using the libraries built with the candidate's release flags (`-O2 -DNDEBUG`). The honest key and signature verified in 0.05–0.81 s at all eight compressed instances; a changed message, and a signature whose curve coefficient was edited, were rejected. Public keys with the real part of A increased by one, with A = 3, or with A a random F_{p^2} element did not return within 5 s at Levels 1–3, or within 20–24 s at Level 5. This held with the honest signature and with an all-zero signature. A debugger stopped the call in `xTPL` under `ec_curve_to_basis_3`. The uncompressed instances rejected the same edited key within 0.05 s.
+
+No valid signature is needed; the loop uses one core and constant memory. An application that verifies signatures under keys received from others can be stalled by one crafted key. An honest key with a crafted signature does not trigger it.
+
+Fix: Validate public keys (for example, check that the decoded basis has full order) and bound the search, returning failure when it is exhausted. Return as soon as the challenge comparison fails.
+
+### Reproducing
+
+```sh
+python3 sign-25/reproduce_public_key_loop.py
+NGCC_LONG=1 python3 sign-25/reproduce_public_key_loop.py
+```
+
+The script checks the cited code in all sixteen directories and runs every case in a child process with a timeout, using the libraries in `sign-25/lib`. The default covers Level1-eff and Level2-eff in about 11 seconds; `NGCC_LONG=1` covers all eight levels in about 100 seconds.
+
+## sign-25-9: A torsion-basis hint that needs index 128 or more is encoded as 0 and cannot be decoded
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: All sixteen instances (Levels 1, 2, 3 and 5; eff and sec; compressed and uncompressed), reference and optimized implementations, and Algorithms 2.1 and 2.2 of the specification
+Discovery: Moderate
+Exploitation: No attacker action: about one honest 2^a basis in 2^58 (Level1-eff) to 2^70 (Level5-sec) gets hint index 0, and the signature, or in compressed mode every signature under such a public key, does not verify; no forgery
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+
+Algorithm 2.1 (physical p. 17) derives the 2^a-torsion basis from a search index h and sets h ← 0 when h ≥ 128 (lines 18–19). Algorithm 2.2 has no fallback. It decodes every h directly, as x_P = −A/(1 + i·h) when A is a square and x_P = h·A otherwise. For h = 0 this gives x_Q = −x_P − A = 0, or x_P = 0: the point (0, 0) of order 2. A verifier written from the specification therefore cannot rebuild the basis. The code encodes in the same way: `find_nA_x_coord` and `find_nqr_factor` return 0 when the index exceeds 127 (`basis.c:502,566`), and signing and key generation store the hint unchecked (`sqisign/sign.c:893,895,960` and `sqisign/keygen.c:150` in Level1-eff). Its decoder returns 0 for index 0 without writing the basis (`basis.c:638`). The four verifier calls ignore that result (`sqisign/sign.c:1054,1056,1141,1142` in Level1-eff) and continue with the unwritten basis.
+
+When A is a square, only indices b with 1 + b² a non-residue modulo p can succeed. Below 128 there are 57, 65, 60, 67, 64, 60, 60 and 69 of them at Level1-eff, Level1-sec, Level2-eff, Level2-sec, Level3-eff, Level3-sec, Level5-eff and Level5-sec. If each succeeds with probability one half, a basis falls back with probability about 2^-57 to 2^-69, or about 2^-127 when A is not a square. The 206 square-coefficient hints among 400 honest Level1-eff bases support that model: 103, 58, 23, 9, 7, 3 and 3 of them were at the first to seventh usable index. A signature carries two such hints when uncompressed and one when compressed, and about half the coefficients are squares. Over the 2^64 signatures a key must support, Level1-eff therefore expects about 128 (uncompressed) or 64 (compressed) honest signatures that do not verify. Level2-eff, Level3-sec and Level5-eff expect about 8–16, and the other levels at most one. A compressed public key falls back with probability about 2^-58 at Level1-eff, and then no signature under it verifies.
+
+No honest fallback was produced. Built with the release flags, the Level1-eff decoder returned 0 for index 0 on honest curves and left a pattern-filled basis untouched, and signatures with the index cleared were rejected.
+
+Fix: Specify and implement a decodable fallback (for example, resume the search at index 128 when the index is 0), and reject when decoding fails.
+
+### Reproducing
+
+```sh
+sh sign-25/reproduce_hint_fallback.sh
+NGCC_LONG=1 sh sign-25/reproduce_hint_fallback.sh
+```
+
+The script checks the cited code in all sixteen directories and the specification text, and counts the usable indices for the eight primes. It then builds Level1-eff in both modes with the release flags and `sign-25/reproduce_hint_fallback.c`, decodes index 0 on honest curves, and verifies honest and cleared-index signatures in child processes. It tabulates the hints of 24 signatures per mode (200 with `NGCC_LONG=1`). It needs GMP and takes about 15 seconds (30 with `NGCC_LONG=1`).

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-7</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-7</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve parameter sets of the AVX2 tree (run) and the AArch64 tree (identical api.hpp and faest.inc, checked in source); the reference tree is not affected</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Environment-fault and invalid-key witness: when vole_commit_data::alloc fails or key unpacking rejects an out-of-domain key, faest_sign returns false while crypto_sign discards the return value and returns 0 with unwritten caller memory in the signature suffix</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-7</code><br><small>source: <code>nist/FAEST/reproduce_faest_7.py</code> · SHA-256 <code class="digest">cc27cb66<wbr>a229c5ec<wbr>ac73bd44<wbr>654f0866<wbr>49f0ccaf<wbr>f024cd54<wbr>5643d068<wbr>bcad9980</code></small><br><small>24-directory source hash check and clean-checkout AVX2 faest_128f build with --wrap=aligned_alloc fault injection across all 7 allocation sites, out-of-domain secret-key test, and healthy/reference/repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-7-low-avx2-and-aarch64-crypto_sign-ignores-signing-failure-and-returns-unwritten-signature-bytes">FAEST-7 — Low: AVX2 and AArch64 crypto_sign ignores signing failure and returns unwritten signature bytes</h1>
+<h2 id="defect">Defect</h2>
+<p>In <code>Additional_Implementations/avx2</code> and <code>Additional_Implementations/aarch64</code>,
+<code>faest_sign</code> returns <code>bool</code> (<code>false</code> on failure) without writing the signature
+output buffer <code>signature_p = sm + mlen</code>:</p>
+<ul>
+<li><code>vole_commit_data&lt;P, false&gt;::alloc()</code>
+  (<code>vole_commit.hpp:104-155</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/vole_commit.hpp#L104</code>))
+  checks each of its seven <code>aligned_alloc</code> calls for <code>NULL</code> and returns
+  <code>std::unexpected(std::monostate{})</code>, causing <code>faest_sign</code> to return <code>false</code>
+  (<code>faest.inc:78-81</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest.inc#L78</code>);
+  in non-<code>-DNDEBUG</code> builds line 79 first hits <code>FAEST_ASSERT</code>, while separate
+  <code>aligned_alloc</code> calls in <code>one_tree_bavc::commit</code> and <code>one_tree_bavc::verify</code>
+  at <code>vector_com.inc:707,868</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/vector_com.inc#L868</code>)
+  are unchecked).</li>
+<li><code>faest_unpack_sk_and_get_pubkey</code> is checked at the entry of <code>faest_sign</code>
+  (<code>faest.inc:35-36</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest.inc#L35</code>))
+  to reject invalid secret keys whose first two OWF-key bits are <code>11</code>
+  (<code>faest_keys.inc:206-213</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest_keys.inc#L206</code>)).
+  Compounding this path, <code>secret_key&lt;P&gt;::unpack</code>
+  (<code>faest_keys.inc:148-151,170-173</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest_keys.inc#L148</code>))
+  writes <code>return {};</code> on a <code>std::expected&lt;secret_key&lt;P&gt;, std::monostate&gt;</code> return
+  type, which in C++23 default-constructs an <em>expected</em> value (<code>has_value() ==
+  true</code>) holding an uninitialized stack <code>secret_key&lt;P&gt;</code> rather than
+  <code>std::unexpected(std::monostate{})</code>.</li>
+<li><code>crypto_sign</code>
+  (<code>api.hpp:52-62</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/api.hpp#L52</code>))
+  sets <code>*smlen = mlen + FAEST_SIGNATURE_BYTES&lt;P&gt;</code> beforehand, discards the
+  <code>bool</code> return value of <code>faest_sign&lt;P&gt;(...)</code>, and unconditionally returns <code>0</code>,
+  violating <code>doc/NIST-API-notes.pdf</code> (<code>doc/NIST-API-notes.pdf</code>) (p. 1:
+  functions must return <code>0</code> on success and a negative value such as <code>-1</code> on
+  error, e.g., out of memory). The reference tree's <code>crypto_sign</code> forwards
+  <code>faest_*_sign</code>'s <code>int</code> return code
+  (<code>crypto_sign.c:29</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/crypto_sign.c#L29</code>)).</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_faest_7.py</code> checks pinned SHA-256 hashes across all 24 AVX2 and
+AArch64 directories (<code>api.hpp</code>, <code>faest.inc</code>, <code>vole_commit.hpp</code>, and
+<code>faest_keys.inc</code>), builds unmodified <code>Additional_Implementations/avx2/faest_128f</code>
+(<code>g++ -std=c++23 -O2 -march=haswell -maes -mpclmul -DNDEBUG</code>) with
+<code>-Wl,--wrap=aligned_alloc</code> and a <code>0xA5</code>-prefilled output buffer <code>sm</code>, and runs:</p>
+<ol>
+<li><strong>Healthy control:</strong> with <code>aligned_alloc</code> succeeding on an honest keypair,
+   <code>crypto_sign</code> returns <code>0</code> and <code>crypto_sign_open</code> returns <code>0</code>.</li>
+<li><strong>Forced <code>NULL</code> on each of the 7 <code>vole_commit_data::alloc</code> calls (<code>k = 1..7</code>):</strong>
+   <code>crypto_sign</code> returns <strong><code>0</code></strong> with <code>*smlen == mlen + CRYPTO_BYTES</code> (<code>5186</code>),
+   while all <code>5170</code> signature bytes at <code>sm + mlen</code> remain untouched <code>0xA5</code>
+   canary bytes (<code>crypto_sign_open</code> rejects <code>-1</code>).</li>
+<li><strong>Out-of-domain secret key (<code>(sk[16] &amp; 3) == 3</code>) with healthy allocator:</strong>
+   unmodified <code>crypto_sign</code> returns <strong><code>0</code></strong> with <code>*smlen == 5186</code> and a
+   non-verifying output (<code>crypto_sign_open</code> returns <code>-1</code>) because <code>return {};</code>
+   yields <code>has_value() == true</code> on an uninitialized <code>secret_key&lt;P&gt;</code>; fixing
+   <code>return {};</code> alone to <code>return std::unexpected(std::monostate{});</code> makes
+   <code>faest_sign</code> return <code>false</code> at <code>faest.inc:36</code>, where unmodified <code>api.hpp</code>
+   still returns <strong><code>0</code></strong> with all <code>5170</code> signature bytes untouched <code>0xA5</code>.</li>
+<li><strong>Repaired temporary copy</strong> (<code>if (!faest_sign&lt;P&gt;(...)) return -1;</code> in
+   <code>api.hpp</code>, plus <code>std::unexpected</code> in <code>faest_keys.inc</code>): returns <strong><code>-1</code></strong> on
+   all 7 allocation-failure points and on the out-of-domain secret key, and
+   returns <code>0</code> with a verifying signature on the healthy path.</li>
+</ol>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: ignored signing failure returning <code>0</code> with
+unwritten caller memory (or uninitialized-key output) in the signature buffer.
+The allocation trigger is a local resource fault and the invalid-key trigger
+requires a malformed secret key outside honest <code>crypto_sign_keypair</code>. Only
+<code>avx2/faest_128f</code> was executed; <code>aarch64</code> and the other 11 parameter sets share
+byte-identical <code>api.hpp</code>, <code>faest.inc</code>, <code>vole_commit.hpp</code>, and <code>faest_keys.inc</code>.</p>
+<p>Check <code>faest_sign</code>'s return value in <code>api.hpp</code> (setting <code>*smlen</code> only on
+success and returning <code>-1</code> on failure), return <code>std::unexpected(std::monostate{})</code>
+from <code>secret_key&lt;P&gt;::unpack</code>, and check <code>aligned_alloc</code> in <code>vector_com.inc</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_7.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-7
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

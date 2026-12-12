@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-14</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-14</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>All six odd-characteristic Table 6 alternative parameter sets (Alternatives A through F, q in {11, 13, 19}, specification Algorithms 17, 20, and 21 and Additional_Implementations/generic); the nine recommended q = 16 parameter sets are unaffected</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>From any valid signature (X, salt) with X != 0 on an odd-q alternative set, anyone can compute (-X mod q, salt), a byte-distinct, canonically packed valid signature on the same message; no fresh-message forgery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; related TSUOV homogeneous negation report in NGCC by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-14</code><br><small>source: <code>nist/SNOVA/reproduce_snova_14.py</code> · SHA-256 <code class="digest">0faf5a7c<wbr>549a4995<wbr>2a300782<wbr>9c54b85c<wbr>0c02b47f<wbr>ec918f09<wbr>e9bb10aa<wbr>c60dbb07</code></small><br><small>clean-checkout REF and OPT generic builds across all six odd-q Table 6 alternatives A through F confirming public-only (-X mod q, salt) acceptance, with message-flip, partial-negation, and 2*X mod q controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-14-low-homogeneous-verification-map-accepts-negated-signatures-in-the-odd-characteristic-alternatives">SNOVA-14 — Low: Homogeneous verification map accepts negated signatures in the odd-characteristic alternatives</h1>
+<h2 id="result">Result</h2>
+<p>In <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">SNOVA-spec.pdf</a> Algorithm 21 (physical p. 28), signature
+verification unpacks <code>sig = sig_b || salt</code> into <code>n = v + o</code> matrices
+<code>X = (X_0, ..., X_{n-1}) in (F_q^{l x r})^n</code> via Algorithm 20 (checking
+canonical base-<code>q</code> block encoding) and evaluates</p>
+<pre><code class="language-text">D*_{i',a,b}(X) = X^T * (S^{tensor n})^a * P_{i'} * (S^{tensor n})^b * X
+P*_i(X)        = sum_{alpha, a, b} A_{i,alpha} * q_{i,alpha,1}[a] * D*_{i',a,b}(X) * q_{i,alpha,2}[b] * B_{i,alpha}
+</code></pre>
+<p>comparing the flattened entries of <code>P*_i(X)</code> against
+<code>hash_d = Hash(pk_d || Hash(msg) || salt)</code>. Neither signing (Algorithm 17,
+physical p. 25) nor verification (Algorithms 20–21, physical p. 28) imposes a
+sign-canonicalization rule on <code>X</code> (unlike QR-UOV's specification), and <code>P*_i</code>
+contains no linear term in <code>X</code>. Consequently <code>P*_i</code> is homogeneous of degree 2:</p>
+<pre><code class="language-text">P*_i(-X) = (-1)^2 * P*_i(X) = P*_i(X).
+</code></pre>
+<ul>
+<li><strong>Recommended <code>q = 16</code> parameter sets (Table 5, physical p. 29):</strong> over
+  <code>GF(2^4)</code>, additive negation is the identity (<code>-X = X</code>), so this symmetry
+  produces no second signature.</li>
+<li><strong>Odd-characteristic alternatives A through F (Table 6, physical p. 30;
+  extracted in <span class="citation-path">alternative-parameters.csv</span>):</strong> over
+  prime fields <code>F_q</code> with <code>q in {11, 13, 19}</code>, <code>-u = (q - u) mod q != u</code> for
+  every nonzero coordinate <code>u in F_q^*</code>. Because <code>salt</code> is outside <code>X</code> and
+  <code>hash_d</code> depends only on <code>(pk, msg, salt)</code>, unpacking any valid signature
+  <code>(X, salt)</code> with <code>X != 0</code>, replacing each coordinate <code>u</code> by <code>(q - u) mod q</code>,
+  and re-encoding canonically via Algorithm 1 (<code>compress_gf</code>) yields a
+  byte-distinct, canonically encoded signature <code>(-X mod q, salt)</code> accepted by
+  <code>crypto_sign_open</code> for the same public key and message without the secret key.</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks pinned SHA-256 digests of <code>SNOVA-spec.pdf</code>,
+<code>alternative-parameters.csv</code>, and <code>Additional_Implementations/generic</code>
+(<code>snova.h</code>, <code>sign.c</code>, <code>snova_ref.c</code>, <code>snova_opt.c</code>, <code>snova_opt_q_r.c</code>, and
+<code>snova_opt_q_s.c</code>), compiles both <code>REF</code> (<code>snova_ref.c</code>) and <code>OPT</code>
+(<code>snova_opt_q_r.c</code> for rectangular A, C, D, E, F; <code>snova_opt_q_s.c</code> for square
+B) builds of all six odd-<code>q</code> alternatives, and signs a fresh ephemeral message
+on each set:</p>
+<ul>
+<li>On all six sets (<code>A</code>: <code>q=19</code>, <code>B</code>: <code>q=13</code>, <code>C</code>: <code>q=11</code>, <code>D</code>: <code>q=19</code>,
+  <code>E</code>: <code>q=19</code>, <code>F</code>: <code>q=19</code>), <code>(-X mod q, salt)</code> computed from the public
+  signature bytes alone is byte-distinct from <code>(X, salt)</code> and is accepted (<code>0</code>,
+  recovering the exact message) by unmodified <code>crypto_sign_open</code> in both <code>REF</code>
+  and <code>OPT</code> builds.</li>
+<li>Controls on every set (<code>REF</code> and <code>OPT</code>): flipping 1 bit of the message is
+  rejected (<code>-1</code>); negating only the first matrix block <code>X_0</code> is rejected
+  (<code>-1</code>); and scaling by <code>2 * X mod q</code> (<code>2^2 != 1 mod q</code>) is rejected (<code>-1</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design: under security/methodology.md (<code>security/methodology.md</code>),
+an efficient public transformation producing a distinct valid signature on an
+already signed message is Medium when it affects a submission's recommended
+parameter sets (as in <a href="SQIsign-1.html">SQIsign-1</a>), even when SUF-CMA
+is unclaimed. Here all nine recommended <code>q = 16</code> parameter sets have
+characteristic 2 (<code>-X = X</code>) and are immune; the non-uniqueness is confined to
+the six Table 6 odd-characteristic alternative sets, placing it on the
+alternative-set tier alongside <a href="SNOVA-7.html">SNOVA-7</a> (<code>Low</code>). No fresh message
+can be forged by this symmetry.</p>
+<p>If odd-characteristic SNOVA parameter sets are retained and non-malleable
+signatures are desired, require the first nonzero coordinate of <code>X</code> in
+Algorithms 17 and 20 to lie in <code>{1, ..., (q - 1) / 2}</code> and negate <code>X</code> during
+signing when needed.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_14.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-14
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

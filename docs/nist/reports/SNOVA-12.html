@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-12</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-12</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Default build (ARCH=x86_avx2, GFNI=0, SNOVA_WRAPPER_STACK=1) of all twelve recommended Category I and III directories in Additional_Implementations/AVX2 (rct_verify_avx2.h:91), plus ARCH=ref and ARCH=portable_opt (rct_verify_scalar.h:10,21), RCT_TILE4_PREBAKE=1 (rct_verify_tile4.h:175), and odd-q AVX2 paths</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>In a multithreaded process verifying concurrently under two public keys, honest signatures are rejected and a public-key-only crafted attacker key makes crypto_sign_open accept a keyless fresh-message signature under the victim's public key; single-threaded verification is unaffected</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; static verifier-buffer race pattern in NGCC TSUOV by LK-PQC-Hunter</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-12</code><br><small>source: <code>nist/SNOVA/reproduce_snova_12.py</code> · SHA-256 <code class="digest">0a25b2f2<wbr>e20cc91d<wbr>b8d42774<wbr>b256056e<wbr>d9cc9fe7<wbr>5c6da68f<wbr>602c498e<wbr>6486fdcf</code></small><br><small>12-directory AVX2 source check and clean-checkout SNOVA_I_K default AVX2 build with concurrent honest-key rejection and public-key-only GF(2)-crafted cross-key fresh-message race forgery, plus single-threaded, 1-bit-flipped, and RCT_SCRATCH-repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-12-medium-shared-static-verifier-buffer-in-the-avx2-tree-rejects-honest-signatures-and-permits-cross-key-race-forgeries">SNOVA-12 — Medium: Shared static verifier buffer in the AVX2 tree rejects honest signatures and permits cross-key race forgeries</h1>
+<h2 id="defect">Defect</h2>
+<p>The <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> codebases enable stack-local
+scratch state by default (<code>WRAPPER_STACK ?= 1</code> at
+<code>makefile:142-143</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/makefile#L142</code>),
+passing <code>-DSNOVA_WRAPPER_STACK=1</code>). Under <code>SNOVA_WRAPPER_STACK=1</code>,
+<code>snova_rect.h:22-26</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L22</code>)
+expands <code>RCT_SCRATCH</code> to empty so scratch arrays are automatic stack locals, and
+<code>snova_crypto_sign_open</code>
+(<code>snova_rect_api.h:29-44</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L29</code>))
+places the expanded public key <code>pkx_l</code> on the caller's stack.</p>
+<p>In the non-GFNI <code>l = 4</code> AVX2 verification kernel <code>rct_vf_contract_nonaq</code>
+(<code>rct_verify_avx2.h:86-175</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_verify_avx2.h#L86</code>)),
+line 91 omits <code>RCT_SCRATCH</code>:</p>
+<pre><code class="language-c">static uint16_t rct_vf_ppair[SNOVA_m1 * SNOVA_n * SNOVA_n * 8];
+RCT_SCRATCH _Alignas(32) uint16_t rct_vf_wpair[SNOVA_n * SNOVA_l * 16];
+</code></pre>
+<p>Lines 92 (<code>rct_vf_wpair</code>) and 126 (<code>sum_t0</code>) use <code>RCT_SCRATCH</code>, whereas
+<code>rct_vf_ppair</code> (81,920 bytes on <code>SNOVA_I_K</code>) is unconditionally a single
+process-wide mutable <code>static</code> buffer. Every Category I and III directory in
+<code>Additional_Implementations/AVX2</code> (<code>SNOVA_{I,III}_{K,B,S}</code> and their <code>_AES</code>
+counterparts — twelve of the eighteen directories benchmarked in
+<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">SNOVA-spec.pdf</a> Table 7, physical p. 31) configures
+<code>ARCH=x86_avx2</code>, <code>GFNI=0</code>, and <code>SNOVA_L=4</code> in
+<code>snova_config.mk:1-6</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/snova_config.mk#L1</code>),
+so <code>RCT_VF_AQ == 0</code>, <code>RCT_VF_JOG == 0</code>, and <code>RCT_VF_MTK2 == 1</code>, routing every
+<code>crypto_sign_open</code> call through <code>rct_vf_contract_nonaq</code>. (By default,
+<code>Additional_Implementations/GFNI</code> sets <code>GFNI=1</code> -&gt; <code>RCT_VF_AQ=1</code>, and the six
+Category V <code>l = 5</code> sets select <code>RCT_VF_JOG=1</code>, avoiding line 91 unless built
+with <code>GFNI=0</code> on <code>l = 4</code>.)</p>
+<p>Several non-default paths in the same <code>src/</code> tree have the same missing
+<code>RCT_SCRATCH</code> defect even under <code>SNOVA_WRAPPER_STACK=1</code>:</p>
+<ul>
+<li><code>ARCH=ref</code> and <code>ARCH=portable_opt</code> (<code>rct_vf_contract_ref</code> in
+  <code>rct_verify_scalar.h:10,21</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/generic/rct_verify_scalar.h#L10</code>))
+  declare <code>static gf_t whipped_sig[...]</code> and <code>static gf_t sum_t0[...]</code>.</li>
+<li><code>RCT_TILE4_PREBAKE=1</code>
+  (<code>rct_verify_tile4.h:175</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_verify_tile4.h#L175</code>))
+  stores prebaked public-key tables in <code>static uint8_t rct_t4_qall[...]</code>.</li>
+<li>The odd-<code>q</code> AVX2 kernels declare mutable <code>static</code> scratch buffers in
+  <code>rct_oddq_avx2.h:115-116,160,177</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_oddq_avx2.h#L115</code>),
+  <code>rct_verify_oddq.h:7,9,105</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_verify_oddq.h#L7</code>),
+  and
+  <code>rct_sign_oddq.h:126-804</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_sign_oddq.h#L126</code>).</li>
+</ul>
+<h3 id="cross-key-verification-substitution">Cross-key verification substitution</h3>
+<p>In <code>snova_crypto_sign_open</code>, <code>rct_pk_expand(&amp;pkx_l, pk_A)</code> stores <code>pk_A</code>'s
+48-byte public-key hash <code>pkx_l.pk_hash = SHAKE256(pk_A)</code> on the thread's own
+stack. Inside <code>rct_vf_contract_nonaq</code>, lines 98–113 pack all
+<code>m1 * n * n</code> blocks of <code>pkx-&gt;P</code> into the shared <code>rct_vf_ppair</code>, and lines
+125–175 read <code>rct_vf_ppair</code> sequentially across <code>mi = 0 .. m1 - 1</code> to compute
+<code>hash_in_GF</code>, which <code>rct_verify</code>
+(<code>snova_rect_verify.h:178-190</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_verify.h#L178</code>))
+compares against <code>expand_gf(SHAKE256(pkx_l.pk_hash || SHAKE256(m) || salt))</code>.</p>
+<p>For any fixed target public key <code>pk_A = seed_A || P22_A</code>, fresh message <code>m*</code>,
+and fixed non-degenerate candidate <code>(X*, salt*)</code>, choosing a second public key
+<code>pk_C = seed_A || P22_C</code> with the same 16-byte <code>seed_A</code> makes <code>P11</code>, <code>P12</code>,
+<code>P21</code>, and <code>ABQ</code> identical to <code>pk_A</code>'s. Over <code>GF(16)</code>, the verifier output
+<code>hash_in_GF</code> at <code>X*</code> is then an <code>F_2</code>-affine function of the <code>P22_C</code> nibbles
+(<code>96</code> <code>GF(16)</code> nibbles = <code>384</code> <code>F_2</code> equations in <code>720</code> nibbles = <code>2,880</code> bits
+on <code>SNOVA_I_K</code>, full rank <code>384</code>; varying only the last 150 nibbles in
+<code>mi in {3, 4}</code> already has full rank <code>384</code> while leaving the first 80% of
+<code>rct_vf_ppair</code> identical to <code>pk_A</code>). Whenever another thread verifying under
+<code>pk_C</code> overwrites the tail of <code>rct_vf_ppair</code> before <code>pk_A</code>'s thread reaches
+<code>mi = 3</code>, <code>crypto_sign_open(..., pk_A)</code> evaluates <code>P22_C</code> against <code>pk_A</code>'s
+stack-local <code>pk_hash</code> and returns <code>0</code> (<code>Accept</code>) on <code>(X*, salt*, m*)</code> without
+<code>sk_A</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks pinned SHA-256 hashes across all twelve Category I and III
+<code>Additional_Implementations/AVX2</code> directories, compiles unmodified
+<code>Additional_Implementations/AVX2/SNOVA_I_K</code> with its <code>snova_config.mk</code> and
+<code>makefile</code> flags, solves a <code>384 x 600</code> <code>F_2</code> linear system from <code>pk_A</code> alone for
+the last 150 <code>P22</code> nibbles on an ephemeral fresh message, and runs four checks:</p>
+<ul>
+<li><strong>Single-threaded baseline:</strong> <code>crypto_sign_open</code> accepts an honest signature
+  under <code>pk_A</code> and rejects the race candidate <code>(X*, salt*, m*)</code> in <code>0 / 500</code>
+  calls.</li>
+<li><strong>Concurrent honest-key race (4 threads):</strong> verifying valid signatures under
+  <code>pk_A</code> concurrently with an independent honest key <code>pk_B</code> causes <code>pk_A</code>
+  verifications of its own valid signature to fail repeatedly (e.g.,
+  <code>621 / 1,500</code> rejections), while the race candidate is still rejected
+  (<code>0 / 1,500</code>).</li>
+<li><strong>Concurrent crafted-key race (4 threads):</strong> verifying concurrently with
+  <code>pk_C</code> makes unmodified <code>crypto_sign_open(..., pk_A)</code> accept the keyless
+  fresh-message candidate <code>(X*, salt*, m*)</code> (<code>&gt; 0 / 2,000</code> calls, e.g.,
+  <code>549 / 2,000</code>, recovering the exact message bytes), while a 1-bit-altered
+  message control is rejected in <code>0 / 2,000</code> calls.</li>
+<li><strong>Repaired control:</strong> a temporary copy replacing <code>static</code> at
+  <code>rct_verify_avx2.h:91</code> with <code>RCT_SCRATCH _Alignas(32)</code> records <code>0 / 1,500</code>
+  honest verification failures and <code>0 / 2,000</code> race-candidate acceptances under
+  the identical 4-thread workload.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Medium / Confirmed / Implementation: NIST's C API notes do not mandate thread
+safety and single-threaded EUF-CMA verification is unaffected, so this is not a
+single-threaded EUF-CMA break. However, in the default <code>SNOVA_WRAPPER_STACK=1</code>
+configuration specifically structured to place verifier state on the stack, a
+single forgotten <code>RCT_SCRATCH</code> qualifier causes concurrent multi-key
+verification both to reject valid signatures and to accept keyless fresh-message
+candidates when an untrusted public key is verified concurrently in the same
+process.</p>
+<p>Qualify <code>rct_vf_ppair</code> at <code>rct_verify_avx2.h:91</code> with
+<code>RCT_SCRATCH _Alignas(32)</code>, and apply <code>RCT_SCRATCH</code> consistently to the scratch
+arrays in <code>rct_verify_scalar.h</code>, <code>rct_verify_tile4.h</code>, and the odd-<code>q</code> AVX2
+headers.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_12.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-12
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-13</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-13</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Signing in Reference_Implementation, Additional_Implementations/broadwell, and Additional_Implementations/arm64 for p324_3, p500_27, and p664_17 (shared sign.c, quaternion/ref, and mp/ref; p500_27 isolated arithmetic physically measured by CPA)</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Published multi-trace Cortex-M4 CPA extraction of M_sk and I_sk = (N_sk, x_sk, y_sk) on isolated Round-3 p500_27 matrix/CRT routines (~3,136 traces across 1,024 challenges) coupled with classical polynomial-time signing-key reconstruction; local reproduction verifies all five C leakage targets across ref/broadwell/arm64 and executes end-to-end key reconstruction and fresh-message forgery from (pk, I_sk) and from 2-saturated I_sk cap I_chl on unmodified p324_3</td></tr><tr><th>Remediation</th><td>Architectural</td></tr><tr><th>Credit</th><td>Power analysis and polynomial-time quaternion ideal-reconstruction algorithms by Won Kim, Jaeho Jeon, JeongHwan Lee, Suseong Lee, Young-Sik Kim, and Changmin Lee (ePrint 2026/2508); three-tree source verification and local ideal-to-key reconstruction reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-13</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_13.py</code> · SHA-256 <code class="digest">e0b926e5<wbr>133bb781<wbr>9a2607f8<wbr>f04646c0<wbr>58228994<wbr>3e5b79f4<wbr>f4cdc8cb<wbr>3248d671</code></small><br><small>three-tree 91-file source check and clean-checkout reference p324_3 build executing Algorithm 3 key reconstruction from (pk, I_sk) and Algorithm 4 2-saturation of I_sk cap I_chl with fresh-message forgery and negative controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-13-high-unmasked-quaternion-signing-arithmetic-enables-cpa-secret-ideal-extraction-and-polynomial-time-key-reconstruction">SQIsign-13 — High: Unmasked quaternion signing arithmetic enables CPA secret-ideal extraction and polynomial-time key reconstruction</h1>
+<p>Won Kim, Jaeho Jeon, JeongHwan Lee, Suseong Lee, Young-Sik Kim, and Changmin
+Lee (<em>"Power Analysis on SQIsign via Ideal Reconstruction from Quaternion
+Leakages"</em>, <a href="https://eprint.iacr.org/2026/2508">ePrint 2026/2508</a>) identify
+five unmasked operand-leakage points in the Round-3 SQIsign signing procedure,
+prove classical polynomial-time (and partial-MSB meet-in-the-middle) ideal-to-key
+reconstruction algorithms for each, and physically extract the complete secret
+matrix <code>M_sk</code> and secret inert ideal <code>I_sk = (N_sk, x_sk, y_sk)</code> of a <code>p500_27</code>
+key by correlation power analysis (CPA) on an ARM Cortex-M4 target.</p>
+<h2 id="context-and-constant-time-boundary">Context and constant-time boundary</h2>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Chapter 7</a> (physical page 100) and <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 8.5</a>
+(physical pages 111–112) explicitly disclaim an overall constant-time signer:
+only <code>gf</code>, <code>ec</code>, <code>hd</code>, and the lattice-reduction routines are designated as
+constant-time work, while <code>mp</code>, <code>quaternion</code>, and <code>id2iso</code> are excluded (and
+suppressed in
+<code>ct-quaternion.supp:1</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/test/ct-quaternion.supp#L1</code>),
+as documented in
+<code>README.md:100</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/README.md#L100</code>)
+and constant_time.md (<code>SQIsign/constant_time.md</code>)), and no power or electromagnetic
+masking is claimed. Because the submission makes no power-analysis or full
+signing constant-time claim, <code>Critical</code> does not apply under the project
+evaluation methodology.</p>
+<p>All three submitted implementation trees (<code>Reference_Implementation</code>,
+<code>Additional_Implementations/broadwell</code>, and <code>Additional_Implementations/arm64</code>)
+replace only finite-field backends and ship byte-identical copies of every file
+under <code>src/signature/ref/</code>, <code>src/quaternion/ref/</code>, and <code>src/mp/ref/</code> (including
+the Cortex-M4 <code>pqm4</code> export noted in Section 7.6). Unlike
+<a href="SQIsign-2.html">SQIsign-2</a> (<code>Low / Confirmed / Side-channel</code>), which records an
+unmeasured digital control-flow trace through variable-time <code>ibz_invmod</code> on the
+randomized per-signature response norm <code>ideal_skchall.norm</code> at
+<code>sign.c:331</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L331</code>),
+this report covers physical Hamming-weight/value power leakage of long-term and
+per-signature quaternion operands together with polynomial-time algebraic
+signing-key reconstruction.</p>
+<h2 id="primary-end-to-end-recovery-path-vuln-1-31-51">Primary end-to-end recovery path (<code>Vuln 1</code>, §§3.1, 5.1)</h2>
+<p>During signing, two consecutive unmasked steps combine the public challenge
+scalar <code>a_chl</code> with long-term secret-key components:</p>
+<ol>
+<li><strong>Secret basis-change matrix evaluation:</strong>
+   <code>compute_challenge_ideal_signature</code>
+   (<code>sign.c:46</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L46</code>))
+   calls <code>ibz_mat_2x2_eval(&amp;vec, &amp;sk-&gt;mat_BAcan_to_BA0_two, &amp;vec)</code>
+   (<code>dim2.c:42-58</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/dim2.c#L42</code>)),
+   multiplying the static secret matrix <code>M_sk</code> by <code>(1, a_chl)^T</code> via unmasked
+   limb additions and schoolbook multiplications in <code>ibz_add</code>, <code>ibz_sub</code>, and
+   <code>ibz_mul</code>
+   (<code>mp.c:383-466</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/lvlx/mp.c#L383</code>)).</li>
+<li><strong>Secret-ideal CRT recombination:</strong>
+   <code>quat_response_element</code>
+   (<code>protocol.c:29</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/protocol.c#L29</code>))
+   calls <code>quat_ideal_intersect_O0</code>
+   (<code>ideal.c:497-498</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/ideal.c#L497</code>)),
+   which invokes <code>ibz_crt</code>
+   (<code>mp.c:2367-2391</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/lvlx/mp.c#L2367</code>))
+   to combine the challenge-derived residue <code>r_chl mod q</code> (<code>q = 2^lambda</code> or
+   <code>2^(lambda-1)</code>) with <code>r_sk in {x_sk, y_sk}</code> modulo <code>N_sk</code> from the static
+   secret inert ideal <code>I_sk = (N_sk, x_sk, y_sk)</code> as
+   <code>r = r_chl + q * ((r_sk - r_chl) * u mod N_sk)</code> with <code>u = q^-1 mod N_sk</code>.</li>
+</ol>
+<p>In §5.1 of <a href="https://eprint.iacr.org/2026/2508">ePrint 2026/2508</a>, the unmodified
+Round-3 <code>p500_27</code> (<code>lambda = 192</code>, 32-bit limbs) matrix and CRT routines were
+compiled for an STM32F4 Cortex-M4 (<code>7.3636 MHz</code> on CW308, ChipWhisperer capture
+at <code>29.4545 MS/s</code>, 25.09 dB gain), with signing operands streamed from an
+honest host into GPIO-triggered execution windows for one target key:</p>
+<ul>
+<li>Non-profiled 32-bit Hamming-weight CPA over <code>1,024</code> matrix traces recovered
+  every limb of <code>M_sk</code> via carry propagation across challenge words.</li>
+<li>Using <code>M_sk</code> to predict <code>r_chl</code>, CPA over <code>2,112</code> CRT traces (<code>1</code> per
+  coordinate across <code>1,024</code> challenges plus <code>32</code> disjoint held-out challenges)
+  recovered every bit of <code>x_sk</code> (256 bits), <code>y_sk</code> (256 bits), <code>u</code>, and — via
+  the inert-ideal norm congruence <code>x_sk^2 + y_sk^2 + y_sk + (p + 1)/4 = 0 (mod N_sk)</code>
+  — the 257-bit prime norm <code>N_sk</code> (sum of <code>|r| = 116.806</code> over <code>136</code> held-out
+  events vs <code>25.061</code> shifted-window and <code>&lt;= 80.895</code> permutation controls).</li>
+<li>Given <code>(pk, I_sk)</code> alone, <code>Algorithm 3</code> (<code>RecoverSecretKey</code>, §3.1.2) runs
+  <code>IdealToIsogeny(I_sk)</code> (<code>dim2id2iso_arbitrary_isogeny_evaluation</code>), checks
+  <code>E_I == E_pk</code>, decodes <code>B_pk = TorsionBasisFromHint(E_pk, lambda + 2, hint_pk)</code>
+  (<code>ec_curve_to_basis_2f_from_hint</code>), evaluates
+  <code>ChangeOfBasis(E_pk, lambda + 2, B_I, B_pk)</code>
+  (<code>id2iso_change_of_basis_matrix_tate</code>), reduces modulo <code>2^lambda</code>, and
+  applies <code>NormalizeMatrix</code> (<code>ibz_mat_2x2_normalize</code>) to reconstruct a complete,
+  valid <code>secret_key_t</code> in classical polynomial time.</li>
+</ul>
+<h2 id="supporting-quaternion-and-sublattice-surfaces-vuln-25-3253">Supporting quaternion and sublattice surfaces (<code>Vuln 2</code>–<code>5</code>, §§3.2–5.3)</h2>
+<p>The paper analyzes four further signing intermediates and evaluates profiled
+Cortex-M4 leakage on GPIO-isolated routines (<code>STM32F303</code> at <code>7.37 MHz</code> for
+<code>Vuln 2</code>–<code>3</code>; <code>STM32F415</code> at <code>7.3846 MHz</code> with <code>250 MS/s</code> PicoScope on <code>p324_3</code>
+for <code>Vuln 4</code>–<code>5</code>), none of which achieved physical key recovery:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Surface</th>
+<th>Submitted C target</th>
+<th>Algebraic recovery path</th>
+<th>Physical Cortex-M4 outcome</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Vuln 2</code> (§§3.2.1, 4.1, 5.2.1): intersection <code>I_sk cap I_chl</code></td>
+<td><code>quat_ideal_intersect_O0</code> (<code>ideal.c:466-502</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/ideal.c#L466</code>))</td>
+<td><code>Algorithm 4</code> 2-saturation <code>Sat_2(I_sk cap I_chl; O_0)</code> (multiplying by <code>1 - i</code> if <code>v_2(nrd) = lambda - 1</code>) recovers <code>I_sk</code> in classical poly-time; <code>Algorithm 8</code> completes partial MSBs</td>
+<td>Materialized <code>(x, y)</code> showed no value SNR (<code>z &lt; 1.5</code>, <code>GE ~ 128</code>); bit-linear templates on <code>setter</code> Gaussian multiply (<code>ideal.c:466</code>) recovered only 1 low byte (8 bits, <code>GE = 0.5</code> at <code>N = 40</code> for 16-bit <code>-O0</code>, <code>1.3</code> for 32-bit <code>-O0</code>, <code>6.3</code> for 16-bit <code>-Os</code>); <code>0</code> keys</td>
+</tr>
+<tr>
+<td><code>Vuln 3</code> (§§3.2.2, 5.2.2): prime-norm <code>J_t ~ I_sk cap I_chl</code></td>
+<td><code>quat_ideal_create_O0_inert_odd</code> (<code>ideal.c:115-128</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/ideal.c#L115</code>)) and <code>ibz_probab_prime</code> (<code>mp.c:2830-2855</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/lvlx/mp.c#L2830</code>))</td>
+<td><code>Algorithm 5</code> composes <code>phi_{J_t}</code> with dual public challenge <code>hat{phi}_chl</code> (<code>ker(hat{phi}_chl o phi_{J_t})</code>) to recover a signing-equivalent ideal <code>~ I_sk</code> in classical poly-time</td>
+<td>1-cycle generator-parity shift (<code>|r| = 0.82-0.83</code>), <code>ibz_probab_prime</code> top-limb bit-length leak (<code>|r| = 0.60</code>, low limbs <code>|r| &lt;= 0.11</code>), and <code>~11.0-11.5</code> of 32 low bits on 40 artificially repeated <code>J_t</code> traces (<code>nrd(J_t)</code> unrecovered); <code>0</code> keys</td>
+</tr>
+<tr>
+<td><code>Vuln 4</code> (§§3.3.1, 4.2.1, 5.3.1): conjugated witness <code>alpha_t</code></td>
+<td><code>quat_alg_conj</code> (<code>algebra.c:168-175</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/algebra.c#L168</code>)) -&gt; <code>ibz_neg</code> (<code>mp.c:469-480</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/lvlx/mp.c#L469</code>))</td>
+<td><code>Algorithm 6</code> (<code>N_sk = odd(nrd(alpha_t)/nrd(J_t))</code>, <code>InertGenToIdealOdd</code>) + <code>Algorithm 9</code> partial-MSB completion; additionally requires <code>nrd(J_t)</code> or Shor's quantum factoring of <code>nrd(alpha_t)</code></td>
+<td>Single-trace <code>p324_3</code> TVLA <code>max |t| = 9.92</code> (<code>7.6% &gt; 4.5</code>); templates/MLPs recovered signs (<code>100%</code>) and limb HWs (<code>26.6-28.6%</code>), but <code>0%</code> MSB prefix (<code>T = 1..8</code>) gain over baseline; <code>0</code> keys</td>
+</tr>
+<tr>
+<td><code>Vuln 5</code> (§§3.3.2, 4.2.2, 5.3.2): response quaternion <code>alpha_rsp</code></td>
+<td><code>quat_lattice_sample_from_ball</code> (<code>lattice.c:230</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/lattice.c#L230</code>)) -&gt; <code>ibz_mat_4x4_eval</code> (<code>dim4.c:344-362</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/dim4.c#L344</code>))</td>
+<td><code>Algorithm 7</code> (<code>InertGenToIdealOdd(nrd(J_t), bar{alpha}_rsp)</code> -&gt; <code>Algorithm 5</code>) + <code>Algorithm 10</code> completion via public <code>q_rsp</code>; requires <code>nrd(J_t)</code> or Shor's quantum factoring of <code>nrd(alpha_rsp)</code></td>
+<td>Single-trace <code>p324_3</code> TVLA <code>max |t| = 25.62</code> (<code>17.9% &gt; 4.5</code>); templates/MLPs recovered signs (<code>99.75-99.95%</code>) and limb HWs (<code>50-58%</code> MLP, <code>~9.0</code> bits mutual info), but <code>0%</code> MSB prefix (<code>T = 1..8</code>) gain over baseline; <code>0</code> keys</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="evidence">Evidence</h2>
+<p>The local reproducer checks the pinned specification and C sources across all
+three implementation trees and compiles the unmodified <code>p324_3</code> reference
+library with a small C driver calling the submitted quaternion, <code>id2iso</code>, and
+signing routines:</p>
+<ul>
+<li><strong>Three-tree source identity:</strong> <code>sign.c</code>, <code>keygen.c</code>, <code>dim2.c</code>, <code>protocol.c</code>,
+  <code>ideal.c</code>, <code>algebra.c</code>, <code>dim4.c</code>, <code>lattice.c</code>, and <code>mp.c</code> — and all 91 files
+  under <code>src/signature/ref/</code>, <code>src/quaternion/ref/</code>, and <code>src/mp/ref/</code> — are
+  byte-for-byte identical across <code>Reference_Implementation</code>, <code>broadwell</code>, and
+  <code>arm64</code>, with all five leakage call chains present as analyzed.</li>
+<li><strong><code>Algorithm 3</code> (<code>RecoverSecretKey</code>) from <code>(pk, I_sk)</code> alone:</strong> after an
+  honest <code>p324_3</code> keypair is generated, discarding <code>M_sk</code>, <code>sk.curve</code>, and all
+  basis state while retaining only <code>pk</code> and the three integers <code>(N_sk, x_sk, y_sk)</code>
+  of <code>I_sk</code> reconstructs a complete <code>CRYPTO_SECRETKEYBYTES</code> secret key under an
+  independent PRNG seed whose signature on a fresh message passes unmodified
+  <code>crypto_sign_open</code> (<code>== 0</code>).</li>
+<li><strong><code>Algorithm 4</code> (2-saturation of <code>I_sk cap I_chl</code>):</strong> computing actual
+  signing intersections via <code>quat_ideal_intersect_O0</code> in both 2-adic branches
+  (<code>v_2(nrd) = lambda</code> with <code>chall_split = 1</code> and <code>v_2(nrd) = lambda - 1</code> with
+  <code>chall_split = 1 - i</code>, right-multiplying by <code>1 - i</code> in the latter case) and
+  applying 2-saturation (<code>InertGenToIdealOdd</code> modulo <code>N_sk = odd(nrd)</code>)
+  recovers the exact lattice <code>I_sk</code>, reconstructs <code>sk</code> via <code>Algorithm 3</code>, and
+  forges a fresh-message signature accepted by <code>crypto_sign_open</code> (<code>== 0</code>).</li>
+<li><strong>Negative controls:</strong> <code>Algorithm 3</code>'s curve check (<code>E_I == E_pk</code>) rejects a
+  wrong <code>I_sk</code> from a second keypair; forcing that wrong <code>I_sk</code> and its basis
+  matrix alongside the victim <code>pk</code> produces signatures rejected (<code>!= 0</code>) by
+  <code>crypto_sign_open</code>; and flipping 1 bit of the forged message is rejected
+  (<code>!= 0</code>).</li>
+</ul>
+<h2 id="scope-caveats-and-remediation">Scope caveats and remediation</h2>
+<p>High / Confirmed / Side-channel: demonstrated physical multi-trace CPA
+extraction of <code>M_sk</code> and <code>I_sk</code> on unmodified Round-3 <code>p500_27</code> C arithmetic
+combined with an unconditionally polynomial-time classical key-reconstruction
+map (<code>Algorithm 3</code>), without contradicting an explicit power-resistance or
+full-signer constant-time claim.</p>
+<ul>
+<li><strong>Physical integration boundary:</strong> all measurements in §5 of
+  <a href="https://eprint.iacr.org/2026/2508">ePrint 2026/2508</a> traced host-streamed,
+  GPIO-bracketed isolated arithmetic windows on Cortex-M4 (<code>1</code> target key in
+  §5.1), not untriggered end-to-end <code>crypto_sign</code> calls. In a complete
+  untriggered signing run, variable-time commitment generation (<code>commit</code> at
+  <code>sign.c:247</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L247</code>))
+  executes before <code>compute_challenge_ideal_signature</code> and
+  <code>quat_response_element</code>, requiring trace resynchronization/window alignment
+  (and <code>p500_27</code> full signing exceeds typical Cortex-M4 SRAM).</li>
+<li><strong>Local reproduction scope:</strong> no physical power traces are captured locally;
+  the script verifies the C leakage surfaces across all three trees and
+  executes the algebraic reconstruction stages (<code>Algorithms 3</code> and <code>4</code>) end to
+  end on <code>p324_3</code>.</li>
+</ul>
+<p>Mitigating CPA against <code>Vuln 1</code>–<code>2</code> requires <strong>Architectural</strong> side-channel
+countermeasures across <code>signature</code>, <code>quaternion</code>, and <code>mp</code>: masking or
+multiplicative/additive blinding of <code>M_sk * (1, a_chl)^T</code>, randomized ideal
+rerandomization or modulus/residue blinding (<code>mod r * N_sk</code>) of
+<code>I_sk = (N_sk, x_sk, y_sk)</code> prior to <code>quat_ideal_intersect_O0</code> and <code>ibz_crt</code>,
+and constant-time masked multiprecision arithmetic.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_13.py
+</code></pre>
+<p>The script requires a C compiler and <code>make</code>, patches no submitted source, and
+completes in a few seconds.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-13
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

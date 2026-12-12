@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-4</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-lead">Lead</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 p324_3, p500_27, and p664_17 concrete-security claims</td></tr><tr><th>Discovery</th><td>Hard</td></tr><tr><th>Exploitation</th><td>Validated finite-size cost model with exponential memory; no full-scale attack at the claimed cost</td></tr><tr><th>Remediation</th><td>Architectural</td></tr><tr><th>Credit</th><td>Original attack by Benjamin Wesolowski; conjugate-isogeny lattice analysis by Yves Aubry, Roger Oyono, and Christelle Vincent; unconditional asymptotic analyses by Yi Ouyang, Wei Wei, Zheng Xu, and Jose Luis Delgado; finite-size validation and On-Ramp evaluation by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-4</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_4.py</code> · SHA-256 <code class="digest">51864063<wbr>7a787ead<wbr>65f06b56<wbr>8210a7ed<wbr>776ab1dc<wbr>03e50d66<wbr>c393f90a<wbr>371b7ba8</code></small><br><small>retained lattice and success-probability experiments; deterministic cost-model comparison</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-lead">Lead</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 p324_3, p500_27, and p664_17 concrete-security claims</td></tr><tr><th>Discovery</th><td>Hard</td></tr><tr><th>Exploitation</th><td>Validated finite-size cost model with exponential memory; no full-scale attack at the claimed cost</td></tr><tr><th>Remediation</th><td>Architectural</td></tr><tr><th>Credit</th><td>Original attack by Benjamin Wesolowski; conjugate-isogeny lattice analysis by Yves Aubry, Roger Oyono, and Christelle Vincent; unconditional asymptotic analyses by Yi Ouyang, Wei Wei, Zheng Xu, and Jose Luis Delgado; claw-search root-finding acceleration by David Jao and Maher Mamah; finite-size validation and On-Ramp evaluation by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-4</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_4.py</code> · SHA-256 <code class="digest">487903d7<wbr>e2bab8ca<wbr>85a25796<wbr>a8aff608<wbr>2562b685<wbr>7bba7534<wbr>605e6b82<wbr>fb8927a4</code></small><br><small>retained lattice and success-probability experiments; deterministic cost-model and Boolean-gate TorusSplit/closed-form comparisons</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-4-low-validated-free-memory-attack-model-falls-below-category-targets">SQIsign-4 — Low: validated free-memory attack model falls below category targets</h1>
 <p>SQIsign's pinned <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification</a> incorporates the
@@ -146,6 +146,48 @@ its table cannot simply be relabelled with the On-Ramp parameters.</p>
 reviewed model. Pollard rho, dissection and asymmetric degree sets give no
 improvement. The optimistic quantum attacks also remain above their NIST
 depth-limited benchmarks.</p>
+<h2 id="concrete-root-finding-acceleration-on-p324_3">Concrete root-finding acceleration on p324_3</h2>
+<p>Jao and Mamah (<a href="https://eprint.iacr.org/2026/3138">ePrint 2026/3138</a>) accelerate
+modular-polynomial list construction by processing primes <code>l &lt;= B</code> in decreasing
+order, dividing out known parent roots with closed-form radicals at <code>l = 2, 3</code>
+(Table 4), and introducing <code>TorusSplit</code> (Algorithm 1, Theorem 2) for primes
+<code>p = f * 2^e - 1</code>. Their Table 8 reports a 3.6--5.7-bit algorithmic reduction in
+list-construction cost on <code>p324_3</code> (7.3--9.4 bits including word-size arithmetic
+gains, plus roughly 2 bits from closed forms). That delta cannot be subtracted
+from the 150.69-bit capped row above: Table 8 benchmarks a single list
+construction against FLINT Cantor--Zassenhaus at an unoptimized textbook point
+(<code>B = 147</code>, <code>X = 2.2 * 10^17</code>, <code>|L| = 5.1 * 10^27 ~ 2^92.04</code>, exceeding the
+<code>2^80</code> cap by 12 bits), whereas 150.69 already optimizes <code>(B, X)</code> under the
+<code>w = 2^80</code> cap (<code>log2 B = 36.75</code>, <code>log2 X = 40.25</code>) and already replaces full
+Cantor--Zassenhaus root-finding with Remark 8.2.1's <code>2^27.09</code>-gate lower bound.</p>
+<p>Pricing <code>TorusSplit</code> directly in our Boolean-gate model (<code>fp2_gates.json</code> and
+<code>cost_model2.json</code>) on <code>p324_3</code> (<code>p = 3 * 2^324 - 1</code>) gives a consistent
+comparison. <code>TorusSplit</code> performs <code>2 * floor(log2 p) = 650</code> polynomial squarings
+modulo a degree-<code>d</code> polynomial to split <code>d</code> roots, requiring at least 650
+<code>Fp2</code> multiplications/squarings per generated root (<code>&gt;= 2^29.12</code> Karatsuba
+gates/entry, or <code>2^25.98</code> under the AND-only floor):</p>
+<ul>
+<li>At the <code>w = 2^80</code> memory cap (<code>2^123.51</code> to <code>2^123.60</code> expected generated
+  entries without/with modular-polynomial precomputation), <code>TorusSplit</code> costs
+  <strong>152.62--152.72 gates</strong> (149.49--149.58 AND-only). Even an optimistic floor
+  assigning every entry Table 4's cheapest closed-form case (<code>l = 2</code> with a
+  known parent root: two roots from one <code>(p + 1)/4 = 3 * 2^322</code> exponentiation,
+  <code>161</code> <code>Fp</code> to <code>161</code> <code>Fp2</code> Karatsuba squarings/multiplications =
+  <code>2^25.51--2^27.10</code> gates/entry) gives <strong>149.02--150.70 gates</strong> at the cap.</li>
+<li>In free memory (<code>2^109.64</code> to <code>2^110.87</code> expected entries), <code>TorusSplit</code> costs
+  <strong>138.76--139.99 gates</strong> (135.63--136.85 AND-only).</li>
+</ul>
+<p>Two conclusions follow. First, at the <code>w = 2^80</code> cap, concrete root-finding
+costs stay comfortably above 143 bits (and Panny, Rueger, Sferlazza, and
+Udovenko, <a href="https://eprint.iacr.org/2026/1823">ePrint 2026/1823</a>, Remark 1.2,
+observe that charging <code>O(m^(1/2))</code> 2D-mesh access latency on a table of size
+<code>m = p^(1/3+o(1))</code> pushes Wesolowski's time complexity back to <code>p^(1/2+o(1))</code>),
+whereas in the free-memory RAM model concrete root-finding now reaches
+Remark 8.2.1's 137.50-bit regime with almost no polylogarithmic slack left.
+Second, <code>TorusSplit</code> directly exploits <code>p = f * 2^e - 1</code> via the smooth
+norm-one torus order <code>p + 1 = 3 * 2^324</code>, qualifying §8.3's statement
+(physical p. 109) that the special prime shape only speeds up <code>Fp2</code> arithmetic
+without affecting endomorphism-ring attack algorithms.</p>
 <h2 id="classification-and-reproduction">Classification and reproduction</h2>
 <p>This remains <strong>Low / Lead</strong>. The finite-size free-memory attack model is now
 well supported, but all three attacks require roughly <code>2^110</code> to <code>2^224</code>

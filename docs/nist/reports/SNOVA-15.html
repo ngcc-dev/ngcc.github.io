@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-15</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-15</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Verification for Table 6 odd-q Alternatives E (v=40, o=5, q=19, l=5, r=6) and F (v=47, o=6, q=19, l=4, r=6) in Additional_Implementations/generic/snova_opt_q_r.c, and Alternative F in Additional_Implementations/AVX2 and GFNI (rct_verify_oddq.h); recommended q = 16 sets and Alternatives A through D are not affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Exported SNOVA_NAMESPACE(verify) and snova_verify_digest_pkx mismatch reference verification on valid high-weight expanded_PK and signature field inputs (uint16_t sums reach 72,900 on E and 68,688 on F, wrapping modulo 65,536 and carrying +1 across 16-bit lanes via 64-bit vpaddq under USE_AVX2); negligible probability (&lt; 2^-200) on random 16-byte pk_seed inputs through crypto_sign_open</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; related 16-bit AVX2 verifier accumulator overflow in NGCC TSUOV by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-15</code><br><small>source: <code>nist/SNOVA/reproduce_snova_15.py</code> · SHA-256 <code class="digest">404becbd<wbr>6481107a<wbr>9b2571f8<wbr>091afa94<wbr>b5f7bbbc<wbr>d5181680<wbr>fa685e67<wbr>ec0a1042</code></small><br><small>clean-checkout generic and AVX2 builds on Alternatives E and F comparing snova_ref.c against scalar and USE_AVX2 snova_opt_q_r.c and rct_verify_oddq.h on GF(19)-solved high-weight expanded_PK witnesses, with uint32_t-widened controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-15-informational-optimized-odd-characteristic-verifiers-overflow-16-bit-accumulators-on-alternatives-e-and-f">SNOVA-15 — Informational: Optimized odd-characteristic verifiers overflow 16-bit accumulators on Alternatives E and F</h1>
+<h2 id="defect">Defect</h2>
+<p>All nine recommended Table 5 SNOVA parameter sets work over <code>GF(16)</code> using
+carryless XOR and cannot overflow integer accumulators. Among the six Table 6
+odd-characteristic alternatives (<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">SNOVA-spec.pdf</a> physical
+p. 30; <span class="citation-path">alternative-parameters.csv</span>), the
+unreduced inner-product bound <code>n * l * (q - 1)^2</code> before modular reduction <code>% q</code>
+fits in <code>uint16_t</code> (<code>&lt;= 65,535</code>) for Alternatives A through D, but exceeds
+<code>65,535</code> on both Category V odd-<code>q</code> sets:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Table 6 set</th>
+<th><code>(v, o, n, q, l, r)</code></th>
+<th style="text-align: right;"><code>n * l</code> terms</th>
+<th style="text-align: right;">Worst-case <code>n * l * (q - 1)^2</code></th>
+<th>Fits <code>uint16_t</code> (<code>65,535</code>)?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td><code>(27, 4, 31, 19, 4, 6)</code></td>
+<td style="text-align: right;">124</td>
+<td style="text-align: right;"><code>40,176</code></td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>B</td>
+<td><code>(27, 5, 32, 13, 4, 4)</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;"><code>18,432</code></td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>C</td>
+<td><code>(39, 5, 44, 11, 4, 6)</code></td>
+<td style="text-align: right;">176</td>
+<td style="text-align: right;"><code>17,600</code></td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>D</td>
+<td><code>(38, 5, 43, 19, 4, 6)</code></td>
+<td style="text-align: right;">172</td>
+<td style="text-align: right;"><code>55,728</code></td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>E</strong></td>
+<td><code>(40, 5, 45, 19, 5, 6)</code></td>
+<td style="text-align: right;"><strong>225</strong></td>
+<td style="text-align: right;"><strong><code>72,900</code></strong></td>
+<td><strong>No (<code>+7,365</code>)</strong></td>
+</tr>
+<tr>
+<td><strong>F</strong></td>
+<td><code>(47, 6, 53, 19, 4, 6)</code></td>
+<td style="text-align: right;"><strong>212</strong></td>
+<td style="text-align: right;"><strong><code>68,688</code></strong></td>
+<td><strong>No (<code>+3,153</code>)</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>Two submitted optimized verifiers accumulate these <code>n * l</code> products in 16-bit
+unsigned lanes before reducing modulo <code>19</code> (<code>65,536 mod 19 = 7 != 0</code>):</p>
+<ol>
+<li><strong><code>Additional_Implementations/generic/snova_opt_q_r.c</code> (Alternatives E and F):</strong>
+   <code>SNOVA_NAMESPACE(verify)</code> declares <code>uint16_t</code> arrays <code>hash_in_GF</code>, <code>sum_t1</code>,
+   and <code>sum_t0</code>
+   (<code>snova_opt_q_r.c:1439-1445</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_r.c#L1439</code>))
+   and sums <code>n * l</code> products in <code>[0, 324]</code> into <code>sum_t0</code> (<code>:1458, 1465</code>) and
+   <code>sum_t1</code> (<code>:1485, 1492</code>) before reducing <code>% SNOVA_q</code> (<code>:1471, 1500</code>).
+   (Similarly, <code>uint16_t hash_in_GF</code> at <code>:1557</code> sums <code>alpha * r</code> products —
+   <code>252</code> terms, worst-case <code>81,648</code> on E, and <code>216</code> terms, worst-case <code>69,984</code>
+   on F — though <code>Am</code> is fixed by <code>"SNOVA_ABQ"</code>.) Moreover, under <code>#if USE_AVX2</code>
+   (<code>snova_opt_q_r.c:1458,1485</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_r.c#L1458</code>)):
+   <code>c
+   sum0_256[b1] += _mm256_mullo_epi16(q1_256, wip_256[b1]);</code>
+   C's <code>+=</code> operator on <code>__m256i</code> (<code>__v4di</code>, four 64-bit lanes) compiles to
+   64-bit <code>vpaddq</code> rather than 16-bit <code>_mm256_add_epi16</code> (<code>vpaddw</code>), so any
+   16-bit lane crossing <code>65,535</code> also propagates a <code>+1</code> carry into the adjacent
+   16-bit lane within the same 64-bit quadword.</li>
+<li><strong><code>Additional_Implementations/AVX2</code> and <code>GFNI</code> (Alternative F):</strong>
+   <code>snova_rect_verify.h:159-163</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_verify.h#L159</code>)
+   contains an explicit compile-time overflow guard, but wraps it in
+   <code>#if (SNOVA_r == SNOVA_l)</code> with an empty <code>#else</code>:
+   <code>c
+   #if (SNOVA_r == SNOVA_l)
+       _Static_assert((uint32_t)SNOVA_n * SNOVA_l * (SNOVA_q - 1) * (SNOVA_q - 1) &lt; 65536u,
+                      "u16 accumulation overflow guard");
+   #else
+   #endif</code>
+   Rectangular Alternative F (<code>l = 4, r = 6</code>) bypasses that guard and executes
+   16-bit <code>_mm256_add_epi16</code> / <code>rct_q_barrett16</code> accumulation in
+   <code>rct_verify_oddq.h:160-169,271-277,296-297,319-335,359,373</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_verify_oddq.h#L160</code>)
+   (and <code>snova_rect.h:374-376</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L374</code>)).
+   (Alternative E has <code>l = 5</code>, where <code>RCT_Q_SIMD == 0</code> selects the modular
+   scalar path <code>rct_vf_contract_ref</code>.)</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks pinned SHA-256 digests and static-assertion guards,
+compiles <code>Additional_Implementations/generic</code> (<code>snova_ref.c</code>, scalar
+<code>snova_opt_q_r.c</code> with <code>-DUSE_AVX2=0</code>, AVX2 <code>snova_opt_q_r.c</code> with
+<code>-mavx2 -DUSE_AVX2=1</code>, and a <code>uint32_t</code>-widened control) on Alternatives E and
+F, plus <code>Additional_Implementations/AVX2</code> (<code>ARCH=ref</code> and <code>ARCH=x86_avx2</code>) on
+Alternative F:</p>
+<ul>
+<li>Constructing a valid <code>(pkx, sig, digest)</code> tuple with all field entries in
+  <code>{0, ..., 18}</code> (high-weight <code>P11, P12, P21 = 18</code>, <code>X_vinegar = 18</code>, and <code>P22</code>
+  solved linearly over <code>F_19</code> so <code>P*(X) == signed_gf</code>) produces <code>sum_t0</code> lane
+  totals up to <code>72,090..72,900</code> on E and <code>67,800..68,688</code> on F.</li>
+<li>On both E and F, unmodified <code>snova_ref.c</code> <code>SNOVA_NAMESPACE(verify)</code> returns
+  <code>0</code> (<code>Accept</code>), while unmodified <code>snova_opt_q_r.c</code> returns <code>-1</code> (<code>Reject</code>) in
+  both scalar (<code>-DUSE_AVX2=0</code>) and AVX2 (<code>-DUSE_AVX2=1</code>) builds; inspecting the
+  AVX2 output further confirms the <code>+1</code> <code>vpaddq</code> carry into adjacent 16-bit
+  lanes.</li>
+<li>On Alternative F in <code>Additional_Implementations/AVX2</code>, unmodified
+  <code>snova_verify_digest_pkx</code> accepts (<code>0</code>) under <code>ARCH=ref</code> and rejects (<code>-1</code>)
+  under <code>ARCH=x86_avx2</code>.</li>
+<li>Controls: honest random-seed signatures verify (<code>0</code>) across all builds, and
+  the <code>uint32_t</code>-widened <code>snova_opt_q_r.c</code> copy accepts (<code>0</code>) the high-weight
+  valid tuples on both E and F while still rejecting (<code>-1</code>) 1-bit-corrupted
+  digests.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation: both <code>SNOVA_NAMESPACE(verify)</code>
+(<code>snova.h:234</code>) and <code>snova_verify_digest_pkx</code> (<code>snova.h:43</code>) are exported public
+functions and deterministically disagree with the reference verifier on valid
+<code>F_19</code> matrices, and the <code>vpaddq</code> lane-carry under <code>USE_AVX2</code> is a confirmed
+vector-arithmetic bug. However, when <code>P11</code>, <code>P12</code>, and <code>P21</code> are expanded from a
+16-byte <code>pk_seed</code> via SHAKE128 or AES-128-CTR inside <code>crypto_sign_open</code>, the
+expected sum of <code>225</code> (E) or <code>212</code> (F) independent products in <code>F_19</code> is
+<code>~18,225</code> or <code>~17,172</code> (more than 40 standard deviations below <code>65,536</code>, wrap
+probability <code>&lt; 2^-200</code>). Under security/methodology.md (<code>security/methodology.md</code>),
+a defect of negligible probability on <code>pk_seed</code>-expanded keys that requires
+uncompressed <code>expanded_PK</code> inputs an honest party never produces is rated
+<code>Informational</code>.</p>
+<p>Widen <code>sum_t0</code>, <code>sum_t1</code>, and <code>hash_in_GF</code> to <code>uint32_t</code> (or reduce periodically
+before <code>65,535</code>), replace <code>__m256i</code> <code>+=</code> in <code>snova_opt_q_r.c</code> with explicit SIMD
+intrinsics (<code>_mm256_add_epi32</code> / widened lanes), and remove the
+<code>#if (SNOVA_r == SNOVA_l)</code> guard around the <code>_Static_assert</code> in
+<code>snova_rect_verify.h:159</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_15.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-15
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

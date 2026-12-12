@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-8</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-8</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve parameter sets of the AVX2 tree (run) and the AArch64 tree (identical faest.inc and api.hpp, checked in source); the reference tree wipes unpacked_sk with faest_explicit_bzero</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Residue witness: after crypto_sign returns, the dead stack holds the unpacked secret_key struct (including the OWF secret key, AES round keys, and extended witness) and per-signature seeds, allowing full signing-key recovery; reading the residue requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-8</code><br><small>source: <code>nist/FAEST/reproduce_faest_8.py</code> · SHA-256 <code class="digest">1aa068c3<wbr>c5af0a05<wbr>53ec11e3<wbr>7cfe9b93<wbr>8f3c5863<wbr>a623bbb9<wbr>38dc1e9e<wbr>87edafc8</code></small><br><small>24-directory source check and clean-checkout AVX2 faest_128f build with a driver-owned pthread stack scan, full signing-key recovery and fresh-message verification, plus prefill, reference, and explicit_bzero controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-8-low-avx2-and-aarch64-signing-leaves-the-unpacked-secret-key-and-witness-on-the-stack">FAEST-8 — Low: AVX2 and AArch64 signing leaves the unpacked secret key and witness on the stack</h1>
+<h2 id="defect">Defect</h2>
+<p>In <code>Reference_Implementation</code>, <code>faest_*_sign_with_randomness</code> unpacks the caller's
+secret key into a local <code>unpacked_sk</code> structure and wipes it before returning on
+both error and success paths via <code>faest_*_clear_unpacked_private_key</code> -&gt;
+<code>faest_explicit_bzero</code>
+(<code>faest_128f.c:94-103,153-155</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_128f.c#L94</code>);
+note that <code>faest_impl.c:376</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L376</code>)
+and <code>faest_128f.c:111</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_128f.c#L111</code>)
+still leave the per-signature <code>rootkey</code> and <code>rho</code> arrays unwiped).</p>
+<p>By contrast, <code>Additional_Implementations/avx2</code> and
+<code>Additional_Implementations/aarch64</code> contain <strong>zero</strong> zeroization calls
+anywhere in their source trees:</p>
+<ul>
+<li><code>faest_sign</code>
+  (<code>faest.inc:33-35</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest.inc#L33</code>))
+  allocates <code>secret_key&lt;P&gt; sk;</code>
+  (<code>faest_keys.hpp:230-243</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest_keys.hpp#L230</code>),
+  containing the <code>lambda</code>-bit OWF secret key <code>sk</code>, all expanded AES
+  <code>round_keys</code>, and the <code>WITNESS_BLOCKS</code> extended <code>witness</code>) and the
+  per-signature VOLE root seed <code>seed</code> / <code>seed_iv_pre</code>
+  (<code>faest.inc:54-57</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest.inc#L54</code>))
+  on the stack without clearing them before return.</li>
+<li><code>crypto_sign</code>
+  (<code>api.hpp:58-61</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/api.hpp#L58</code>))
+  leaves <code>random_seed</code> (<code>rho</code>) on the stack, <code>faest_pubkey</code>
+  (<code>faest_keys.inc:418-435</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest_keys.inc#L418</code>))
+  leaves <code>aes_key</code>/<code>em_key</code> and <code>round_keys</code> on the stack, and
+  <code>~vole_commit_data()</code>
+  (<code>vole_commit.hpp:157-166</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/vole_commit.hpp#L157</code>))
+  frees heap-allocated GGM tree and VOLE buffers via <code>std::free</code> without wiping
+  secret seeds.</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_faest_8.py</code> verifies the pinned SHA-256 hashes and absence of
+zeroization primitives across all 24 AVX2 and AArch64 directories (<code>faest.inc</code>,
+<code>api.hpp</code>, <code>faest_keys.inc</code>, and <code>vole_commit.hpp</code>), compiles unmodified
+<code>Additional_Implementations/avx2/faest_128f</code> and
+<code>Reference_Implementation/faest_128f</code> in a temporary directory, and executes
+signing on a dedicated <code>pthread</code> stack (<code>pthread_attr_setstack</code>, prefilled with
+<code>0x5A</code>):</p>
+<ul>
+<li><strong>AVX2 dead-stack recovery:</strong> after <code>crypto_sign</code> finishes, <code>pthread_join</code>
+  returns, and the caller's <code>sk</code> buffer is explicitly zeroed, scanning the dead
+  thread stack locates the intact <code>secret_key&lt;P&gt;</code> residue (the 16-byte OWF
+  secret key, all 11 AES-128 round keys = 176 bytes, and the 120-byte extended
+  witness, plus <code>random_seed</code>), reconstructs a working 32-byte secret key
+  <code>sk_recovered = pk[0..16) || recovered_key</code>, signs a fresh message, and
+  verifies it with unmodified <code>crypto_sign_open</code> (<code>rc == 0</code>).</li>
+<li><strong>Controls:</strong>
+  1. Scanning the <code>0x5A</code>-prefilled stack before <code>crypto_sign</code> finds <code>0</code> matches.
+  2. Running <code>Reference_Implementation/faest_128f</code>'s
+     <code>faest_128f_sign_with_randomness</code> on a <code>0x5A</code>-prefilled <code>pthread</code> stack
+     leaves <code>0</code> matches for <code>unpacked_sk.witness</code> on the dead stack (wiped by
+     <code>faest_explicit_bzero</code>).
+  3. A repaired temporary AVX2 copy that wipes <code>sk</code>, <code>seed</code>, <code>seed_iv_pre</code>, and
+     <code>random_seed</code> with <code>explicit_bzero</code> before returning leaves <code>0</code> matches on
+     the dead stack while producing byte-identical valid signatures.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: secret-key and witness stack residue after
+signing, requiring a separate in-process memory-disclosure bug or post-return
+stack read in the caller's address space to exploit. Only <code>faest_128f</code> on AVX2
+and Reference was run; AArch64 and the remaining 11 parameter sets share
+identical <code>faest.inc</code>, <code>api.hpp</code>, <code>faest_keys.inc</code>, and <code>vole_commit.hpp</code>
+templates.</p>
+<p>Wipe <code>secret_key&lt;P&gt;</code>, <code>seed</code>, <code>seed_iv_pre</code>, <code>random_seed</code>, key-generation
+locals, and secret <code>vole_commit_data</code> buffers with <code>explicit_bzero</code> (or an
+equivalent non-elidable wipe) on every exit path, and zero <code>rootkey</code> and <code>rho</code>
+in the reference tree as well.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_8.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-8
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

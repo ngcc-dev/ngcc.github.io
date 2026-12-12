@@ -45,8 +45,19 @@ REPORT_METADATA_LABELS = {
     "remediation", "credit", "candidate disposition", "date",
 }
 MAINTAINER_LINK = '<a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a>'
-DATED_FOOTER = f"Updated 2026-10-18 16:38:32 UTC · Maintained by: {MAINTAINER_LINK}"
 REPORT_FOOTER = f"Maintained by: {MAINTAINER_LINK}"
+
+
+def latest_finding_date(findings: list[dict[str, object]]) -> str:
+    dates = [str(finding["date"]) for finding in findings if finding.get("date")]
+    if not dates:
+        raise ValueError("cannot derive site update date from empty findings")
+    return max(dates)
+
+
+def dated_footer(updated_date: str) -> str:
+    escaped = html.escape(updated_date)
+    return f'Updated <time datetime="{escaped}">{escaped}</time> · Maintained by: {MAINTAINER_LINK}'
 
 
 FAMILIES = {
@@ -498,7 +509,8 @@ def classification_badges(text: str) -> str:
 
 
 def render_page(output: Path, relative: Path, title: str, body: str, css_version: str,
-                nist_css_version: str, source_reference: str, scripts: str = "") -> None:
+                nist_css_version: str, source_reference: str, footer: str,
+                scripts: str = "") -> None:
     validator = LinkRewriter(lambda target: target)
     validator.feed(body)
     validator.close()
@@ -510,7 +522,7 @@ def render_page(output: Path, relative: Path, title: str, body: str, css_version
                            css_version=css_version, nist_css_version=nist_css_version,
                            scripts=scripts,
                            body=body, source_reference=source_reference,
-                           footer=REPORT_FOOTER if relative.parts and relative.parts[0] == "reports" else DATED_FOOTER,
+                           footer=footer,
                            nist_round3=NIST_ROUND3)
     target = output / relative
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -671,9 +683,10 @@ On-Ramp Round 3 additional post-quantum signature process.
 - [Read the official NIST call for proposals]({NIST_CALL})
 - [Visit the official NIST On-Ramp Round 3 page]({NIST_ROUND3})
 """
+    site_footer = dated_footer(latest_finding_date(findings))
     render_page(output, Path("index.html"), "NIST additional signature reports",
                 markdown_body(index_md), css_version, nist_css_version,
-                source_reference)
+                source_reference, site_footer)
 
     on_ramp_md = f"""# NIST Signature On-Ramp (Round 3)
 
@@ -715,7 +728,7 @@ and harvesting records are maintained in
     on_ramp_scripts = f'<script defer src="report-filter.js?v={filter_version}"></script>\n'
     render_page(output, Path("on-ramp.html"), "NIST Signature On-Ramp (Round 3)",
                 markdown_body(on_ramp_md, trusted_html=True), css_version, nist_css_version,
-                source_reference, scripts=on_ramp_scripts)
+                source_reference, site_footer, scripts=on_ramp_scripts)
 
     classification_path = find_input(source, "classification-public.md")
     classification = classification_path.read_text(encoding="utf-8")
@@ -728,7 +741,8 @@ and harvesting records are maintained in
                         f"- [On-Ramp Round 3 additional signatures]({NIST_ROUND3})\n")
     )
     render_page(output, Path("classification.html"), "NIST report classification",
-                classification_body, css_version, nist_css_version, source_reference)
+                classification_body, css_version, nist_css_version, source_reference,
+                site_footer)
 
     for finding in findings:
         candidate = candidates[str(finding["scheme"])]
@@ -778,7 +792,7 @@ and harvesting records are maintained in
                   f'<tr><th>NIST files</th><td><a href="{html.escape(candidate["spec"])}">specification PDF</a> · '
                   f'<a href="{html.escape(candidate["archive"])}">submission ZIP</a></td></tr></table>\n\n')
         render_page(output, Path("reports") / f'{finding["id"]}.html', str(finding["id"]), header + report_body, css_version,
-                    nist_css_version, source_reference)
+                    nist_css_version, source_reference, REPORT_FOOTER)
 
     hashed = []
     inputs = [find_input(source, "candidates.csv"), find_input(source, "findings.csv"),
@@ -820,7 +834,7 @@ the same input are byte-identical, and `make check` verifies this property.
 """
     render_page(output, Path("reproduction.html"), "Reproducing the NIST report site",
                 markdown_body(reproduction, trusted_html=True), css_version,
-                nist_css_version, source_reference)
+                nist_css_version, source_reference, site_footer)
     return len(candidates), len(findings)
 
 

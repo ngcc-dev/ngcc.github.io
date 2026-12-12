@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-17</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-17</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>protocols_sign and quat_response_element in the reference, broadwell, and arm64 trees for p324_3, p500_27, and p664_17, in builds that define NDEBUG</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>None shown: no failing helper call was produced; a failed ideal-to-isogeny conversion would leave the signer using a curve and basis that the callee did not write</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-17</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_17.py</code> · SHA-256 <code class="digest">ffa5b168<wbr>d71d6b20<wbr>87eaf961<wbr>3a6b81dc<wbr>96c1bf11<wbr>829972f5<wbr>674c994b<wbr>5a345f27</code></small><br><small>pinned-source check and preprocessing of sign.c and protocol.c with and without NDEBUG at three levels</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-17-informational-signing-continues-after-a-helper-reports-failure-when-assertions-are-disabled">SQIsign-17 — Informational: signing continues after a helper reports failure when assertions are disabled</h1>
+<p>Freeman Slaughter reported this defect on 9 December 2026 by preprocessing
+each level with its release compiler flags.</p>
+<h2 id="defect">Defect</h2>
+<p>Four helpers on the signing path return a status that is consumed only by
+<code>assert</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Call site</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Commitment generation</td>
+<td><code>sign.c:247</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L247</code>)</td>
+<td><code>ret</code>, then <code>assert(ret)</code> under the comment "should never fail"</td>
+</tr>
+<tr>
+<td>Equivalent-ideal selection</td>
+<td><code>protocol.c:32</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/protocol.c#L32</code>)</td>
+<td><code>resp</code>, then <code>assert(resp)</code></td>
+</tr>
+<tr>
+<td>Lattice sampling</td>
+<td><code>protocol.c:49</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/protocol.c#L49</code>)</td>
+<td><code>ok</code>, then <code>assert(ok)</code></td>
+</tr>
+<tr>
+<td>Ideal-to-isogeny conversion</td>
+<td><code>sign.c:326</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L326</code>)</td>
+<td><code>qlapoty</code>, then <code>assert(qlapoty)</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Release and KAT builds define <code>NDEBUG</code>, which removes the assertions. Signing
+then continues whatever the helper returned. For the conversion, the callee
+<code>dim2id2iso_ideal_to_isogeny_qlapoty</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/id2iso/ref/lvlx/dim2id2iso.c#L87</code>)
+has a failure return before it assigns the output curve and basis, and the
+caller goes on to use that basis.</p>
+<p>The same function shows the intended pattern elsewhere: the status of
+<code>compute_dim2_isogeny_challenge</code> is asserted and then checked with
+<code>if (!ret)</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks the four call sites and the callee's early return in
+the pinned sources. It then preprocesses <code>sign.c</code> and <code>protocol.c</code> for each
+parameter set with the reviewed compile flags, which include <code>-DNDEBUG</code>, and
+again with <code>NDEBUG</code> undefined.</p>
+<ul>
+<li>With <code>NDEBUG</code>, all four calls remain at every parameter set. <code>qlapoty</code>,
+  <code>resp</code> and <code>ok</code> each occur once, at their definition, and the statement
+  after the commitment call is the empty expansion of <code>assert</code>
+  (<code>((void) (0))</code> on the test host).</li>
+<li>Without <code>NDEBUG</code>, each of the three variables occurs three times and the
+  statement after the commitment call tests <code>ret</code>.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation, as the reporter proposed.</p>
+<ul>
+<li>No failing helper call was produced, so the effect on a signing call is not
+  measured. The source comments describe the failures as not expected.</li>
+<li>The check is on preprocessed text, not on generated code.</li>
+<li>Only the reference tree is preprocessed. The broadwell and arm64 trees
+  contain byte-identical copies of the three files.</li>
+</ul>
+<p>Check each return value before using the outputs and return failure through
+the existing signing API. <a href="SQIsign-3.html">SQIsign-3</a> concerns a separate
+unchecked failure in verification.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_17.py
+</code></pre>
+<p>The script needs a C compiler and <code>make</code> and runs in about a second. It pins
+<code>sign.c</code>, <code>protocol.c</code> and <code>dim2id2iso.c</code> and patches no submitted source.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-17
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

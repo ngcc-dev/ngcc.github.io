@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-16</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-16</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Key generation and signing in all 18 Reference_Implementation directories, all 18 Optimized_Implementation directories, and Additional_Implementations/generic (sign.c:23,41); Additional_Implementations/AVX2 and GFNI wipe seed, T12, and skx with snova_secure_clear</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Residue witness: after crypto_sign_keypair and crypto_sign return, the dead stack holds the 48-byte secret keypair seed and the entire expanded_SK struct (sk_seed, T12, F12, and F21), from which fresh-message signatures can be generated; reading the residue requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-16</code><br><small>source: <code>nist/SNOVA/reproduce_snova_16.py</code> · SHA-256 <code class="digest">b7028c2e<wbr>c4fc9845<wbr>2317649e<wbr>1d587d85<wbr>5e1aa642<wbr>0459e5dc<wbr>08c66490<wbr>f837cebd</code></small><br><small>37-directory sign.c check and clean-checkout Reference and Optimized SNOVA_I_K builds with driver-owned pthread stack scans, blind sk_seed recovery and fresh-message verification, plus prefill, AVX2-tree, and explicit_bzero controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-16-low-reference-and-optimized-implementations-leave-secret-seeds-and-expanded-keys-on-the-stack">SNOVA-16 — Low: Reference and optimized implementations leave secret seeds and expanded keys on the stack</h1>
+<h2 id="defect">Defect</h2>
+<p>All 18 <code>Reference_Implementation</code> directories, all 18 <code>Optimized_Implementation</code>
+directories, and <code>Additional_Implementations/generic</code> share a byte-identical
+NIST API wrapper
+(<code>sign.c:22-64</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L22</code>)):</p>
+<ul>
+<li><code>crypto_sign_keypair</code> allocates <code>uint8_t seed[48]</code> on the stack
+  (<code>sign.c:23</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L23</code>)),
+  fills it via <code>randombytes</code>, passes it to <code>SNOVA_NAMESPACE(genkeys)</code>, and
+  returns without wiping <code>seed</code>.</li>
+<li><code>crypto_sign</code> allocates <code>expanded_SK skx_d</code> on the stack
+  (<code>sign.c:41</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L41</code>);
+  <code>154,752..636,096</code> bytes across the 18 <code>Optimized_Implementation</code> sets and
+  <code>181,536..682,296</code> bytes across the 18 <code>Reference_Implementation</code> sets),
+  expands or copies the secret key via <code>SNOVA_NAMESPACE(sk_expand)</code>, signs, and
+  returns without wiping <code>skx_d</code>.</li>
+<li>Inside the underlying key-generation and signing functions, stack-allocated
+  secret trapdoor and vinegar buffers — <code>T12</code> and <code>F12</code>/<code>F21</code> in
+  <code>snova_ref.c:674,783</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L674</code>),
+  <code>snova_opt_16.c:531,636</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/snova_opt_16.c#L531</code>),
+  and
+  <code>snova_opt_16_5.c:531,636</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_V_K/snova_opt_16_5.c#L531</code>),
+  together with <code>vinegar_in_byte</code> (<code>snova_ref.c:877</code>, <code>snova_opt_16.c:779</code>,
+  <code>snova_opt_16_5.c:801</code>) and <code>T12coef</code>/<code>sk_data</code> in <code>expand_T12</code> — are likewise
+  never cleared before return.</li>
+</ul>
+<p>By contrast, <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> define an explicit
+compiler-barrier zeroization helper <code>snova_secure_clear</code> (<code>SNOVA_CLEAR_OBJ</code>) in
+<code>secure_clear.h:10-33</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/secure_clear.h#L10</code>)
+and call it to wipe <code>seed</code> in <code>snova_crypto_sign_keypair</code>
+(<code>snova_rect_api.h:11</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L11</code>)),
+<code>T12coef</code> and <code>sk_data</code> in <code>expand_T12</code>
+(<code>snova_rect.h:683-684</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L683</code>)),
+<code>T12</code> and <code>F12</code> in <code>rct_genkeys</code>
+(<code>snova_rect_keygen.h:374-375</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_keygen.h#L374</code>)),
+and <code>skx</code> plus signing intermediates in <code>rct_sign</code> / <code>rct_sign_expanded</code>
+(<code>snova_rect_sign.h:495-516,532</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_sign.h#L495</code>)).</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer verifies that all 36 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories plus <code>Additional_Implementations/generic</code>
+share the identical <code>sign.c</code>, compiles unmodified <code>Reference_Implementation/SNOVA_I_K</code>
+and <code>Optimized_Implementation/SNOVA_I_K</code> at <code>-O3</code>, executes
+<code>crypto_sign_keypair</code> and <code>crypto_sign</code> on driver-allocated <code>0xA5</code>-prefilled
+<code>pthread</code> stacks, zeroes the caller's <code>sk</code> buffer immediately after each call,
+and inspects the dead thread stacks:</p>
+<ul>
+<li><strong>Unmodified <code>Reference_Implementation/SNOVA_I_K</code> and
+  <code>Optimized_Implementation/SNOVA_I_K</code>:</strong> the 32-byte secret <code>sk_seed</code> (and full
+  48-byte <code>seed</code>) and the expanded secret trapdoor matrix <code>T12</code> (<code>1,392</code>
+  <code>GF(16)</code> elements in <code>Reference</code>, <code>1,392</code> <code>uint16_t</code> expanded elements in
+  <code>Optimized</code>, plus <code>F12</code> and <code>F21</code>) remain verbatim in the dead stack frames
+  after both <code>crypto_sign_keypair</code> and <code>crypto_sign</code>.</li>
+<li><strong>Key reconstruction and fresh-message signing:</strong> reassembling a 96-byte
+  secret key <code>pk[0..16) || recovered_sk_seed || SHAKE256(pk)</code> from the dead
+  stack and the public key alone produces fresh-message signatures accepted
+  (<code>0</code>) by unmodified <code>crypto_sign_open</code>.</li>
+<li><strong>Controls:</strong> scanning the <code>0xA5</code>-prefilled stack before the calls finds <code>0</code>
+  matches; unmodified <code>Additional_Implementations/AVX2/SNOVA_I_K</code> leaves <code>0</code>
+  copies of <code>sk_seed</code> in the dead <code>crypto_sign_keypair</code> and <code>crypto_sign</code> stacks
+  thanks to <code>SNOVA_CLEAR_OBJ(seed)</code> and <code>SNOVA_CLEAR_OBJ(skx)</code>; and a temporary
+  <code>Optimized_Implementation/SNOVA_I_K</code> copy adding <code>snova_secure_clear</code> wipes on
+  <code>seed</code>, <code>skx_d</code>, <code>T12</code>, <code>T12coef</code>, <code>sk_data</code>, <code>F12</code>, and <code>vinegar_in_byte</code>
+  reduces all secret residue matches to <code>0</code>.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: an Asymmetric zeroization omission across the
+reference, optimized, and generic trees (already mitigated in the <code>AVX2</code> and
+<code>GFNI</code> trees), matching <a href="QR-UOV-5.html">QR-UOV-5</a> and
+<a href="SQIsign-8.html">SQIsign-8</a>.</p>
+<ul>
+<li>Reading the dead stack requires a separate in-process memory-disclosure bug or
+  uninitialized stack-reuse path, which is not shown.</li>
+<li>In <code>sign.c</code>, <code>skx_d</code> sits at a fixed offset in <code>crypto_sign</code>'s stack frame
+  with <code>pk_seed</code> (<code>pk[0..16)</code>) and <code>pk_hash</code> (<code>SHAKE256(pk)</code>) immediately
+  flanking <code>sk_seed</code> (<code>snova.h:200-204</code>), so <code>sk_seed</code> is directly identifiable
+  from <code>pk</code> alone even without prior knowledge of <code>sk</code>.</li>
+</ul>
+<p>Port <code>secure_clear.h</code> (<code>snova_secure_clear</code>) from <code>Additional_Implementations/AVX2</code>
+into <code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, and
+<code>Additional_Implementations/generic</code>, and clear <code>seed</code>, <code>skx_d</code>, <code>T12</code>,
+<code>T12coef</code>, <code>sk_data</code>, <code>F12</code>, <code>F21</code>, <code>vinegar_in_byte</code>, <code>gauss</code>, and <code>solution</code>
+on all return paths.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_16.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-16
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

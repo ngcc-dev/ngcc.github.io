@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-8</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-8</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 Reference_Implementation and Optimized_Implementation signing across all 24 directories (byte-identical prover_cst_vole_packed_secret_input_ct_ref in src/piop_circuit.c:10-41; Category I physically measured on an isolated Cortex-M4 loop, Categories III and V analyzed algebraically)</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Published single-trace profiled Cortex-M4 power attack on the isolated witness-embedding loop (100/100 witnesses at -Os with 4,000 profiling traces, 91/100 at -O3 with 16,000 profiling traces); local reproduction verifies the 24-directory unmasked C target and runs the quotient-syndrome meet-in-the-middle decoder to recover 616-bit cat1_fast witnesses from noisy mux-digit rankings and forge fresh signatures</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Profiled power attack and quotient-syndrome decoder by Jaeyeon Lee, Jaeho Jeon, and Young-Sik Kim (ePrint 2026/2760); Round-3 24-directory source verification and local quotient-syndrome recovery and forgery reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-8</code><br><small>source: <code>nist/SDitH/reproduce_sdith_8.py</code> · SHA-256 <code class="digest">52857954<wbr>48fe2c03<wbr>c9383c80<wbr>5f739a94<wbr>4bed1040<wbr>2b9a0293<wbr>0271a53b<wbr>319de4e8</code></small><br><small>24-directory piop_circuit.c source check and clean-checkout reference cat1_fast build with Algorithm 1 quotient-syndrome meet-in-the-middle witness recovery (8/8 keys) and fresh-message forgery verification</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-8-high-unmasked-witness-embedding-and-quotient-syndrome-decoding-enable-single-trace-power-witness-recovery">SDitH-8 — High: Unmasked witness embedding and quotient-syndrome decoding enable single-trace power witness recovery</h1>
+<h2 id="target-operation-in-the-round-3-c-package">Target operation in the Round-3 C package</h2>
+<p>Across all 12 <code>Reference_Implementation</code> and all 12 <code>Optimized_Implementation</code>
+directories in the pinned On-Ramp Round 3 package, <code>src/piop_circuit.c</code> is
+byte-identical (SHA-256
+<code>7c3ede763f8556b7c9eedb1ea7908867945227a1fb1c2ad1a00c61468009c729</code>). During
+every signature, <code>sdith_signature.c:403-409</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L403</code>)
+calls <code>prover_cst_vole_packed_secret_input_ct_ref</code> directly on the long-term
+serialized witness <code>sk.skey_encoded_solution</code>; <code>Optimized_Implementation</code> has
+no <code>piop_circuit_avx2.c</code> and no AVX2 dispatch override for this routine.</p>
+<p>Inside <code>piop_circuit.c:35-40</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/piop_circuit.c#L35</code>),
+after <code>memset(out_f, 0, 2 * num_inputs * lambda_bytes)</code>, the prover embeds each
+serialized witness bit in the clear as the constant term of its degree-1 VOLE
+polynomial <code>P_i(X) = wit_i + v_i X</code>:</p>
+<pre><code class="language-c">for (uint64_t i = 0; i &lt; num_inputs; i++) {
+  uint8_t* const fi = f + i * 2 * lambda_bytes;
+  fi[0] = (inval[i &gt;&gt; 3] &gt;&gt; (i &amp; 7)) &amp; 1;
+  vole_params-&gt;flambda_set(fi + lambda_bytes, rvp_v + i * lambda_bytes);
+}
+</code></pre>
+<p>Although this loop has public control flow and public memory addresses — so it
+is digitally constant-time and distinct from the portable AES/Rijndael table
+lookups and <code>div_rem_u32_ct_ref</code> branch in <a href="SDitH-1.html">SDitH-1</a> and
+<a href="SDitH-4.html">SDitH-4</a> (which are eliminated by the AVX2 backend) — it processes
+every bit of the fixed long-term witness <code>wit</code> sequentially and unmasked on
+every signing call (<code>616</code> bits at Category I, <code>876</code> bits at Category III, and
+<code>1,144</code> bits at Category V). Because <code>sdith_sign</code> derives signatures solely
+from <code>(pkey_seed, pkey_y, skey_encoded_solution)</code> and fresh signing entropy,
+recovering <code>wit</code> is equivalent to full secret-key recovery.</p>
+<h2 id="quotient-syndrome-decoder">Quotient-syndrome decoder</h2>
+<p>Lee, Jeon, and Kim (<em>"Structure-Aided Side-Channel Witness Recovery on SDitH"</em>,
+<a href="https://eprint.iacr.org/2026/2760">ePrint 2026/2760</a>) show that noisy power
+classifications of the mixed-radix mux digits (<code>mu = (4, 4, 4, 3)</code> at Category
+I, encoding each block position <code>s_i in {0, ..., 184}</code> into <code>3 + 3 + 3 + 2 = 11</code>
+witness bits across <code>w = 56</code> regular blocks) can be combined with the public
+RSD parity-check equation <code>H x = y</code> (<code>n = 10,360</code>, <code>R = n - k = 432</code>) even when
+several true block positions fall outside small per-block candidate lists:</p>
+<ol>
+<li><strong>Top-<code>K</code> affine correction system (§4).</strong> Scoring reachable positions
+   <code>s in [m]</code> by <code>L_i(s) = sum_{j=1}^4 log p_hat_{i,j}(a_j(s))</code> yields ranked
+   lists. Retaining the Top-<code>K</code> (<code>K = 8</code>) candidates <code>C_i = (s_i^(1), ..., s_i^(8))</code>
+   per block defines a reference position <code>s_hat_i = s_i^(1)</code>, residual
+   <code>b = y xor (xor_{i=0}^{w-1} h_{i, s_hat_i})</code>, and <code>432 x 392</code> binary
+   difference matrix <code>D</code> with columns <code>delta_{i,j} = h_{i, s_hat_i} xor h_{i, s_i^(j)}</code>
+   (<code>2 &lt;= j &lt;= 8</code>), leaving a margin of <code>g = R - 7w = 40</code> parity equations
+   (<code>g_8 = 81</code> with <code>K_lin = 9</code> at Category III; <code>g_8 = 72</code> with <code>K_lin = 8</code> at
+   Category V). (In the submitted C package,
+   <code>rsd.c:69-90</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L69</code>)
+   places the identity block on the left, <code>H = [I_R | H']</code>, and
+   <code>rsd.c:269</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L269</code>)
+   omits coordinate <code>0</code> of each one-hot mux digit; <code>ePrint 2026/2760</code> §2.2–2.3
+   follows the specification prose <code>[H' | I_R]</code> and omitted last coordinate,
+   while its Table 2 records the C code's <code>H = [I_R | H']</code>.)</li>
+<li><strong>Left-kernel projection and meet-in-the-middle matching (<code>Algorithm 1</code>, §5.2–5.3).</strong>
+   Gaussian elimination on <code>[D | I_R]</code> produces an <code>eta x R</code> left-kernel basis
+   <code>Q</code> (<code>Q D = 0</code>, <code>eta = R - rank(D) &gt;= 40</code>) and stored row operations. Any
+   covered block's true correction lies in <code>Col(D) = ker(Q)</code>, so the set of
+   uncovered blocks <code>tau* = {(i, s*_i) : s*_i not in C_i}</code> satisfies
+   <code>xor_{(i,s) in tau*} v_{i,s} = Q b</code> with <code>v_{i,s} = Q(h_{i, s_hat_i} xor h_{i,s})</code>.
+   Projecting the deeper search set <code>L = {(i, s) : 8 &lt; rank_i(s) &lt;= K'}</code>
+   (<code>K' = 48</code>, <code>|L| = 2,240</code>, <code>N_2 = 2,464,000</code> distinct-block pairs) and
+   matching <code>T_{ceil(u/2)}</code> against <code>T_{floor(u/2)}</code> locates up to <code>u_max = 4</code>
+   uncovered blocks without enumerating <code>binom(56, u)</code> block subsets. For each
+   quotient-syndrome match <code>tau</code>, stored row operations yield a particular
+   solution <code>z_tau</code> to <code>D z = b_tau</code>, and checking block validity
+   (<code>wt(z_{G_i}) &lt;= 1</code>, <code>z_{G_i} = 0</code> for <code>i in blk(tau)</code>) across <code>z_tau + ker(D)</code>
+   (<code>nu &lt;= nu_max = 12</code>) recovers all <code>616</code> witness bits in <code>&lt; 0.5 s</code>.</li>
+</ol>
+<h2 id="published-physical-evidence-and-local-reproduction">Published physical evidence and local reproduction</h2>
+<ul>
+<li><strong>Published Cortex-M4 measurements (<a href="https://eprint.iacr.org/2026/2760">ePrint 2026/2760</a>, §6):</strong>
+  Lee, Jeon, and Kim profiled Category I on an STM32F405 ARM Cortex-M4
+  (<code>7.3728 MHz</code>) using a ChipWhisperer Husky (<code>7.3728 MS/s</code>) and
+  <code>arm-none-eabi-gcc 13.3.0</code> (<code>-Os</code> and <code>-O3</code>, <code>-fno-lto -fno-tree-vectorize</code>),
+  training four mux-digit CNNs on disjoint profiling keys (<code>1</code> trace per
+  profiling key) and testing on <code>100</code> held-out target keys:</li>
+<li><strong>Single target trace (<code>M = 1</code>):</strong> <code>Algorithm 1</code> (<code>K = 8, K' = 48, u_max = 4, nu_max = 12</code>)
+    recovered <strong><code>100/100</code></strong> exact 616-bit witnesses under <code>-Os</code> with <code>T = 4,000</code>
+    profiling traces (already <code>76/100</code> at <code>T = 50</code> and <code>94/100</code> at <code>T = 100</code>,
+    mean Python decode time <code>261.1 ms</code>), and <strong><code>91/100</code></strong> under <code>-O3</code> with
+    <code>T = 16,000</code> (mean decode time <code>387.0 ms</code>), whereas naive Top-1 selection
+    recovered <strong><code>0/100</code></strong> across every evaluated <code>T</code> under both <code>-Os</code> and <code>-O3</code>.</li>
+<li><strong>Multi-trace averaging (<code>M = 64</code>):</strong> <code>Algorithm 1</code> recovered <strong><code>100/100</code></strong>
+    witnesses for every evaluated profiling size <code>T &gt;= 50</code> under both <code>-Os</code> and
+    <code>-O3</code> (where naive Top-1 under <code>-O3</code> remained <code>&lt;= 50/100</code> even at <code>M = 100</code>).</li>
+<li><strong>Local reproduction (<code>reproduce_sdith_8.py</code>):</strong>
+  1. Verifies byte-identical <code>src/piop_circuit.c</code>, <code>src/sdith_signature.c</code>, and
+     <code>src/rsd.c</code> across all 24 <code>Reference_Implementation</code> and
+     <code>Optimized_Implementation</code> directories and confirms the absence of any
+     AVX2 <code>piop_circuit</code> replacement.
+  2. Compiles unmodified <code>Reference_Implementation/cat1_fast</code> in a temporary
+     directory, generates <code>8</code> independent <code>(pk, sk)</code> keypairs, and expands
+     <code>H = [I_432 | H']</code> and <code>y</code> strictly from <code>pk</code>.
+  3. Under simulated single-trace mux-digit posteriors calibrated to the
+     paper's <code>-O3</code>/<code>-Os</code> single-trace accuracy (<code>0.614</code> mean block Top-1
+     accuracy, <code>32..36</code> of <code>56</code> blocks at Top-1, and <code>1..3</code> uncovered blocks in
+     ranks <code>9..19</code>), naive Top-1 recovers <code>0/8</code> keys and Top-8 affine-only
+     decoding (<code>u = 0</code>) recovers <code>0/8</code> keys, whereas our pure-Python
+     <code>Algorithm 1</code> verifies <code>Q D = 0</code> and recovers all <code>616</code> serialized witness
+     bits on <strong><code>8/8</code></strong> keys (<code>89.1 ms</code> mean decode time, exercising meet-in-the-middle
+     stages up to <code>u = 3</code>).
+  4. Assembles <code>forged_sk = pkey_seed || pkey_y || recovered_wit</code> from
+     <code>(pk, recovered_wit)</code> alone and signs fresh messages via unmodified
+     <code>crypto_sign</code>: unmodified <code>crypto_sign_open</code> accepts <strong><code>8/8</code></strong> (<code>rc == 0</code>),
+     while rejecting <strong><code>8/8</code></strong> 1-block-perturbed witnesses and <strong><code>8/8</code></strong>
+     1-bit-flipped messages (<code>rc != 0</code>).</li>
+</ul>
+<h2 id="experimental-limits-and-classification">Experimental limits and classification</h2>
+<p>High / Confirmed / Side-channel. Under the public harness security methodology, an
+end-to-end side-channel key recovery on a scheme that makes no explicit
+physical power-analysis resistance claim — or a physically demonstrated recovery
+with an explicit target-integration boundary — is rated <strong>High</strong> (rather than
+Critical). Three scope boundaries apply:</p>
+<ol>
+<li><strong>Isolated MCU loop:</strong> Bit-packed <code>H'</code> at Category I occupies <code>~524 KiB</code>,
+   exceeding the STM32F405's <code>192 KiB</code> SRAM. The published physical experiment
+   therefore executed the GPIO-triggered witness-embedding loop in isolation on
+   the Cortex-M4 (using 32-bit loop indices and 32-bit word copies for
+   <code>flambda_set</code>) on packed witnesses and fresh <code>rvp_v</code> inputs transferred from
+   host v3.0 signing runs, rather than executing full on-chip <code>crypto_sign</code>.</li>
+<li><strong>Categories III and V:</strong> Physical power traces were collected only for
+   Category I; Categories III and V share the identical unmasked C loop and
+   have algebraic margins <code>g_8 = 81</code> (<code>K_lin = 9</code>, <code>K_uniq(40) = 188</code>) and
+   <code>g_8 = 72</code> (<code>K_lin = 8</code>, <code>K_uniq(40) = 158</code>), respectively, in Theorem 1–4
+   of <a href="https://eprint.iacr.org/2026/2760">ePrint 2026/2760</a>, but were not
+   measured on hardware.</li>
+<li><strong>Local witness boundary:</strong> <code>reproduce_sdith_8.py</code> exercises the real
+   unmodified <code>cat1_fast</code> C library and <code>Algorithm 1</code> decoder on simulated
+   noisy mux-digit posteriors; it does not collect hardware power traces.</li>
+</ol>
+<h2 id="remediation">Remediation</h2>
+<p>Apply fresh per-signature Boolean masking <code>wit = wit^(0) xor wit^(1)</code> to the
+serialized witness during signing and keep the shares separated across witness
+embedding (<code>prover_cst_vole_packed_secret_input_ct_ref</code>), the <code>circuit_in_pub</code>
+correction <code>Delta_wit = wit xor r_wit</code> (preventing joint leakage of <code>r_wit</code> or
+intermediate accumulators with <code>Delta_wit</code>), and all subsequent
+witness-dependent PIOP mux-gate evaluations (§7 of
+<a href="https://eprint.iacr.org/2026/2760">ePrint 2026/2760</a>). Shuffling bit/block
+processing order or packing multiple witness bits per word complicates trace
+alignment but leaves the public syndrome constraint intact and should only be
+used in addition to masking.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_8.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-8
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

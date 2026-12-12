@@ -13,7 +13,7 @@
 <nav><a href="../index.html">Home</a><a href="../reports/index.html">Security</a><a href="../performance/index.html">Performance</a><a href="../constant-time/index.html">Side-Channel</a></nav>
 </header>
 <main class="">
-<p class="crumb"><a href="../reports/index.html">Security</a> › <code>sign-26</code> · <a href="../constant-time/sign-26.html">Constant-time review</a> · Performance: <a href="../performance/x86_1/sign-26.html">x86_1</a> · <a href="../performance/arm_1/sign-26.html">arm_1</a></p>
+<p class="crumb"><a href="../reports/index.html">Security</a> › <code>sign-26</code> · <a href="../constant-time/sign-26.html">Constant-time review</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-26/pseudocode.md">Pseudocode</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-26/pseudocode.md#implementation-vs-specification">Spec vs. implementation</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-26/fixing_cost.md">Fixing cost</a> · Performance: <a href="../performance/x86_1/sign-26.html">x86_1</a> · <a href="../performance/arm_1/sign-26.html">arm_1</a></p>
 
 <h1 id="sqisign2d-push12-sign-26">SQIsign2D-push1/2 (sign-26)</h1>
 <div class="table-wrap"><table class="meta">
@@ -21,6 +21,8 @@
 <tr><th>Family</th><td>Isogeny-based signature</td></tr>
 <tr><th>Archive</th><td><a href="https://www.niccs.org.cn/niccs/Proposal/Public-Key%20Cryptographic%20Algorithms/Round%201%20candidates/SQIsign2D-push12.zip">SQIsign2D-push12.zip</a> (SHA-256: <code>98b7e4ffddfe31b5fb0f448345b49228c8d8a7c87078688ba1656b28631448c5</code>)</td></tr>
 <tr><th>Specification</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/raw/dc66c6cb3c06e75bdea0048e21fa4e13c63f00af/sign-26/sign-26-spec.pdf" title="Download sign-26-spec.pdf from GitHub">sign-26-spec.pdf</a>&nbsp;<a class="pdf-link" href="https://cdn.jsdelivr.net/gh/ngcc-dev/ngcc-harness@dc66c6cb3c06e75bdea0048e21fa4e13c63f00af/sign-26/sign-26-spec.pdf" title="Open the sign-26 specification PDF">PDF</a></td></tr>
+<tr><th>Pseudocode</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-26/pseudocode.md" title="Extracted parameters and algorithm summary in ngcc-harness">pseudocode.md</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-26/pseudocode.md#implementation-vs-specification" title="Implementation vs. specification comparison in ngcc-harness">Implementation vs. specification</a></td></tr>
+<tr><th>Fixing cost</th><td><a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/sign-26/fixing_cost.md" title="Size and speed cost estimate for repairing Critical findings">fixing_cost.md</a> · <a href="https://github.com/ngcc-dev/ngcc-harness/blob/main/security/FIXING_COST_ANALYSIS.md" title="Fixing-cost assessment methodology">methodology</a></td></tr>
 <tr><th>Performance</th><td><a href="../performance/x86_1/sign-26.html">x86_1</a> · <a href="../performance/arm_1/sign-26.html">arm_1</a></td></tr>
 </table></div>
 
@@ -182,6 +184,96 @@ NGCC_LONG=1 sh sign-26/reproduce_secret_key_registry.sh
 <pre><code class="language-sh">sh sign-26/reproduce_nrsp_chain_length.sh
 </code></pre>
 <p>The script builds Level 1 with the Makefile flags, Level 2 with the CMake Release flags and Level 1 with AddressSanitizer, and verifies each edited signature in a child process with a 5-second limit. It requires the honest, changed-message and n = 3 controls, the hangs and SIGFPE at Level 1, SIGSEGV at Level 2 and the ASan write; with gdb it also prints the corrupted pointers. It takes about 45 seconds; <code>NGCC_LONG=1</code> adds Level 2 with the Makefile flags and Level 1 with the CMake flags.</p>
+<h2 class="issue-heading" id="sign-26-8-every-signature-runs-gmps-variable-time-extended-euclid-on-the-secret-ideal">sign-26-8: Every signature runs GMP&#x27;s variable-time extended Euclid on the secret ideal</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SQIsign2D-push1/2 Levels 1–4, by source (byte-identical <code>sign.c</code>)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Source-level branch and loop trace of the secret ideal's Hermite normal form, repeated in every signature; no channel measured, no key recovery</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-11</td></tr>
+</table></div>
+
+<p>Every signature evaluates the secret 3-adic matrix at the challenge vector (<code>sign.c:820</code>) and intersects the challenge ideal with the secret ideal <code>sk-&gt;secret_ideal_two</code> through <code>quat_lideal_inter</code> (<code>sign.c:823</code>; <code>ideal.c:312–323</code>). The intersection runs <code>quat_lattice_intersect</code> and <code>quat_lattice_hnf</code> (<code>lattice.c:101–116,329–345</code>). That Hermite normal form (<code>ibz_mat_4x8_hnf_core</code>) eliminates with <code>ibz_xgcd</code>, which is GMP's <code>mpz_gcdext</code> (<code>dim4.c:296</code>; <code>intbig.c:841–843</code>). GMP's extended Euclid branches and loops on its operands.</p>
+<p>The trace depends on the secret ideal and repeats in every signature. No timing was measured and no key material was recovered. The specification makes no constant-time claim. The rest of the signer's GMP-based quaternion arithmetic on the secret ideal is also variable-time; this entry rates the cited call site, whose repair is not local: a Hermite normal form over fixed-width integers in constant time is a moderate rewrite.</p>
+<p>Fix: Compute the intersection's Hermite normal form with constant-time fixed-width arithmetic, without GMP's data-dependent extended Euclid.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-26/reproduce_secret_ideal_hnf.sh
+</code></pre>
+<p>This is a source witness. It checks the cited calls in the four level directories and prints them; no timing is measured.</p>
+<h2 class="issue-heading" id="sign-26-9-the-verifier-omits-algorithm-28s-condition-a-so-the-special-soundness-theorem-does-not-cover-it">sign-26-9: The verifier omits Algorithm 28&#x27;s condition (a), so the special-soundness theorem does not cover it</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>SQIsign2D-push1/2 Levels 1–4 (byte-identical <code>sign.c</code>)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>The shipped verifier accepts transcripts that violate condition (a) for the public statement E0, whose endomorphism ring is known; two of them with distinct challenges extract only a scalar; no forgery under an honest key is demonstrated</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/188">GitHub issue #188</a></p>
+<p>Section 4.5 (physical p. 32) requires the verifier to reject when ker(φ̂rsp ∘ φchl) contains Epk[3]. Algorithm 28 implements this by pushing K3, a generator of Echl[3] ∩ ker φ̂chl, through both chains and rejecting K3′ = O (lines 9, 15, 20 and 22, p. 35). The proof of Theorem 3 uses that test (p. 40). The submitted <code>protocols_verif</code> evaluates the challenge isogeny on no point (<code>src/sqisigndim2/ref/sqisigndim2x/sign.c:1048</code>), feeds only 2-power torsion to the 2^nrsp step and the (2,2)-chain (<code>:1077–1114</code>), and accepts on the challenge comparison alone (<code>:1124–1133</code>).</p>
+<p>For the public statement E0 we built transcripts whose commitment is E0 and whose response is the challenge isogeny composed with a small odd scalar. The shipped verifier accepted 4 of 4 at each of the four levels; a copy whose <code>protocols_verif</code> adds lines 9, 15, 20 and 22 rejected them with K3′ = O, while it accepted every honest signature tested (309 across Levels 1–4), with K3 of order 3 and K3′ ≠ O. Changed messages were rejected by both. Two such transcripts with one commitment and distinct challenges give only a scalar endomorphism, so Theorem 3 does not hold for the shipped acceptance predicate.</p>
+<p>We did not produce a forgery under an honest key.</p>
+<p>Fix: Implement Algorithm 28 lines 9, 15, 20 and 22, which needs one extra point evaluated through the (2,2)-chain.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-26/reproduce_condition_a.sh
+NGCC_LONG=1 sh sign-26/reproduce_condition_a.sh
+</code></pre>
+<p>The script checks the cited lines, builds the submitted verifier and a copy with lines 9, 15, 20 and 22 added, and verifies honest signatures and E0 transcripts with both, with one-bit message changes as the control. The default covers Level 1 (20 honest signatures and 4 E0 transcripts, about 15 seconds); <code>NGCC_LONG=1</code> adds Levels 2, 3 and 4 (about 5 minutes).</p>
+<h2 class="issue-heading" id="sign-26-10-algorithm-28-picks-the-wrong-kernel-generator-so-a-verifier-written-from-the-specification-rejects-honest-signatures">sign-26-10: Algorithm 28 picks the wrong kernel generator, so a verifier written from the specification rejects honest signatures</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SQIsign2D-push1/2 specification, all four levels; the submitted signer and verifier agree with each other</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A verifier following Algorithm 28 as printed rejected 77 of 309 honest signatures across Levels 1–4; no forgery or key recovery</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/189">GitHub issue #189</a></p>
+<p>When nrsp ≠ 0, Algorithm 28 (physical p. 35) multiplies P_chl when <code>Mrsp[0][0]</code> or <code>Mrsp[0][1]</code> is even and Q_chl otherwise (lines 11–14). Line 8 forms <code>(P_chl, Q_chl) = (P̃_chl, Q̃_chl)·Mrsp</code>, so P_chl = M00·P̃ + M10·Q̃. When M00 and M10 are both even, P_chl has reduced order and the resulting 2^nrsp-isogeny is wrong. The rule also fails under the row convention of Algorithm 6 (p. 11). The submitted verifier instead uses Q_chl exactly when M00 and M10 are both even (<code>src/sqisigndim2/ref/sqisigndim2x/sign.c:1092</code>), and the signer produces matrices consistent with that rule.</p>
+<p>We made honest signatures through the ICCS API and verified each one in a fresh process, with the shipped verifier and with a copy in which only that condition follows lines 11–14. The shipped verifier accepted all 309. The spec-rule copy rejected 50 of 200 at Level 1, 14 of 45 at Level 2, 6 of 40 at Level 3 and 7 of 24 at Level 4. Every rejection was a signature with nrsp ≠ 0 whose first column was even. Signatures on which the rules disagree the other way, where both points have full order, were accepted, and changed messages were rejected.</p>
+<p>An independent implementation of the specification therefore fails on honest traffic. There is no security consequence.</p>
+<p>Fix: In line 11, test M00 and M10 (use P_chl when either is odd), and state the matrix index convention.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-26/reproduce_kernel_rule.sh
+NGCC_LONG=1 sh sign-26/reproduce_kernel_rule.sh
+</code></pre>
+<p>The script checks the cited lines, builds the submitted verifier and a copy in which only line 1092 follows Algorithm 28 lines 11–14, and verifies honest signatures (one key per process) in child processes with both, with one-bit message changes as the control. The default covers Level 1 (4 keys × 10 signatures, about 20 seconds); <code>NGCC_LONG=1</code> adds Levels 2, 3 and 4 (about 5 minutes).</p>
+<h2 class="issue-heading" id="sign-26-11-honest-signing-dies-with-sigfpe-or-never-returns-when-the-auxiliary-degree-is-negative-or-too-small">sign-26-11: Honest signing dies with SIGFPE or never returns when the auxiliary degree is negative or too small</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SQIsign2D-push Levels 1–4 (byte-identical <code>sign.c</code>); measured at Level 2 (3.8% of signatures), Level 1 (0.16%) and Level 3 (about 0.06%, preliminary), non-termination only at Levels 1 and 3</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>About one honest Level-2 signature in 26 kills the signer with SIGFPE or never returns, for any key; anyone who can request signatures stops a Level-2 signing process after a few dozen requests; no wrong signature or disclosure</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+
+<p><code>protocols_sign</code> sets <code>q_aux = 2^(e_rsp+v−nrsp) − q_odd</code> without checking it (<code>src/sqisigndim2/ref/sqisigndim2x/sign.c:863,869</code>), and <code>composed_rand_isog_faster</code> asks <code>represent_integer</code> for an element of norm <code>n = q_aux·q_odd·T</code> (<code>:312–316</code>). When 50 draws find no response below <code>2^e_rsp</code>, <code>sample_response</code> keeps the LLL vector (<code>:714–717</code>). At Level 2 (<code>e_rsp</code> = 188, <code>√p ≈ 2^189</code>) its degree can exceed the bound; <code>n</code> is then negative and <code>mpz_sqrt</code> raises SIGFPE (<code>src/klpt/ref/klptx/tools.c:458–459</code>). For large <code>nrsp</code>, or <code>q_odd</code> just below the bound, <code>n</code> is too small: <code>represent_integer</code> fails, its result is ignored (<code>sign.c:316</code>; only an <code>assert</code> at <code>:318</code>), and <code>quat_to_isog_power_of_odd_minus</code> (<code>:337</code>) searches a degenerate ideal for a generator up to norm 1024 (<code>src/quaternion/ref/generic/ideal.c:207</code>). If <code>4n &lt; p</code>, the first sampling interval is empty and <code>ibz_rand_interval</code> never returns (<code>src/intbig/ref/generic/intbig.c:452–466</code>).</p>
+<p>With the Makefile flags, one fresh key per process and up to 20 honest signatures through <code>sig_sign</code>, Level 2 failed in 66 of 1,730 attempts: 12 SIGFPE and 54 without a result after 30 s (the slowest of 2,481 completed signatures took 12.4 s). 66 of 120 keys failed, at signature indices spread over 0–19, as a per-signature rate predicts. A copy of <code>sign.c</code> that only adds prints followed the same path on 60 of these keys: each SIGFPE came after a fallback with <code>q_aux &lt; 0</code>, each hang after <code>represent_integer</code> failed (25; <code>nrsp</code> 3–12) or <code>4n &lt; p</code> (2). At Level 1, 8 of 4,863 attempts (200 keys) never returned, all after <code>represent_integer</code> failed (<code>nrsp</code> 4–13). At Level 3, 2 of about 3,460 attempts (157 keys) gave no result within 60 s in a run still in progress, and 40 Level-4 signatures (8 keys) all completed.</p>
+<p>The outcome depends on the signer's randomness, not on the message or key. No wrong signature was produced.</p>
+<p>Fix: Restart with a new commitment when <code>sample_response</code> finds no response below the bound, when <code>q_aux ≤ 0</code>, or when <code>represent_integer</code> fails.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-26/reproduce_signing_sigfpe.sh
+NGCC_LONG=1 sh sign-26/reproduce_signing_sigfpe.sh
+</code></pre>
+<p>The script builds Level 2 with the Makefile flags and a copy of <code>sign.c</code> that only adds prints. Three fixed keys die with SIGFPE and two give no result within 30 seconds; a control key makes eight verifying signatures. It takes about 75 seconds; <code>NGCC_LONG=1</code> adds a non-terminating Level-1 signature, a non-terminating Level-3 signature, an empty-interval case and a 30-key Level-2 sample (about 14 minutes in all).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

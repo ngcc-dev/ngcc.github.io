@@ -16,79 +16,217 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-2</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-lead">Lead</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>uov-Ip in classic, PKC and PKC+SKC formats</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Cost/model check for a public-key-only direct forgery; no attack execution</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Polynomial XL analysis by Hiroki Furue and Momonari Kudo; independent uov-Ip application and cost-model reassessment by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-2</code><br><small>source: <code>nist/UOV/reproduce_uov_2.py</code> · SHA-256 <code class="digest">39d5c5ef<wbr>a137bd8f<wbr>3205e9b1<wbr>4478b2dd<wbr>cd4fe9a4<wbr>684f698a<wbr>e7829d5f<wbr>c611109c</code></small><br><small>paper-calibrated PXL formula and dense-memory cost check</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-lead">Lead</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>uov-Ip in classic, PKC and PKC+SKC formats</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Cost/model check for a public-key-only direct forgery; no attack execution</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Polynomial XL analysis by Hiroki Furue and Momonari Kudo; two-stage F4 learning-and-replay analysis by Haohai Suo, Guowei Liu, Shiyao Chen, and Meiqin Wang; target-quotient reduction by Massimo Ostuzzi and homogeneous-MQ WXL and recovery-law analysis by Kosuke Sakata and Tsuyoshi Takagi; independent uov-Ip application, composition, and cost-model reassessment by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-2</code><br><small>source: <code>nist/UOV/reproduce_uov_2.py</code> · SHA-256 <code class="digest">46038792<wbr>a12bfa4b<wbr>69eef9a2<wbr>1e9aa2e1<wbr>12ec1fa5<wbr>1da858f3<wbr>bc8c2002<wbr>bc3a3c7f</code></small><br><small>paper-calibrated target-quotient Hashimoto-WXL, PXL, and two-stage F4 (with and without Moreno-Socias) cost and memory checks</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="uov-2-low-polynomial-xl-places-uov-ip-near-the-category-1-boundary">UOV-2 — Low: Polynomial XL places uov-Ip near the Category-1 boundary</h1>
+<h1 id="uov-2-low-target-quotient-wxl-polynomial-xl-and-two-stage-f4-place-uov-ip-below-the-free-memory-category-1-target">UOV-2 — Low: Target-quotient WXL, Polynomial XL, and two-stage F4 place uov-Ip below the free-memory Category-1 target</h1>
 <h2 id="result">Result</h2>
-<p>The On-Ramp Round 3 specification prices the uov-Ip direct forgery at about <code>2^146</code>
-binary gates using hybrid Wiedemann-XL on the Thomae–Wolf-reduced system
-(§4.2, physical p.24). It does not analyze Furue and Kudo's Polynomial XL
-(PXL), whose elimination is performed over a polynomial ring before guessing
-the remaining variables.</p>
-<p>Applying PXL equation (4.8) with the paper's Hilbert-series conventions to the
-reduced system of 44 equations in 44 variables over GF(256) gives:</p>
+<p>In On-Ramp Round 3 (<code>UOV v3.0</code>), <code>uov-Ip</code> uses <code>(q, n, m) = (256, 119, 45)</code>
+(<code>v = 74, o = 45</code>; §3.4 Table 4, physical p. 21, and <code>params.h:39-44</code>). Because
+<code>2m &lt;= n &lt; 3m</code>, direct Thomae–Wolf eliminates one equation without guessing and
+reduces direct forgery to a <code>44 x 44</code> affine MQ core over <code>GF(256)</code>, while direct
+Hashimoto–WXL in the specification's RAM gate model (<code>W_U</code>, §4.2, physical
+pp. 24–25, converting each <code>GF(2^r)</code> operation at <code>G(2^r) = 2r^2 + r = 136</code>
+gates for <code>r = 8</code>) achieves <code>2^146.804</code> gates at <code>(a, c) = (2, 5)</code> (rounded to
+<code>2^146</code> in Table 5, physical p. 23) against NIST's Category-1 classical gate
+reference near <code>2^143</code>.</p>
+<p>Because UOV's public map <code>P : F_q^n -&gt; F_q^m</code> is purely homogeneous of degree 2,
+Ostuzzi's <strong>target-quotient reduction</strong> (<a href="https://eprint.iacr.org/2026/2247">ePrint 2026/2247</a>
+§6), analyzed systematically across homogeneous-MQ signatures by Sakata and
+Takagi (<a href="https://eprint.iacr.org/2026/3056">ePrint 2026/3056</a>), picks a nonzero
+target entry <code>t_r != 0</code>, forms the <code>m - 1</code> homogeneous combinations
+<code>Q_i(x) = t_r P_i(x) - t_i P_r(x)</code>, and dehomogenizes one coordinate to <code>1</code>,
+reducing <code>(n, m)</code> to <code>(n - 1, m - 1)</code> before applying an underdetermined solver.
+In characteristic 2, squaring is bijective on <code>F_{2^r}</code>, so any nonzero zero <code>v</code>
+of <code>Q</code> with <code>b = P_r(v) / t_r != 0</code> — occurring with probability
+<code>p_0(q) = (q - 1) / q</code> (<code>255/256</code> on <code>GF(256)</code>, <code>+0.005647</code> bits; <code>15/16</code> on
+<code>GF(16)</code>, <code>+0.093109</code> bits) — rescales via <code>s = b^{-1/2} v</code> to satisfy
+<code>P(s) = t</code>. On <code>uov-Ip</code>, <code>(119, 45)</code> becomes <code>(118, 44)</code>, where <code>2 * 44 &lt;= 118 &lt; 3 * 44</code>
+still holds so Thomae–Wolf further produces a <strong><code>43 x 43</code> affine MQ core</strong>
+(justified on a good transverse slice <code>E_TW</code> by Theorems 1–2 of
+<a href="https://eprint.iacr.org/2026/3056">ePrint 2026/3056</a>).</p>
+<p>Three RAM-model algebraic analyses place <code>uov-Ip</code> below <code>2^143</code> gates before
+memory-access charges and finite-scale rank losses:</p>
+<h3 id="1-specification-ram-wxl-with-target-quotient-reduction-sakata-and-takagi-eprint-20263056">1. Specification RAM WXL with target-quotient reduction (Sakata and Takagi, <a href="https://eprint.iacr.org/2026/3056">ePrint 2026/3056</a>)</h3>
+<p>Evaluating the specification's own §4.2 Hashimoto–Wiedemann-XL formula <code>W_U</code>
+before and after target-quotient preprocessing (including <code>-log2((q - 1) / q)</code>
+for nonzero rescaling, matching <a href="https://eprint.iacr.org/2026/3056">ePrint 2026/3056</a>
+Table 2) across all four Round-3 parameter sets gives:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align: right;">Matrix exponent</th>
-<th style="text-align: right;">Field operations</th>
-<th style="text-align: right;">Spec gate conversion</th>
-<th style="text-align: right;">Dense-memory upper bound</th>
+<th>Parameter set <code>(q, n, m)</code></th>
+<th style="text-align: right;">Target</th>
+<th style="text-align: right;">Direct Hashimoto–WXL (<code>W_U</code>)</th>
+<th style="text-align: right;">Target Quotient + Hashimoto–WXL (<code>W_U</code>)</th>
+<th style="text-align: right;">Margin vs. target</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align: right;">2.37 (asymptotic existence bound)</td>
-<td style="text-align: right;"><code>2^125.5</code></td>
-<td style="text-align: right;"><code>2^132.6</code></td>
-<td style="text-align: right;">about <code>2^103.7</code> bits</td>
+<td><code>uov-Ip</code> <code>(256, 119, 45)</code></td>
+<td style="text-align: right;"><code>143</code></td>
+<td style="text-align: right;"><code>2^146.804</code> (<code>(a, c) = (2, 5)</code>, <code>k = 0, d = 16</code>)</td>
+<td style="text-align: right;"><strong><code>2^142.197</code></strong> (<code>(a, c) = (2, 4)</code>, <code>k = 0, d = 17</code> on <code>MQ(38, 42)</code>, <code>+0.0056</code> retry)</td>
+<td style="text-align: right;"><strong><code>-0.803</code> bits</strong></td>
 </tr>
 <tr>
-<td style="text-align: right;">2.81</td>
-<td style="text-align: right;"><code>2^132.9</code></td>
-<td style="text-align: right;"><code>2^140.0</code></td>
-<td style="text-align: right;">about <code>2^110.6</code> bits</td>
+<td><code>uov-Is</code> <code>(16, 160, 64)</code></td>
+<td style="text-align: right;"><code>143</code></td>
+<td style="text-align: right;"><code>2^162.464</code> (<code>(a, c) = (2, 10)</code>, <code>k = 4, d = 14</code>)</td>
+<td style="text-align: right;"><code>2^160.428</code> (<code>(a, c) = (2, 9)</code>, <code>k = 2, d = 16</code>, <code>+0.0931</code> retry)</td>
+<td style="text-align: right;"><code>+17.428</code> bits</td>
 </tr>
 <tr>
-<td style="text-align: right;">3.00</td>
-<td style="text-align: right;"><code>2^137.2</code></td>
-<td style="text-align: right;"><code>2^144.3</code></td>
-<td style="text-align: right;">about <code>2^110.6</code> bits</td>
+<td><code>uov-III</code> <code>(256, 193, 72)</code></td>
+<td style="text-align: right;"><code>207</code></td>
+<td style="text-align: right;"><code>2^216.770</code> (<code>(a, c) = (2, 7)</code>, <code>k = 0, d = 24</code>)</td>
+<td style="text-align: right;"><code>2^212.406</code> (<code>(a, c) = (2, 6)</code>, <code>k = 0, d = 25</code>, <code>+0.0056</code> retry)</td>
+<td style="text-align: right;"><code>+5.406</code> bits</td>
+</tr>
+<tr>
+<td><code>uov-V</code> <code>(256, 259, 96)</code></td>
+<td style="text-align: right;"><code>272</code></td>
+<td style="text-align: right;"><code>2^277.864</code> (<code>(a, c) = (1, 0)</code>, <code>k = 6, d = 36</code>)</td>
+<td style="text-align: right;"><code>2^275.417</code> (<code>(a, c) = (2, 8)</code>, <code>k = 0, d = 32</code>, <code>+0.0056</code> retry)</td>
+<td style="text-align: right;"><code>+3.417</code> bits</td>
 </tr>
 </tbody>
 </table></div>
-<p>The specification converts a field operation to <code>2r^2+r</code> gates for
-<code>r=log2(q)</code>. NIST's Category-1 classical gate reference is about <code>2^143</code>.
-Thus the estimate is roughly three bits below the reference only when a matrix
-exponent near 2.81 applies to the very large dense elimination with omitted
-constants. Substituting the approximately 2.37 exponent from asymptotic
-matrix-multiplication existence results makes the formula print a much lower
-<code>2^132.6</code> gate count. That row is only a formal sensitivity endpoint. It does
-not describe a practical multiplication algorithm, and there is no proof that
-the asymptotic exponent applies to PXL's structured matrices at these finite
-dimensions. It also changes the optimal PXL schedule and still requires about
-<code>2^103.7</code> bits of dense matrix storage. It therefore supplies no attack-cost
-claim. At cubic elimination the estimate remains above the reference.</p>
+<p>On <code>uov-Ip</code>, target-quotient preprocessing drops the specification's own RAM WXL
+formula to <strong><code>2^142.197</code> gates (<code>-0.803</code> bits below <code>2^143</code>)</strong> without invoking
+Polynomial XL or the Moreno–Socías conjecture, at sparse Macaulay width
+<code>C(38 + 17, 17) = C(55, 17) = 2^45.96</code> columns (guessing <code>k = 3</code> at <code>d = 13</code>
+shrinks width to <code>C(48, 13) = 2^37.49</code> columns at <code>2^149.036</code> gates). Sakata and
+Takagi print <code>142.197</code> in Table 2 without flagging that it falls below <code>143</code>.</p>
+<h3 id="2-polynomial-xl-furue-and-kudo-eprint-20211609-on-direct-44-x-44-vs-quotient-43-x-43">2. Polynomial XL (Furue and Kudo, <a href="https://eprint.iacr.org/2021/1609">ePrint 2021/1609</a>) on direct <code>44 x 44</code> vs. quotient <code>43 x 43</code></h3>
+<p>Eliminating over a polynomial ring in <code>k</code> guessed variables before substituting
+assignments (equation (4.8), with the paper's Hilbert-series conventions) on the
+direct <code>44 x 44</code> TW core and on the <code>43 x 43</code> Target-Quotient + TW core
+(charging <code>+0.005647</code> bits for <code>p_0(256) = 255/256</code>) gives:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: right;">Matrix exponent <code>ω</code></th>
+<th style="text-align: right;">Direct TW <code>44 x 44</code> spec gates (<code>×136</code>)</th>
+<th style="text-align: right;">Direct dense memory</th>
+<th style="text-align: right;">TQ + TW <code>43 x 43</code> spec gates (<code>+0.0056</code> retry)</th>
+<th style="text-align: right;">TQ + TW dense memory</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;"><code>2.37</code> (asymptotic existence bound)</td>
+<td style="text-align: right;"><code>2^132.64</code> (<code>k = 6, D = 15</code>)</td>
+<td style="text-align: right;"><code>2^103.74</code> bits</td>
+<td style="text-align: right;"><strong><code>2^130.80</code></strong> (<code>k = 6, D = 15</code>)</td>
+<td style="text-align: right;"><code>2^102.78</code> bits</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>2.81</code> (Strassen)</td>
+<td style="text-align: right;"><code>2^139.99</code> (<code>k = 5, D = 17</code>)</td>
+<td style="text-align: right;"><code>2^110.64</code> bits</td>
+<td style="text-align: right;"><strong><code>2^136.03</code></strong> (<code>k = 5, D = 16</code>)</td>
+<td style="text-align: right;"><code>2^105.84</code> bits</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>3.00</code> (cubic)</td>
+<td style="text-align: right;"><code>2^144.32</code> (<code>k = 5, D = 17</code>, <code>+1.32</code>)</td>
+<td style="text-align: right;"><code>2^110.64</code> bits</td>
+<td style="text-align: right;"><strong><code>2^141.57</code></strong> (<code>k = 5, D = 16</code>, <strong><code>-1.43</code></strong>)</td>
+<td style="text-align: right;"><code>2^105.84</code> bits</td>
+</tr>
+</tbody>
+</table></div>
+<p>On the <code>43 x 43</code> quotient core, optimal <code>k = 5</code> drops from solving degree
+<code>D = 17</code> to <code>D = 16</code>, pulling even <strong>cubic (<code>ω = 3.00</code>) PXL</strong> below <code>2^143</code>
+(<code>2^144.32 -&gt; 2^141.57</code>, <code>-1.43</code> bits) while reducing dense matrix storage by
+<code>4.80</code> bits to <code>2^105.84</code> bits.</p>
+<h3 id="3-two-stage-f4-learning-and-replay-suo-liu-chen-and-wang-eprint-20263150-on-44-x-44-vs-43-x-43">3. Two-stage F4 learning and replay (Suo, Liu, Chen, and Wang, <a href="https://eprint.iacr.org/2026/3150">ePrint 2026/3150</a>) on <code>44 x 44</code> vs. <code>43 x 43</code></h3>
+<p>Under Corollary 7.1 of <a href="https://eprint.iacr.org/2026/3150">ePrint 2026/3150</a>
+(and Theorems 1–2 of <a href="https://eprint.iacr.org/2026/3056">ePrint 2026/3056</a> on
+<code>E_TW</code>), a transverse Thomae–Wolf slice induces the uniform square quadratic
+distribution on the highest-degree parts. Assuming the <strong>Moreno–Socías (MS)</strong>
+almost-revlex staircase across variable prefixes (<code>k = 0</code> guesses), two-stage
+homogeneous learning plus affine replay on <code>44 x 44</code> vs. <code>43 x 43</code> (with the
+<code>+0.005647</code>-bit retry) gives:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Model &amp; matrix exponent <code>ω</code></th>
+<th style="text-align: right;">Direct <code>44 x 44</code> spec / circuit gates</th>
+<th style="text-align: right;">Direct peak coeff bits</th>
+<th style="text-align: right;">TQ + TW <code>43 x 43</code> spec / circuit gates</th>
+<th style="text-align: right;">TQ + TW peak coeff bits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Two-stage F4 (MS staircase), <code>ω = 2.37</code></td>
+<td style="text-align: right;"><code>2^123.70</code> / <code>2^123.36</code></td>
+<td style="text-align: right;"><code>2^93.25</code></td>
+<td style="text-align: right;"><code>2^121.27</code> / <code>2^120.92</code></td>
+<td style="text-align: right;"><code>2^91.26</code></td>
+</tr>
+<tr>
+<td>Two-stage F4 (MS staircase), <code>ω = 2.81</code></td>
+<td style="text-align: right;"><code>2^136.05</code> / <code>2^134.81</code></td>
+<td style="text-align: right;"><code>2^93.25</code></td>
+<td style="text-align: right;"><strong><code>2^133.14</code></strong> / <strong><code>2^131.90</code></strong></td>
+<td style="text-align: right;"><code>2^91.26</code></td>
+</tr>
+<tr>
+<td>Two-stage F4 (MS staircase), <code>ω = 3.00</code></td>
+<td style="text-align: right;"><code>2^136.14</code> / <code>2^134.98</code></td>
+<td style="text-align: right;"><code>2^93.25</code></td>
+<td style="text-align: right;"><strong><code>2^133.23</code></strong> / <strong><code>2^132.06</code></strong></td>
+<td style="text-align: right;"><code>2^91.26</code></td>
+</tr>
+<tr>
+<td>Upper-F4 <strong>without MS</strong>, <code>ω = 2.81</code></td>
+<td style="text-align: right;"><code>2^168.96</code> (<code>k = 4</code>) / —</td>
+<td style="text-align: right;"><code>2^100.35</code></td>
+<td style="text-align: right;"><code>2^166.32</code> (<code>k = 3</code>, <code>+23.32</code>) / —</td>
+<td style="text-align: right;">—</td>
+</tr>
+</tbody>
+</table></div>
+<p>Because the MS-staircase F4 sum is dominated by sparse triangular reducer
+updates rather than dense Schur elimination, moving from <code>ω = 2.81</code> to
+<code>ω = 3.00</code> adds <code>&lt; 0.1</code> bit (<code>2^133.14</code> to <code>2^133.23</code> spec gates on <code>43 x 43</code>).
+The other three Round-3 sets remain comfortably above their NIST targets (<code>143</code>,
+<code>207</code>, <code>272</code>).</p>
 <h2 id="evidence-and-limitations">Evidence and limitations</h2>
-<p>The public harness implementation of the Furue–Kudo formulas first reproduces the
-paper's published Table-1 values, then evaluates uov-Ip. The focused numbered
-witness is:</p>
+<p>The standalone dependency-free reproducer independently evaluates Sakata–Takagi's
+Table 2 <code>W_U</code> RAM WXL costs across all four Round-3 UOV parameter sets,
+Furue–Kudo PXL, and Suo–Liu–Chen–Wang's degree-wise two-stage F4 model
+(calibrating to nine-digit exactness against Table 24's <code>m = 10</code> counts, then
+evaluating both <code>44 x 44</code> and <code>43 x 43</code> with and without Moreno–Socías):</p>
 <pre><code class="language-sh">python3 UOV/reproduce_uov_2.py
 </code></pre>
-<p>For the complete calibration and sensitivity sweep, run:</p>
+<p>For the auxiliary PXL calibration and sensitivity sweep, run:</p>
 <pre><code class="language-sh">python3 -I UOV/analysis/pxl_verify.py
 python3 -I UOV/analysis/pxl_sensitivity.py
 </code></pre>
-<p>These are deterministic formula checks, not forgery executions. The PXL paper
-reports asymptotic costs with dropped constants and notes that its experimental
-Fix and Linearize phase did not follow the estimate at much smaller dimensions.
-Its stated dense-memory use is also extreme. NIST considers the cost of
-accessing very large memory, while the submission's MEM-2D calculation covers
-its sparse PWXL schedules rather than dense PXL. The estimate therefore remains
-a Lead and is rated Low.</p>
-<p>The appropriate follow-up is an attack-specific memory/access model and an
-implementation study at the reduced uov-Ip dimensions. If those confirm a cost
-below Category 1, the parameter set needs a larger margin.</p>
+<p>Why this remains a <strong>Low / Lead</strong> rather than a confirmed category break:</p>
+<ol>
+<li><strong>Thin WXL RAM margin vs. memory-access and single-trial solvability costs.</strong>
+   Although Target Quotient + Hashimoto–WXL (<code>2^142.197</code>) uses the submission's
+   own §4.2 <code>W_U</code> model without MS or PXL, its <code>-0.803</code>-bit margin below <code>2^143</code>
+   is erased either by UOV's <code>+7</code>-bit <code>MEM-2D</code> memory-access penalty (§4.2
+   Table 5 and §4.7, over <code>2^45.96</code> Macaulay columns) or if single-trial WXL
+   solvability falls below <code>2^(142.1915 - 143) = 57.1%</code> overall (<code>&lt; 57.3%</code>
+   conditional on <code>p_0(256) = 255/256</code>).</li>
+<li><strong>Dependence of two-stage F4 on the Moreno–Socías staircase.</strong> Without MS,
+   the unconditional general-support Upper-F4 bound on the <code>43 x 43</code> quotient
+   core still requires <code>2^159.23</code> field operations (<code>2^166.32</code> spec gates,
+   <code>k = 3</code>, <code>+23.32</code> bits above <code>2^143</code>) at <code>ω = 2.81</code>.</li>
+<li><strong>Enormous memory and finite-scale validation gap.</strong> Even on <code>43 x 43</code>, PXL
+   models <code>2^105.84</code> bits of dense matrix storage (with omitted polynomial-ring
+   constants) and two-stage F4 models <code>2^91.26</code> bits of peak coefficient storage
+   (excluding trace indices and symbolic preprocessing), with experimental
+   validation in <a href="https://eprint.iacr.org/2026/3150">ePrint 2026/3150</a> reaching
+   only <code>m &lt;= 11</code>.</li>
+</ol>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py UOV-2

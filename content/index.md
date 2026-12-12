@@ -18,6 +18,7 @@ This site is not affiliated with NICCS.
   the reproductions rely on.
 - [“Chinese NGCC Algorithms: The First Week of AI Cryptanalysis”](https://eprint.iacr.org/2026/2266) — IACR Cryptology ePrint Archive, Report 2026/2266.
 - [“NGCC Round 1: Independent Report on the First Two Months of Public Evaluation in the Next Generation Commercial Cryptographic (NGCC) Algorithms Program”](https://eprint.iacr.org/2026/3132) — IACR Cryptology ePrint Archive, Report 2026/3132, 30 November 2026.
+- [NIST Additional Digital Signatures](nist/index.html) — independent security review and [On-Ramp Round 3 findings](nist/on-ramp.html) for NIST's additional post-quantum signature candidates, with self-contained reproducers.
 
 ## Citing
 

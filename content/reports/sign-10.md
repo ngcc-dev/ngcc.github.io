@@ -68,15 +68,22 @@ For the complete public-key recovery and fresh forgery, use the [pinned attack l
 Severity: Critical
 Status: Confirmed
 Layer: Design
-Affected: Facto-DSA-128 and Facto-DSA-512
+Affected: Facto-DSA-128, -256 and -512 (specification and all nine submitted trees)
 Discovery: Trivial
-Exploitation: About 2^104.23 and 2^496.22 target evaluations at 50% collision success, respectively, followed by one signing query and a fresh-message signature transfer
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: About 2^96.23, 2^248.23 and 2^488.22 target evaluations at 50% success to find two messages whose targets agree up to a scalar, followed by one signing query and a rescaled signature on the fresh message
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to proportional targets and Facto-DSA-256 by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-10-06
+Follow-up source: [GitHub issue #186](https://github.com/ngcc-dev/ngcc-harness/issues/186)
 
-Algorithms 10 and 11 hash `pkh || M` to the same unsalted vector `h` in `F_q^m`. The parameter table sets `q=65519` and `m=13,32,62`, giving target spaces of about 208, 512 and 992 bits. At 50% success, a collision between distinct messages under a fixed public key costs about `sqrt(2 ln 2)·q^(m/2)`: 2^104.23 for Facto-DSA-128 and 2^496.22 for Facto-DSA-512, below their 128- and 512-bit classical claims. Ask the signer for one of the colliding messages; its signature also verifies for the other, since verification has no later message-dependent input. The 256-bit set's corresponding cost is 2^256.23 and does not fall below its target.
+Algorithms 10 and 11 hash `pkh || M` to the same unsalted vector `h` in `F_q^m`. The parameter table sets `q=65519` and `m=13,32,62`, giving target spaces of about 208, 512 and 992 bits. At 50% success, a collision between distinct messages under a fixed public key costs about `sqrt(2 ln 2)·q^(m/2)`: 2^104.23 for Facto-DSA-128 and 2^496.22 for Facto-DSA-512, below their 128- and 512-bit classical claims. Ask the signer for one of the colliding messages; its signature also verifies for the other, since verification has no later message-dependent input. Equal targets alone cost 2^256.23 at the 256-bit set, which is not below its target.
 
 The submitted Facto-DSA reference verifier follows this construction (`SIG_AlgorithmInstance.c:2065–2081`). The cost is an analytic birthday bound against the specified target space, not a completed full-size collision search. It persists with an ideal replacement for the contest `pseudoXOF`, because the vector space itself is too small.
+
+Extended on 2026-12-11: targets only have to agree up to a scalar. The public key is a system of homogeneous cubic forms (physical p. 1; Algorithm 8, p. 10), and `eval_public_key` sums only cubic monomials (`SIG_AlgorithmInstance.c:1739–1769`), so `P(λz) = λ³·P(z)`. Because `q − 1 = 2·17·41·47` is prime to 3, every `c ∈ F_q^*` has exactly one cube root, `c^43679`, and a signature `z` for target `h` becomes the signature `c^43679·z` for target `c·h`. A transfer therefore needs only two messages whose targets lie on one of the `(q^m − 1)/(q − 1)` lines through the origin. At 50% success this costs 2^96.23, 2^248.23 and 2^488.22 target evaluations, 8.0 bits less than for equal targets, and puts Facto-DSA-256 7.8 bits below its claim (2^249.14 at the optimal work per success). For one key per set in all nine trees, the verifier's evaluation of the scaled signature equalled `c·h` for 64 of 64 values of `c`, and the scaled signature was rejected on the original message. With the reference source compiled at `n = 2, m = 3`, 262,144 messages gave 7 proportional target pairs and no equal pair; the scaled signature of one signed message passed `sig_verify` on a message that was never signed.
+
+### Proposed fixes
+
+Bhabani Sankar Das proposes a signer-chosen salt of at least λ bits in the target, a target space with √(q^(m−1)) ≥ 2^λ, or a public map that is not homogeneous ([GitHub issue #186](https://github.com/ngcc-dev/ngcc-harness/issues/186)). These proposals are recorded and not evaluated.
 
 ### Reproducing
 
@@ -85,6 +92,13 @@ python3 sign-10/reproduce_target_width.py
 ```
 
 The certificate checks the source dimensions and the shared unsalted signing/verifying input, then recomputes the three collision bounds.
+
+```sh
+sh sign-10/reproduce_projective_targets.sh
+NGCC_LONG=1 sh sign-10/reproduce_projective_targets.sh
+```
+
+The second script checks the verifier lines in all nine trees. For one key per set and tree it scales an honest signature by 64 cube roots and compares the verifier's `eval_public_key` with the scaled target. It then compiles the unmodified reference source at `n = 2, m = 3` through a forced header, finds proportional targets among 262,144 messages, and verifies the transferred signature, with the unscaled signature and the original message as controls (about 40 seconds). `NGCC_LONG=1` uses `n = 3, m = 4` and 2^25 messages (about 3 minutes, 1.6 GB).
 
 ## sign-10-4: Honest signatures fix values of secret linear forms
 
@@ -182,3 +196,29 @@ sh sign-10/reproduce_concurrent_keygen.sh
 ```
 
 The script checks the pool declarations in all nine trees and builds Facto-DSA-128 reference with the Makefile flags. It runs about 300 four-thread trials, several processes at once, with sequential and per-thread-pool controls. It takes about 10 seconds; `NGCC_LONG=1` runs 1,500 trials.
+
+## sign-10-7: The homogeneous public map breaks Assumption 1, so Theorem 1 gives no bound
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: Facto-DSA-128, -256 and -512 specification (Assumption 1 and Theorem 1)
+Discovery: Moderate
+Exploitation: Proof gap: one query to the target-excluding oracle inverts the challenge target, so the reduction certifies nothing; no further attack on the scheme follows
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance (the equal-target BadH event); inversion through the target-excluding oracle by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-11
+Original source: [GitHub issue #186](https://github.com/ngcc-dev/ngcc-harness/issues/186)
+
+The proof with signing queries reduces to Assumption 1 (physical p. 22): given (P, h*) and an oracle O_pre that returns a preimage of any target h ≠ h* and ⊥ on h*, no feasible algorithm finds z* with P(z*) = h*. The public map is a system of homogeneous cubic forms (p. 1; Algorithm 8, p. 10; `eval_public_key` sums only cubic monomials, `SIG_AlgorithmInstance.c:1739–1769`), so P(λz) = λ³·P(z). The query 8·h* differs from h*, so O_pre answers it with some z where P(z) = 8·h*, and then P(z/2) = P(z)/8 = h*. Because gcd(3, q − 1) = 1 for q = 65519, every c in F_q^* has a cube root, so any c ≠ 1 serves. The assumption is false for the submitted key distribution after one oracle query, and Theorem 1 (p. 24), which rests on it, gives no bound. The BadH event (p. 22) also counts only equal targets, although targets equal up to a scalar already let one signature answer for another message.
+
+For one key per parameter set in all nine trees, the verifier's evaluation of c^(1/3)·z equalled c·h for 64 of 64 random c. Salting the hash target does not repair the assumption, which concerns inversion of P itself. This is a defect of the reduction; no further attack on the scheme follows from it.
+
+Fix: Exclude the whole line {c·h* : c ∈ F_q^*} from O_pre and count scalar-equivalent targets in BadH, or state the assumption for a public map without this scaling symmetry.
+
+### Reproducing
+
+```sh
+sh sign-10/reproduce_projective_targets.sh
+```
+
+The script checks the verifier lines in all nine trees and, for one key per set and tree, checks P(c^(1/3)·z) = c·P(z) for 64 values of c; the oracle step above is the case c = 8 followed by scaling by 1/2.

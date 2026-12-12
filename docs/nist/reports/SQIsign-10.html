@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-10</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-10</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>TARGET_BIG_ENDIAN builds of secret_key_to_bytes and signature_to_bytes in the reference, broadwell, and arm64 trees for p324_3, p500_27, and p664_17 (shared encode_secret.c and encode_public.c)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Undefined-behavior witness under forced TARGET_BIG_ENDIAN on x86-64: misaligned digit_t stores trip UBSan at all three levels, while the submission configures TARGET_BIG_ENDIAN automatically only for s390x (which does not fault in hardware) and no wrong output was shown in a configured release build</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-10</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_10.py</code> · SHA-256 <code class="digest">97a61bb3<wbr>54ee2b48<wbr>6bf9763b<wbr>11a01b07<wbr>3d3a22bd<wbr>c12174f6<wbr>7dc9bc90<wbr>fe346e86</code></small><br><small>pinned-source offset check and TARGET_BIG_ENDIAN -fsanitize=alignment runs of secret_key_to_bytes and signature_to_bytes at three levels, with decoder, little-endian, and memcpy-repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-10-informational-big-endian-secret-key-and-signature-encoders-store-through-misaligned-word-pointers">SQIsign-10 — Informational: Big-endian secret-key and signature encoders store through misaligned word pointers</h1>
+<h2 id="defect">Defect</h2>
+<p>Both <code>encode_digits</code> helpers
+(<code>encode_secret.c:15-30</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/encode_secret.c#L15</code>)
+and
+<code>encode_public.c:13-28</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/encode_public.c#L13</code>))
+use <code>memcpy</code> on little-endian targets, but under <code>#ifdef TARGET_BIG_ENDIAN</code>
+cast the byte pointer <code>enc</code> directly to <code>digit_t *</code> (<code>uint64_t *</code> on 64-bit,
+<code>uint32_t *</code> on 32-bit):</p>
+<pre><code class="language-c">for (size_t i = 0; i &lt; ndigits; i++)
+    ((digit_t *)enc)[i] = BSWAP_DIGIT(x[i]);
+</code></pre>
+<p>The wire layout guarantees that <code>enc</code> is misaligned at every security level,
+even when the caller passes a maximally aligned output buffer:</p>
+<ul>
+<li>In <code>secret_key_to_bytes</code>
+  (<code>encode_secret.c:90-117</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/encode_secret.c#L90</code>)),
+  <code>public_key_to_bytes</code> advances <code>enc</code> by <code>PUBLICKEY_BYTES</code>, which is <strong>odd at
+  all three levels</strong> (<code>83</code>, <code>129</code>, and <code>169</code> bytes). Every subsequent
+  <code>encode_digits</code> call (<code>norm</code>, <code>x</code>, <code>y</code>, and all four <code>M_sk</code> entries) writes
+  <code>digit_t</code> words to odd or 2/4/6-mod-8 addresses.</li>
+<li>In <code>signature_to_bytes</code>
+  (<code>encode_public.c:129-153</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/encode_public.c#L129</code>)),
+  <code>FP2_ENCODED_BYTES</code> and <code>RESPONSE_BYTES</code> are <code>(82, 25)</code>, <code>(128, 38)</code>, and
+  <code>(168, 51)</code>, placing <code>encode_digits</code> at misaligned offsets at all three
+  levels (<code>+82, +107, +132, +157, +182</code> for <code>p324_3</code>; <code>+166, +242, +280</code> for
+  <code>p500_27</code>; <code>+219, +270, +321, +372</code> for <code>p664_17</code>) on both 64-bit and 32-bit
+  builds.</li>
+</ul>
+<p>Dereferencing a misaligned <code>digit_t *</code> violates C11 §6.3.2.3p7 and §6.5.3.2p4.
+In the submitted build configuration
+(<code>target.cmake:50-52</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/.cmake/target.cmake#L50</code>)),
+<code>TARGET_BIG_ENDIAN</code> is defined automatically only for <code>s390x</code>, which handles
+misaligned integer accesses in hardware without faulting; a hardware alignment
+trap (<code>SIGBUS</code>) would require a strict-alignment big-endian target outside the
+configurations <code>target.cmake</code> sets up automatically. By contrast,
+<code>decode_digits</code> in the same two files copies bytes into a local
+<code>digit_t d[ndigits]</code> buffer via <code>memcpy</code> before byte-swapping.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks the pinned source files across all three trees, verifies
+the misaligned byte offsets for all three parameter sets under both 64-bit and
+32-bit <code>digit_t</code>, and compiles unmodified <code>encode_secret.c</code> and
+<code>encode_public.c</code> with <code>-DTARGET_BIG_ENDIAN -fsanitize=alignment -fno-sanitize-recover=alignment</code>
+at all three levels using 64-byte-aligned output buffers:</p>
+<ul>
+<li>Calling <code>secret_key_to_bytes</code> aborts immediately with UBSan
+  <code>store to misaligned address ... for type 'digit_t'</code> at offsets <code>+83</code>,
+  <code>+129</code>, and <code>+169</code> for <code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code>.</li>
+<li>Calling <code>signature_to_bytes</code> aborts immediately with UBSan
+  <code>store to misaligned address ... for type 'digit_t'</code> at offsets <code>+82</code>,
+  <code>+166</code>, and <code>+219</code> for <code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code>.</li>
+<li>Controls: <code>secret_key_from_bytes</code> and <code>signature_from_bytes</code> (<code>decode_digits</code>)
+  pass under <code>-DTARGET_BIG_ENDIAN -fsanitize=alignment</code>; little-endian builds
+  without <code>TARGET_BIG_ENDIAN</code> pass both encoding and decoding under
+  <code>-fsanitize=alignment</code>; and a temporary copy replacing the cast store with
+  <code>digit_t tmp = BSWAP_DIGIT(x[i]); memcpy(enc + i * sizeof(digit_t), &amp;tmp, sizeof(digit_t));</code>
+  passes under <code>-DTARGET_BIG_ENDIAN -fsanitize=alignment</code> and produces the exact
+  little-endian wire bytes when run on simulated big-endian limbs.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation: deterministic C11 alignment
+undefined behavior on every secret-key and signature serialization call in
+<code>TARGET_BIG_ENDIAN</code> builds at all three levels, without a demonstrated fault or
+wrong output in a build configuration the package enables automatically.</p>
+<ul>
+<li>Executed on x86-64 under <code>-DTARGET_BIG_ENDIAN -fsanitize=alignment</code>, which
+  checks the C11 alignment contract of the <code>#ifdef TARGET_BIG_ENDIAN</code> code path
+  without big-endian hardware. The submission's <code>target.cmake</code> enables
+  <code>TARGET_BIG_ENDIAN</code> only on <code>s390x</code> (where hardware permits misaligned loads
+  and stores), and little-endian deployments are unaffected.</li>
+</ul>
+<p>Store <code>BSWAP_DIGIT(x[i])</code> into a local <code>digit_t</code> variable and copy it into
+<code>enc</code> with <code>memcpy</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_10.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-10
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>
