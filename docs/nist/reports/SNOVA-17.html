@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-17</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-17</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Algorithms 4 and 14 across all five submitted trees (Reference_Implementation, Optimized_Implementation, Additional_Implementations/generic, AVX2, and GFNI), covering all nine recommended q = 16 parameter sets (18 SHAKE/AES API variants) and the Table 6 odd-characteristic alternatives when two keys share s_secret and sign the same message with the same salt</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Related-key and matched-salt key-transform recovery: one matched-salt signature pair across two keys sharing s_secret (cross-profile, SHAKE/AES, or distinct-s_public same-profile, including all three r &lt; o _S sets via polar oil-space completion and odd-q GF(19) A/D) linearly recovers T12 and signs arbitrary fresh messages without s_secret</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; polar oil-space single-pair _S completion, all-category and odd-q extension, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-17</code><br><small>source: <code>nist/SNOVA/reproduce_snova_17.py</code> · SHA-256 <code class="digest">e3a23ecd<wbr>7be6043b<wbr>0bb58105<wbr>370bce93<wbr>cf77152b<wbr>e3496634<wbr>4307b9cb<wbr>03d047f3</code></small><br><small>73-directory derivation check and clean-checkout Reference and generic builds recovering Q and verifying fresh-message signatures across I_K/I_B, distinct-s_public I_K, III_K/III_B, V_K/V_B, single-pair two-key polar completion on I_S, III_S, and V_S, and odd-q GF(19) A/D, with distinct-salt, distinct-s_secret, perturbed-Q, and domain-separated controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-17-low-unseparated-secret-seed-and-vinegar-derivations-expose-the-signing-transform-under-related-key-matched-salt-signing">SNOVA-17 — Low: unseparated secret-seed and vinegar derivations expose the signing transform under related-key matched-salt signing</h1>
+<p>Freeman Slaughter reported on 11 December 2026 that because SNOVA derives both
+the secret signing transform <code>T12</code> and per-signature vinegar variables from
+<code>s_secret</code> without binding a parameter-set identifier or public-key context, a
+matched-salt signature pair on the same message under two keys sharing
+<code>s_secret</code> cancels the vinegar stream and yields a linear system over <code>GF(16)</code>
+for the <code>Q</code> coefficients of <code>T12</code> (solving <code>SNOVA_I_K / SNOVA_I_B</code> from one pair
+across two keys and <code>SNOVA_I_S</code> from two pairs across three keys). This
+project's review of 15 November 2026 had noted the <code>SNOVA_I_K</code> SHAKE/AES
+shared-seed case as an unnumbered observation. Here we add a self-contained
+clean-checkout witness, eliminate the third key on all three <code>r &lt; o</code> (<code>_S</code>)
+profiles (<code>SNOVA_I_S</code>, <code>SNOVA_III_S</code>, <code>SNOVA_V_S</code>) via polar oil-space
+linearization, and extend the recovery across all three NIST categories and the
+Table 6 odd-characteristic alternatives (<code>GF(19)</code> <code>A / D</code>).</p>
+<h2 id="defect">Defect</h2>
+<p>In the <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">SNOVA specification</a>, a compact secret key consists of
+<code>(s_public, s_secret)</code> (<code>16 + 32</code> bytes, plus <code>pkd = SHAKE256(pk, 48)</code> when
+<code>l &gt; 2</code>; Section 1.5.2, printed p. 12). Two SHAKE256 derivations consume
+<code>s_secret</code> with no domain tag, parameter-set identifier, <code>s_public</code>, or <code>pkd</code>:</p>
+<ol>
+<li><strong><code>T12</code> expansion (Algorithm 4, printed p. 18):</strong>
+   <code>expand_T12</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L547</code>)
+   (and
+   <code>snova_rect.h:652-685</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L652</code>)
+   in <code>AVX2</code>/<code>GFNI</code>) absorbs <code>s_secret</code> alone into <code>SHAKE256(s_secret)</code>,
+   extracts <code>v * o * l</code> elements <code>Q = T12coef</code> of <code>F_q</code> (by nibble unpacking for
+   <code>q = 16</code>, or byte rejection below <code>floor(256 / q) * q</code> modulo <code>q</code> for odd
+   <code>q</code>), and sets each <code>l x l</code> block
+   <code>T12[idx, mi] = sum_{a=0..l-1} Q[(idx * o + mi) * l + a] * S^a</code> in <code>F_q[S]</code>.
+   Any two keys with the same <code>s_secret</code> and field size <code>q</code> therefore read
+   prefixes of the identical <code>Q</code> stream.</li>
+<li><strong>Vinegar expansion (Algorithm 14, printed p. 23):</strong>
+   <code>SNOVA_NAMESPACE(sign)</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L880</code>)
+   (and
+   <code>snova_rect_sign.h:300-308</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_sign.h#L300</code>)
+   in <code>AVX2</code>/<code>GFNI</code>) derives the <code>v * l * r</code> vinegar coordinates <code>V</code> on attempt
+   <code>num_sign</code> from
+   <code>SHAKE256(s_secret || digest[0..63] || salt[0..15] || uint8(num_sign))</code>.
+   Meanwhile <code>pkd</code> enters only the target hash
+   <code>Hash(pkd || digest || salt)</code>
+   (<code>snova_ref.c:492-505,853</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L492</code>)).</li>
+</ol>
+<p>Section 1.5.3 (printed p. 12, physical p. 13) remarks: <em>"While there is no
+immediate security risk if salts are used more than once, each signature
+generated should use a different random value of salt."</em> In addition, all five
+implementation trees export deterministic caller-salted signing functions
+(<code>SNOVA_NAMESPACE(sign)</code> in
+<code>snova.h:231</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova.h#L231</code>)
+and <code>snova_sign_digest_skx</code> in
+<code>snova_rect_api.h:56</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L56</code>)).</p>
+<p>Suppose two distinct keys <code>(pk_1, sk_1)</code> and <code>(pk_2, sk_2)</code> share <code>s_secret</code> and
+field <code>q</code> — either across two parameter profiles (<code>K</code>/<code>B</code>/<code>S</code>, SHAKE vs. <code>_AES</code>,
+or cross-category), or within one profile with <code>s_public,1 != s_public,2</code> — and
+sign the same message <code>m</code> under the same 16-byte <code>salt</code>. Because each key
+succeeds on <code>num_sign = 1</code> with probability <code>prod_{j=1}^M (1 - q^-j)</code> (<code>~0.9336</code>
+for <code>q = 16</code>, giving <code>~0.872</code> joint first-attempt coincidence), both signatures
+<code>X^(1) = [U^(1); O^(1)]</code> and <code>X^(2) = [U^(2); O^(2)]</code> share the identical raw
+vinegar prefix <code>V_raw[0 .. L - 1]</code> of length
+<code>L = min(v_1 * l_1 * r_1, v_2 * l_2 * r_2)</code> while solving for distinct oil
+blocks <code>O^(1) != O^(2)</code> against distinct public-key target hashes. Subtracting
+the vinegar coordinates over <code>F_q</code> cancels <code>V_raw</code> and yields <code>L</code> homogeneous or
+inhomogeneous linear equations in the unknown <code>Q</code> elements:</p>
+<pre><code class="language-text">(T12^(1)(Q) * O^(1))_pos - (T12^(2)(Q) * O^(2))_pos = U^(1)_pos - U^(2)_pos   (0 &lt;= pos &lt; L).
+</code></pre>
+<ul>
+<li><strong>Direct stream recovery (<code>r &gt;= o</code>, including cross-profile <code>K / B</code> and odd-<code>q</code>
+  <code>A / D</code>):</strong> Whenever <code>L &gt;= max(v_1 * o_1 * l, v_2 * o_2 * l)</code> (or
+  <code>L &gt;= v_1 * o_1 * l</code> when <code>l_1 = l_2</code> and <code>v_1 &lt;= v_2</code>), one signature pair
+  already overdetermines <code>Q</code>:</li>
+<li><code>SNOVA_I_K / SNOVA_I_B</code>: <code>L = 648 &gt;= 432</code> nibbles;</li>
+<li><code>SNOVA_III_K / SNOVA_III_B</code>: <code>L = 912 &gt;= 760</code> nibbles;</li>
+<li><code>SNOVA_V_K / SNOVA_V_B</code>: <code>L = 1,200 &gt;= 1,000</code> nibbles;</li>
+<li>Table 6 odd-<code>q</code> <code>A / D</code> (<code>q = 19</code>): <code>L = 648 &gt;= 540</code> elements of <code>GF(19)</code>
+    (recovering all <code>432</code> elements of <code>A</code>'s <code>T12</code> plus the first <code>27</code> rows of
+    <code>D</code>'s <code>T12</code>).</li>
+<li><strong>Two-key single-pair polar completion for <code>r &lt; o</code> (<code>_S</code>) profiles:</strong> On
+  <code>SNOVA_I_S</code> (<code>v=27, o=5, l=4, r=4</code>), <code>SNOVA_III_S</code> (<code>v=38, o=6, l=4, r=5</code>),
+  and <code>SNOVA_V_S</code> (<code>v=40, o=6, l=5, r=5</code>), a matched pair between two keys with
+  the same <code>(v, o, l, r)</code> (for example <code>SHAKE</code> vs. <code>_AES</code> from the identical
+  48-byte seed, or two <code>SHAKE</code> keys with distinct <code>s_public</code>) gives only
+  <code>v * l * r &lt; v * o * l</code> signature-difference equations (<code>432 / 540</code>,
+  <code>760 / 912</code>, and <code>1,000 / 1,200</code>), leaving a <code>(o - r) * l = l</code>-nibble nullspace
+  per vinegar row (<code>v * l = 108</code>, <code>152</code>, and <code>200</code> free nibbles). However, no
+  third key is needed: the single signature difference
+  <code>Delta X = X^(1) - X^(2) = [T12 * Delta O; Delta O]</code> already provides <code>l * r</code>
+  whipped basis vectors <code>z_{a,c} = (I_n x S^a) Delta X[:, c]</code> inside the secret
+  <code>o * l</code>-dimensional oil space <code>O = col([T12(Q); I_{ol}])</code>. Because <code>P22</code> is
+  constructed so that <code>[T12^T, I_{ol}] P_k [T12; I_{ol}] = 0</code> for every public
+  matrix <code>P_k</code> (<code>0 &lt;= k &lt; m_1</code>), both <code>(P_k^T z_{a,c})^T [T12(Q); I_{ol}] = 0</code>
+  and <code>(P_k z_{a,c})^T [T12(Q); I_{ol}] = 0</code> are purely linear equations in <code>Q</code>.
+  Substituting the per-row affine parameterization from Stage 1 into these
+  public-key annihilator equations solves all <code>v * l</code> remaining nibbles linearly
+  from the single signature pair and <code>pk_1</code> alone.</li>
+</ul>
+<p>Once <code>T12</code> is known, <code>s_secret</code> is no longer needed to sign: <code>expand_public</code>
+depends only on <code>pk[0..15] = s_public</code>, <code>pkd = SHAKE256(pk, 48)</code> is public, and
+the verifier checks only <code>P*_i(X) = target_i</code>, never how the signer chose its
+vinegar <code>V</code>. Sampling any random vinegar <code>V</code> and solving the resulting <code>o * l * r</code>
+linear oil system with <code>T12</code> signs arbitrary fresh messages under <code>pk</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer pins <code>SNOVA-spec.pdf</code> and the shared <code>snova_ref.c</code>, <code>snova.h</code>,
+<code>sign.c</code>, <code>snova_rect.h</code>, and <code>snova_rect_sign.h</code> files across all five trees,
+builds unmodified reference shared libraries in a temporary directory, generates
+fresh synthetic test keys, recovers <code>Q</code> in pure Python without reading <code>sk</code> or
+<code>s_secret</code>, and verifies fresh-message signatures through unmodified
+<code>crypto_sign_open</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Related-key pair</th>
+<th>Field</th>
+<th>Overlap eqs</th>
+<th>Sig-only rank</th>
+<th>Polar-completed rank</th>
+<th>Exact <code>Q</code> match</th>
+<th>Fresh-message <code>crypto_sign_open</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SNOVA_I_K</code> + <code>SNOVA_I_B</code> (same 48-byte seed)</td>
+<td><code>GF(16)</code></td>
+<td><code>648</code></td>
+<td><code>432 / 432</code></td>
+<td>—</td>
+<td>Yes (<code>I_K</code> <code>348</code>, <code>I_B</code> <code>432</code>)</td>
+<td>Accepted (<code>0</code>) on both keys</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_K</code> + <code>SNOVA_I_K</code> (<code>s_public,1 != s_public,2</code>)</td>
+<td><code>GF(16)</code></td>
+<td><code>928</code></td>
+<td><code>348 / 348</code></td>
+<td>—</td>
+<td>Yes (<code>348</code>)</td>
+<td>Accepted (<code>0</code>) on both keys</td>
+</tr>
+<tr>
+<td><code>SNOVA_III_K</code> + <code>SNOVA_III_B</code> (same 48-byte seed)</td>
+<td><code>GF(16)</code></td>
+<td><code>912</code></td>
+<td><code>760 / 760</code></td>
+<td>—</td>
+<td>Yes (<code>III_K</code> <code>608</code>, <code>III_B</code> <code>760</code>)</td>
+<td>Accepted (<code>0</code>) on both keys</td>
+</tr>
+<tr>
+<td><code>SNOVA_V_K</code> + <code>SNOVA_V_B</code> (same 48-byte seed)</td>
+<td><code>GF(16)</code></td>
+<td><code>1,200</code></td>
+<td><code>1,000 / 1,000</code></td>
+<td>—</td>
+<td>Yes (<code>V_K</code> <code>800</code>, <code>V_B</code> <code>1,000</code>)</td>
+<td>Accepted (<code>0</code>) on both keys</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_S</code> + <code>SNOVA_I_S_AES</code> (1 pair, 2 keys)</td>
+<td><code>GF(16)</code></td>
+<td><code>432</code></td>
+<td><code>432 / 540</code></td>
+<td><code>540 / 540</code></td>
+<td>Yes (<code>540</code>)</td>
+<td>Accepted (<code>0</code>) on both keys</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_S</code> + <code>SNOVA_I_S</code> (<code>s_public,1 != s_public,2</code>, 1 pair)</td>
+<td><code>GF(16)</code></td>
+<td><code>432</code></td>
+<td><code>432 / 540</code></td>
+<td><code>540 / 540</code></td>
+<td>Yes (<code>540</code>)</td>
+<td>Accepted (<code>0</code>) on both keys</td>
+</tr>
+<tr>
+<td><code>SNOVA_III_S</code> + <code>SNOVA_III_S_AES</code> (1 pair, 2 keys)</td>
+<td><code>GF(16)</code></td>
+<td><code>760</code></td>
+<td><code>760 / 912</code></td>
+<td><code>912 / 912</code></td>
+<td>Yes (<code>912</code>)</td>
+<td>Accepted (<code>0</code>) on both keys</td>
+</tr>
+<tr>
+<td><code>SNOVA_V_S</code> + <code>SNOVA_V_S_AES</code> (1 pair, 2 keys)</td>
+<td><code>GF(16)</code></td>
+<td><code>1,000</code></td>
+<td><code>1,000 / 1,200</code></td>
+<td><code>1,200 / 1,200</code></td>
+<td>Yes (<code>1,200</code>)</td>
+<td>Accepted (<code>0</code>) on both keys</td>
+</tr>
+<tr>
+<td>Table 6 <code>A</code> + <code>D</code> (odd-<code>q</code>, 1 pair)</td>
+<td><code>GF(19)</code></td>
+<td><code>648</code></td>
+<td><code>540 / 540</code></td>
+<td>—</td>
+<td>Yes (<code>A</code> <code>432</code> + <code>D</code> rows <code>0..26</code>)</td>
+<td>Accepted (<code>0</code>) on <code>pk_A</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Four controls pass on <code>SNOVA_I_K / SNOVA_I_B</code> and <code>SNOVA_I_S / SNOVA_I_S_AES</code>:</p>
+<ul>
+<li><strong>Distinct salts (<code>salt_1 != salt_2</code>):</strong> vinegar streams do not cancel, the
+  recovered vector mismatches <code>Q</code>, and fresh-message signing is rejected (<code>-1</code>).</li>
+<li><strong>Independent <code>s_secret</code> values:</strong> recovered vector mismatches both keys and
+  fresh-message signing is rejected (<code>-1</code>).</li>
+<li><strong>Perturbed <code>T12</code> (1 nibble flipped):</strong> fresh-message signature is rejected
+  (<code>-1</code>) by unmodified <code>crypto_sign_open</code>.</li>
+<li><strong>Domain-separated derivation control:</strong> absorbing <code>(v, o, q, l, r, pk_expand)</code>
+  and <code>pkd</code> (or <code>s_public</code>) into <code>expand_T12</code> and vinegar <code>SHAKE256</code> makes the
+  two keys' <code>T12</code> and vinegar streams independent even under identical
+  <code>(s_secret, m, salt)</code>, preventing recovery (<code>0</code> match, verifier returns <code>-1</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design, matching <a href="FAEST-1.html">FAEST-1</a>:</p>
+<ul>
+<li><strong>Outside single-key honest-RNG EUF-CMA:</strong> reaching the vulnerability requires
+  both (a) two distinct public keys derived from the same 32-byte <code>s_secret</code>
+  (cross-profile key provisioning, SHAKE/AES dual provisioning of one 48-byte
+  seed, or re-keying <code>s_public</code> while retaining <code>s_secret</code>) and (b) two
+  signatures on the same message with the same 16-byte <code>salt</code> and attempt
+  counter <code>num_sign</code>. Through <code>crypto_sign</code> with a healthy CSPRNG, 128-bit salts
+  collide only around the <code>2^64</code> birthday bound.</li>
+<li><strong>Why Low rather than Informational:</strong> Algorithms 4 and 14 omit parameter-set
+  and public-key domain separation from <code>s_secret</code>-keyed XOF calls, every
+  submitted tree exports a deterministic caller-salted signing API, and Section
+  1.5.3 states without qualification that <em>"there is no immediate security risk
+  if salts are used more than once."</em> For a single key through <code>crypto_sign</code>,
+  different messages produce different 64-byte digests and therefore distinct
+  vinegar values even under a repeated salt (unlike <a href="SNOVA-9.html">SNOVA-9</a>, which
+  requires &gt;64-byte digests sharing a 64-byte prefix through the internal API);
+  however, once two keys share <code>s_secret</code>, Section 1.5.3's assurance fails and a
+  single same-message salt repeat immediately exposes the secret trapdoor <code>T12</code>
+  (matching the cross-profile Low precedent of <a href="FAEST-1.html">FAEST-1</a>).</li>
+<li><strong>Cross-category <code>v_1 &lt; v_2</code> pairs:</strong> when <code>v_1 &lt; v_2</code> (such as
+  <code>SNOVA_I_K</code> with <code>v_1 = 29</code> paired with <code>SNOVA_III_K</code> with <code>v_2 = 38</code>, or odd-<code>q</code>
+  <code>A</code> with <code>v_1 = 27</code> paired with <code>D</code> with <code>v_2 = 38</code>), vinegar cancellation only
+  covers the first <code>v_1</code> vinegar blocks; this recovers 100% of the smaller
+  key's <code>T12</code> (<code>I_K</code> or <code>A</code>) and the first <code>v_1</code> rows of the larger key's <code>T12</code>,
+  leaving the tail <code>v_2 - v_1</code> rows of the larger key unrecovered from a single
+  pair.</li>
+</ul>
+<p>Bind an explicit domain-separation header encoding <code>(q, v, o, l, r, m_1,
+public_expansion_id)</code>, a usage tag (<code>"SNOVA-T12"</code> vs. <code>"SNOVA-VINEGAR"</code>), and
+<code>s_public</code> / <code>pkd</code> into both <code>expand_T12</code> (Algorithm 4) and the vinegar XOF
+(Algorithm 14), and qualify Section 1.5.3 to forbid reusing <code>s_secret</code> across
+keys (and reusing <code>salt</code> across related keys or &gt;64-byte internal-API digests).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_17.py
+</code></pre>
+<p>The script requires only Python 3 and a C11 compiler (no NumPy or external
+libraries), runs in about 8 s, and modifies no submitted file.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-17
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

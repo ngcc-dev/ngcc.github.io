@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-18</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-18</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Bundled randombytes implementations across all 73 directories in all five submitted trees: rng.c in Reference_Implementation (18), Optimized_Implementation (18), and Additional_Implementations/generic (1), plus author-written src/snova_core/drbg.c in Additional_Implementations/AVX2 (18) and GFNI (18)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Integration hazard outside the seeded KAT harness: calling crypto_sign_keypair without randombytes_init succeeds (0) from zero-initialized static AES-256-CTR state (reseed_counter == 0) and emits the identical deterministic keypair across processes and across trees; no OS CSPRNG backend is shipped</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; five-tree AVX2/GFNI snova_core/drbg.c audit and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-18</code><br><small>source: <code>nist/SNOVA/reproduce_snova_18.py</code> · SHA-256 <code class="digest">6622515b<wbr>20fb1ab0<wbr>9330a9d4<wbr>5ab577a5<wbr>ac0a6dba<wbr>aa2d6542<wbr>16d1ed2d<wbr>9605858a</code></small><br><small>73-directory rng.c and snova_core/drbg.c check, package-wide OS-RNG scan, and clean-checkout Reference, Optimized, and AVX2 SNOVA_I_K unseeded child-process keygen runs with seeded and reseed_counter-guarded controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-18-informational-bundled-deterministic-drbgs-omit-initialization-guards-and-os-entropy-backends-across-all-five-trees">SNOVA-18 — Informational: bundled deterministic DRBGs omit initialization guards and OS entropy backends across all five trees</h1>
+<p>Freeman Slaughter reported on 11 December 2026 that <code>Reference_Implementation</code>
+ships NIST's KAT <code>AES256_CTR_DRBG</code> (<code>rng.c</code>) without checking whether
+<code>randombytes_init</code> has been called, so an unseeded <code>crypto_sign_keypair</code> call
+generates a fixed predictable keypair from all-zero global state. Surveying all
+five submitted trees shows that SNOVA provides no operating-system CSPRNG
+backend anywhere in the package and that the SNOVA authors also wrote a separate
+custom <code>src/snova_core/drbg.c</code> inside <code>Additional_Implementations/AVX2</code> and
+<code>GFNI</code> with the exact same unguarded zero-initialized static state.</p>
+<h2 id="defect">Defect</h2>
+<ol>
+<li><strong>Reference, Optimized, and generic trees (37 directories):</strong> all 37
+   directories compile NIST's deterministic KAT harness file
+   <code>rng.c</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/rng.c#L34</code>),
+   which defines file-scope zero-initialized
+   <code>AES256_CTR_DRBG_struct DRBG_ctx;</code> (<code>Key = 0^32</code>, <code>V = 0^16</code>,
+   <code>reseed_counter = 0</code>). <code>randombytes_init</code> sets <code>DRBG_ctx.reseed_counter = 1</code>
+   (<code>rng.c:164</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/rng.c#L164</code>)),
+   but <code>randombytes</code>
+   (<code>rng.c:167-195</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/rng.c#L167</code>))
+   never checks <code>DRBG_ctx.reseed_counter == 0</code>.</li>
+<li><strong>Author-written <code>snova_core/drbg.c</code> in AVX2 and GFNI trees (36
+   directories):</strong> unlike <code>FAEST</code>, <code>MAYO</code>, <code>SQIsign</code>, and <code>UOV</code> (which separate
+   NIST's KAT <code>rng.c</code> from an OS or OpenSSL CSPRNG backend), all 36
+   <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> directories place an
+   author-written DRBG directly inside <code>src/snova_core/</code>:
+   <code>drbg.c:9-13</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/drbg.c#L9</code>)
+   declares
+   <code>static struct { uint8_t Key[32]; uint8_t V[16]; int reseed_counter; } S;</code>,
+   and even though <code>drbg.c</code> was custom-written with <code>SNOVA_CLEAR_OBJ</code> zeroization
+   (<code>drbg.c:39-40,54,72-73</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/drbg.c#L39</code>)),
+   <code>randombytes</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/drbg.c#L57</code>)
+   still omits any <code>S.reseed_counter == 0</code> check (and has no synchronization on
+   <code>S</code>).</li>
+<li><strong>No OS entropy backend in any tree:</strong> none of the 73 directories in the
+   Round 3 package includes an operating-system entropy source (<code>getrandom</code>,
+   <code>/dev/urandom</code>, <code>BCryptGenRandom</code>, <code>arc4random_buf</code>, or <code>RAND_bytes</code>).</li>
+</ol>
+<p>Because both <code>rng.c</code> and <code>drbg.c</code> run <code>AES-256-ECB</code> over <code>Key = 0^32</code> and
+increment <code>V</code> from <code>0^16</code> before encrypting (<code>V = 1, 2, 3</code>), calling
+<code>crypto_sign_keypair</code> before <code>randombytes_init</code> draws the exact same 48-byte
+seed (<code>AES256_0(1) || AES256_0(2) || AES256_0(3)</code>) in every tree.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks all 73 directories (<code>37</code> byte-identical <code>rng.c</code> files and
+<code>36</code> byte-identical <code>src/snova_core/drbg.c</code> files), confirms that no submitted
+source references an OS CSPRNG API, builds unmodified <code>SNOVA_I_K</code> binaries from
+<code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, and
+<code>Additional_Implementations/AVX2</code>, and runs each in isolated child processes:</p>
+<ul>
+<li><strong>Unseeded <code>crypto_sign_keypair</code> across processes and across trees:</strong> two
+  independent unseeded process runs of <code>Reference</code>, <code>Optimized</code>, and <code>AVX2</code>
+  (<code>snova_core/drbg.c</code>) all return <code>0</code> and emit the <strong>byte-identical</strong> 376-byte
+  <code>pk</code> and 96-byte <code>sk</code> matching <code>genkeys(AES256_0(1) || AES256_0(2) || AES256_0(3))</code>.</li>
+<li><strong>Seeded controls:</strong> calling <code>randombytes_init</code> with two distinct 48-byte
+  entropy inputs produces distinct keypairs that differ from the uninitialized
+  zero-state keypair across all three trees.</li>
+<li><strong>Initialization-guard control:</strong> a temporary <code>AVX2</code> copy adding
+  <code>if (S.reseed_counter == 0) return -1;</code> in <code>drbg.c</code> (together with status
+  propagation in <code>snova_rect_api.h</code>, see <a href="SNOVA-19.html">SNOVA-19</a>) rejects
+  unseeded <code>crypto_sign_keypair</code> with <code>-1</code> and accepts seeded calls (<code>0</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation:</p>
+<ul>
+<li>Under the <a href="../classification.html">NIST evaluation baseline</a> (<code>NIST-API-notes.pdf</code>
+  pp. 2–3), <code>AES256_CTR_DRBG</code> (<code>rng.c</code>) is NIST's mandatory deterministic KAT
+  harness fixture, where <code>PQCgenKAT_sign</code> always calls <code>randombytes_init</code> first
+  (and <code>MQOM</code>, <code>QR-UOV</code>, and <code>SDitH</code> ship the same NIST <code>rng.c</code>).</li>
+<li>The reporter proposed Medium for <code>Reference_Implementation</code>. Under our
+  methodology, missing initialization guards in a deterministic KAT DRBG fixture
+  are an integration hazard outside the seeded KAT contract rather than a break
+  of the cryptographic scheme under a working CSPRNG, so this is rated
+  Informational. The SNOVA-specific sharper point is architectural: placing a
+  custom zero-initialized <code>drbg.c</code> inside <code>src/snova_core/</code> in <code>AVX2</code> and <code>GFNI</code>
+  makes the KAT DRBG look like part of the core library.</li>
+</ul>
+<p>Move <code>rng.c</code> and <code>drbg.c</code> into dedicated <code>kat/</code> or <code>test/</code> targets outside
+<code>snova_core</code>, fail closed (<code>return -1;</code>) whenever <code>reseed_counter == 0</code> (and
+check the return value in <code>crypto_sign_keypair</code> / <code>crypto_sign</code>, see
+<a href="SNOVA-19.html">SNOVA-19</a>), and supply or require an OS CSPRNG <code>randombytes</code> for
+non-KAT builds.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_18.py
+</code></pre>
+<p>The script requires Python 3 and a C11 compiler (using <code>AVX2</code> on capable x86-64
+hosts and <code>snova_core</code>'s <code>SNOVA_ARCH_REF=1</code> fallback elsewhere), runs in about
+3 s, and modifies no submitted file.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-18
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

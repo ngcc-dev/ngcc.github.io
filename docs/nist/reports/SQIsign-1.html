@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-1</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Trivial derivation of a second signature on an already signed message; no fresh-message forgery</td></tr><tr><th>Remediation</th><td>Architectural</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-1</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_1.py</code> · SHA-256 <code class="digest">2c1ee2fa<wbr>e341f662<wbr>40cc2131<wbr>de8c54a5<wbr>e921c9e0<wbr>f3c5a38e<wbr>0825733b<wbr>a87e29ee</code></small><br><small>all-parameter deterministic mutation witness with changed-message controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Trivial derivation of a second signature on an already signed message; no fresh-message forgery</td></tr><tr><th>Remediation</th><td>Architectural</td></tr><tr><th>Credit</th><td>Prior Round-2 M/-M matrix sign malleability and auxiliary-isogeny freedom analysis by Dustin Ray (ePrint 2026/1305 and SQISign/the-sqisign#18, with terminal small-prime rerouting noted by Luca De Feo); Round-3 fixed-surface 64-matrix, basis-hint, and -A encoding witnesses by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-1</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_1.py</code> · SHA-256 <code class="digest">2c1ee2fa<wbr>e341f662<wbr>40cc2131<wbr>de8c54a5<wbr>e921c9e0<wbr>f3c5a38e<wbr>0825733b<wbr>a87e29ee</code></small><br><small>all-parameter deterministic mutation witness with changed-message controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-1-medium-distinct-response-encodings-verify-for-the-same-message">SQIsign-1 — Medium: distinct response encodings verify for the same message</h1>
 <p>All three submitted parameter sets accept at least 64 distinct encodings of the
@@ -60,10 +60,38 @@ require signature uniqueness cannot infer it from raw SQIsign signatures.</p>
   <code>verify.c:156</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L156</code>).</li>
 </ul>
 <p>The accepted witnesses pass the range and <code>M</code>/<code>-M</code> normalization test; this is
-not an ignored-byte or decoder-length bug. The verifier also requires only that
-a supplied hint decode to a valid torsion basis and does not enforce the
-specification's normalized Montgomery representative for <code>Eaux</code>. These are
-format-level freedoms in the response representation.</p>
+not an ignored-byte or decoder-length bug. Specifically, <code>matrix_scalar_application_even_basis</code>
+(<code>verify.c:76-90</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L76</code>))
+computes only the two independent Montgomery <code>x</code>-only points <code>R = [a]P + [b]Q</code>
+and <code>S = [c]P + [d]Q</code> (not <code>R - S</code>), so all four column-sign choices <code>(±R, ±S)</code>
+yield identical Kummer kernel inputs <code>(x(R), x(S))</code> while <code>NormalizeMatrix</code>
+quotients out only simultaneous <code>+M</code> versus <code>-M</code>. Transmitting <code>M_chl</code> modulo
+<code>2^(RESPONSE_BITS + 2)</code> (<code>HD_EXTRA_TORSION = 2</code>) for a <code>RESPONSE_BITS</code>-step
+theta chain adds the 16 top-bit choices and the <code>1 + 2^RESPONSE_BITS</code> column
+scaling. The verifier also requires only that a supplied hint decode to a valid
+torsion basis and does not enforce the specification's normalized Montgomery
+representative for <code>Eaux</code>. All of these format-level freedoms hold on every
+signature with the auxiliary isogeny fixed.</p>
+<p>Prior work analyzed two-dimensional SQIsign malleability from the complementary
+global-sign and auxiliary-replacement angles. Against Round 2 SQIsign (which
+lacked <code>NormalizeMatrix</code>), Dustin Ray reported global <code>M_chl</code> versus <code>-M_chl</code>
+malleability across Levels I, III, and V and proposed lexicographic <code>{M, -M}</code>
+canonicalization in July 2026
+(<a href="https://github.com/SQISign/the-sqisign/issues/18">SQISign/the-sqisign#18</a>;
+<a href="https://eprint.iacr.org/2026/1305">ePrint 2026/1305</a> §3), matching the rule
+adopted in Round 3 Algorithm 3.10. Following an observation by Luca De Feo in
+<a href="https://github.com/SQISign/the-sqisign/issues/18">SQISign/the-sqisign#18</a>,
+Ray (<a href="https://eprint.iacr.org/2026/1305">ePrint 2026/1305</a> §§4–7) further showed
+that even if fixed-surface matrix encodings are canonicalized, whenever a small
+prime <code>ell</code> divides the auxiliary degree <code>2^e_rsp - q</code> (which holds for most odd
+integers), a third party without the secret key can backtrack the terminal
+<code>ell</code>-isogeny step from <code>Eaux</code>, invert <code>ell</code> on the <code>2^e_rsp</code>-torsion images,
+re-extend along a distinct <code>ell</code>-isogeny to a non-isomorphic curve <code>Eaux''</code>
+(<code>j(Eaux'') != j(Eaux)</code>), and recompute <code>M_chl''</code> publicly in <code>O(ell)</code>
+<code>ell</code>-isogenies plus one theta chain — while hashing <code>Eaux</code> into the
+Fiat–Shamir challenge is blocked by the signing dependency order without a
+protocol redesign. Tightening format checks on <code>(M_chl, hint_aux, hint_chl, Eaux)</code>
+alone therefore cannot make SQIsign strongly unforgeable.</p>
 <p>Run:</p>
 <pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_1.py --output SQIsign/results/SQIsign-1.json
 </code></pre>

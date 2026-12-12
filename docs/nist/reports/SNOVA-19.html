@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-19</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-19</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Key generation and signing wrappers across all 73 directories in all five submitted trees: sign.c:25,48 in Reference_Implementation (18), Optimized_Implementation (18), and Additional_Implementations/generic (1), plus src/snova_core/snova_rect_api.h:8,19 in Additional_Implementations/AVX2 (18) and GFNI (18)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>External-RNG fault hazard: when linked against a fallible int randombytes provider that returns non-zero on failure, crypto_sign_keypair and crypto_sign ignore the error and return 0, either generating all-zero-seed keys and zero-salt signatures or reading uninitialized stack bytes into pk[0..15], T12, and the public signature salt suffix sm[CRYPTO_BYTES-16..CRYPTO_BYTES-1]</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; 15 November 2026 review item SE-SNOVA-4, five-tree AVX2/GFNI snova_rect_api.h extension, non-writing uninitialized-stack witness, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-19</code><br><small>source: <code>nist/SNOVA/reproduce_snova_19.py</code> · SHA-256 <code class="digest">561a1c4f<wbr>fde969a2<wbr>788560bc<wbr>3728a245<wbr>54b7ee7f<wbr>0d41c1c1<wbr>fc95f2cb<wbr>4157d9b1</code></small><br><small>73-directory sign.c and snova_rect_api.h check and clean-checkout Reference, Optimized, and AVX2 SNOVA_I_K runs under zero-filling and non-writing -1 randombytes stubs, with healthy and status-checking controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-19-informational-nist-api-wrappers-discard-the-randombytes-return-status-across-all-five-trees">SNOVA-19 — Informational: NIST API wrappers discard the randombytes return status across all five trees</h1>
+<p>Freeman Slaughter reported on 11 December 2026 that <code>Reference_Implementation</code>'s
+<code>sign.c</code> ignores the <code>int</code> return value of <code>randombytes</code> in
+<code>crypto_sign_keypair</code> and <code>crypto_sign</code>, demonstrating with a zero-filling <code>-1</code>
+stub that key generation and signing still return <code>0</code>. This project's review of
+15 November 2026 had recorded the same <code>sign.c</code> behaviour as an unnumbered
+Informational observation. Extending the check across all five submitted trees
+shows that all 36 <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> directories
+repeat the defect in <code>src/snova_core/snova_rect_api.h</code> — despite SNOVA's own
+<code>drbg.h</code> documenting <code>@return 0 on success</code> — and that a non-writing failing
+<code>randombytes</code> provider causes both wrappers to consume and transmit
+uninitialized stack memory.</p>
+<h2 id="defect">Defect</h2>
+<ol>
+<li><strong>Reference, Optimized, and generic trees (37 directories):</strong>
+   <code>rng.h:47</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/rng.h#L47</code>)
+   declares <code>int randombytes(unsigned char* x, unsigned long long xlen);</code> with
+   <code>#define RNG_SUCCESS 0</code>, while
+   <code>sign.c:23-33</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L23</code>)
+   and
+   <code>sign.c:39-63</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L39</code>)
+   allocate uninitialized stack buffers <code>uint8_t seed[48]</code> and
+   <code>uint8_t salt[16]</code>, call <code>randombytes(...)</code> without inspecting the return
+   value, and proceed into <code>SNOVA_NAMESPACE(genkeys)</code> and
+   <code>SNOVA_NAMESPACE(sign)</code>.</li>
+<li><strong>AVX2 and GFNI trees (36 directories):</strong> SNOVA's own header
+   <code>src/snova_core/drbg.h:22-24</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/drbg.h#L22</code>)
+   declares <code>int randombytes(uint8_t *x, size_t xlen);</code> with the explicit
+   contract <code>@return 0 on success</code>. Yet
+   <code>snova_crypto_sign_keypair</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L6</code>)
+   and
+   <code>snova_crypto_sign</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L15</code>)
+   discard the return status on uninitialized stack buffers <code>seed[48]</code> and
+   <code>salt[16]</code>:</li>
+</ol>
+<pre><code class="language-c">int snova_crypto_sign_keypair(uint8_t *pk, uint8_t *sk) {
+    uint8_t seed[SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE];
+    randombytes(seed, SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE);
+    SNOVA_CT_POISON(seed + SEED_LENGTH_PUBLIC, SEED_LENGTH_PRIVATE);
+    int rc = rct_genkeys(pk, sk, seed);
+    SNOVA_CLEAR_OBJ(seed);
+    return rc;
+}
+</code></pre>
+<p>When an integrator links a fallible <code>int randombytes</code> implementation (for
+example wrapping <code>getrandom</code>, <code>BCryptGenRandom</code>, or an HSM/DRBG health check, as
+needed because SNOVA ships no OS CSPRNG; see <a href="SNOVA-18.html">SNOVA-18</a>), two
+failure modes occur depending on how the failing provider handles its output
+buffer:</p>
+<ul>
+<li><strong>Zero-filling failure (<code>memset(x, 0, xlen); return -1;</code>):</strong>
+  <code>crypto_sign_keypair</code> returns <code>0</code> and derives the fixed all-zero-seed keypair;
+  <code>crypto_sign</code> returns <code>0</code> and signs every message with <code>salt = 0^16</code> (making
+  signing deterministic on a single key, and triggering <a href="SNOVA-17.html">SNOVA-17</a>
+  across related keys sharing <code>s_secret</code> or <a href="SNOVA-9.html">SNOVA-9</a> on &gt;64-byte
+  internal-API digests).</li>
+<li><strong>Non-writing failure (<code>return -1;</code> leaving <code>x</code> untouched):</strong>
+  <code>crypto_sign_keypair</code> returns <code>0</code>, copies 16 uninitialized stack bytes
+  (<code>seed[0..15]</code>) directly into <code>pk[0..15]</code>, and derives <code>s_secret</code> (<code>T12</code>) from
+  32 uninitialized stack bytes (<code>seed[16..47]</code>); <code>crypto_sign</code> returns <code>0</code> and
+  copies 16 uninitialized stack bytes (<code>salt[0..15]</code>) verbatim into the public
+  signature suffix <code>sm[CRYPTO_BYTES - 16 .. CRYPTO_BYTES - 1]</code>
+  (<code>snova_ref.c:1136</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L1136</code>)).</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer checks all 73 directories (<code>37</code> byte-identical <code>sign.c</code> files and
+<code>36</code> byte-identical <code>snova_rect_api.h</code> and <code>drbg.h</code> files), builds unmodified
+<code>SNOVA_I_K</code> targets from <code>Reference_Implementation</code>, <code>Optimized_Implementation</code>,
+and <code>Additional_Implementations/AVX2</code> linked against a controllable
+<code>int randombytes</code> test provider (without <code>rng.c</code> or <code>drbg.c</code>), and tests both
+failure modes plus controls:</p>
+<ul>
+<li><strong>Zero-filling <code>-1</code> provider (<code>Reference</code>, <code>Optimized</code>, <code>AVX2</code>):</strong>
+  <code>crypto_sign_keypair</code> returns <code>0</code> (<code>rng_failures=1</code>) and outputs the identical
+  all-zero-seed keypair in all three trees; <code>crypto_sign</code> returns <code>0</code>
+  (<code>rng_failures=1</code>) and emits a signature with <code>0^16</code> salt accepted (<code>0</code>) by
+  unmodified <code>crypto_sign_open</code>.</li>
+<li><strong>Non-writing <code>-1</code> provider (<code>Reference</code>, <code>Optimized</code>, <code>AVX2</code>):</strong> calling
+  <code>crypto_sign_keypair</code> and <code>crypto_sign</code> after prefilling a prior caller stack
+  frame with <code>0x5A</code> versus <code>0xA5</code> still returns <code>0</code>, changes the generated
+  keypair (<code>pk_5A != pk_A5</code>) from uninitialized stack residue, and emits
+  differing uninitialized stack bytes (<code>salt_5A != salt_A5</code>) directly in the
+  transmitted signature suffix <code>sm[CRYPTO_BYTES - 16 .. CRYPTO_BYTES - 1]</code>.</li>
+<li><strong>Controls:</strong> when the provider returns <code>0</code> with deterministic bytes, all
+  three trees succeed normally; temporary repaired copies checking
+  <code>if (randombytes(...) != 0) return -1;</code> in <code>sign.c</code> and <code>snova_rect_api.h</code>
+  fail closed (<code>-1</code>) on both <code>crypto_sign_keypair</code> and <code>crypto_sign</code>.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation:</p>
+<ul>
+<li>NIST's SUPERCOP-derived API note (<code>NIST-API-notes.pdf</code> p. 3) writes the
+  signature prototype as <code>void randombytes(...)</code>, and every bundled
+  <code>randombytes</code> in SNOVA (<code>rng.c:194</code> and <code>drbg.c:74</code>) unconditionally returns
+  <code>0</code>. Unlike <a href="FAEST-5.html">FAEST-5</a> — where the submission itself ships
+  a fallible <code>getrandom</code> backend that ignores OS errors — reaching a non-zero
+  <code>randombytes</code> return in SNOVA requires an integrator to link an external
+  fallible <code>int randombytes</code> implementation.</li>
+<li>The reporter proposed Low for <code>Reference_Implementation</code>. Under our
+  methodology (and consistent with the 15 November 2026 disposition of
+  <code>SE-SNOVA-4</code> and <a href="SQIsign-16.html">SQIsign-16</a>), an unchecked status
+  that is unreachable with the bundled provider is rated Informational.</li>
+</ul>
+<p>Check <code>if (randombytes(...) != 0)</code> in <code>sign.c:25,48</code> and
+<code>snova_rect_api.h:8,19</code>, zeroize <code>seed</code>, <code>salt</code>, and <code>skx_d</code> before returning,
+and propagate <code>-1</code> to the caller.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_19.py
+</code></pre>
+<p>The script requires Python 3 and a C11 compiler, runs in about 3 s, and
+modifies no submitted file.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-19
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>
