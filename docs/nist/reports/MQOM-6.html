@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-6</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-6</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference_Implementation_Python (mqom/parsing.py and mqom/mqom.py) for all 18 On-Ramp Round 3 CT and OT parameter sets; C Reference_Implementation verifiers are not affected (runtime witnesses run on Cat 1/3/5 gf16_fast CT and OT sets)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Trivial same-message SUF-CMA forgery in the submitted Python reference verifier: appending any non-empty byte string to a valid signature yields distinct accepted signatures for the same key and message across all 18 parameter sets (all four C verifier paths reject trailing bytes); EUF-CMA remains intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-6</code><br><small>source: <code>nist/MQOM/reproduce_mqom_6.py</code> · SHA-256 <code class="digest">4cd4caae<wbr>06b54b47<wbr>fd72d311<wbr>fe03d771<wbr>460e410d<wbr>93c33d1f<wbr>bcff57c2<wbr>f95c4387</code></small><br><small>pinned-source check of parsing.py, mqom.py, and params.py; clean-checkout C Reference_Implementation signature generation and C-vs-Python differential witness confirming trailing-byte acceptance, truncation AssertionError, VectorFrmt bit/byte bug, and repaired-source control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-6-medium-python-reference-verifier-accepts-arbitrary-trailing-signature-bytes-suf-cma-malleability-and-parser-defects">MQOM-6 — Medium: Python reference verifier accepts arbitrary trailing signature bytes (SUF-CMA malleability and parser defects)</h1>
+<h2 id="defect">Defect</h2>
+<p>The submitted Python reference implementation
+(<code>submission/submission_package_v3/Reference_Implementation_Python/mqom/</code>)
+defines one shared parser and verifier (<code>MQOM3.verify</code>) used by all 18
+parameter sets (Categories 1, 3, and 5; GF(2) and GF(16); Correlated-Tree and
+One-Tree). Four related parser defects live in
+<code>parsing.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py</code>)
+and
+<code>mqom.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py</code>):</p>
+<ol>
+<li><strong>SUF-CMA signature suffix malleability and Python-vs-C verifier divergence
+   (<code>parsing.py:79-85</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py#L79-L85</code>),
+   <code>mqom.py:163-183</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L163-L183</code>)):</strong>
+   <code>ArrayFrmt.parse</code> slices each fixed-size field from the front of <code>bytestr</code>
+   and discards any unread remainder without checking <code>len(bytestr) == 0</code>:</li>
+</ol>
+<p><code>python
+   def parse(self, bytestr):
+       data = []
+       for arg in self.args:
+           byte_size = arg.get_bytesize()
+           ser_data, bytestr = bytestr[:byte_size], bytestr[byte_size:]
+           data.append(arg.parse(ser_data))
+       return data</code></p>
+<p><code>MQOM3.verify</code> calls <code>self.sig_format.parse(sig)</code> without verifying
+   <code>len(sig) == self.get_signature_bytesize()</code>. Appending any arbitrary non-empty
+   byte string <code>extra</code> to any valid signature <code>sig</code> produces a distinct byte
+   string <code>sig || extra</code> that <code>MQOM3.verify(pk, msg, sig || extra)</code> accepts as
+   <code>True</code> for the same public key and message. By contrast, all four C
+   reference verifier paths (<code>crypto_sign_verify</code>, <code>Verify_default</code>,
+   <code>Verify_memopt</code>, and <code>CT/OT_StreamedVerify</code>, e.g.,
+   <code>crypto_sign.c:143-145</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/crypto_sign.c#L143-L145</code>))
+   require exact signature length and reject trailing bytes (<code>-1</code>).</p>
+<ol start="2">
+<li>
+<p><strong>Unhandled <code>AssertionError</code> on truncated signatures
+   (<code>parsing.py:18-20</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py#L18-L20</code>),
+   <code>mqom.py:167</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L167</code>)):</strong>
+   When <code>len(sig) &lt; self.get_signature_bytesize()</code>, <code>ByteStrFrmt.parse</code> raises
+   an uncaught <code>AssertionError</code> instead of <code>MQOM3.verify</code> returning <code>False</code>.</p>
+</li>
+<li>
+<p><strong>Trailing bytes ignored by <code>pk_format.parse</code>, <code>MatrixFrmt.parse</code>, and
+   <code>parsing.parse</code>
+   (<code>parsing.py:59-65,87-94</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py#L59-L65</code>)):</strong>
+   <code>pk_format.parse(pk + extra)</code> returns the same parsed tuple as
+   <code>pk_format.parse(pk)</code>, and <code>MatrixFrmt.parse</code> and module-level <code>parse()</code>
+   likewise discard trailing bytes. <code>MQOM3.verify(pk + extra, msg, sig)</code> still
+   returns <code>False</code> only because
+   <code>mqom.py:178</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L178</code>)
+   hashes the raw <code>pk</code> byte string into <code>presig_id</code>.</p>
+</li>
+<li>
+<p><strong>Bit/byte unit mismatch in <code>VectorFrmt.parse</code>
+   (<code>parsing.py:39</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py#L39</code>)):</strong></p>
+</li>
+</ol>
+<p><code>python
+   assert bitstr[self._length * self._field.bitsize:] == '0'*(self.get_bytesize()-self._length * self._field.bitsize)</code></p>
+<p>Subtracting bit count (<code>self._length * self._field.bitsize</code>) from byte count
+   (<code>self.get_bytesize()</code>, missing the factor of <code>8</code>) yields a negative repeat
+   count whenever the bit count exceeds the byte count, evaluating <code>'0' * neg</code>
+   to <code>''</code>. Any valid zero-padded vector that is not byte-aligned therefore
+   unconditionally raises <code>AssertionError</code>; current MQOM vectors pass only
+   because every MQOM parameter set has byte-aligned vector lengths (<code>bitstr[8*bytes:] == ''</code>).</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer checks pinned SHA-256 digests of <code>parsing.py</code>,
+<code>mqom.py</code>, and <code>params.py</code>, builds unmodified C <code>Reference_Implementation</code>
+libraries in a temporary directory to generate genuine <code>(pk, msg, sig)</code> tuples
+(defaulting to <code>mqom3_cat1_gf16_fast_ct</code> and <code>mqom3_cat1_gf16_fast_ot</code>; passing
+<code>--all-cats</code> runs all 6 Cat 1/3/5 <code>gf16_fast</code> CT and OT sets), and tests both C
+and Python verifiers:</p>
+<ul>
+<li><strong>Valid baseline:</strong> C <code>crypto_sign_open == 0</code>, C <code>crypto_sign_verify == 0</code>,
+  and Python <code>MQOM3.verify(pk, msg, sig) is True</code>.</li>
+<li><strong>Suffix malleability and Python-vs-C divergence:</strong> Python
+  <code>MQOM3.verify(pk, msg, sig + b"\x00")</code> and
+  <code>MQOM3.verify(pk, msg, sig + b"\xde\xad\xbe\xef" * 4)</code> both return <strong><code>True</code></strong>
+  (verified across all 6 Cat 1/3/5 CT and OT sets), while C
+  <code>crypto_sign_verify</code> and <code>crypto_sign_open</code> reject <code>sig + b"\x00"</code> with <code>-1</code>.
+  Tampered-message control (<code>msg</code> with 1 bit flipped) returns <code>False</code> in Python.</li>
+<li><strong>Truncated signature:</strong> <code>MQOM3.verify(pk, msg, sig[:-1])</code> raises an uncaught
+  <code>AssertionError</code>.</li>
+<li><strong>Key/matrix/helper parsers:</strong> <code>pk_format.parse(pk + extra) == pk_format.parse(pk)</code>,
+  <code>MatrixFrmt.parse(pk + extra) == MatrixFrmt.parse(pk)</code>, and
+  <code>parsing.parse(pk + extra, ...)</code> all ignore trailing bytes, while
+  <code>MQOM3.verify(pk + extra, msg, sig)</code> returns <code>False</code>.</li>
+<li><strong><code>VectorFrmt.parse</code> bit/byte bug:</strong> valid zero-padded inputs for <code>GF(2)</code>
+  length 5 (<code>b"\x1f"</code>), <code>GF(2)</code> length 7 (<code>b"\x7f"</code>), and <code>GF(16)</code> length 1
+  (<code>b"\x0f"</code>) all raise <code>AssertionError</code>; byte-aligned controls (<code>GF(2)</code> length
+  8 and <code>GF(16)</code> length 2) pass.</li>
+<li><strong>Repaired-source control:</strong> a temporary copy of <code>mqom/</code> enforcing exact
+  input lengths in <code>ArrayFrmt.parse</code>, <code>MatrixFrmt.parse</code>, <code>parse()</code>, and
+  <code>MQOM3.verify</code> (returning <code>False</code> on wrong length) and using
+  <code>8 * self.get_bytesize()</code> in <code>VectorFrmt.parse</code> accepts valid signatures,
+  rejects <code>sig + b"\x00"</code>, <code>sig + 16B</code>, and <code>sig[:-1]</code> cleanly with <code>False</code>,
+  and parses valid zero-padded non-byte-aligned vectors while rejecting nonzero
+  padding bits.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Medium / Confirmed / Implementation. Under the project's
+<a href="../classification.html">methodology</a>, a demonstrated efficient
+transformation of a valid signature into a distinct valid signature on the same
+message is Medium even when the submission does not claim SUF-CMA, because it
+breaks strong unforgeability end to end while leaving NIST's required EUF-CMA
+property intact. Here the defect is confined to the submitted
+<code>Reference_Implementation_Python</code>; all four C <code>Reference_Implementation</code> verifier
+paths (<code>crypto_sign_verify</code>, <code>Verify_default</code>, <code>Verify_memopt</code>, and
+<code>CT/OT_StreamedVerify</code>) enforce exact signature length and are unaffected. No
+EUF-CMA fresh-message forgery or secret-key leakage follows.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Check <code>len(bytestr) == self.get_bytesize()</code> at entry (or <code>len(bytestr) == 0</code> on
+exit) in <code>ArrayFrmt.parse</code>, <code>MatrixFrmt.parse</code>, and <code>parsing.parse</code>; check
+<code>len(pk) == self.get_public_key_bytesize()</code> and
+<code>len(sig) == self.get_signature_bytesize()</code> at the start of <code>MQOM3.verify</code> and
+return <code>False</code> on mismatch rather than raising <code>AssertionError</code>; and fix
+<code>VectorFrmt.parse</code> line 39 to use
+<code>8 * self.get_bytesize() - self._length * self._field.bitsize</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_6.py
+</code></pre>
+<p>Requires Python 3 (with <code>numpy</code> and <code>pycryptodome</code>; optional <code>numba</code> speeds up
+Python verification, and a no-op stub is used automatically if <code>numba</code> is not
+installed), a C compiler, and OpenSSL development headers (<code>-lcrypto</code>). Pass
+<code>--all-cats</code> to run all six Category 1, 3, and 5 <code>gf16_fast</code> CT and OT sets.
+Builds strictly in a temporary directory and leaves no bytecode under
+<code>submission/</code>.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-6
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

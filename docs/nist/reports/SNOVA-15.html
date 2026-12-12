@@ -152,7 +152,7 @@ vector-arithmetic bug. However, when <code>P11</code>, <code>P12</code>, and <co
 16-byte <code>pk_seed</code> via SHAKE128 or AES-128-CTR inside <code>crypto_sign_open</code>, the
 expected sum of <code>225</code> (E) or <code>212</code> (F) independent products in <code>F_19</code> is
 <code>~18,225</code> or <code>~17,172</code> (more than 40 standard deviations below <code>65,536</code>, wrap
-probability <code>&lt; 2^-200</code>). Under security/methodology.md (<code>security/methodology.md</code>),
+probability <code>&lt; 2^-200</code>). Under <a href="../classification.html">the classification policy</a>,
 a defect of negligible probability on <code>pk_seed</code>-expanded keys that requires
 uncompressed <code>expanded_PK</code> inputs an honest party never produces is rated
 <code>Informational</code>.</p>

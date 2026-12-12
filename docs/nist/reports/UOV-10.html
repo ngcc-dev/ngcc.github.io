@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: UOV-10</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-10</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>crypto_sign and crypto_sign_open in all 60 Reference_Implementation and Optimized_Implementation directories (byte-identical sign.c; 12 Reference_Implementation and 12 Optimized_Implementation/avx2 builds live-tested)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>API correctness and silent data corruption on overlapping SUPERCOP/NIST buffers: partial forward overlap m = sm + k (1 &lt;= k &lt; mlen) makes crypto_sign_open return 0 (verified) while silently overwriting m with period-k repetition orig_m[i % k], and makes crypto_sign return 0 while overwriting sm[mlen - k .. mlen - 1] with sig[0 .. k - 1]</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-10</code><br><small>source: <code>nist/UOV/reproduce_uov_10.py</code> · SHA-256 <code class="digest">42eb6465<wbr>ea6958ed<wbr>e4985cef<wbr>fe453c6a<wbr>5fd29362<wbr>809fb289<wbr>7afa5d0d<wbr>a4f06b88</code></small><br><small>all-60-directory sign.c SHA-256 check and clean-checkout builds of all 12 Reference_Implementation and 12 Optimized_Implementation/avx2 instances verifying silent period-k open corruption, sign tail overwrite, in-place controls, and repaired memmove control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="uov-10-low-overlapping-msm-buffers-silently-corrupt-the-message-in-crypto_sign_open-and-crypto_sign">UOV-10 — Low: Overlapping m/sm buffers silently corrupt the message in crypto_sign_open and crypto_sign</h1>
+<h2 id="defect">Defect</h2>
+<p>All 60 submitted UOV directories (<code>Reference_Implementation</code> and
+<code>Optimized_Implementation/{amd64,avx2,gfni,neon}</code> across <code>Ip</code>, <code>Is</code>, <code>III</code>, and
+<code>V</code> in <code>classic</code>, <code>pkc</code>, and <code>pkc_skc</code> formats) ship the byte-identical NIST
+API wrapper (<code>sign.c</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c</code>)).
+Both <code>crypto_sign_open</code> and <code>crypto_sign</code> mishandle partially overlapping
+message and signed-message buffers:</p>
+<ol>
+<li><strong>Silent verified message corruption in <code>crypto_sign_open</code>
+   (<code>sign.c:142-150</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c#L142-L150</code>)):</strong></li>
+</ol>
+<p><code>c
+   *mlen = smlen - OV_SIGNATUREBYTES;
+   if(crypto_sign_verify(sm + *mlen, OV_SIGNATUREBYTES, sm, *mlen, pk)) {
+     goto badsig;
+   } else {
+     /* All good, copy msg, return 0 */
+     for(i = 0; i &lt; *mlen; ++i)
+       m[i] = sm[i];
+     return 0;
+   }</code></p>
+<p>Because verification succeeds on the intact <code>sm</code> buffer and the copy then
+   iterates forward without overlap handling, any partial forward overlap
+   <code>sm &lt; m &lt; sm + *mlen</code> (<code>m = sm + k</code>, <code>1 &lt;= k &lt; *mlen</code>) overwrites unread
+   source bytes <code>sm[k .. *mlen - 1]</code> with previously copied bytes. The function
+   returns <strong><code>0</code> (signature valid)</strong> with <code>*mlen</code> set to the original length,
+   while silently replacing the recovered message with the period-<code>k</code> repetition
+   <code>m[i] == orig_m[i % k]</code>.</p>
+<ol start="2">
+<li><strong>Silent signed-message corruption in <code>crypto_sign</code>
+   (<code>sign.c:88-93</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c#L88-L93</code>)):</strong></li>
+</ol>
+<p>```c
+   int r = crypto_sign_signature(sm + mlen, smlen, m, mlen, sk);</p>
+<p>memmove( sm, m, mlen );
+   smlen[0] = mlen + OV_SIGNATUREBYTES;</p>
+<p>return r;
+   ```</p>
+<p><code>crypto_sign</code> writes the signature at <code>sm + mlen</code> <em>before</em> calling
+   <code>memmove(sm, m, mlen)</code>. Whenever <code>sm &lt; m &lt; sm + mlen</code> (<code>m = sm + k</code>,
+   <code>1 &lt;= k &lt; mlen</code>), the signature write overwrites the final <code>k</code> bytes of <code>m</code>
+   (<code>m[mlen - k .. mlen - 1]</code>) with <code>sig[0 .. k - 1]</code> before <code>memmove</code> copies
+   <code>m</code> into <code>sm</code>. <code>crypto_sign</code> returns <strong><code>0</code></strong> with a corrupted signed message
+   that <code>crypto_sign_open</code> subsequently rejects (<code>-1</code>). In addition, line 91
+   overwrites <code>smlen[0] = mlen + OV_SIGNATUREBYTES</code> unconditionally even when
+   <code>crypto_sign_signature</code> returns an error.</p>
+<p>The SUPERCOP / eBATS <code>crypto_sign</code> convention referenced by NIST permits
+overlapping <code>m</code> and <code>sm</code> buffers (cf. <a href="SDitH-7.html">SDitH-7</a>). Exact
+in-place calls <code>m == sm</code> (<code>k = 0</code>) happen to succeed in UOV because <code>m[i] = sm[i]</code>
+is a self-copy and <code>sm + mlen</code> lies past <code>m + mlen</code>, but partial forward
+overlaps fail silently with <code>0</code> return codes. (The separate 32-bit <code>unsigned i</code>
+infinite-loop defect in the same <code>crypto_sign_open</code> function is already
+registered as <a href="UOV-7.html">UOV-7</a>.)</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer checks pinned SHA-256 digests across all 60
+directories, compiles unmodified <code>Reference_Implementation</code> for all 12 parameter
+instances (and all 12 <code>Optimized_Implementation/avx2</code> instances when AVX2,
+AES-NI, and PCLMUL are available — 24 builds total) in a temporary directory,
+and runs each build with <code>mlen = 64</code> and <code>k in {1, 3, 7, 16, 31, 63}</code>:</p>
+<ul>
+<li><strong>All 60 source directories:</strong> every <code>sign.c</code> file matches the pinned SHA-256
+  <code>a17c11cb832d875a050fad444387ce486a5c2b354c54ea7fe687515e0d7ebc5e</code>.</li>
+<li><strong>Disjoint control and in-place <code>m == sm</code> (<code>k = 0</code>) control:</strong> pass (<code>rc == 0</code>,
+  exact message recovery) across all 24 builds (<code>12</code> Reference + <code>12</code> AVX2).</li>
+<li><strong><code>crypto_sign_open</code> partial overlap (<code>m = sm + k</code>, <code>6</code> offsets per build):</strong>
+  returns <code>rc == 0</code>, <code>*mlen == 64</code>, with <code>m[0..63]</code> silently corrupted to the
+  exact period-<code>k</code> pattern <code>orig_m[i % k]</code> across all 24/24 builds (<code>144/144</code>
+  cases).</li>
+<li><strong><code>crypto_sign</code> partial overlap (<code>m = sm + k</code>, <code>6</code> offsets per build):</strong>
+  returns <code>rc == 0</code> with <code>sm[64 - k .. 63] == sig[0 .. k - 1]</code> and fails
+  <code>crypto_sign_open</code> (<code>rc == -1</code>) across all 24/24 builds (<code>144/144</code> cases);
+  restoring <code>sm[0..63] = orig_m</code> makes <code>crypto_sign_open</code> accept (<code>rc == 0</code>).</li>
+<li><strong>Repaired-source control:</strong> a temporary copy of <code>Reference_Implementation/Ip</code>
+  using <code>memmove(m, sm, *mlen)</code> in <code>crypto_sign_open</code> and calling
+  <code>memmove(sm, m, mlen)</code> before <code>crypto_sign_signature(sm + mlen, smlen, sm, mlen, sk)</code>
+  (and only setting <code>*smlen</code> when <code>r == 0</code>) passes all 6 partial overlaps and
+  <code>k = 0</code> cleanly for both <code>crypto_sign</code> and <code>crypto_sign_open</code>, while rejecting
+  1-bit-corrupted signatures (<code>-1</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation. This is an API-layer buffer-overlap defect
+analogous to <a href="SDitH-7.html">SDitH-7</a> (Low), and is operationally harsher
+on verification because <code>crypto_sign_open</code> returns <code>0</code> (verified) over silently
+corrupted plaintext rather than rejecting. It does not break EUF-CMA or SUF-CMA
+on disjoint buffers, nor does it leak secret key material. Runtime testing
+covered all 12 <code>Reference_Implementation</code> and all 12 <code>Optimized_Implementation/avx2</code>
+builds; <code>amd64</code>, <code>gfni</code>, and <code>neon</code> carry the byte-identical <code>sign.c</code> source.</p>
+<h2 id="remediation">Remediation</h2>
+<p>In <code>crypto_sign_open</code>, replace the forward byte loop (<code>sign.c:147-148</code>) with
+<code>memmove(m, sm, *mlen);</code> (guarding <code>mlen &gt; 0</code> to avoid C11 <code>memmove(NULL, ..., 0)</code>
+UB). In <code>crypto_sign</code>, move <code>memmove(sm, m, mlen);</code> before calling
+<code>crypto_sign_signature(sm + mlen, smlen, sm, mlen, sk)</code>, and set <code>*smlen</code> only
+when signing succeeds (<code>r == 0</code>, setting <code>*smlen = 0</code> on error).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 UOV/reproduce_uov_10.py
+</code></pre>
+<p>Requires Python 3, a C99 compiler, and OpenSSL development headers (<code>-lcrypto</code>;
+also builds and tests all 12 AVX2 libraries on x86-64 CPUs with AVX2/AES-NI/PCLMUL).
+Builds strictly in a temporary directory and modifies no submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py UOV-10
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>
