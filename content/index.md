@@ -1,4 +1,6 @@
 <!-- head-title: ngcc.dev: Independent analysis of Chinese Next Generation Commercial Cryptographic (NGCC) algorithms program candidate algorithms -->
+<p class="notice"><strong>News:</strong> We are working with PQC-X on cryptanalysis of NGCC candidates. See PQC-X's related web site, <a href="https://pqaic.org/">pqaic.org</a>.</p>
+
 # ngcc.dev
 
 Independent analysis of Chinese

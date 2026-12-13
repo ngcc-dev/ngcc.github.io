@@ -129,25 +129,30 @@ The certificate checks local submitted source files when present. With `--archiv
 Severity: Medium
 Status: Confirmed
 Layer: Implementation
-Affected: DARTS128, DARTS256 and DARTS512 reference implementations and AVX2 DARTS512; AVX2 DARTS128 did not show it and the NEON tree was not run
+Affected: DARTS128, DARTS256 and DARTS512 reference and NEON implementations (NEON by source) and AVX2 DARTS512; AVX2 DARTS128 did not show it
 Discovery: Non-trivial
 Exploitation: After a rejected attempt the mask is not uniform, and accepted signatures carry a measurable public bias in two response coefficients; no key recovery demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to the NEON tree by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-15
+Follow-up source: [GitHub issue #201](https://github.com/ngcc-dev/ngcc-harness/issues/201)
+
 `expandY` should return a mask and two independent bits `(b, b′)` (Algorithm 7, line 5, p. 9). `polyfixveclk_sample_hyperball` samples the mask polynomials with nonces `ni++`, then derives the byte holding `b` and `b′` from `seed ‖ ni` with the next, unused nonce, and returns `ni` without advancing it (`polyfix.c:256–261,288–299`). When the attempt is rejected, `sign.c:169` calls the function again with that counter, and the first Gaussian stream of the new mask starts from the same `seed ‖ ni`. Its first output byte, which was the previous attempt's `(b, b′)` byte, now supplies the sign bits of coefficients 0–7 of the first mask polynomial.
 
 With the archived reference DARTS128, the sign of each of those eight mask coefficients equalled the corresponding bit of the previous attempt's byte in 200 of 200 trials. The rejection decision depends on `b` and `b′`, so the reuse survives into accepted signatures: over 40,000 verified signatures, response coefficient 1 of the first polynomial was negative 41.4% of the time and coefficient 0 48.5%, against 49.6–50.5% for coefficients 2–15.
 
 The mask is therefore not uniform on the hyperball after the first attempt, and the security argument's rejection-sampling step does not apply as written. Whether the bias depends on the key was not examined and no recovery was attempted.
 
+Extended on 2026-12-12: the NEON tree (`Optimized_Implementation/DARTS_neon/DARTS{128,256,512}`) builds the reference `sign.c`, `sample_gauss_N` and SM3 XOF code and the same `polyfixveclk_sample_hyperball`, with the cited lines at the same numbers. A retry therefore reuses the previous attempt's (b, b′) byte as mask sign bits there too. This was compared by source; the NEON tree was not built.
+
 ### Reproducing
 
 ```sh
 d=sign-08/Implementations/Reference_Implementation/DARTS128
 sed -n '256,261p' "$d/polyfix.c"; sed -n '288,299p' "$d/polyfix.c"; sed -n '169p' "$d/sign.c"
+sh sign-08/reproduce_sign_byte_neon.sh
 ```
 
-This is a source witness: the nonce use, the derivation of the sign byte from the unconsumed nonce, and the retry call. The match rates and signature frequencies came from a driver against the archived code and are not part of the witness.
+This is a source witness: the nonce use, the derivation of the sign byte from the unconsumed nonce, and the retry call. The match rates and signature frequencies came from a driver against the archived code and are not part of the witness. The script compares the NEON `sign.c`, `sample_gauss_N`, SM3 XOF and `polyfixveclk_sample_hyperball` with the reference text at all three sets.
 
 ## sign-08-6: Low-bits decoding accepts noncanonical fields, giving byte-distinct valid signatures
 
@@ -286,10 +291,11 @@ Status: Confirmed
 Layer: Implementation
 Affected: DARTS128, DARTS256 and DARTS512 in the nine SM3 trees (reference and AVX2 run, NEON by source); the FIPS202 trees use SHAKE and do not allocate
 Discovery: Moderate
-Exploitation: If DARTS's own fixed 96- or 128-byte allocation fails during signing, the call returns a valid signature from which anyone with the public key recovers the signing key; no way to force that failure is shown
-Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; message-digest path and AVX2 runs by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: If DARTS's own fixed 96- or 128-byte allocation fails during signing, the call returns a valid signature from which anyone with the public key recovers the signing key; no way to force that failure is shown; a failed fixed-size allocation in the verifier's challenge recomputation makes a signature carrying a public constant challenge verify for any message
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; message-digest path and AVX2 runs by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to the verifier's challenge by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-06
 Original source: [GitHub issue #126](https://github.com/ngcc-dev/ngcc-harness/issues/126)
+Follow-up source: [GitHub issue #202](https://github.com/ngcc-dev/ngcc-harness/issues/202)
 
 Signing derives µ = H1(pk, M) and the mask seed H1(K, µ) (Algorithm 7, steps 2–3, physical p. 9) with `sm3_xof_absorb_twice` (`sign.c:157–160`). This `void` wrapper copies its inputs into `malloc(in1len + in2len)` (`symmetric.c:19`); if that fails it zeroes the state and returns (`:20–23`), and it discards the `pseudohash` status (`:28`), as the other wrappers discard theirs. The zeroed state squeezes a public constant, and signing and key generation still return 0 (`sign.c:270`, `:100`).
 
@@ -297,12 +303,17 @@ When the 96-byte (DARTS512: 128-byte) copy of K ‖ µ fails, the masks (y, b) c
 
 Two more paths fail open. A failed allocation inside `pseudohash` during key generation (`auxfunc.c:229–233`) gives one key pair for every seed. A failed message-sized `malloc(|pk| + |m|)` makes µ the constant for every message: under `RLIMIT_AS`, a signer returned a signature on a 200 MiB message that a verifier under the same limit accepted for a different 240 MiB message. The key-recovery allocation is DARTS's own fixed-size buffer; the attacker cannot choose when it fails, but one such signature exposes the long-term key.
 
-Fix: Return a status from the wrappers, check it in key generation, signing and verification, and absorb K ‖ µ without allocating.
+Extended on 2026-12-12: the verifier's challenge recomputation fails open as well. `crypto_sign_verify` recomputes c1 from Pack(w̃1) and µ̃ with `poly_challenge` (`sign.c:341`; Algorithm 8 step 7, physical p. 9), which absorbs both through `sm3_xof_absorb_twice` (reference `poly.c:872`, AVX2 `:1224`, NEON `:984`). When that wrapper's 704-, 1,216- or 2,624-byte copy fails, the zeroed state squeezes one challenge c* for every input. We set the challenge bitmap of a signature made under an unrelated key to c*. With the copy failed, the unmodified verifier accepted it under the victim's public key for two messages, and under another public key, in the reference and AVX2 trees at all three levels. Without the failure it was rejected, and under the failure an honest signature and c* with one coefficient moved were rejected. The allocation is DARTS's own but fixed-size, and the forgery works only in that verification.
+
+Fix: Return a status from the wrappers, check it in key generation, signing, verification and `poly_challenge`, and absorb K ‖ µ and highbits ‖ µ without allocating.
 
 ### Reproducing
 
 ```sh
 sh sign-08/reproduce_xof_alloc_failure.sh
+sh sign-08/reproduce_verify_challenge_fault.sh
 ```
 
 The script checks the wrapper in the nine SM3 trees, then builds each reference and AVX2 set with `malloc` wrapped and fails, per check, the K ‖ µ copy, the first key-generation allocation, or the digest copy in a signer and a verifier, each with an unfaulted control. It takes about 75 seconds.
+
+The second script fails the challenge copy in one verification per set, reference and AVX2, with three controls; about 15 seconds.

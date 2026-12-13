@@ -133,21 +133,24 @@ The team's [fix commit](https://github.com/dkemdkex/dkem-dkex/commit/c6c2faa) pr
 make -C kem-13 reproduce-truncated
 ```
 
-## kem-13-5: DKEM-512 returns an unwritten key buffer when its KDF fails
+## kem-13-5: DKEM returns an unwritten key buffer when its KDF fails and a stale-stack key pair when its seed expansion fails
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: DKEM-512, reference implementation (optimized, AArch64 and Cortex-M4 trees identical by source); DKEM-128 and DKEM-256 are not affected
+Affected: DKEM-128, -256 and -512 key generation and DKEM-512 encapsulation and decapsulation, reference implementation (optimized, AArch64 and Cortex-M4 trees identical by source)
 Discovery: Moderate
-Exploitation: If the KDF's allocation fails, encapsulation returns success without writing the shared secret, and decapsulation of an invalid ciphertext returns the caller's buffer instead of the rejection key; the value returned is whatever the caller's buffer held
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; DKEM-512 consequence and witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: If the KDF's allocation fails, encapsulation returns success without writing the shared secret, and decapsulation of an invalid ciphertext returns the caller's buffer instead of the rejection key; the value returned is whatever the caller's buffer held; if the seed-expansion allocation in key generation fails, `kem_keygen` returns 0 with the DRNG coins published as the matrix seed and the secret sampled from an unwritten noise seed
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; DKEM-512 consequence and witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to key generation by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-16
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/LZTZZMTHFMSIZEDJ63DMV2PP2F7AK4OK/)
+Follow-up source: [GitHub issue #217](https://github.com/ngcc-dev/ngcc-harness/issues/217)
 
 At DKEM-512 the 64-byte key-derivation function `dke_kem_kdf` calls the contest's `pseudohash` through a `void` path (`dkecca.c:31–38`). When the helper's internal allocation fails, it returns without writing the output. Encapsulation then returns 0 with the shared-secret buffer untouched. Decapsulation writes the rejection key with the same KDF (`dkecca.c:111`) and then substitutes the real key only for a valid ciphertext. If that KDF fails on an invalid ciphertext, the caller receives its own unwritten buffer in place of the pseudorandom rejection key. DKEM-128 and DKEM-256 use a 256-bit SM3 call that does not allocate.
 
 With a zero-filled caller buffer, the witness observed an all-zero shared secret from encapsulation and from decapsulation of an invalid ciphertext, both with return code 0; unfaulted controls returned nonzero keys. The returned value is not produced by the candidate: it is the caller's prior buffer contents, which are predictable only when the caller clears or reuses that buffer.
+
+Extended on 2026-12-12: key generation expands the coins in place with `dke_hash_g`, a `void` wrapper around the contest `pseudoXOF` (`dkecpa.c:35–36`, `dke_hash.c:45–50`), at all three levels. When the helper's first allocation fails, rho in the public key is the raw DRNG coins and the noise seed σ is never written, so s and e come from stale stack. In 12 of 12 fresh processes per set `kem_keygen` returned 0 with the coins as rho, a working key pair and a secret other than the specified one. Between processes 31, 31 and 53 of the 32, 32 and 64 σ bytes varied (`build.sh` flags), so the DKEM-512 secret comes from at most 2^424 seeds (2^296 with the harness flags). At -128 and -256, σ held part of the secret `z`. No public value was found in σ and no search was run.
 
 Reclassified from Medium to Low on 2026-11-23. The returned value is the caller's own buffer, which an attacker can predict only if the caller cleared or reused it.
 
@@ -155,9 +158,12 @@ Reclassified from Medium to Low on 2026-11-23. The returned value is the caller'
 
 ```sh
 sh kem-13/reproduce_unwritten_kdf.sh
+sh kem-13/reproduce_keygen_hash_g.sh
 ```
 
 The witness builds reference DKEM-512 with `malloc` wrapped to fail the KDF's allocation once and checks the encapsulation and invalid-ciphertext decapsulation paths against unfaulted controls.
+
+The second script fails the seed-expansion allocation of key generation in 12 fresh processes per set and requires rc 0, the coins in the public key and a working key pair with another secret, with unfaulted controls; about 3 seconds.
 
 ## kem-13-6: AVX2 matrix sampling reads past its stack buffer
 

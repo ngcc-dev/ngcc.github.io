@@ -145,3 +145,29 @@ sh hash-05/reproduce_long_message_collision.sh
 ```
 
 The long messages are sparse `MAP_NORESERVE` mappings; the witness takes a few seconds.
+
+## hash-05-7: The final-iteration key counters are j+14, one less than the specified j+15
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: uHash-512, -768 and -1024; specification Algorithm 1 and §1.2.5 against §8; reference implementation
+Discovery: Moderate
+Exploitation: An implementation that follows Algorithm 1 computes a different digest for every message and reproduces none of the KATs or the §8 examples; the counters stay distinct and nonzero, and no security consequence was identified
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)
+Date: 2026-12-12
+Follow-up source: [Yang et al.'s revised CryptVerify report, item cv-0252556ba2](https://cryptverify-ngcc.github.io/) ([announcement](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/OROKGTVREGTRN7RVWQLZLRY6TYLDLNGV/))
+
+uHash separates the final iteration from the others only by counters XORed into the key. Algorithm 1 line 14 (physical p. 4) and §1.2.5 (p. 6) key branch j = 1, …, b with `K_l ⊕ (j+15)`, that is 16, 17, …, 15+b; the plaintext of branch j carries `j − 1`. The reference directories share one source file, which XORs 15, 16, …, 14+b into the last key byte: uHash-512 uses `^ 0x0f` (15), then `^ 0x1f`, giving 16 (`CryptHash_AlgorithmInstance.c:578,586`); uHash-768 uses 15, 16 and 17 (`:749,761,763`); uHash-1024 uses 15 to 18 (`:962–969`). The plaintext counters 0, …, b−1 agree. The specification does not say where the counter lands in the 1024-bit key; the code uses the last byte.
+
+As shipped, each instance reproduces all 4,097 KAT_2_12 vectors. §8 Example 1 (physical p. 33, the empty uHash-512 message, `54DEDA01…`) is the code's output. With only the nine counter constants raised by one, each instance reproduces none. The specification's own test vectors therefore follow the code.
+
+Fix: Print `K_l ⊕ (j+14)` in Algorithm 1 and §1.2.5, and state which key byte receives the counter.
+
+### Reproducing
+
+```sh
+sh hash-05/reproduce_final_tweak.sh
+```
+
+The script regenerates the three KAT_2_12 files with the submitted generator and checks them against `hash-05/kat.sha256`. It then compares the shipped build with one using the counters j+15 on every vector. It takes about 12 seconds.

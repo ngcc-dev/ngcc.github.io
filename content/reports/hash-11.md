@@ -30,8 +30,9 @@ Layer: Implementation
 Affected: Reference `Garnet_1024.c` (Garnet-1024a); the optimized assembly was not checked
 Discovery: Moderate
 Exploitation: The stated Sponge-DM bound does not cover the submitted reference function; no collision or preimage attack is demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; independently reported earlier by Sun Shuzhou, with GLM-5.3 assistance
 Date: 2026-10-09
+Follow-up source: [Sun Shuzhou's 2026-10-01 CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/XMHCJQ5IVIRG7QBFBB3E2BYYYMFJXFGO/), posted before this entry was filed
 
 The specification defines each Sponge-DM absorption as `X = S xor I_r(M)` and `S' = P^12(X) xor X` (§2.5 and Proposition 2, physical pp. 9–10). Proposition 2 explicitly relies on this *full-state* feed-forward. The reference code instead saves only the old capacity, absorbs the message, permutes, then XORs the message and saved capacity (`Garnet_1024.c:665–682, 820–829, 868–873`). Its update is `S' = P^12(X) xor I_r(M) xor (0_r || S_c)`, omitting the old rate state `S_r`. The formulas differ by `I_r(S_r)`.
 
@@ -75,9 +76,9 @@ Layer: Implementation
 Affected: Garnet-512 at all five rates, Garnet-768 and Garnet-1024; reference implementation
 Discovery: Moderate
 Exploitation: An implementation that follows the specification computes different digests: at the boundary lengths for the block count, and for every non-empty message for the length injection; the encoding stays injective, and no security consequence was identified
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW); independently reported earlier by Sun Shuzhou, with GLM-5.3 assistance
 Date: 2026-11-19
-Follow-up source: [Yang et al.'s formal verification report, findings 9 and 10](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/7RGEIZ5TI5BTESVHWRVJMTQHX5CMYUB5/attachment/4/FormalVerificationReportonNGCCHashCandidates.pdf)
+Follow-up source: [Sun Shuzhou's 2026-10-01 CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/XMHCJQ5IVIRG7QBFBB3E2BYYYMFJXFGO/), posted before this entry was filed; [Yang et al.'s formal verification report, findings 9 and 10](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/7RGEIZ5TI5BTESVHWRVJMTQHX5CMYUB5/attachment/4/FormalVerificationReportonNGCCHashCandidates.pdf)
 
 Eq. (1) (§2.2, physical p. 4) pads M to m = ⌊mlength/128⌋ + 1 words of 128 bits, and eq. (2) (§2.5, p. 8) groups them into rate-sized blocks, so ⌈128m/r⌉ blocks are absorbed (p. 9). The code counts `byte_num = ⌈mlength/8⌉` message bytes, absorbs ⌊`byte_num`/W⌋ full blocks and then always absorbs one more (`Garnet_512_640.c:658–709` at r = 640, and the same in the other files). When mlength mod r lies in {r − 7, …, r − 1}, the padding bit already sits in the last full block, and the extra block is all zero. With the specified count the shipped code fails exactly at those lengths, 28 to 56 of the 4,097 KAT_2_12 vectors per variant.
 
@@ -101,7 +102,7 @@ Layer: Design
 Affected: Garnet-768 (counter5): specification §2.3 against Appendix A; reference, optimized and additional implementations
 Discovery: Moderate
 Exploitation: An implementation that derives the Garnet-768 starting state from §2.3 computes different digests (checked for the empty message and "abc"); the printed state, the code and the KATs agree with each other; no security consequence identified
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-11-19; independently reported by Zhengyang Wang, Yichuan Cao, Kunyu Wu, Hongbo Li and Xiao-Shan Gao, using MechCrypto
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-11-19; independently reported by Zhengyang Wang, Yichuan Cao, Kunyu Wu, Hongbo Li and Xiao-Shan Gao, using MechCrypto; independently reported earlier by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW), as finding 11 of their 2026-11-19 formal verification report
 Date: 2026-11-28
 Reference: [Wang, Cao, Wu, Li and Gao, *MechCrypto: Agent-Assisted Cryptanalysis of the First-Round NGCC Candidates*, ePrint 2026/3050](https://eprint.iacr.org/2026/3050); [result for this candidate](https://github.com/MechMath/NGCC-results/tree/main/hash-function/hash-11_Garnet)
 

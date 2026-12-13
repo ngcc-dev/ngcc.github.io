@@ -153,3 +153,31 @@ python3 security/rank_mm_costs.py --report-id kem-03-6
 ```
 
 The witness evaluates Theorem 3.4 for all four sets and recomputes the paper's sixteen ordinary-MM and ZD-MM exponents to three decimals, the ordinary-MM ones by its own search over guesses and punctures.
+
+## kem-03-7: The API wrapper returns a decapsulation-failure code on implicit rejection
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: BAG-Loong-128, -256, -384 and -512; `loong_kem_decapsulate` and the `kem_dec` wrapper of all four reference trees
+Discovery: Trivial
+Exploitation: Ciphertext-validity oracle through the public return value; no standalone IND-CCA break demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #214](https://github.com/ngcc-dev/ngcc-harness/issues/214)
+
+BAG-Loong's decapsulation "uses implicit rejection with a fallback value ξ ∈ {0,1}^512" (physical p. 5), and Algorithm 2's Decap outputs `K(k′, ct′)` when `ct′ = ct` and otherwise `K(ξ, ct′)`, with no failure output (physical p. 7). `loong_kem_decapsulate` selects the secret with `loong_ct_select` and derives the key from it (`loong_kem.c:237–243`), then sets `status = LOONG_ERR_CRYPTO_REJECT`, which is −1 (`loong_status.h:5`), when the check failed (`:244–246`); the cleanup keeps the rejection key in that case (`:248–249`). `kem_dec` returns the status unchanged (`KEM_AlgorithmInstance.c:102`). The four trees have identical `loong_kem.c` and wrappers.
+
+A modified ciphertext of the correct size therefore reports its invalidity through the return value. At all four sets, a one-bit change at the first, middle or last byte of an honest ciphertext made `kem_dec` return −1 after writing a deterministic key that differs from the encapsulated one; two honest ciphertexts returned 0 with their encapsulated keys.
+
+Explicit-rejection transforms can be secure, so the status alone is not an IND-CCA break; the finding is that the submitted API exposes the branch that the specified transform keeps implicit.
+
+Fix: Return 0 after every decapsulation of a correctly sized ciphertext and reserve negative codes for API errors.
+
+### Reproducing
+
+```sh
+sh kem-03/reproduce_rejection_status.sh
+```
+
+The script checks the cited lines in all four trees, builds the four sets with the submitted flags (`-std=c99 -O2`) and decapsulates an honest ciphertext, a second honest ciphertext and the first with one bit flipped at three positions. It takes about 8 seconds.

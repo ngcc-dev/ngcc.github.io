@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: SQIsign2D2 (sign-25)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -258,6 +258,28 @@ NGCC_LONG=1 python3 sign-25/reproduce_public_key_loop.py
 NGCC_LONG=1 sh sign-25/reproduce_hint_fallback.sh
 </code></pre>
 <p>The script checks the cited code in all sixteen directories and the specification text, and counts the usable indices for the eight primes. It then builds Level1-eff in both modes with the release flags and <code>sign-25/reproduce_hint_fallback.c</code>, decodes index 0 on honest curves, and verifies honest and cleared-index signatures in child processes. It tabulates the hints of 24 signatures per mode (200 with <code>NGCC_LONG=1</code>). It needs GMP and takes about 15 seconds (30 with <code>NGCC_LONG=1</code>).</p>
+<h2 class="issue-heading" id="sign-25-10-replacing-the-last-small-degree-step-of-the-auxiliary-isogeny-gives-another-valid-signature">sign-25-10: Replacing the last small-degree step of the auxiliary isogeny gives another valid signature</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-probable">Probable</span></td></tr>
+<tr><th>Affected</th><td>All sixteen SQIsign2D2 instances (Levels 1, 2, 3 and 5; eff and sec; compressed and uncompressed), reference and optimized implementations, by source and specification; not run</td></tr>
+<tr><th>Discovery</th><td>Non-trivial</td></tr>
+<tr><th>Exploitation</th><td>Public transformation of a signature into further same-message signatures in O(ℓ) ℓ-isogeny evaluations when a prime ℓ divides the auxiliary degree 2^a − q; not demonstrated; no fresh-message forgery</td></tr>
+<tr><th>Credit</th><td>Dustin Ray (Anchorage Digital), following an observation by Luca De Feo; application to SQIsign2D2 by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://eprint.iacr.org/2026/1305">Ray, <em>Auxiliary Isogeny Freedom in SQIsign's Two-Dimensional Representation</em>, ePrint 2026/1305</a>, §6, Proposition 6.1</p>
+<p>Signing builds an auxiliary isogeny φ_aux: E_A → E_aux of degree d = 2^a − q (Algorithm 3.2, lines 25–26, physical p. 50; <code>sqisign/sign.c:373,820</code> in Level1-eff), and the challenge hash covers only j(E_com), j(E_A) and the message (<code>:319–320</code>). The uncompressed verifier takes E_aux and its hint from the signature and accepts when the (2^a, 2^a)-isogeny on E_chl × E_aux has a codomain factor with j(E_A) (p. 52; <code>:1035,1056,1061,1101</code>). The compressed verifier takes E_diag, which ends an isogeny of degree d from E_chl (E3 of Algorithm 3.5, p. 55), selects E_chl from the codomain with a signature bit and compares the hash (Algorithm 3.6, p. 56; <code>:1138,1141,1166,1205</code>).</p>
+<p>By Kani's lemma, any isogeny of degree d in place of the transmitted one keeps the E_A or E_chl factor. If a prime ℓ divides d, anyone can try each ℓ-isogeny ρ from the transmitted curve, recover the rest of the isogeny as ℓ^-1·ρ on its 2^a-torsion images and compose it with another ℓ-isogeny ρ′. Re-encoding needs only public data (a hint, a matrix and, compressed, the bit hint_curve), and the 3-torsion checks see only the unchanged response. Algorithm 2.26 requires d prime to 3 (p. 45), so ℓ ≥ 5; heuristically about 58% of such d have a prime factor between 5 and 47.</p>
+<p>SQIsign2D2 claims EUF-CMA only (physical pp. 8 and 106), which these signatures do not break; under that claim same-message signatures are Medium. No rerouted SQIsign2D2 signature was built or verified.</p>
+<p>Fix: State that SQIsign2D2 is not strongly unforgeable; removing the freedom would need a prime auxiliary degree that the verifier can check, and the signature does not carry q.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-25/reproduce_aux_reroute.sh
+</code></pre>
+<p>This source witness checks the cited lines in all sixteen source directories and the specification text on physical pp. 8, 45, 50, 52, 55 and 56, and prints the Level1-eff lines. It shows that the auxiliary-side curve comes from the signature and is not hashed; it builds and verifies no signature.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

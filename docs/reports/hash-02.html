@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: AXIS (hash-02)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -67,47 +67,51 @@
 <pre><code class="language-sh">sh hash-02/reproduce_secret_branch_timing.sh
 </code></pre>
 <p>The witness requires the taint result and a message-dependent instruction count, with a byte-aligned control, and prints the timing figures as information. It needs Valgrind.</p>
-<h2 class="issue-heading" id="hash-02-3-the-invertible-axis-state-caps-axis-1024-second-preimage-security-at-768-bits">hash-02-3: The invertible AXIS state caps AXIS-1024 second-preimage security at 768 bits</h2>
+<h2 class="issue-heading" id="hash-02-3-the-invertible-axis-state-caps-axis-768-and-axis-1024-second-preimage-security-below-their-claims">hash-02-3: The invertible AXIS state caps AXIS-768 and AXIS-1024 second-preimage security below their claims</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
 <tr><th>Scope</th><td>design</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>AXIS-1024 specification and implementations; AXIS-768 is exactly at the bound</td></tr>
+<tr><th>Affected</th><td>AXIS-768 and AXIS-1024 specification and implementations</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
-<tr><th>Exploitation</th><td>Approximately 2^768 beat evaluations and memory; no second preimage has been computed</td></tr>
-<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>About 2^768 beat evaluations and memory at AXIS-1024 with the plain meet-in-the-middle, 2^751.5 with the 33-beat message window, and 2^743.0–2^743.5 states per side at AXIS-768; no second preimage has been computed</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to AXIS-768 by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-09-26</td></tr>
 </table></div>
-
+<p>Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/243">GitHub issue #243</a></p>
 <p>AXIS-1024 claims 1024-bit second-preimage security (Table 2, physical PDF page 12), which a generic meet-in-the-middle on its 1536-bit state violates.</p>
 <p>Each beat reads only positions {0, 11, 12, 32, 96, 107, 125} of a 192-bit register, flips only positions {66, 75, 90, 162, 178, 188}, and rotates the register by one bit. The eight registers are updated in order (<code>def.h:20-34</code>, <code>axis_core.c:613-640</code>). For known message bits the beat is therefore a permutation of the full 1536-bit state, and it can be run backwards. AXIS-1024 supplies one independent message bit per beat, using that bit for both update inputs (<code>axis_core.c:813,1087,1133</code> in AXIS-1024). Given a target with a sufficiently long prefix, an attacker computes about 2^768 states forward from the IV over 768 free message bits and about 2^768 states backward from the target's intermediate state over another 768 free bits. Joining a match with the rest of the target keeps the length and the blank and digest beats unchanged. The resulting second preimage costs about 2^768 rather than 2^1024. The specification gives no second-preimage argument beyond setting it "conservatively" equal to the preimage level (page 17).</p>
+<p>Extended on 2026-12-12: message bits absorbed in the last 33 beats are not read by any of those beats. The nearest write tap, 66, is first read at position 32 through register j+5, which has already shifted, in the 34th beat; all other taps are further from the read positions {0, 11, 12, 32, 96, 107, 125} (<code>def.h:20–34</code>, <code>axis_core.c:593–694</code>). For every start state s the state after 33 message beats is therefore F(s) ⊕ L·m, where L places each bit at its six taps in each register it feeds, does not depend on s, and has rank k = 33 at AXIS-1024 and 49 or 50 at AXIS-768. With this window at the junction, forward states reduced modulo span(L) need to match on only 1536 − k bits, and Gaussian elimination then recovers the window bits. One match costs 2^((1536−k)/2) states per side: 2^743.0–2^743.5 at AXIS-768, against its 768-bit claim (Table 2, physical p. 12), and 2^751.5 at AXIS-1024. A state costs 34 beats plus about 50 XORs of 1536-bit vectors, while an AXIS-768 hash of a 1,536-bit message is 2,656 beats, so both sides together cost fewer than 2^744 hash evaluations, with 2^743 stored entries. AXIS-512 stays at 2^735.</p>
 <h3 id="reproducing_2">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
-<p>The witness runs the submission's own <code>axis_step</code> forward for random states and message bits, then checks that an independent inverse restores each state for all three variants:</p>
+<p>The first witness runs the submission's own <code>axis_step</code> forward for random states and message bits, then checks that an independent inverse restores each state for all three variants:</p>
 <pre><code class="language-sh">make -C hash-02 reproduce-inverse
+sh hash-02/reproduce_message_window.sh
 </code></pre>
-<p>It prints <code>ATTACK hash-02-3 CONFIRMED</code>.</p>
-<h2 class="issue-heading" id="hash-02-4-digest-alignment-gives-a-below-target-axis-1024-preimage-route">hash-02-4: Digest alignment gives a below-target AXIS-1024 preimage route</h2>
+<p>The first prints <code>ATTACK hash-02-3 CONFIRMED</code>. The second runs the submitted <code>axis_step</code> on random states and requires the state after 33 message beats to be affine in the window bits with a fixed pure-placement L of the stated rank, a 34-beat control to fail, and the 99-bit AXIS-768 digest-start control to hold; it takes about 2 seconds.</p>
+<h2 class="issue-heading" id="hash-02-4-digest-alignment-gives-below-target-axis-768-and-axis-1024-preimage-routes">hash-02-4: Digest alignment gives below-target AXIS-768 and AXIS-1024 preimage routes</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
 <tr><th>Scope</th><td>design</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-probable">Probable</span></td></tr>
-<tr><th>Affected</th><td>AXIS-1024 specification and reference implementation</td></tr>
+<tr><th>Affected</th><td>AXIS-768 and AXIS-1024 specification and reference implementation</td></tr>
 <tr><th>Discovery</th><td>Non-trivial</td></tr>
-<tr><th>Exploitation</th><td>About 2^891–2^892 digest-state trials, each with polynomial overhead, plus a 2^768 meet-in-the-middle; no full preimage computed</td></tr>
-<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>About 2^891–2^892 digest-state trials at AXIS-1024, each with polynomial overhead, plus a 2^768 meet-in-the-middle; at AXIS-768 about 2^569–2^572 digest-state trials plus a windowed meet-in-the-middle of about 2^743 states per side; no full preimage computed</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to AXIS-768 by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-10-09</td></tr>
 </table></div>
-
+<p>Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/243">GitHub issue #243</a></p>
 <p>AXIS-1024 claims 1024-bit first-preimage security (Table 2, physical p. 12; §3.3, physical pp. 16–17). At the start of digest generation, each of the first 133 output bits has a fresh state bit that has not affected earlier outputs. Choosing those bits in sequence typically fixes 132–133 target digest bits; nonlinear gating can prevent one choice. The remaining 891–892 bits then cost about <code>2^891–2^892</code> trials under the usual random-remainder assumption. The first 66 positions follow directly from shifted register bits; the submitted digest extraction and update paths are in <code>axis_core.c:613–701,1150–1262</code>.</p>
 <p>The 1024 blank beats can be inverted to obtain a required state after message absorption. With at least 1536 free message bits, a forward/backward meet-in-the-middle over 768 bits per side reaches that state in about <code>2^768</code> time and memory, as in the submitted invertible update. The <code>2^891–2^892</code> estimate counts digest-state trials, not bit operations; even a polynomial number of beats per trial remains below the 1024-bit target. The witness verifies 132–133 sequentially fixed bits across three trials and the inverse blank phase against a Python model cross-checked with the submitted C; it does not run either exponential search. The remaining-bit distribution and full-state reachability make the complete cost Probable, not a computed preimage.</p>
+<p>Extended on 2026-12-12: at AXIS-768 the first 66 digest beats read only positions 0–65 of the digest-start state. With one output bit on even beats and two on odd beats, choosing reg6[d] and reg7[d] fixes 99 bits, and the sequential solver fixes 196–199, so the remainder costs about 2^569–2^572 trials. Inverting the blank beats gives the required post-absorption state, and a meet-in-the-middle that places the 33 message beats whose bits stay linear at its junction reaches that state in about 2^743 states per side, below the 768-bit preimage claim. AXIS-1024 is unchanged, because its digest side remains the bottleneck.</p>
 <h3 id="reproducing_3">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">bash hash-02/reproduce_preimage_alignment.sh
+sh hash-02/reproduce_message_window.sh
 </code></pre>
-<p>The wrapper compiles the unmodified reference core into a temporary library, checks the independent model against 60 full hashes and 300 state steps, then verifies the digest-bit control and inversion. It leaves no build files behind.</p>
+<p>The wrapper compiles the unmodified reference core into a temporary library, checks the independent model against 60 full hashes and 300 state steps, then verifies the digest-bit control and inversion. It leaves no build files behind. The second script checks the 33-beat message window and the 99-bit AXIS-768 digest-start control, and runs the sequential solver on the same model at AXIS-768, which fixes 196–199 bits in three trials; it does not run either exponential search.</p>
 <h2 class="issue-heading" id="hash-02-5-optimized-message-packing-indexes-tables-with-message-bytes">hash-02-5: Optimized message packing indexes tables with message bytes</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

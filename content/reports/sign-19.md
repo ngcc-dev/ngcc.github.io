@@ -290,3 +290,63 @@ NGCC_LONG=1 sh sign-19/reproduce_avx2_alloc_graft.sh
 ```
 
 The witness builds Phoenix-SM3-128f-avx2 with a `malloc` wrapper, signs once honestly and once with allocation 123,655 failing, and requires both signatures to verify with different top-layer roots. It then grafts, and requires the attacker's own signature to fail before grafting, the grafted one to verify on the new message, and the same bytes to fail on the victim's message. About 7 seconds; NGCC_LONG=1 rescans 1,060 positions (about 50 seconds).
+
+## sign-19-12: The reference SM3 trees ignore failed XOF expansions, so a failed bitmask expansion yields a signature that allows grafting forgeries
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: All ten Phoenix-SM3 reference parameter sets (identical `sm3_drng.c` and bitmask handling in `merkle.c`); forgery run at Phoenix-SM3-128f
+Discovery: Moderate
+Exploitation: One signature made while a fixed-size allocation inside the contest XOF fails in the top-layer bitmask expansion, plus any ordinary signature through the same top-layer key, lets anyone sign new messages; about 2^36 counter trials at the median at 128f
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; grafting forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #234](https://github.com/ngcc-dev/ngcc-harness/issues/234)
+
+The reference SM3 trees expand the H_msg digest, the GWOTS+C bitmask and the H2 index pool with `mgf1_sm3`, a `void` wrapper that discards the status of the contest `pseudoXOF` (`sm3_drng.c:227–231`; callers `hash_sm3.c:160,197` and `thash_sm3_simple.c:41`). `pseudoXOF` returns before writing when its input copy or output block cannot be allocated (`auxfunc.c:486–497`), so the caller's stack buffer keeps old bytes, and signing returns 0 (`sign.c:238`).
+
+In the witness one Phoenix-SM3-128f signature made 183 `pseudoXOF` calls. Failing each in turn never gave an error return. A failure in any of the 17 bitmask expansions, one per layer, gave a signature that does not verify. A failed digest or index expansion repeats the previous trial, which the length bound had rejected, and leaves a valid signature, except in the first trial, where the stack decides; we found no way to use the few-time leaves that the signer then opens. In verification the same failures only reject.
+
+A failed bitmask expansion leaves `merkle_sign` with the previous layer's bitmask, still on the stack (`merkle.c:28,50`; in all 400 signatures we sampled). The signer grinds the counter against it and signs with genuine chain values, because the chains take no bitmask (`gwots.c:29–45`); only their lengths change. Every ordinary signature through the same top-layer key carries the canonical one-time signature, and hashing one chain value against the other gives the faulty lengths without the bitmask. As in sign-19-11, the lower chain value of each pair lets the attacker sign any encoding that dominates both: it builds its own subtrees, grinds the top-layer counter and keeps the victim's authentication path.
+
+At 128f the witness took the cheapest of 24 faulty signatures (per-trial success 2^-27.3); after about 2^27.6 counter trials the grafted signature on an unsigned message verified under the victim's key. The median per-trial success over 400 sampled signatures was 2^-36.3. A failure at a lower layer does the same for a key that fewer signatures use. The failing allocations are fixed-size buffers inside the contest helper, and the attacker cannot cause them.
+
+Fix: Return the `pseudoXOF` status from `mgf1_sm3`, and abort signing and verification when `hash_message`, `h2_generate_indices` or `thash_init_bitmask` fails.
+
+### Reproducing
+
+```sh
+sh sign-19/reproduce_ref_mgf1_status.sh
+sh sign-19/reproduce_ref_mgf1_graft.sh
+```
+
+The first witness fails the input copy of every `pseudoXOF` call of one Phoenix-SM3-128f signature in turn, restoring the DRNG state, and requires every failure to fire and at least one success return with an invalid signature; about 16 seconds. The second signs 24 messages honestly and again with the top-layer bitmask expansion failing, and requires every faulty signature to fail verification and its chain lengths to be recovered from the honest one. It then grafts from the cheapest pair on all CPUs (NGCC_JOBS sets the number), and requires the attacker's own signature to fail before grafting, the grafted one to verify on the new message, and the same bytes to fail on the victim's message; about 10 seconds on 28 cores.
+
+## sign-19-13: Algorithm 19 sets no TFORS length bound, so a verifier written from it accepts subset-resilience forgeries below the level
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: Verifiers written from Algorithm 19 for Phoenix-128s, -256f and -512s, with SM3 or SHAKE (the same parameters); the submitted reference and AVX2 verifiers are unaffected
+Discovery: Moderate
+Exploitation: After the 2^64 signatures one key supports, about 2^126.8, 2^254.2 and 2^507.5 H_msg trials give a fresh-message forgery against such a verifier; with the submitted verifiers' length bound the cost is about 2^131.6, 2^261.9 and 2^519.4; the forgery was not run
+Credit: Zhenyu Xiong and Mingsheng Wang, with Anthropic Claude Opus 5.5 assistance; verifier-bound and forced-pruning analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [Xiong and Wang's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/BTLYN5WHC5XIH7IWI44Y6KBIQRCUWZYU/)
+
+Phoenix supports 2^64 signatures per key (§8, physical p. 39). Each signature opens k of the k′·t TFORS leaves of the instance that H_msg selects. A forger hashes fresh (R, M, ctr) until the selected instance was used before and each of its k selected leaves was opened there, builds the TFORS part from the opened leaves and their authentication nodes, and reuses that instance's hypertree signature. §4.4 (pp. 27–28) bounds this coverage probability only for the selection rule without forced pruning.
+
+Algorithm 18 signs only when the TFORS length is at most TFORS_SIG_MAX (physical p. 34), but the specification gives that constant no value, and Algorithm 19 (p. 35) checks only that the transmitted length equals (k + authCount)·n. A verifier written from Algorithm 19 therefore accepts every covered target. Averaging the exact coverage probability over Poisson(2^(64−h)) earlier signatures per instance gives a success probability per trial of 2^−126.8 at 128s, 2^−254.2 at 256f and 2^−507.5 at 512s: 1.2, 1.8 and 4.5 bits below the levels, close to the post's figures.
+
+The submitted verifiers reject a TFORS part longer than `SPX_TFORS_SIG_MAX` (`sign.c:54`; 1,716, 12,036 and 42,054 bytes in the SM3 and SHAKE reference and AVX2 trees, except 1,732 bytes in the SHAKE-128s AVX2 tree). A random digest passes that bound with probability about 2^−13.8, 2^−8.6 and 2^−13.6, and covered targets, which combine positions from several honest signatures, rarely do, so against the submitted code the costs are about 2^131.6, 2^261.9 and 2^519.4 (about 2^132 with the 1,732-byte bound), above the levels.
+
+Fix: Give `TFORS_SIG_MAX` for every set and require the TFORS length to be at most it in Algorithm 19, as the submitted verifiers do.
+
+### Reproducing
+
+```sh
+python3 sign-19/reproduce_tfors_itsr.py
+NGCC_LONG=1 python3 sign-19/reproduce_tfors_itsr.py
+```
+
+The script checks Algorithms 18 and 19, the 2^64 count, and the bound and parameters of the SM3 and SHAKE verifiers, then computes the Algorithm 19 costs in a few seconds. `NGCC_LONG=1` draws earlier signatures from the forced-pruning signer and keeps only covered targets that pass the bound (about five minutes). It needs NumPy.

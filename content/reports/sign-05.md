@@ -297,3 +297,32 @@ NGCC_LONG=1 sh sign-05/reproduce_volehash_pad.sh
 ```
 
 The script checks the cited lines in all 28 trees, signs and verifies through the ICCS API while recording the verifier's values, and compares the check bits for the true witness, another key's witness and one-bit changes; the control moves the pad to ℓ + 2λF. It takes about 45 seconds; `NGCC_LONG=1` runs nine sets, three controls, a degree test and both windows (about 25 minutes).
+
+## sign-05-11: Concurrent signing masks the witness with another call's VOLE values, exposing the signing key
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: All 14 SM4th, uBlockith and Vistrutith parameter sets, reference and optimized implementations (source); key recovery run for sm4th_d3_128f_loose in both trees, whole-witness recovery for the sm4th_em_d2_128f_loose, ublockith_d3_256f and vistrutith_d3_512f references
+Discovery: Moderate
+Exploitation: In a process that signs while other threads sign or verify, the holder of another key used there, or a party that only submits a signature for verification, recovers the signer's key from a signature returned with status 0 and signs any message; single-threaded signing is unaffected
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; key recovery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #233](https://github.com/ngcc-dev/ngcc-harness/issues/233)
+
+`vole_commit` takes the signer's `ui` rows and tree workspace from the file-scope cache `g_vole_scratch` (`sm4th_d3_128f_loose/vole.c:26,181–185`), which verification's `vole_reconstruct` also uses (`:261–263`). The mask u is row 0 of `ui` (`:156,194,207`), and the signature carries d = w ⊕ u (`sig_impl.c:429`), where w[0..15] are the SM4 round keys K0..K3 (`sm4_witness.c:228`). Nothing locks the cache, so another call can leave its values in row 0 before the signer reads it.
+
+With the Makefile flags and the ICCS DRBG serialised, two threads signed under keys A and B in synchronised rounds. Every concurrent signature was invalid but returned 0. In 25 of 32 rounds (reference) and 61 of 64 (optimized), d_B ⊕ d_A ⊕ w_A was B's whole witness: its K0..K3 passed the public check against pk_B and signed a new message that verified under pk_B. The same recovery worked at sm4th_em_d2_128f_loose, ublockith_d3_256f and vistrutith_d3_512f (71 of 72 rounds). When one thread signed while another verified a signature supplied by the attacker, d ⊕ one of the 6,272 rows that the verifier computes from that signature, which the attacker obtains by running the verifier on its own input, gave the signer's key for 30 of 49 invalid signatures (reference) and 64 of 123 (optimized). One thread returned only valid signatures.
+
+The ICCS API does not promise thread safety, and the single-threaded game is unaffected; the attacker needs a signature that the process returned with status 0.
+
+Fix: Allocate the VOLE and BAVC scratch per call, or pass a context through `sig_sign` and `sig_verify`, and clear it before returning.
+
+### Reproducing
+
+```sh
+sh sign-05/reproduce_sign_race.sh
+NGCC_LONG=1 sh sign-05/reproduce_sign_race.sh
+```
+
+The witness checks the shared cache in all 28 trees and builds sm4th_d3_128f_loose with the Makefile flags (`NGCC_LONG=1` adds the optimized tree). It runs a one-thread control, two-key rounds ending in a signature under pk_B, and sign-and-verify rounds with the attacker's verifier replay. It takes about 15 seconds, or 25 with `NGCC_LONG=1`.

@@ -130,27 +130,31 @@ The shipped implementation works with its bundled `drng.c`; the Low impact is ke
 python3 security/rbg_protocol_dependency.py --report-id kem-06-5
 ```
 
-## kem-06-6: Short ciphertexts reach BRA's fixed-offset parser
+## kem-06-6: Short ciphertexts and public keys reach BRA's fixed-size parsing
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: BRA-128, -256 and -512 reference and optimized decapsulation
+Affected: BRA-128, -256 and -512 reference and optimized decapsulation and encapsulation
 Discovery: Trivial
-Exploitation: A caller-supplied short ciphertext buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: A caller-supplied short ciphertext or public-key buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; encapsulation extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-10-06
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/Y2MQUP3EMML3ZFWM5NWM3SZN65PQAFHN/)
+Follow-up source: [GitHub issue #215](https://github.com/ngcc-dev/ngcc-harness/issues/215)
 
 All six `kem_dec` wrappers discard `ct_len_bytes` and pass `ct` to `bra_decaps`. Its parser reads two fixed-length vectors and the salt at fixed offsets (`src/parsing.c:166–169`). If the supplied buffer is actually shorter than the ciphertext size, the parser reads beyond it before rejecting the ciphertext. The forum post reports an AddressSanitizer reproduction on reference BRA-128; our certificate checks the same source path in all six trees. An out-of-bounds read is confirmed, but the available evidence does not show secret disclosure or a cryptographic break.
+
+Extended on 2026-12-12: all six `kem_enc` wrappers also discard `pk_len_bytes` (`KEM_BRA-128.c:50`). `bra_encaps` copies `BRA_PUBLIC_KEY_BYTES` of the key into the G and H inputs (`src/kem.c:124`, `:136`) and parses it at fixed offsets (`src/parsing.c:122–129`). A public key one byte short, in a heap buffer of exactly the declared length, gives an AddressSanitizer heap-buffer-overflow read of the full key length at `src/kem.c:124` in all six trees, and `kem_enc` returns 0. Full-length keys encapsulate and decapsulate cleanly to equal keys.
 
 ### Reproducing
 
 ```sh
 python3 kem-06/reproduce_short_ciphertext.py
+sh kem-06/reproduce_short_public_key.sh
 ```
 
-This source certificate checks the missing length guard and fixed-offset reads. The sanitizer observation is attributed to the forum post, not rerun by this command.
+This source certificate checks the missing length guard and fixed-offset reads. The sanitizer observation is attributed to the forum post, not rerun by this command. The shell script builds the six trees with recoverable AddressSanitizer and requires the public-key over-read and clean full-length round trips; it takes about 30 seconds.
 
 ## kem-06-7: Failed hash or seeding allocations give zero coins and public-derived keys
 

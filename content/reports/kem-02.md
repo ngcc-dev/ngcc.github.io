@@ -204,28 +204,31 @@ python3 kem-02/reproduce_sm3_cv_ceiling.py
 
 The certificate verifies the first-block alignment, four SM3 calls, and final 512-bit key derivation in both high-level reference builds. The 2^256 enumeration is not run.
 
-## kem-02-9: Failed allocations return an all-zero session key or a public key pair
+## kem-02-9: Failed allocations return an all-zero or public session key, or a public key pair
 
 Severity: Medium
 Status: Confirmed
 Layer: Implementation
-Affected: Amoeba-576, -864, -1152, -1728 and -2304, reference and optimized implementations (identical sources); the key-generation paths depend on the build and on the process state
+Affected: Amoeba-576, -864, -1152, -1728 and -2304, reference and optimized implementations (identical sources); the key-generation paths depend on the build and on the process state, and the encapsulation `poly.c` path needs a process whose first KEM call is `kem_enc`
 Discovery: Moderate
-Exploitation: If one fixed-size allocation in the session-key KDF fails, `kem_enc` and both branches of `kem_dec` return 0 with the all-zero key; when key generation is a process's first KEM call, a failed allocation can give a fixed secret key or a public key that anyone decrypts; no way to force a failure is shown
-Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; key-generation paths by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: If one fixed-size allocation in the session-key KDF fails, `kem_enc` and both branches of `kem_dec` return 0 with the all-zero key; when key generation or encapsulation is a process's first KEM call, a failed allocation can give a fixed secret key, a public key that anyone decrypts, or a ciphertext whose session key anyone computes from pk and ct; no way to force a failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; key-generation paths by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to encapsulation by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-06
 Original source: [GitHub issue #112](https://github.com/ngcc-dev/ngcc-harness/issues/112)
+Follow-up source: [GitHub issue #197](https://github.com/ngcc-dev/ngcc-harness/issues/197)
 
 Section 1.4 (physical p. 8) defines `K := KDF(K̄, ct)` and the rejection key `K' := KDF(z, ct)`. `CCAKEM_Encaps` and `CCAKEM_Decaps` clear the 64-byte key (`src/backend/ccakem.c:33, 57`) and fill it with the contest's `pseudoXOF` (`:51, 82, 85`) without checking its status. The helper writes nothing when either of its fixed-size allocations fails (`auxfunc.c:486–497`), and `kem_enc` and `kem_dec` return 0 (`src/api/KEM_AlgorithmInstance.c:59, 70`). In all ten trees one such failure made `kem_enc`, `kem_dec` of an honest ciphertext and `kem_dec` of a modified ciphertext return 0 with 0^512; the honest recipient of the faulted encapsulation derived the real key.
 
 Key generation drops the same status, and `PolyMul` and the Nussbaumer transforms skip their work when their own buffer is not allocated (`poly.c:9–11, 26–28, 43–45`). In a process whose first KEM call is `kem_keygen`, the stale stack these failures expose was untouched:
-- A failed helper allocation for the `s`/`e` seed (`cpapke.c:196`) gave the same working secret key in every fresh process in GCC builds of Amoeba-576 and -2304 and in Clang reference builds, so anyone running the same build holds it.
+- A failed helper allocation for the `s`/`e` seed (`cpapke.c:196`) gave one working secret key in 100 of 100 fresh processes in GCC builds of Amoeba-2304, and in 77 and 78 of 100 in the reference and optimized GCC builds of Amoeba-576, where each remaining process got another key (20 of 20 with address-space randomisation disabled); Clang reference builds also gave a fixed key. Anyone running the same build holds it.
 - A failed `PolyMul` buffer (`poly.c:43`, Amoeba's own, 2KN bytes) left `b = e` in GCC builds of Amoeba-864, -1728 and -2304 (29 of 30 processes per tree); `s = 0` decapsulated the published key's encapsulations, while the owner's decapsulation failed.
 After earlier KEM calls the stale data was secret, and neither occurred.
 
+Extended on 2026-12-12: the same `poly.c` skips reach encapsulation. `CPAPKE_Enc_raw` transforms `pk->b` into the uninitialised stack polynomial `b` and multiplies it into the uninitialised `v` (`cpapke.c:221–225`). In a process whose first KEM call is `kem_enc`, a failed buffer in `ForwardNussbamuer(b, pk->b)` or `PolyMul(v, r, b)` left `v = 0`, so `c2` carried `e2 + encode(m)` with no `r·b` term (`:229–236`). Decrypting with s = 0 gave m, and the `CCAKEM_Encaps` schedule (`ccakem.c:35–51`) then gave the session key from pk and ct. In all ten trees this held in 10 of 10 fresh processes for each buffer; `kem_enc` returned 0 and the honest recipient derived another key. After one earlier `kem_enc` in the same process, and without a fault, it held in 0 of 10. The buffer is Amoeba's own and fixed in size, and the exposed key is a session key, so this path is Medium.
+
 The KDF and seed allocations are fixed-size buffers in the contest helper, which caps those paths at Medium. The `PolyMul` buffer is Amoeba's own and the key it exposes is long-term, which would otherwise make that path High. It is rated Medium on the maintainer's ruling of 2026-12-06: the result depends on untouched stack in a process whose first KEM call is key generation, it appeared only in GCC builds of three sets, and the owner's own decapsulations fail from the first session.
 
-Fix: Check every `pseudoXOF` status, return errors instead of skipping work in `poly.c`, and clear outputs on failure.
+Fix: Check every `pseudoXOF` status, return errors instead of skipping work in `poly.c` (its fixed-size buffers can live on the stack, which needs no allocation), and clear outputs on failure.
 
 ### Reproducing
 
@@ -233,4 +236,33 @@ Fix: Check every `pseudoXOF` status, return errors instead of skipping work in `
 sh kem-02/reproduce_alloc_failure.sh
 ```
 
-The witness checks the cited lines and builds the ten trees with the CMake flags (GCC) and `malloc` wrapped. It confirms the KDF failure against unfaulted controls in every tree. In fresh processes it requires the seed-allocation failure to give the same working secret key twice at Amoeba-576 and -2304, and the `PolyMul` failure to give a key that s = 0 decapsulates at Amoeba-864, -1728 and -2304, with unfaulted key generation as the control. It takes about 25 seconds.
+The witness checks the cited lines and builds the ten trees with the CMake flags (GCC) and `malloc` wrapped. It confirms the KDF failure against unfaulted controls in every tree. In fresh processes it requires the seed-allocation failure to give the same working secret key in two processes at Amoeba-576 and -2304 (trying up to eight pairs), and the `PolyMul` failure to give a key that s = 0 decapsulates at Amoeba-864, -1728 and -2304, with unfaulted key generation as the control. It also builds a second binary per tree in which a fresh process's first KEM call is `kem_enc`, and requires an outsider to compute the session key after either `poly.c` buffer fails, with unfaulted and earlier-call controls. It takes about 35 seconds.
+
+## kem-02-10: The KEM API ignores declared input lengths, and the supplier of a short input learns the byte after it
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: All five Amoeba parameter sets, reference (run) and optimized (identical `api/`, `ccakem.c` and `cpapke.c`, by source) encapsulation and decapsulation; the ciphertext disclosure at Amoeba-576 and -2304
+Discovery: Trivial
+Exploitation: A caller-supplied public key or ciphertext shorter than its fixed size is read out of bounds and the call returns 0; the peer that supplied it recovers the byte after the caller's buffer, from the ciphertext (short public key, all sets) or from any observed use of the receiver's key (short ciphertext, Amoeba-576 and -2304), with 256 offline computations
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; ciphertext length independently reported earlier by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; byte recovery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #213](https://github.com/ngcc-dev/ngcc-harness/issues/213)
+Follow-up source: [LK-PQC-Hunter's 2026-10-06 PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/U4OYB4YVEA4BTBJKUYMCKIQBOZK7NTET/), posted before this entry was filed
+
+`kem_enc` and `kem_dec` name `pk_len_bytes`, `sk_len_bytes` and `ct_len_bytes` only in their signatures (`src/api/KEM_AlgorithmInstance.c:49–71`, identical in all ten trees). Encapsulation decompresses the full public key (`backend/cpapke.c:425`, `Decompress_PK` at `:381–385`). Decapsulation decompresses the full ciphertext (`:441`, `Decompress_CT` at `:393–397`) and copies it into the key derivation (`backend/ccakem.c:78`). Under AddressSanitizer, a public key or ciphertext one byte short, in a heap buffer of exactly the declared length, is read past its end in `Decompress_PK` or `Decompress_CT` at all five reference levels, and both calls return 0. Full-length controls round-trip with no heap report.
+
+The peer that supplied the short input can recover the byte read past the buffer. For a public key one byte short, the key owner decrypts the ciphertext and re-encrypts under each completion of its key; this identified the byte after the encapsulator's buffer in 7, 10, 16, 16 and 16 of 16 sessions at the five levels. At Amoeba-576 and -2304 decapsulation does not compare the last ciphertext byte, so a ciphertext one byte short is accepted. The returned key then hashes that byte with values the sender knows: in 16 of 16 sessions per set exactly one of the sender's 256 candidate keys matched, at the true byte. At Amoeba-864, -1152 and -1728 such ciphertexts are rejected.
+
+Each session reveals one byte of whatever memory follows the caller's buffer, and only when the caller passes the attacker's length.
+
+Fix: Return an error unless `pk_len_bytes == RLWE_CCA_PK_LEN` in `kem_enc`, and unless `sk_len_bytes == RLWE_CCA_SK_LEN` and `ct_len_bytes == RLWE_CCA_CT_LEN` in `kem_dec`, before reading the buffers.
+
+### Reproducing
+
+```sh
+sh kem-02/reproduce_short_inputs.sh
+```
+
+The witness checks the ten wrappers by source and builds the five reference sets with recoverable AddressSanitizer. Honest operations also trip a separately recorded stack report, so only heap reports on the caller's buffers count. It requires both over-reads and clean controls, then runs both byte-recovery checks with the byte after the declared length inside the caller's allocation. It takes about 20 seconds.

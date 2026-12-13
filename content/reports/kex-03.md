@@ -254,17 +254,17 @@ python3 kex-03/reproduce_proof_bound.py
 
 The arithmetic certificate checks the minimal positive-query terms; the theorem text and key-width instantiations must be checked in the frozen specification and implementation.
 
-## kex-03-9: The embedded BiT-128 signing oracle enables credential recovery and impersonation
+## kex-03-9: The embedded BiT signing oracle enables credential recovery and impersonation
 
 Severity: Critical
 Status: Confirmed
 Layer: Design
-Affected: CreTAKE-K2S-PLAC128-BiT128 (end to end); K2S-ZEN128-BiT128, S2K-BiT128-PLAC128, S2K-BiT128-ZEN128, S2S-BiT128-ePLAC128 and S2S-BiT128-eZEN128 by source (same signer, signatures exposed by the protocol); no recovery cost established for the BiT-256 and BiT-512 instances
+Affected: CreTAKE-K2S-PLAC128-BiT128 (end to end); K2S-ZEN128-BiT128, S2K-BiT128-PLAC128, S2K-BiT128-ZEN128, S2S-BiT128-ePLAC128 and S2S-BiT128-eZEN128 by source (same signer, signatures exposed by the protocol); the six BiT-256 instances (K2S-PLAC256-BiT256, K2S-ZEN256-BiT256, S2K-BiT256-PLAC256, S2K-BiT256-ZEN256, S2S-BiT256-ePLAC256 and S2S-BiT256-eZEN256) by source, with an equivalent key recovered from signatures of the embedded BiT-256 copy; the six BiT-512 instances (K2S-PLAC512-BiT512, K2S-ZEN512-BiT512, S2K-BiT512-PLAC512, S2K-BiT512-ZEN512, S2S-BiT512-ePLAC512 and S2S-BiT512-eZEN512) as a Probable scope extension (leakage measured on the embedded copy, no key recovered)
 Discovery: Moderate
-Exploitation: 250,000 signatures harvested through the K2S responder API, an equivalent BiT-128 key recovered from public data, and 5/5 fresh responder impersonations in which the attacker knows the honest initiator's session key; S2K and S2S impersonations were not run
-Credit: Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance (BiT-128 shared-sign recovery method and code); CreTAKE signing-oracle application by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: 250,000 signatures harvested through the K2S responder API, an equivalent BiT-128 key recovered from public data, and 5/5 fresh responder impersonations in which the attacker knows the honest initiator's session key; S2K and S2S impersonations were not run; at BiT-256, 1,400,000 ordinary signatures of the embedded copy gave an equivalent key and an accepted fresh-message forgery, and about 2 million signatures are estimated at BiT-512
+Credit: Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance (BiT-128 shared-sign recovery method and code); CreTAKE signing-oracle application by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to the BiT-256 and BiT-512 instances by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-10-17
-Follow-up source: [BiT team's 2026-10-12 PKC Forum update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/ONSUXJ3MD4PYXHBRPIVGKBXW5CZ7ONIT/)
+Follow-up source: [BiT team's 2026-10-12 PKC Forum update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/ONSUXJ3MD4PYXHBRPIVGKBXW5CZ7ONIT/); [GitHub issue #248](https://github.com/ngcc-dev/ngcc-harness/issues/248)
 
 CreTAKE instantiates its signature credentials with BiT (§3.2.2 and Figure 12, physical pp. 14–15), and its K2S, S2K and S2S security theorems assume that BiT is EUF-CMA (Theorems 1, 2 and 4, physical pp. 21, 23 and 26). The embedded BiT-128 signer draws one bit `b` per signature and negates the whole challenge with it. It then adds the same `±c·s` to every response row, while rejection sampling is applied coefficient by coefficient (`Common/primitives/sig/BiT-128/sign.c:132–149`). The `z0` row has the constant secret 1, so it reveals the shared sign statistically. Weighting the other rows by that posterior and regressing on `c` converges to the secret `s`. [Martin Feussner's public attack](https://github.com/martinfeussner/NGCC-Signature-Audit/tree/91f2ddf0590a24ad39afc2ce2ee4f2627ec54726/BiT) applies this to recover an equivalent BiT-128 signing key from about 200,000 to 250,000 signatures.
 
@@ -272,7 +272,9 @@ CreTAKE supplies those signatures. The K2S responder `kex_generate_pass2_msg_b` 
 
 With an equivalent key, the attacker impersonates the K2S responder to an honest initiator. It answers with its own `c̃` under the initiator's `p̃k`, an encapsulation `c_i` to the initiator's long-term KEM key, and a valid signature, so it knows `k̃` and `k_i` and hence the session key. This breaks a fresh initiator session in the IND-AA game without a Corrupt query on the responder, contrary to Theorem 1. In the executed run, 250,000 signatures were harvested through the unmodified K2S-PLAC128-BiT128 library. The rounded candidate failed the compressed public-key relation, and Feussner's public low-confidence search over 24 bits completed an equivalent key that differs from the real one. The initiator then accepted all five impersonated sessions with the attacker's key. A fresh, unrelated BiT key in the same position was rejected.
 
-One key was run end to end. Feussner reports that three of four keys succeed at 200,000 signatures and the fourth at 250,000. The other five BiT-128 instances use the same signer, but their impersonations (S2S in either role, S2K initiator) were not executed. The BiT-256 and BiT-512 signers have the same shared-sign structure, but no recovery cost is established for them, so they are not listed as affected.
+One key was run end to end. Feussner reports that three of four keys succeed at 200,000 signatures and the fourth at 250,000. The other five BiT-128 instances use the same signer, but their impersonations (S2S in either role, S2K initiator) were not executed.
+
+Extended on 2026-12-12: the BiT-256 and BiT-512 instances embed the same construction and expose it in the same ways (`CreTAKE256/CreTAKE-K2S-PLAC256-BiT256/KEX_AlgorithmInstance.c:169`, ZEN `:161`; S2K `:133`/`:132`; S2S `:123, 166`/`:120, 163`; the same lines at 512). One sign bit per attempt negates the whole challenge (`Common/primitives/sig/BiT-256/sign.c:135, 140`; the same lines at BiT-512), and rejection is coefficientwise (`:151`). The embedded copies give the same keys, messages and signatures as the BiT submission's reference trees on all ten KAT seeds. From ordinary signatures of the embedded copies, the posterior of the shared sign given z_{1,0} weights the other rows' scores: 20,000 BiT-256 and 6,000 BiT-512 signatures gave Z = 20.9 and 14.8 against the key's s0, with random-sign controls of 0.07 and −0.89. At BiT-256, 1,400,000 signatures left one wrong coefficient. A search of the least confident coefficients against the public key found it after 32 candidates, and the completed key's fresh-message signature verified while a changed message was rejected. BiT-512 was not recovered; about 2 million signatures are estimated. All counts are far below the 2^64 signatures per key, and the K2S responder returns one per unauthenticated first message.
 
 ### Proposed fixes
 
@@ -286,6 +288,13 @@ NGCC_LONG=1 sh kex-03/reproduce_bit_oracle_recovery.sh
 ```
 
 Both modes fetch Feussner's `bit_global_sign.c` at commit `91f2ddf` and hash-check it. The file is not redistributed, and the script exits with 77 when it cannot be fetched. Both modes then compile it, with only `main` renamed, against CreTAKE's own BiT-128 source in a temporary directory. All signatures come from `kex_generate_pass2_msg_b` in the prebuilt library. The default run takes about 35 seconds. It checks that 20 random first messages are signed with valid and distinct signatures, while changed messages reject. It then harvests 30,000 signatures and measures the shared-sign leak against the true key, used only for evaluation. As controls, it repeats the measurement with an unrelated key and with each signature's sign posterior replaced by the previous signature's. `NGCC_LONG=1` harvests 250,000 signatures and recovers the key from public data only. It then requires 5/5 impersonated sessions and rejection of the unrelated-key control, in about 4.5 minutes.
+
+```sh
+sh kex-03/reproduce_bit_higher_sets.sh
+NGCC_LONG=1 sh kex-03/reproduce_bit_higher_sets.sh
+```
+
+The second script checks the cited lines and the K2S signing calls, compares the embedded BiT-256 and BiT-512 copies with the BiT submission's KATs, and runs the shared-sign statistic, a random-sign control and the public completion of s0 into an accepted forgery on each copy (about 55 seconds). `NGCC_LONG=1` adds the public BiT-256 recovery from 1,400,000 signatures in two processes (about 13 minutes).
 
 ## kex-03-10: A copied certified key causes identity misbinding
 
@@ -550,3 +559,63 @@ sh kex-03/reproduce_zen_key_select_address.sh
 ```
 
 The script checks the cited lines in the six primitive copies and builds the optimized ZEN_128 and reference ZEN_256 copies with their Makefile flags under Clang and GCC. It requires the address report for Clang only, the ZEN decoder report in every build, and a clean Clang copy with the barrier. It takes about 15 seconds; `NGCC_LONG=1` covers all six copies in about 45 seconds.
+
+## kex-03-19: The embedded BiT signer's κ-bit mask seed lets stored handshake signatures be searched for the long-term key below every level
+
+Severity: Critical
+Status: Probable
+Layer: Design
+Affected: The 18 BiT-backed instances (K2S, S2K and S2S at all three levels), reference and optimized trees; run on the three embedded reference BiT copies with a 12-bit seed
+Discovery: Moderate
+Exploitation: With 2^64 stored signatures of one credential, an offline search of the κ-bit seed costs about 2^66.5, 2^192.9 and 2^449.5 trials at BiT-128, -256 and -512 (2^50.5, 2^176.9 and 2^433.5 at 2^80), and one hit gives the long-term s0 and lasting impersonation; end to end only with a reduced-width seed
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; reduced-width search on the embedded code by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #248](https://github.com/ngcc-dev/ngcc-harness/issues/248)
+
+CreTAKE instantiates its signature credentials with BiT and defers the primitive's details to the BiT specification (§3.2.2, physical p. 14; p. 29). The embedded copies under `Common/primitives/sig/BiT-{128,256,512}` give the same keys, messages and signatures as the BiT submission's reference trees on all ten KAT seeds. A signing call squeezes `seed_y` with `BIT_SEEDBYTES` = 16, 32 or 64 bytes, κ bits (`BiT-128/sign.c:98–105`, `params.h:45`; `BiT-256/sign.c:99–103`, `params.h:46`; `BiT-512/params.h:64`), and expands every mask from it. A call accepted at its first attempt publishes z_{1,0} = y_0 + (−1)^b c with y = ExpandMask(seed_y, 0) (`sign.c:140–145` at BiT-256), and c is public. The attacker stores both candidates z_{1,0} ∓ c of each signature, enumerates seeds and looks up y_0. A hit gives s0 = (z_{1,1} − y_1)/((−1)^b c) from that signature, and the public key completes an equivalent key.
+
+CreTAKE hands out the signatures. The K2S responder signs any first message (`CreTAKE256/CreTAKE-K2S-PLAC256-BiT256/KEX_AlgorithmInstance.c:169`; ZEN `:161`), S2S responders re-sign replayed first messages (`…-S2S-BiT256-eZEN256/…:163`), and S2K and S2S initiators sign every session (`:132`, `:120`), which can be recorded passively. On the embedded copies a share p1 = 0.176, 0.527 and 0.352 of signing calls (2,000 each) was accepted at the first attempt. Q signatures therefore need about 2^κ/(p1·Q) trials: 2^66.5, 2^192.9 and 2^449.5 at Q = 2^64, and 2^50.5, 2^176.9 and 2^433.5 at the 2^80 query budget, each below the level. Theorems 1, 2 and 4 (physical pp. 21, 23 and 26) assume BiT is EUF-CMA, and an equivalent key impersonates its owner in every later session.
+
+With seed_y cut to 12 bits by a link-time wrapper, enumerating all 2^12 seeds against 256 signatures of each embedded copy found exactly the first-attempt signatures (44, 144 and 97). Each gave the key's s0, and the equivalent key's fresh-message signature verified, at all three levels; a full-width control found nothing. The full-size search was not run, hence Probable.
+
+Fix: Derive seed_y with at least κ + 80 bits (for example 2κ) in all six embedded copies.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_bit_seed_search.sh
+NGCC_LONG=1 sh kex-03/reproduce_bit_seed_search.sh
+```
+
+The script checks the seed lines in the six embedded trees and the 18 signing instances, compares the three reference copies with the BiT submission's KATs, and runs the measured p1, the 12-bit search with completion and forgery, and the full-width control on each copy (16 bits and 2,048 signatures with `NGCC_LONG=1`). About 35 seconds.
+
+## kex-03-20: With a Z-shaped basis profile the primal attack puts the CreTAKE-512 ZEN keys below 512 bits
+
+Severity: Critical
+Status: Lead
+Layer: Design
+Affected: CreTAKE-K2K-ZEN512, -K2S-ZEN512-BiT512, -S2K-BiT512-ZEN512 and -S2S-BiT512-eZEN512, reference and optimized trees (the embedded `ZEN_512` copies, n = 2048, q = 769)
+Discovery: Moderate
+Exploitation: Estimated 2^497.1 (ZGSA shape) and 2^508.6 (CN11 simulator) operations to recover any static or ephemeral ZEN-512 key of these instances by primal BDD in the lattice-estimator's MATZOV gate-count model (2^530.5 under its default GSA shape); a passive observer who recovers an S2S-BiT512-eZEN512 ephemeral key computes that session key, and a static key gives lasting impersonation; not executed
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #249](https://github.com/ngcc-dev/ngcc-harness/issues/249)
+
+The four CreTAKE-512 ZEN instances include `Common/primitives/kem/ZEN_512` (`primitive_interfaces.h:16–18`; `:16–17` in S2S) and generate their keys with it. K2K generates both static credentials and the ephemeral key with it (`KEX_AlgorithmInstance.c:101, 108, 128`), K2S the initiator's static and ephemeral keys (`:100, 114`), S2K the responder's static key and the ephemeral key (`:107, 126`), and S2S the ephemeral key (`:118`). Both embedded copies equal the ZEN submission's ZEN_512 trees in all 21 source files. Key recovery is an NTRU instance h = g·f^-1 modulo x^2048 + 1 and q = 769, with each coefficient of f and g equal to +1 or −1 with probability 3/32 each (`sample.c:35`, `poly.c:645`). Table 1 (physical p. 16) draws all primitives of an instance from one security category. Table 4 (p. 28) gives ZEN-512 a core-SVP strength of 528 bits and defers the analysis to the ZEN documents.
+
+The lattice-estimator at commit `53da598`, with its block-size cap raised, gives 2^530.5 for primal BDD in the MATZOV model under its default GSA shape. At that optimum the GSA line ends below 1, whereas a reduced basis of this q-ary lattice keeps flat runs at q and at 1. Under the estimator's Z-shape models the attack costs 2^497.1 (ZGSA, block size 1656) and 2^508.6 (CN11 simulator, 1698). In S2S the session key is a KDF of public transcript values and k̃, which the responder encrypts to the ephemeral key sent in m1 (`:159, 167`), so one key recovery per session gives a passive observer the session key. In the other three frameworks a static key recovered once impersonates its owner.
+
+These are estimates: the margins below 512 (3.4 to 14.9 bits) are within the spread of the cost models, and block sizes near 1700 are far beyond any experiment.
+
+Fix: Adopt ZEN-512 parameters whose primal estimate exceeds 512 bits under a Z-shape model in both embedded copies.
+
+### Reproducing
+
+Install Martin Albrecht's [lattice-estimator](https://github.com/malb/lattice-estimator) at commit `53da5982597709ba0fdf94ea37a84d822310fd84`, then run with a Python interpreter that provides `sage.all`:
+
+```sh
+LATTICE_ESTIMATOR_PATH=/path/to/lattice-estimator \
+  mamba run -n sage python kex-03/reproduce_zen512_zshape.py
+```
+
+The script checks that both embedded ZEN_512 copies equal the ZEN submission's trees, their parameters and sampler, and that exactly the four CreTAKE-512 ZEN instances include them. It raises the estimator's block-size cap in its own process and prints the MATZOV primal BDD cost under GSA (the control, which must stay above 512), ZGSA and CN11. About 15 seconds.

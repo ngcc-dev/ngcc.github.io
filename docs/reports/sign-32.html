@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: UVW (sign-32)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -143,6 +143,29 @@ NGCC_LONG=1 NGCC_SAGE_PYTHON=/path/to/python sh sign-32/reproduce_uvw256_pair_re
 <pre><code class="language-sh">sh sign-32/reproduce_trit_aliases.sh
 </code></pre>
 <p>The script builds UVW-128 and UVW-256 in both trees with their Makefile flags and wraps <code>uvw_verify</code> at link time only to record its verdict. It uses constructed pairs and requires each alias to be accepted and each control rejected; it takes about 40 seconds. <code>NGCC_LONG=1</code> adds UVW-512 and honest UVW-128 key pairs in both trees (about 5 minutes).</p>
+<h2 class="issue-heading" id="sign-32-6-a-failed-matrix-drbg-instantiation-in-key-generation-publishes-a-key-that-anyone-can-sign-for">sign-32-6: A failed matrix-DRBG instantiation in key generation publishes a key that anyone can sign for</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>UVW-128, -256 and -512, reference and optimized implementations by source; run at reference UVW-128</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If the DRBG seed allocation for the monomial matrix fails during key generation, sig_keygen returns 0 with a public key built from the public zero-state matrix; the owner's signatures fail the intended verification, and anyone builds an equivalent key from the public key and forges; a failure while signing returns an invalid signature as success; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; forgery by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/240">GitHub issue #240</a></p>
+<p>Algorithm 6 expands H_X, H_Y, H_Z and the monomial matrix D from seed ‖ nonce (lines 5–17, physical p. 13). <code>init_seeded_drng_nonce</code> instantiates a local DRBG for each and discards the status (<code>SIG_AlgorithmInstance.c:113</code>), and <code>generate_f3_matrix</code> and <code>generate_dp_matrix</code> draw from it anyway (<code>:116–143</code>). <code>SM3_DRNG_Instantiate</code> clears the context before its seed allocation of 55 bytes (66 at UVW-512) and returns on failure (<code>drng.c:243–248</code>), so that matrix becomes the one the all-zero state gives. Key generation and signing return 0 (<code>:399</code>, <code>:583</code>).</p>
+<p>In the witness, failing D's instantiation in the successful key build returned the unfaulted secret key with a different public key, under which the owner's signatures fail the intended <code>uvw_verify</code>; the shipped <code>sig_verify</code> accepts every signature. The zero-state D0 is public. Pairing the public columns that D0 maps from positions i and i + n/2 spanned the expected 1,600 dimensions and gave an equivalent (U|U+V) key, which signed a fresh message that <code>uvw_verify</code> accepted and rejected on a changed message. Against an unfaulted key the same pairing spans 4,849 dimensions and gives nothing. With every matrix instantiation of <code>sig_sign</code> failing, the call returned 0 with a signature that <code>uvw_verify</code> rejects. Failures in H_X, H_Y or H_Z were not analysed.</p>
+<p>The failing allocation is a fixed-size buffer inside the contest's <code>drng.c</code>; memory pressure or a resource limit is needed. The forgery capability lasts as long as the key is trusted. The candidate's defect is discarding the DRBG status.</p>
+<p>Fix: Propagate the <code>init_random_number</code> status through the matrix generators, <code>try_build_keypair</code>, <code>rebuild_for_sign</code>, <code>sig_keygen</code> and <code>sig_sign</code>, or expand the matrices with a specified XOF that does not allocate.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-32/reproduce_matrix_drbg_fault.sh
+NGCC_LONG=1 sh sign-32/reproduce_matrix_drbg_fault.sh
+</code></pre>
+<p>The witness builds UVW-128 with <code>init_random_number</code> and <code>malloc</code> wrapped, and runs the faulted key generation with the forgery and an unfaulted control in parallel (about 80 seconds). <code>NGCC_LONG=1</code> adds signing with every matrix instantiation failing (about one minute more).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

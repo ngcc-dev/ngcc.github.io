@@ -247,7 +247,7 @@ Exploitation: Public transformation of any valid signature into byte-distinct si
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-12-11
 
-A signature holds E_aux_A, four coefficients r1, r2, s1, s2 of the auxiliary basis relative to E_aux's canonical basis, and q (`encode_verification.c:173–199,269–281`). The decoder recomputes the canonical basis from E_aux_A and rebuilds x(P_aux), x(Q_aux) and x(P_aux − Q_aux) from (r1, r2), (s1, s2) and their difference (`:201–241`). Two further encodings of the same response verify. First, x-only points do not carry a common sign, so (−r1, −r2, −s1, −s2) mod 2^e_rsp gives the same basis. Second, A and −A define isomorphic curves via (x, y) ↦ (−x, iy). Mapping the decoded basis by x ↦ −x and re-encoding it with the submitted `new_signature_to_bytes` gives a new curve field and new coefficients. All these coefficients are below 2^e_rsp, so rejecting coefficient bits at or above e_rsp removes neither alias.
+A signature holds E_aux_A, four coefficients r1, r2, s1, s2 of the auxiliary basis relative to E_aux's canonical basis, and q (`encode_verification.c:173–199,269–281`). The decoder recomputes the canonical basis from E_aux_A and rebuilds x(P_aux), x(Q_aux) and x(P_aux − Q_aux) from (r1, r2), (s1, s2) and their difference (`:201–241`). Two further encodings of the same response verify. First, x-only points do not carry a common sign, so (−r1, −r2, −s1, −s2) mod 2^e_rsp gives the same basis. Second, A and −A define isomorphic curves via (x, y) ↦ (−x, iy). Mapping the decoded basis by x ↦ −x and re-encoding it with the submitted `new_signature_to_bytes` gives a new curve field and new coefficients. All these coefficients are below 2^e_rsp, so rejecting coefficient bits at or above e_rsp removes neither alias. The coefficient negation is the M ↦ −M sign ambiguity that Ray describes for the basis-change matrix of NIST SQIsign ([ePrint 2026/1305](https://eprint.iacr.org/2026/1305), §3).
 
 We built the reference trees with the harness Makefile flags, made one signature per level and verified each case in a separate child process. Both transformed signatures verified for the original message at all four levels, and were rejected for a changed message. Negating only r1 and r2, and writing −A without transporting the basis, were rejected. The negated signatures differ from the original in 112, 140, 224 and 448 bytes, the −A ones in 118, 217, 352 and 704 bytes (Levels 1, 2, 5, 6). The other Montgomery models of E_aux were not tried.
 
@@ -287,3 +287,32 @@ sh sign-27/reproduce_secret_norm_inverse.sh
 ```
 
 This is a source witness. It checks the cited calls, including the Hermite normal form, in all eight trees and prints them; no timing is measured.
+
+## sign-27-11: Replacing the last small-degree step of the auxiliary isogeny gives another valid signature
+
+Severity: High
+Status: Confirmed
+Layer: Design
+Affected: SQIsignTriangle Levels 1, 2, 5 and 6, reference and optimized implementations (`sign.c` and `verify.c` are byte-identical in all eight trees), and Algorithm 4.3 of the specification
+Discovery: Non-trivial
+Exploitation: Public transformation of a signature into up to ℓ further same-message signatures in O(ℓ) ℓ-isogeny evaluations when a prime ℓ divides the auxiliary degree; 59 of 200 honest Level-1 signatures had ℓ = 3; no fresh-message forgery
+Credit: Dustin Ray (Anchorage Digital), following an observation by Luca De Feo; application to SQIsignTriangle and witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [Ray, *Auxiliary Isogeny Freedom in SQIsign's Two-Dimensional Representation*, ePrint 2026/1305](https://eprint.iacr.org/2026/1305), §6, Proposition 6.1
+
+A signature carries E_aux and the images P_aux, Q_aux under an auxiliary isogeny φ_aux: E_com → E_aux of degree 2^e_rsp − q (Algorithm 4.2, physical p. 39; `sign.c:94–95`). E_aux is not hashed; it enters verification only through the kernel ⟨([q]P_pk, P_aux), ([q]Q_pk, Q_aux)⟩ (Algorithm 4.3, p. 40; `verify.c:56–72`), and by Kani's lemma any auxiliary isogeny of that degree gives a codomain containing E_com. If a prime ℓ divides 2^e_rsp − q, then φ_aux = ρ̂ ∘ τ for an ℓ-isogeny ρ from E_aux. Anyone can try each ρ, recover τ = ℓ^-1·ρ ∘ φ_aux on the torsion images and compose it with another ℓ-isogeny ρ′, which gives an auxiliary isogeny ρ′ ∘ τ of the same degree to a new curve E″.
+
+With the harness Makefile flags we took the first signature with 3 | 2^e_rsp − q at each level, re-encoded the 4 × 3 candidates (ρ, ρ′) with the submitted `new_signature_to_bytes` and verified each in a child process. At all four levels exactly the three candidates of one ρ verified for the original message, on curves with a new j-invariant and all coefficients below 2^e_rsp (175–176 of 204 bytes changed at Level 1); the other nine and all changed messages were rejected. 137 of the 200 Level-1 signatures had an odd prime factor ℓ ≤ 47.
+
+The submission claims "strong EUF-CMA security" (physical p. 60), which these same-message signatures violate. Canonical serialisation cannot remove them, since E″ is a different curve, and a degree check cannot detect them, since q and the response are unchanged.
+
+Fix: Withdraw the strong EUF-CMA claim, or require 2^e_rsp − q to be prime (the signer resamples, the verifier tests it), so that no small step can be exchanged.
+
+### Reproducing
+
+```sh
+sh sign-27/reproduce_aux_reroute.sh
+NGCC_LONG=1 sh sign-27/reproduce_aux_reroute.sh
+```
+
+The script checks the cited lines in all eight trees, builds Level 1 with `sign-27/reproduce_aux_reroute.c` and computes the 3-isogenies in `sign-27/reproduce_aux_reroute.py`. It needs GMP and takes about 5 seconds; `NGCC_LONG=1` adds Levels 2, 5 and 6 and the 200-signature tally (about 80 seconds).

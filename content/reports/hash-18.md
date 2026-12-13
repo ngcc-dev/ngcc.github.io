@@ -157,3 +157,29 @@ sh hash-18/reproduce_length_wrap.sh
 ```
 
 The witness builds each reference instance with AddressSanitizer, requires the write past the `malloc(0)` block at the cited `memcpy` line for the declared length 2^64 − 8 bits, and requires `"abc"` to hash with return code 0 and no report. It takes about five seconds.
+
+## hash-18-6: Section 2.1 and Table 1 give the permutation 20 and 24 rounds, while the Rounds column and the code use 15 and 16
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: All six Megascon instances: Megascon-384, -512 and both XOFs (15 rounds), Megascon-768 and -1024 (16 rounds); specification §2.1 and the Algorithm column of Table 1 against the Rounds column; reference implementation
+Discovery: Trivial
+Exploitation: An implementation that uses the rounds of §2.1 computes a different function and reproduces none of the KATs; the code's counts are those the security analysis uses, and no security consequence was identified
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)
+Date: 2026-12-12
+Follow-up source: [Yang et al.'s formal verification report, finding 5](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/7RGEIZ5TI5BTESVHWRVJMTQHX5CMYUB5/attachment/4/FormalVerificationReportonNGCCHashCandidates.pdf); [Yang et al.'s revised CryptVerify report, item cv-4cc968ff4c](https://cryptverify-ngcc.github.io/) ([announcement](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/OROKGTVREGTRN7RVWQLZLRY6TYLDLNGV/))
+
+Section 2.1 (physical p. 3) defines a/b as the "number of rounds of the permutation, a = 20 and b = 24". The sponge (Megascon-384, -512 and the two XOFs) uses a; the feed-forward sponge (Megascon-768 and -1024) uses b. Table 1 (p. 4) names the instances SPONGE_{384,1280,20} to F-SPONGE_{1024,960,24}, but its Rounds column gives 15 and 16. The meet-in-the-middle margins of §5.2.2 (p. 11) count 15 and 16 rounds, and Table 3 (p. 17) lists 16 constants. Every reference instance calls `permutation(state, 15)` (Megascon-384 and -512 at `CryptHash_AlgorithmInstance.c:167`, both XOFs at `:163` and `:170`) or `permutation(state, 16)` (Megascon-768 at `:179`, -1024 at `:172`). The constants for rounds beyond 16 follow from the generator of Listing 5 (§7.1.3, p. 16), which the code uses for every round, so 20 and 24 rounds can be computed as written.
+
+As shipped, the four fixed-output instances and the two 2048-bit XOF instances reproduce all 4,097 KAT_2_12 vectors each. With 20 and 24 rounds, each reproduces none.
+
+Fix: Correct §2.1 and the subscripts in Table 1's Algorithm column to a = 15 and b = 16.
+
+### Reproducing
+
+```sh
+sh hash-18/reproduce_round_count.sh
+```
+
+The script regenerates the six KAT_2_12 files with the submitted generator and checks them against `hash-18/kat.sha256`. It then compares the shipped builds with builds using 20 and 24 rounds on every vector. It takes about 7 seconds.

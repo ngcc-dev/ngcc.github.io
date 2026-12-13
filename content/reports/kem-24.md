@@ -36,31 +36,34 @@ done
 The `u` shift is at lines 69, 67, and 69 respectively; only scabbard512 adds
 `h1` first. Compare Algorithm 10 in `kem-24/kem-24-spec.pdf`.
 
-## kem-24-2: Unvalidated ciphertext length bypasses or overruns comparison
+## kem-24-2: Unvalidated ciphertext and public-key lengths overrun buffers or bypass the comparison
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: scabbard128, scabbard256 and scabbard512 reference and optimized decapsulation
+Affected: scabbard128, scabbard256 and scabbard512: reference and optimized decapsulation; reference and optimized encapsulation (run) and Cortex-M4 encapsulation (same `kem_enc`, by source)
 Discovery: Trivial
-Exploitation: An oversized supplied length reads past a fixed stack buffer; a zero length skips re-encryption comparison, with predictable secrets confirmed and a plaintext-checking oracle; the reporters' key recovery is not independently reproduced. Both require a caller-supplied length that contradicts the ciphertext buffer
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: An oversized supplied length reads past a fixed stack buffer; a zero length skips re-encryption comparison, with predictable secrets confirmed and a plaintext-checking oracle; the reporters' key recovery is not independently reproduced. Both require a caller-supplied length that contradicts the ciphertext buffer; in encapsulation a public key shorter than its fixed size is read out of bounds and the call returns 0
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; encapsulation extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-10-06
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/3VTQVWNN5WYL2NLZ34HKBH5IGKMPULVA/)
-Follow-up source: [Cao et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/B2RYPKXMBW55CE4HBVGTBUI4IQMO2PC7/)
+Follow-up source: [Cao et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/B2RYPKXMBW55CE4HBVGTBUI4IQMO2PC7/); [GitHub issue #225](https://github.com/ngcc-dev/ngcc-harness/issues/225)
 
 Each `kem_dec` allocates `cmp[SCABBARD_CIPHERTEXTBYTES]` but passes the unvalidated `ct_len_bytes` to `verify(ct, cmp, ct_len_bytes)` (`KEM_scabbard128.c:111–124`; scabbard256 declares `cmp` at line 112). `verify.c:14–15` reads both arrays for that many bytes. With an actual ciphertext buffer longer than the fixed ciphertext size, this reads beyond `cmp`. Conversely, passing a full ciphertext buffer with `ct_len_bytes=0` compares no bytes, so a changed ciphertext bypasses the re-encryption rejection check. Both cases require a caller-supplied length inconsistent with the actual ciphertext; the latter is not a separate in-model attack. The forum post reports an AddressSanitizer reproduction on reference scabbard512; the source certificate checks the same path in all six reference and optimized trees.
 
 A 2026-11-12 follow-up by Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang works out the zero-length case. Decapsulation then returns `KDF(K(m)‖H(ε))` for the decrypted message `m`. For an all-zero buffer, `m` is a fixed public message, so the returned secret is computable from the public key; we confirmed this at all three levels. Equal returned secrets also mean equal decrypted messages. The post uses this plaintext-checking oracle with single-coefficient `u` values to recover the long-term secret in 3,168, 4,608 and 9,216 queries for the three levels; we did not run that recovery. Every step still needs a caller that passes a full attacker-chosen buffer with declared length zero, so the classification is unchanged.
+
+Extended on 2026-12-12: `kem_enc` never checks `pk_len_bytes`. It hashes the public key over the declared length (`KEM_scabbard128.c:84`; `:85` in scabbard256), and `indcpa_enc` then unpacks the fixed-size key (`:90`, `packing.c:29–30`). A public key one byte short, in a heap buffer of exactly the declared length, is read past its end in `unpack_pk` at all three levels of the reference and optimized trees, and `kem_enc` returns 0. Full-length controls are clean and round-trip. A longer declared length changes only the encapsulator's H(pk), so both calls return 0 with different keys; that caller error has no security effect.
 
 ### Reproducing
 
 ```sh
 python3 kem-24/reproduce_implementation_findings.py --report-id kem-24-2
 sh kem-24/reproduce_zero_length_ss.sh
+sh kem-24/reproduce_short_public_key.sh
 ```
 
-The first command is a source certificate; the sanitizer result is the forum's observation. The second builds each reference level and requires `kem_dec` with `ct_len_bytes=0` on an all-zero buffer to return the secret predicted from the public key for eight fresh keys, while the full-length control is rejected. The key recovery is not reproduced.
+The first command is a source certificate; the sanitizer result is the forum's observation. The second builds each reference level and requires `kem_dec` with `ct_len_bytes=0` on an all-zero buffer to return the secret predicted from the public key for eight fresh keys, while the full-length control is rejected. The key recovery is not reproduced. The third builds the six reference and optimized trees with AddressSanitizer and requires the one-byte-short over-read and clean round trips; about 10 seconds.
 
 ## kem-24-3: The failure analysis omits the floored `v` residual
 
@@ -144,3 +147,57 @@ LATTICE_ESTIMATOR_PATH=../lattice-estimator sage -python kem-24/reproduce_rank1_
 ```
 
 The witness builds the six x86 trees with `malloc` wrapped and fails one or all `gen_s` allocations; an unfaulted control must keep ℓ distinct polynomials. With fpylll it recovers `s_0` from `pk` at Scabbard-128 (about 40 s in total) and, with `NGCC_LONG=1`, at Scabbard-256 (about 5 minutes), requiring 8 of 8 decapsulations; for an unfaulted key the solver must find nothing. The estimator script reads n, ℓ, q, p and η from `params.h` and needs lattice-estimator commit 53da598; it takes about 30 seconds.
+
+## kem-24-6: The message coding reverses the bits of every nibble, so a peer that follows Algorithm 7 and BytesToBits does not interoperate
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Scabbard-128, -256 and -512; `poly_frommsg` and `poly_tomsg` of the reference, optimized and Cortex-M4 implementations (same lines); run on the reference trees
+Discovery: Trivial
+Exploitation: None; an implementation that follows Algorithms 7 and 8 with eq. (1.5) does not reproduce the KATs and agrees with the submitted code on no shared secret; the message distribution is unchanged
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #223](https://github.com/ngcc-dev/ngcc-harness/issues/223)
+
+Scabbard.PKE.Encrypt passes the κ-byte message to EncodeMessage (Algorithm 10 line 7, physical p. 11). EncodeMessage maps the message bits `(m[4i], m[4i+1], m[4i+2], m[4i+3])` through MinalB2.Encode to coefficients `i` and `i + n/2` (Algorithm 7, physical p. 9), with `m0, m1` on the `⌊q/2⌉` columns of `G2` and `m2, m3` on `G1` (Algorithm 5 and eq. (1.7), same page). The only byte-to-bit conversion the specification defines is BytesToBits, least significant bit first (eq. (1.5), physical p. 7), which Algorithms 2–4 also call. The submitted `poly_frommsg` instead takes `m[4i+k]` from bit `j + 3 − k` of the byte, `j ∈ {0, 4}` (`poly.c:142–145`, scabbard128; the same in every tree), and `poly_tomsg` stores the decoded nibble the same way (`poly.c:124`, `minal.c:161–163`). The code is self-consistent, reverses every nibble relative to eq. (1.5), and matches no most-significant-bit-first reading either, which would put `m[0]` at bit 7.
+
+We wrote EncodeMessage and DecodeMessage from Algorithms 5–8 and linked them in place of the two functions. Set to the code's bit order and constants, they agreed with the submitted build in 2,000 of 2,000 round trips in each direction at every level. With eq. (1.5)'s order and nothing else changed, the submitted decapsulation agreed with 0 of 2,000 such encapsulations, and the reverse was also 0 of 2,000, at all three levels, while each build agreed with itself. `kem_dec` reports success in every case through implicit rejection. The message is uniform, so no security consequence follows.
+
+Fix: Take `m[4i+k]` from bit `j + k` and store the decoded `m_k` at bit `j + k` in all three trees, then regenerate the KATs; or state the nibble-reversed order in Algorithm 7.
+
+### Reproducing
+
+```sh
+sh kem-24/reproduce_message_coding.sh
+NGCC_LONG=1 sh kem-24/reproduce_message_coding.sh
+```
+
+The script checks the cited lines in all nine trees and builds the three reference levels four ways: as submitted, with the specification-written coding set to the code's order and constants (control), with eq. (1.5)'s order, and with eq. (1.7)'s constants. It cross-decapsulates 200 encapsulations per pairing (2,000 with `NGCC_LONG=1`). The default takes about 30 seconds.
+
+## kem-24-7: The Minal B2 code uses (q−1)/2 and (q−1)/4 instead of q/2 and q/4, so a Scabbard-512 peer that follows eq. (1.7) agrees on about 2% of shared secrets
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Scabbard-512; reference, optimized and Cortex-M4 implementations (identical `minal.c`); Scabbard-128 and -256 use the same constants, but no ciphertext changes there
+Discovery: Moderate
+Exploitation: None; a Scabbard-512 implementation that follows eq. (1.7) agrees with the submitted code on about 2% of encapsulations; no failure-rate change shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #224](https://github.com/ngcc-dev/ngcc-harness/issues/224)
+
+Eq. (1.7) builds `G2` from `⌊q/2⌉` and `G1` from `⌊q/4⌉` and `β` (physical p. 9); with q a power of two these are q/2 and q/4. `minal.c` sets `KEM_Q` to `SCABBARD_Q` (`minal.c:6`), but `SCABBARD_Q` is the mask q − 1 (`params.h:6`, 8191 at Scabbard-512). `B2_MINAL_HALF_Q` and `MINAL_Q` therefore become 4095 and `MINAL_ALPHA` 2047 (`:9–12`), and `minal_b2_code_encode` places each codeword one or two below the specified one (`:104–108`). Encryption subtracts the codeword before compressing `v` to ε_t + 2 bits (`indcpa.c:79`; Algorithm 10 line 8, physical p. 11), so the ciphertext changes whenever that subtraction crosses a compression boundary. With β = 550 and a 5-bit shift, this happens at Scabbard-512 for symbols with m0 = m2 = m3 = 1, or m1 = m2 = m3 = 1, one time in eight; over 128 coefficient pairs about 1.95% of ciphertexts stay identical. At Scabbard-128 and -256 the residues never reach the boundary.
+
+We wrote the message coding from Algorithms 5–8, kept the code's bit order, and set the constants to q/2 and q/4. Against it, the submitted Scabbard-512 decapsulation agreed with 45 of 2,000 encapsulations (2.25%), and the reverse direction also gave 45 of 2,000; at Scabbard-128 and -256 both directions gave 2,000 of 2,000, and every build agreed with itself. The decoder's `& (SCABBARD_Q − 1)` mask (`:144–145`) clears a bit that `indcpa.c:102–104` always leaves zero. The reporter's exhaustive comparison of the two decoders found failure regions of equal size shifted by at most one unit, so no failure-rate consequence is claimed.
+
+Fix: Define the constants from q (`KEM_Q` as `SCABBARD_Q + 1`), reduce with `& SCABBARD_Q`, and regenerate the Scabbard-512 KATs.
+
+### Reproducing
+
+```sh
+sh kem-24/reproduce_message_coding.sh
+NGCC_LONG=1 sh kem-24/reproduce_message_coding.sh
+```
+
+The script builds a copy whose message coding uses eq. (1.7)'s q/2 and q/4 with the code's bit order and cross-decapsulates it against the submitted build. It requires agreement below 10% at Scabbard-512, complete agreement at Scabbard-128 and -256, and complete self-agreement. The default takes about 30 seconds.

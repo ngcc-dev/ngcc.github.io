@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: Constant-time review — kem-40 YuanYang.KEM</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -23,7 +23,7 @@
 <li>Source trace: <code>Implementations/Reference_Implementation/yuanyang-512/kem.c:224</code> — Decapsulation computes a private <code>overflow</code> from the key and ciphertext, then indexes <code>finvint[(i-overflow+h)%h]</code>; the memory address depends on that secret intermediate.</li>
 <li>Branches, indexed accesses and division/remainder: this first pass classifies only the traced operand above. Public-seed rejection and fixed-divisor arithmetic are not treated as leaks; absence of other leaks has not been proved.</li>
 </ul>
-<p>Assessment: Source-confirmed secret-indexed address pattern in all three levels of the reference and optimized trees (<code>kem.c</code> is byte-identical in the six directories); <code>kem-40-2</code> records it as Low/Confirmed because no measured cache trace or full-key recovery is available and the fix is local.</p>
+<p>Assessment: Source-confirmed secret-indexed address pattern in all three levels of the reference and optimized trees (<code>kem.c</code> is byte-identical in the six directories); <code>kem-40-2</code> records it as Low/Confirmed because no measured cache trace or full-key recovery is available and the fix is local. Machine code: at the Makefile's <code>-Ofast -fopenmp</code> (and <code>-O3</code>), GCC 15.2 compiles the sign selection of the encryption noise in <code>ring_samp</code> (<code>kem.c:86</code>) into <code>and $0x1; je</code> in yuanyang-512, and memcheck reports it inside <code>kem_dec</code>; yuanyang-1024 and -2048, <code>-O2</code> and Clang 21 use conditional moves. This is filed as <code>kem-40-9</code> (Low).</p>
 <p>Reproduction is source/dataflow inspection at the cited location. A remote timing claim needs repeated same-public-input tests with changed secret state and an independent public-value control.</p>
 <p>Key-generation follow-up: <code>kem-keygen.c:44</code> invokes <code>poly_inv_xn1_q</code> on secret <code>f</code>, reaching extended-Euclid <code>mod_inv</code> (<code>poly_inv_ntt.c:110-139</code>), whose secret-dependent divisions remain <code>idiv</code> in a GCC <code>-O2</code> build. This is one key-generation trace, not a repeated chosen-ciphertext oracle; no separate key-extraction result is inferred. The decapsulation <code>centered_mod</code>/<code>yy_encrypt</code> divisions at <code>kem.c:99-103,127</code> are size-build (<code>-Os</code>) leads and need an actual timing/security analysis.</p>
 </main>

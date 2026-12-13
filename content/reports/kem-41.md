@@ -322,3 +322,29 @@ sh kem-41/reproduce_m4_hm_length.sh
 ```
 
 The script checks the cited lines and that the package's `m4/` and `ref/` files are identical, builds the reference ZEN_128/256/512 and the package's portable copies outside the tree, and runs one shared key with 50 encapsulations each way. ZEN-256 must agree in none, with identical keys and full self round trips; the 96-byte copy, ZEN-128 and ZEN-512 must agree in all. It takes about 16 seconds.
+
+## kem-41-11: Four optimized ZEN trees drop the reference length checks, so short inputs are read past their end
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: ZEN_128, ZEN_256 and ZEN_512 in the Cortex-M4 package (`m4/` and its portable `ref/` copy), the Cortex-M3 and ARMv8 trees and the FPGA software; run for the Cortex-M4 `ref/` copies and the FPGA software, the others by source; the reference, x86AVX2 and ARMv7 trees are not affected
+Discovery: Trivial
+Exploitation: A caller-supplied public key, secret key or ciphertext shorter than its fixed size is read out of bounds and the call returns 0; no disclosure shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; Cortex-M3, ARMv8 and FPGA-software scope by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #229](https://github.com/ngcc-dev/ngcc-harness/issues/229)
+
+The reference `kem_enc` returns −2 unless `pk_len_bytes` equals the public-key size, and `kem_dec` returns −3 unless `sk_len_bytes` and `ct_len_bytes` match (`Reference_Implementation/ZEN_128/KEM_AlgorithmInstance.c:114,149`). The x86AVX2 and ARMv7 wrappers do the same. The Cortex-M4 package's wrappers (`crypto_kem/ZEN-<n>/{m4,ref}/KEM_AlgorithmInstance.c`), the Cortex-M3 wrappers and the FPGA software never use the three lengths, and the ARMv8 wrappers cast them to `void`. Each then hashes the full public key in `kem_enc` (`:110` in the Cortex-M4 ZEN-128 `ref/` copy). In `kem_dec` it decodes the full ciphertext (`pke_dec`, `:133`) and copies the rejection key from the end of the secret key (`:140`).
+
+We built the Cortex-M4 `ref/` copies, with the package's `common/auxfunc.c` and `drng.c`, and the FPGA software on x86 with AddressSanitizer (GCC 15.2). At all three levels of both, a public key, secret key or ciphertext one byte short, in a heap buffer of exactly the declared length, was read past its end. The reads were in the public-key hash, in `poly_ciphertext_unpack` and in the secret-key copy. The calls returned 0, and full-length controls round-tripped with no report. The `m4/`, Cortex-M3 and ARMv8 builds need ARM assembly and were checked by source. Callers that pass complete inputs are unaffected.
+
+Fix: Copy the reference wrapper's length checks into the affected wrappers, together with its writes of `*ss_len_bytes` and `*ct_len_bytes`, which the Cortex-M4, Cortex-M3 and FPGA wrappers also omit.
+
+### Reproducing
+
+```sh
+sh kem-41/reproduce_short_inputs.sh
+```
+
+The witness checks all 24 wrappers by source and builds the six portable trees outside the repository. It requires a clean full-length round trip and the three over-reads at each level, and takes about 7 seconds.

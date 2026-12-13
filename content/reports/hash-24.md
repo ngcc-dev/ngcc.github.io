@@ -88,3 +88,30 @@ cc -O2 -std=c99 -Ihash-24 hash-24/reproduce_free_start.c -o /tmp/qsh-free-start
 ```
 
 The semi-free-start bounds are proof-level results and are not exhaustively searched by this witness.
+
+## hash-24-4: Declared lengths within two blocks of 2^64 give a first-block digest or a call that never returns
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: QSH-512, -768 and -1024; reference, optimized and additional implementations (all nine trees)
+Discovery: Trivial
+Exploitation: For a declared length in the top m values below 2^64 the call returns 0 with a digest of the first m/8 message bytes only; for the m values below those it reads past a zero-byte allocation and never returns; such a message needs 2^61 bytes, so only a caller that declares a length it does not supply reaches this
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #208](https://github.com/ngcc-dev/ngcc-harness/issues/208)
+
+`CryptHash` computes the padded length as `tot_bits = L + 2m − (L mod m)` in `unsigned long long`, with m = 1,024 bits for QSH-512 and 2,048 bits for QSH-768 and -1024, and derives the block count N and chunk count Π from it (reference `CryptHash_AlgorithmInstance.c:260,262–263`; optimized and additional `:162,193` and `:163,204`). Nothing checks for overflow, and the specification allows messages shorter than 2^64 bits (physical p. 33). For L from 2^64 − m to 2^64 − 1, `tot_bits` wraps to m and one block is hashed as the root chunk; since `L >> 3` is huge, `padded_byte` (`:187`) returns message bytes for the whole block, so it carries no padding or length. The call returns 0 with one digest for all m lengths that depends only on the first m/8 bytes; every honest length gives N ≥ 2, so this is not the digest of any message. For L from 2^64 − 2m to 2^64 − m − 1, `tot_bits` wraps to 0, `malloc(0)` succeeds, `tree` copies a chaining value out of the zero-byte block (`:232`), and `largest_pow2_lt(2^64 − 1)` loops forever once `p * 2` wraps (`:221`).
+
+With the message placed just before an inaccessible page, three lengths in the first range returned 0 with one digest in each tree, identical across the three trees of each instance; flipping the first or last byte of the block changed it, and nothing beyond the block was read. At 2^64 − 2m AddressSanitizer reported a 64- or 128-byte read past a 1-byte region in every tree, and a plain `-O2` build was still running after 5 seconds. At 2^64 − 2m − 1 the chaining-value array `cvs` needs 2^56 bytes (2^57 in the QSH-512 reference), its allocation fails, and the call returns −2.
+
+Fix: Return an error when `msg_len_bits > UINT64_MAX − 2m`, or compute N as `L / m + 2`, in all nine trees, and bound the loop in `largest_pow2_lt`.
+
+### Reproducing
+
+```sh
+sh hash-24/reproduce_length_wrap.sh
+NGCC_LONG=1 sh hash-24/reproduce_length_wrap.sh
+```
+
+The witness builds all nine trees at `-O2 -fwrapv` and with AddressSanitizer, and requires the shared first-block digest with rc 0 and its controls, the read past the zero-byte block, rc −2 just below both ranges, and that the QSH-512 reference is still running after 5 seconds at 2^64 − 2m; it takes about 15 seconds. `NGCC_LONG=1` checks the non-termination in all nine trees.

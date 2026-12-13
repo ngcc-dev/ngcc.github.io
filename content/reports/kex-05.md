@@ -380,3 +380,32 @@ sh kex-05/reproduce_short_messages.sh
 ```
 
 The witness builds the three reference levels with AddressSanitizer, hands each input over, including the own secret key in passes 3 and 4, in an exactly sized short heap buffer, and requires an over-read in the cited function. The unmodified session and an m3 23 bytes short must complete. It then runs the m2 tag check. It takes about 15 seconds.
+
+## kex-05-14: The embedded Shuttle signer's λ-bit masking seed lets a passive observer recover identity keys below every Loom level
+
+Severity: Critical
+Status: Probable
+Layer: Design
+Affected: LoomKEX-128, -256 and -512, specification (SIG normatively instantiated by Shuttle) and the reference and optimized trees; run on the three reference levels with a reduced-width seed
+Discovery: Moderate
+Exploitation: A passive observer who stores the m3 or m4 signatures of Q handshakes under one identity key finds one masking seed in about 2^λ/Q evaluations of a public function, 2^64, 2^192 and 2^448 at Q = 2^64, and solves s1 from that signature; end to end only with 12- and 16-bit seeds
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; reduced-width search on the embedded code by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #247](https://github.com/ngcc-dev/ngcc-harness/issues/247)
+
+Loom authenticates both parties with Shuttle, "normatively instantiated" at the same level (§2.2.8 and Table 2, physical p. 12). Its signer sources are byte-identical to the submitted Shuttle files: every `sig/*.c` in the reference trees, and all but `poly_ntt.c` in the optimized trees. Shuttle derives `seed_y ← ExpandSigningSeeds(K ‖ rnd ‖ µ ‖ κ, λ/8)` (Shuttle specification, Algorithm 2 line 10, physical p. 17), and the code squeezes `SEEDBYTES = LAMBDA/8` bytes (`loom/sigparams.h:141`, optimized `:156`; `sig/polyvec.c:116–137`). `seed_y` alone fixes `y = SampleY(seed_y)` (`sig/sign.c:461, 468`). So T(pk, seed) = EncodeCom(w_h, w_0), computed from the public key and a seed guess, equals the verifier's commitment of the signature made with that seed. One evaluation tests a guess against all stored signatures, and a hit gives s1 = (z1 − y′1)/c′ from that signature.
+
+Each handshake signs once per party, the initiator at `loom/loom.c:431` and the responder at `:490`, and `loom_auth_write` copies the signature into m3 or m4 in clear (`:142–161`; Algorithms 4–5, physical p. 8). The initiator signs before it has authenticated the responder. With Q handshakes the search needs about 2^λ/Q evaluations: 2^64, 2^192 and 2^448 at Q = 2^64, and 2^48, 2^176 and 2^432 at 2^80. At Loom-128 about Q²/2^129 seed collisions give a second route near 2^64 handshakes. The result is an equivalent identity key and impersonation of its owner, against the SIG UF-CMA that Theorem 4.13 (physical p. 34) assumes. The specification sets no limit on sessions per identity key.
+
+With seed_y cut to its low 12 bits by a link-time wrapper, the unmodified reference code ran 64 handshakes per level between two fixed identities. From the public keys and wire messages alone, enumerating all 2^12 seeds found every signature's seed at all three levels. Each signature with an invertible c′ gave the identity key's exact s1, and the completed keys of both parties signed fresh messages that the unmodified verifier accepted. With 16 bits and 256 handshakes the same held. At the shipped width the true seed of each signature hits its own entry, a changed seed misses, and the enumeration finds nothing. The 2^64-scale search was not run, hence Probable.
+
+Fix: Derive the masking seed with at least λ + 80 bits (for example 2λ) in a separate constant, leaving `SEEDBYTES` for seedA and ξ.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_mask_seed.sh
+NGCC_LONG=1 sh kex-05/reproduce_mask_seed.sh
+```
+
+The script checks the byte identity with the Shuttle files, the seed width and both signing calls in all six trees. It builds the three reference levels with a wrapper that records each seed and, in the reduced model, keeps 12 bits (16 with `NGCC_LONG=1`), and enumerates all seeds against 64 handshakes per level (256), with a shipped-width control. About 70 seconds; `NGCC_LONG=1` about 15 minutes.

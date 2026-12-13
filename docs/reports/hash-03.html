@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: C Hash (hash-03)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -51,6 +51,27 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforu
 <pre><code class="language-sh">python3 hash-03/reproduce_backward_tree.py
 </code></pre>
 <p>The offline witness checks the frozen reference source's mode structure, then finds a distinct padded same-length second preimage in a 20-bit-state toy CTR-Func construction with separate round counters. It includes changed-message and changed-padding controls. The toy substitutes a Feistel permutation for C-Engine; it does not execute the exponential full-parameter search.</p>
+<h2 class="issue-heading" id="hash-03-2-declared-lengths-within-512-bits-of-264-wrap-the-padded-buffer-size">hash-03-2: Declared lengths within 512 bits of 2^64 wrap the padded-buffer size</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>C-Hash-512 and C-Hash-1024, reference and optimized implementations; the alternative implementation under <code>Others/</code> (reference, optimized and additional trees, not described in the specification) wraps the same way</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>AddressSanitizer reports a memcpy of about 2^61 bytes into a 1-byte allocation only when the caller declares a message of at least 2^64 − 512 bits that it does not supply; such a message cannot be held in memory</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/205">GitHub issue #205</a></p>
+<p>For messages of at least 1,472 bits, <code>pad_message</code> rounds <code>msg_len_bits + 1</code> up to a multiple of 736 bits as <code>total_bits = msg_len_bits + 1 + K</code> in <code>uint64_t</code> without an overflow check, allocates <code>total_bits / 736 · 92</code> bytes (at least one) and copies <code>msg_len_bits / 8</code> message bytes into the block (reference <code>CHash_512/CryptHash_AlgorithmInstance.c:484–488,495,500</code>; <code>:485</code>, <code>:494</code>, <code>:499</code> in <code>CHash_1024</code>; <code>:446</code>, <code>:456</code>, <code>:462</code> in both optimized files). Because 2^64 mod 736 is 512, every declared length from 2^64 − 512 to 2^64 − 1 bits makes the sum wrap to 224: the block count is 0, <code>calloc</code> gets one byte, and <code>memcpy</code> copies about 2^61 bytes into it. One length lower the sum does not wrap and the 2^61-byte <code>calloc</code> fails. The code under <code>Others/</code> forms the same rounding in <code>size_t</code> (<code>c-hash.c:130</code> in its 512-bit reference) and gets a 28-byte block, or none at 2^64 − 1. The specification sizes its counter for messages of more than 2^64 bits (physical p. 20), and the call accepts 2^64 − 1 bits, but such a message cannot be held in memory, so only a caller that declares a length it does not supply reaches this.</p>
+<p>Under AddressSanitizer, a 4 KiB buffer declared as 2^64 − 512 and 2^64 − 1 bits gave a copy past a 1-byte block at the cited <code>memcpy</code> in all four trees, and past a 28- or 1-byte block in the six <code>Others/</code> trees; a 32,768-bit message hashed cleanly, with one digest per width across all ten trees. A plain GCC 15 <code>-O2</code> build of the C-Hash-512 reference aborts with "buffer overflow detected" under the distribution's default <code>_FORTIFY_SOURCE</code> and ends in SIGSEGV without it, as does Clang 21 <code>-O2</code>.</p>
+<p>Fix: Return an error when <code>msg_len_bits &gt; UINT64_MAX − 736</code>, or compute the block count as <code>msg_len_bits / 736 + 1</code>, and check the allocation.</p>
+<h3 id="reproducing_1">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-03/reproduce_length_wrap.sh
+</code></pre>
+<p>The witness builds the four trees and the six <code>Others/</code> trees with AddressSanitizer (AVX2 where needed), and requires the copy past a small block at both ends of the range, no 1-byte block one length below it, and a clean 32,768-bit control with one digest per width. It takes about 7 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

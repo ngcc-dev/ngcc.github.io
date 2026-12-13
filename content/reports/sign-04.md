@@ -32,10 +32,10 @@ The first control calls the submitted `chain_lengths()` and `wots_pk_from_sig()`
 Severity: Critical
 Status: Probable
 Layer: Implementation
-Affected: Address aliasing affects all eight reference and optimized sets; the below-target forgery estimate is for CEDRUSALPHA-160f
+Affected: Address aliasing affects all eight reference and optimized sets; the below-target forgery estimate is for CEDRUSALPHA-160f; Probable scope extension: CEDRUSALPHA-256f, -256s, -384f, -384s, -512f and -512s with 2^64 signatures (instance rebuild)
 Discovery: Moderate
-Exploitation: With 2^64 signatures, a conservative model estimates about 2^123.3 public target-hash trials for a fresh-message forgery on CEDRUSALPHA-160f
-Credit: shiyuan (NGCC PKC Forum sender); 2^64-signature accumulation extension by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: With 2^64 signatures, conservative models estimate the public target-hash trials per unit success probability of a fresh-message forgery at about 2^123.3 on CEDRUSALPHA-160f and 2^82.8 to 2^212.1 at the 256-, 384- and 512-bit sets, where a key has a rebuildable instance with probability 2^-4.5 to 2^-135.4
+Credit: shiyuan (NGCC PKC Forum sender); 2^64-signature accumulation extension and higher-set estimates by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; FORC-instance rebuild by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
 Date: 2026-09-22
 Original source: [NGCC PKC Forum report](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/DZLVOKPTO2KZTN76AGZ2SST2T5ZCIUB7/)
 
@@ -51,14 +51,21 @@ Further extension to shiyuan's analysis combines the aliases with repeated-addre
 
 A deliberately conservative deterministic-seed model performs only the first level of this public Merkle closure. Its Poisson mixture estimates success near `2^-123.28` per target trial, hence about `2^123.28` public `H_msg` trials after `2^64` signatures. Independent native and Python audit implementations agree; unrestricted valid closure estimates about `2^109.64`. Because no exact combinatorial proof or full-size verifier forgery has been produced, the extension is `Probable`, not `Confirmed`.
 
+Extended on 2026-12-12, after [PQC-X's follow-up cedrus-alpha-implem-1](https://pqaic.org/ngcc/finding/cedrus-alpha-implem-1.html): a FORC instance (one complete bottom address) has only 256 distinct chains, so its signatures eventually disclose a node of each. From these nodes, PK.seed and the address, a public observer advances every chain to its leaf, recomputes all tree roots and the instance's FORC public key, and signs any fresh digest whose length fields are not below the positions seen. With the submitted `fors_sign` at one address, all 256 chains appeared after 47, 73 and 55 signatures at 160f (three keys), and after 98, 34, 54, 26, 41, 28 and 25 at 160s, 256f, 256s, 384f, 384s, 512f and 512s. In each set the rebuilt key matched and `fors_pk_from_sig` accepted a FORC signature on a fresh digest; one signature earlier the key differed. A fresh message is then ground onto the instance in about 2^h H_msg trials (h = 65 to 68); after 2^65.2 to 2^71.7 signatures, 2^h trials are expected to give one forgery. With exactly 2^64 signatures, a key has a fully disclosed instance only with probability about 2^-19.7, 2^-135.4, 2^-10.2, 2^-34.2, 2^-4.5 and 2^-16.3 at 256f, 256s, 384f, 384s, 512f and 512s. Averaged over keys, the trials per unit success probability are about 2^91.9, 2^212.1, 2^82.8, 2^111.4, 2^88.2 and 2^95.1, all below their levels; at 160f and 160s this route gives 2^162.2 and 2^309.0. The full-scheme forgery was not run: the witness stops at FORC acceptance, and the trial counts come from the model.
+
 ### Reproducing
 
 ```sh
 make -C sign-04 exploit
 make -C sign-04 reproduce-q64-alias
+sh sign-04/reproduce_forc_rebuild.sh
+NGCC_LONG=1 sh sign-04/reproduce_forc_rebuild.sh
+python3 sign-04/reproduce_forc_rebuild_cost.py
 ```
 
 The first command links the submitted address code and SM3 PRF and confirms that indices 0 and 256 produce identical 32-byte addresses and identical secret values. The second runs the conservative `2^64`-signature coverage estimate locally; it does not execute the astronomically large full attack.
+
+The shell script rebuilds one FORC instance from `fors_sign` output and checks a fresh-digest forgery and the one-signature-short control at 160f, 160s and 256f in about 20 seconds, and at all eight sets with `NGCC_LONG=1` in about 6 minutes. The Python script needs NumPy and prints the trial counts of the model.
 
 ## sign-04-3: Specified and implemented hash instantiations are incompatible
 

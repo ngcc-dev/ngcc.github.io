@@ -186,3 +186,29 @@ python3 hash-04/reproduce_palindrome_classes.py
 ```
 
 The independent witness checks both CHAMP generator pairs and reversal forms at the submitted primes, constructs class-based collisions at a small prime, verifies the paper's 144-bit toy collision and a changed-bit control, and exercises the short-message decoder on the main pair. It does not perform a full-size birthday search.
+
+## hash-04-8: The C implementations write each digest entry little-endian, while the specification's reference listing writes it big-endian
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: CHAMP-512 and CHAMP-1024; reference and optimized implementations
+Discovery: Moderate
+Exploitation: An implementation that follows the specification's listing outputs, for every message, the C digest with each of its four entries byte-reversed; the map is a public bijection, and no security consequence was identified
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Tsinghua Hash Lab <cuihr26@mails.tsinghua.edu.cn> and by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)
+Date: 2026-12-12
+Follow-up source: [Tsinghua Hash Lab's CryptHash Forum post of 2026-09-22](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/QNMIAAKIPHG5FEK7QZEE2ZYBOWQHCZUE/); [Yang et al.'s revised CryptVerify report, item cv-9dd753416c](https://cryptverify-ngcc.github.io/) ([announcement](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/OROKGTVREGTRN7RVWQLZLRY6TYLDLNGV/))
+
+Section 5 (physical p. 3) inverts each nonzero entry of the matrix product H_M(X), converts it to a 256-bit string (128-bit for CHAMP-512) without stating a bit or byte order, and concatenates h11, h21, h12, h22. Listing 1 of Section 6 (pp. 4–5), the designers' reference code, writes entry k as `digest[32*(k-1)+j+1] = (vals[k] >> (8*(31-j))) & 0xff`, most significant byte first. Both C instances, in the reference and optimized trees, write the same four entries in the same order, but limb 0 first and the least significant byte of each limb first (reference CHAMP-512 `CryptHash_AlgorithmInstance.c:309–321` and CHAMP-1024 `:338–350`; optimized `:593–605` and `:718–730`). Each entry therefore comes out byte-reversed.
+
+Ten messages of 0 to 1,031 bits were checked, including partial bytes. On all ten, all four builds differ from a model of the listing and equal the same model with each entry written little-endian. The KATs were generated from the C code, and the specification has no test vectors of its own.
+
+Fix: Write each entry most significant byte first in the code, or state the code's byte order in Section 5 and change the listing to it.
+
+### Reproducing
+
+```sh
+sh hash-04/reproduce_digest_byte_order.sh
+```
+
+The script builds both instances in the reference and optimized trees and compares their digests with a Python model of Listing 1 and with the same model writing each entry little-endian. It takes about two seconds.

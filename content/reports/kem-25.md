@@ -296,3 +296,31 @@ NGCC_LONG=1 sh kem-25/reproduce_d3_wrap_recovery.sh
 ```
 
 The first script checks the cited lines, builds both trees and exact-product copies outside the tree, and pins honest ciphertexts that are rejected (about 2 minutes; the long run repeats the 30-million-product counts). The second checks its wrap test against the unmodified `poly_mont_mul` on near-boundary products, then for one pinned key per tree simulates 150 rejections of one slot, confirms each with `poly_mont_mul`, and requires all 16 secret coefficients of the slot; the same recovery on uniform samples that do not wrap must fail. It takes about a minute on eight cores; the long run hides 1,000 rejections of a slot among 16,000 (about 6 minutes).
+
+## kem-25-9: Pt2noise puts the parity block first, so a peer that follows Fig. 4 does not interoperate
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All twelve NEV parameter sets; reference implementation (one `sample.c`, identical in the twelve trees), run for all twelve; the AVX2, AArch64 and NEON `sample.c` keep the parity in block 0 (source)
+Discovery: Trivial
+Exploitation: None; an encapsulator or decapsulator whose Pt2noise follows Section 3.1 agrees with the submitted code on no shared secret; the noise distribution is unchanged
+Credit: Yamin Liu and Tianyuan Xie; reproduction in the archived code by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, while checking the NEV-AKE report of Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [NEV team's PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UZPNPPDYL5APZLO573LFHXX2ZLPVLZDE/), correction 6
+Follow-up source: [GitHub issue #231](https://github.com/ngcc-dev/ngcc-harness/issues/231)
+
+Pt2noise parses the random string as `s_0, …, s_{2kη−2}`, sets `s_{2kη−1} = M ⊕ (⊕_i s_i)`, and uses column j of the 2η × n bit array as the coins of coefficient `i·n/k + j` (§3.1 and Fig. 4, physical p. 14). The submitted `get_noisem_cbd*` write the KDF output to blocks 1 … 2kη−1 and the parity to block 0 (`sample.c:232–239`, and likewise in the other nine samplers). Decapsulation re-encrypts the decrypted message with `poly_get_noisem` (`owpke.c:137`; `:57` in the three `-c` sets) and compares (`cca.c:45–47`, `:88–90`). Decoding reads only the XOR of each column, so decryption succeeds and the comparison fails.
+
+With the KDF replaced by a buffer copy, we traced every bit of every block to its coefficient. Read in the partial-NTT storage order (§5.1, physical p. 22), code block b lands where Fig. 4 puts `s_b`, with one fixed bit order inside a block for all blocks, so each coefficient still draws its 2η coins from one column and the parity position is the only difference in the placement of the blocks. A copy of `sample.c` with the KDF output first and the parity last agreed with itself in 100 of 100 round trips and with the submitted code in 0 of 100 in each direction, at all twelve sets. The NEV team's 2026-10-01 post thanks Yamin Liu and Tianyuan Xie for privately reporting inconsistencies between the specification and the implementation, and its list of corrections includes moving the Pt2noise parity block "to the final block, as specified"; the revised code was not evaluated, and this entry concerns the Round 1 archive. No security consequence follows.
+
+Fix: In all ten samplers of every `sample.c`, write the KDF output first and the parity to the last block, then regenerate the KATs.
+
+### Reproducing
+
+```sh
+sh kem-25/reproduce_pt2noise_parity.sh
+NGCC_LONG=1 sh kem-25/reproduce_pt2noise_parity.sh
+```
+
+The script checks the ten samplers in the twelve reference trees, runs the layout probe, and links the submitted code with a parity-last copy. By default it runs NEV-C1-c, -R1, -D1 and -C3 with 20 round trips per pairing in about 10 seconds; `NGCC_LONG=1` runs all twelve sets with 100.

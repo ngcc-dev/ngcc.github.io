@@ -59,3 +59,57 @@ sh kem-22/reproduce_sampler_map.sh
 ```
 
 The witness compares the unmodified samplers with the Section 4 formulas on XOF streams built from the specification text, then cross-decapsulates between the submitted build and builds whose `D_A` or `D_s` follows Section 4. A build with the same replacements but the code's map is the control. About 30 seconds.
+
+## kem-22-3: Encryption and decryption pack the message and c_m components in ascending x-degree order
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Mithril-256 and -512, reference implementation; the optimized and additional trees' generic C path has the same loop (source only); Mithril-128 (ℓ = 1) is unaffected
+Discovery: Trivial
+Exploitation: None; an implementation that follows Section 4 agrees with the submitted code on no shared secret at Mithril-256 and -512; the distribution is unchanged
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #242](https://github.com/ngcc-dev/ngcc-harness/issues/242)
+
+Section 4 embeds the message in the ℓ top x-degrees of the ring element and fixes their order: "v_i = g_{k−1−i}. Thus the packed message and ciphertext components are serialized in descending x-degree order: the first R_{2,n} component is g_{k−1}(y), followed by g_{k−2}(y), …, g_{k−ℓ}(y)" (physical p. 21). Algorithm 1 adds message component i to `v′_i` and packs `c_m` in that order (Enc lines 5–6, physical p. 20). The reference `ring_mul_Awin_add_msg_pack_t` and `ring_mul_Awin_sub_cm_pack_msg` loop over degrees i = k − 1 down to k − ℓ and write slot `out = i − (k − ℓ)` with message block `out` (`arith/ring.c:127–142`, `:151–165`), so slot 0 holds degree k − ℓ: ascending order.
+
+We multiplied `b·s′` out by schoolbook in `(Z[y]/(yⁿ+1))[x]/(x^k − y − 2)` (eq. (7)) from the submitted key and coins and re-packed every `c_m` slot. At Mithril-256, slot 0 holds degree 7 and slot 1 degree 8, where the specification puts degree 8 first; at Mithril-512, slots 0–3 hold degrees 13–16. A build whose two loops write slot k − 1 − i agreed with the submitted build in 0 of 200 KEM sessions in each direction at Mithril-256 and -512, and in 200 of 200 at Mithril-128, where the two orders coincide; each build agreed with itself. The reporter notes that the team's later v1.2 source uses the specified order; that revision was not evaluated. No security consequence follows.
+
+Fix: Write slot k − 1 − i in both loops and regenerate the Mithril-256 and -512 KATs, or state the ascending order in Section 4.
+
+### Reproducing
+
+```sh
+sh kem-22/reproduce_component_order.sh
+```
+
+The script checks the two loops in the three reference trees, reports which x-degree each `c_m` slot of the submitted encryption holds, and cross-decapsulates 200 sessions per direction between the submitted build and a copy with the specified order, with Mithril-128 as the control. It takes about 8 seconds.
+
+## kem-22-4: A failed hash allocation leaves the previous session key in encapsulation
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Mithril-128, -256 and -512, reference (run) and optimized (same wrapper and call, by source) implementations; the Additional_Implementation trees use SHAKE, which does not allocate
+Discovery: Moderate
+Exploitation: If one hash allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #222](https://github.com/ngcc-dev/ngcc-harness/issues/222)
+
+`kem_enc` keeps the session key and the encryption coins in one uninitialised stack array `K_seedSp` (`kem.c:81`) and fills it with `RRLWR_KEM_HASH_G` (`:97`). That is a `void` wrapper whose last step is the contest `pseudoXOF` (`hash_domain.h:240–257`, `parameters.h:67–73`). When the helper's first allocation fails (`utils/auxfunc.c:486`), it returns without writing. `kem_enc` then encrypts under the stale `seedSp` (`:100`), copies the stale `K` into `ss` (`:103`) and returns 0 (`:108`). `kem_dec` uses the same wrappers; there a failure leads to rejection, or leaves the rejection key stale (`:147`, by source).
+
+In the witness one process encapsulates to Mallory and then to Bob with that allocation failing. Called again from the same place, `K_seedSp` still holds the previous call's values, so the key returned for Bob equals the key Mallory decapsulates from her own ciphertext, and Bob derives the implicit-rejection key. This held at all three levels with `-O2` and `-O0`, and at -256 and -512 with `-O3` and with the Makefile flags. Without the fault, or with the stack overwritten between the sessions, Mallory's key does not match.
+
+The failing allocation is a fixed-size buffer inside the contest helper, the reused value depends on the call sequence and the stack layout, and only the previous recipient holds it, hence Low.
+
+Fix: Make the `hash_domain.h` wrappers return the `pseudoXOF` status, check it in `kem_enc`, `kem_dec` and `pke_*`, and clear `ss` on failure.
+
+### Reproducing
+
+```sh
+sh kem-22/reproduce_stale_encaps_key.sh
+```
+
+The script checks the cited lines in the six SM3 trees and the SHAKE mapping of the Additional trees, builds the three reference trees with `malloc` wrapped, and requires Mallory to predict the Alice–Bob key in the faulted run only. It takes about 5 seconds.

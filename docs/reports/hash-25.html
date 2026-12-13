@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: TaiChi (hash-25)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -65,6 +65,27 @@
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh hash-25/reproduce_leak.sh
 </code></pre>
+<h2 class="issue-heading" id="hash-25-3-declared-lengths-within-one-rate-of-264-wrap-the-padded-buffer-size-in-the-reference-implementation">hash-25-3: Declared lengths within one rate of 2^64 wrap the padded-buffer size in the reference implementation</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>TaiChi-512, -768 and -1024 reference implementation; the optimized <code>op-res</code> trees do not form the sum, and the <code>op-per</code> trees form it but use it only after absorbing every full block of the declared message</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>AddressSanitizer reports a memcpy of about 2^61 bytes into a zero-byte or one-rate allocation only when the caller declares a message within one rate of 2^64 bits that it does not supply; such a message cannot be held in memory</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/209">GitHub issue #209</a></p>
+<p><code>TaiChi_Hash</code> sizes its padded buffer as <code>(msg_len_bits + 2 + RATE_BITS − 1) / RATE_BITS · RATE_BYTES</code> in <code>unsigned long long</code> without an overflow check (<code>CryptHash_AlgorithmInstance.c:244</code>), allocates it (<code>:246</code>), and <code>TaiChi_Padding</code> copies <code>msg_len_bits / 8</code> message bytes into it (<code>:164</code>). With rates of 1,408, 1,152 and 896 bits for TaiChi-512, -768 and -1024, the sum wraps for every declared length from 2^64 − RATE_BITS − 1 to 2^64 − 1 bits. The block is then 0 bytes, or one rate (176, 144 or 112 bytes) at 2^64 − 1, and <code>memcpy</code> copies about 2^61 bytes into it. One length lower the sum does not wrap and the 2^61-byte allocation fails. The specification hashes any M ∈ {0,1}* (physical p. 7), and the call accepts 2^64 − 1 bits, but such a message cannot be held in memory, so only a caller that declares a length it does not supply reaches this.</p>
+<p>Under AddressSanitizer, a 4 KiB buffer declared as 2^64 − RATE_BITS − 1, 2^64 − 8 and 2^64 − 1 bits gave a copy past a zero-size or one-rate block at the cited <code>memcpy</code> in all three instances; one length below the range and a 32,768-bit message gave no report. A plain GCC 15 <code>-O2</code> build aborts with "buffer overflow detected" under the distribution's default <code>_FORTIFY_SOURCE</code> and ends in SIGSEGV without it.</p>
+<p>Fix: Return an error when <code>msg_len_bits &gt; UINT64_MAX − RATE_BITS − 1</code>, or stream the message as the optimized implementation does.</p>
+<h3 id="reproducing_2">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-25/reproduce_length_wrap.sh
+</code></pre>
+<p>The witness builds the three reference instances with AddressSanitizer, and requires the copy past a zero-size block at the first length of the range and at 2^64 − 8, the copy past a one-rate block at 2^64 − 1, and no report one length below the range or for a 32,768-bit message. It takes about 2 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

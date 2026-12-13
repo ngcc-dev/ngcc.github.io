@@ -303,3 +303,32 @@ sh kem-26/reproduce_cold_decode.sh
 ```
 
 The script checks the `gf_init` call sites in all eight trees, builds reference NSS-HQC-128 and -256 with the Makefile flags, decodes constructed words at and below the radius in fresh and warmed processes, and replays the three pinned NSS-HQC-256 encapsulations and two neighbours. It takes about 10 seconds.
+
+## kem-26-11: The API wrapper returns a decapsulation-failure code on implicit rejection
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: NSS-HQC-128, -256, -384 and -512; `nss_hqc_dec` and the `kem_dec` wrapper of all eight reference and optimized trees (identical files)
+Discovery: Trivial
+Exploitation: Ciphertext-validity oracle through the public return value; no standalone IND-CCA break demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #214](https://github.com/ngcc-dev/ngcc-harness/issues/214)
+
+The rejection secret σ "is used exclusively in the KEM layer for implicit rejection", so that invalid ciphertexts yield a pseudorandom key "rather than returning ⊥" (§2.8, physical p. 17). Algorithm 6 returns only `K′ ← CTSelect(b_ok, K_acc, K_rej)` (§2.9.3, physical p. 23), and the text adds that this keeps decoding failures and re-encryption mismatches from serving as an oracle (physical p. 24). `nss_hqc_dec` computes both keys and selects in constant time (`nss_hqc_core.c:1049–1055`), then executes `return ok ? NSS_OK : NSS_ERR_DECAP;` with `NSS_ERR_DECAP` equal to −1 (`:1057`, `:22`). `kem_dec` returns that value (`KEM_AlgorithmInstance.c:55`), and the built-in self-test requires it for tampered ciphertexts (`nss_hqc_core.c:1147`). All eight trees ship the same two files.
+
+A modified ciphertext of the correct size therefore reports its invalidity through the return value. In all eight trees, a one-bit change at the first, middle or last byte of an honest ciphertext made `kem_dec` return −1 after writing a deterministic key that differs from the encapsulated one; two honest ciphertexts returned 0 with their encapsulated keys.
+
+Explicit-rejection transforms can be secure, so the status alone is not an IND-CCA break; the finding is that the submitted API exposes the branch that the specified transform keeps implicit.
+
+Fix: Return 0 after every decapsulation of a correctly sized ciphertext, reserve negative codes for API errors, and update the self-test.
+
+### Reproducing
+
+```sh
+sh kem-26/reproduce_rejection_status.sh
+NGCC_LONG=1 sh kem-26/reproduce_rejection_status.sh
+```
+
+The script checks the cited lines in all eight trees, builds the four reference sets with the submitted flags (`-std=c99 -O2`) and decapsulates an honest ciphertext, a second honest ciphertext and the first with one bit flipped at three positions. It takes about 15 seconds; `NGCC_LONG=1` adds the four optimized trees (about 30 seconds).

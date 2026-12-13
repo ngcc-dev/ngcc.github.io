@@ -138,17 +138,18 @@ sh kex-01/reproduce_avx2_rej_uniform.sh
 
 For the 128- and 256-bit sets the script checks the cited lines and builds the DKE core of the optimized tree with AddressSanitizer. It runs 400 key generations and requires the 16-byte read past `buf`. A copy with a 16-byte larger `buf` must be clean and give the same public keys. The script calls `DKE_CPA_keygen_derand`, which `DKE_CCA_keygen_derand` uses; the KEX wrappers are not built. It takes about 35 seconds.
 
-## kex-01-6: ADKEX-512 returns an unwritten session-key buffer when its KDF fails
+## kex-01-6: ADKEX returns an unwritten session-key buffer when its KDF fails and stale-stack keys when its seed expansion fails
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: ADKEX-512 reference, optimized and AArch64 NEON implementations (identical source); ADKEX-128 and ADKEX-256 are not affected
+Affected: ADKEX-128, -256 and -512 reference, optimized and AArch64 NEON implementations (identical source; key generation run on the reference) and the Cortex-M4 trees' `adkex_derand.c` functions (same code by source; no KEX API); the KDF path affects ADKEX-512 only
 Discovery: Moderate
-Exploitation: If one allocation inside the KDF fails, `kex_derive_ss_a` or `kex_derive_ss_b` returns 0 with a 64-byte key equal to the caller's prior buffer contents; no way to force the failure is shown
+Exploitation: If one allocation inside the KDF fails, `kex_derive_ss_a` or `kex_derive_ss_b` returns 0 with a 64-byte key equal to the caller's prior buffer contents; no way to force the failure is shown; if the seed-expansion allocation fails in `kex_init_b` or `kex_generate_pass1_msg_a`, the call returns its normal code with the DRNG coins published as rho and the static or ephemeral secret sampled from an unwritten noise seed
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-05
 Original source: [GitHub issue #85](https://github.com/ngcc-dev/ngcc-harness/issues/85)
+Follow-up source: [GitHub issue #217](https://github.com/ngcc-dev/ngcc-harness/issues/217)
 
 At ADKEX-512 the session-key KDF is the contest's `pseudoXOF` (`ADKEX_parameters.h:85–89`), which returns an error without writing its output when either of its two allocations fails (`auxfunc.c:486–498`). `ADKEX_derive_ss_a` and `ADKEX_derive_ss_b` are `void` and discard that status (`adkex_derand.c:99, 108`). `kex_derive_ss_a` and `kex_derive_ss_b` then set the key length to 64 bytes and return 0 (`KEX_AlgorithmInstance.c:131–133, 147–149`). ADKEX-128 and ADKEX-256 use a 256-bit `sm3hash`, which does not allocate.
 
@@ -156,15 +157,20 @@ Failing the KDF's 196-byte message copy or its 95-byte output buffer once made b
 
 The transcript hash (`adkex_derand.c:25`) drops the same status. Its failure leaves `T` unwritten, but the session key then still depends on `ss_e` and `ss_s`, so by source the effect is a key mismatch.
 
-Fix: Return the `pseudoXOF` status from `adkex_transcript`, `ADKEX_derive_ss_a` and `ADKEX_derive_ss_b`, clear the output on failure, and return an error from `kex_generate_pass2_msg_b` and `kex_derive_ss_*`.
+Extended on 2026-12-12: key generation expands its coins in place with `dke_hash_g`, a `void` wrapper around the contest `pseudoXOF` (`adkex_derand.c:35`, `:49`; `dke_hash.c:45–50`), at all three levels. When the helper's first allocation fails in `kex_init_b` or `kex_generate_pass1_msg_a`, rho in the published static key or in `m1` is the raw DRNG coins and the noise seed σ is never written, so the static or ephemeral secret comes from stale stack. In 8 of 8 fresh processes per call and set, status codes were unchanged, the coins appeared at rho's offset in `pk_B` or `m1`, and sessions agreed. Between processes 31, 31 and 52 σ bytes of the static key and 9, 9 and 41 of the ephemeral key varied. At -128 and -256 the ephemeral σ was 23 zero bytes followed by 9 varying bytes, and 9 bytes of the static σ were copies of the published coins. The session key also needs `ss_s` from B's static key, so a recovered ephemeral key alone does not give it; no search was run.
+
+Fix: Return the `pseudoXOF` status from `dke_hash_g`, `adkex_transcript`, `ADKEX_derive_ss_a` and `ADKEX_derive_ss_b`, clear the output on failure, and return an error from `kex_init_b`, `kex_generate_pass1_msg_a`, `kex_generate_pass2_msg_b` and `kex_derive_ss_*`.
 
 ### Reproducing
 
 ```sh
 sh kex-01/reproduce_kdf_alloc_failure.sh
+sh kex-01/reproduce_keygen_hash_g.sh
 ```
 
 The witness checks the cited lines in the three ADKEX-512 trees, builds the reference with the Makefile's sources and `malloc` wrapped, fails each KDF allocation once, and compares with unfaulted controls. ADKEX-128, whose `kex_derive_ss_b` makes no allocation, is the negative control. It takes about 5 seconds.
+
+The second script fails the seed-expansion allocation in `kex_init_b` and in `kex_generate_pass1_msg_a` in 8 fresh processes per call and set, and requires the coins in the published key, unchanged status codes and agreeing session keys, with an unfaulted control; about 4 seconds.
 
 ## kex-01-7: Initiator state is not erased after key derivation, although Figure 1 requires it
 

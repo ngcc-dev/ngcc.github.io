@@ -43,9 +43,9 @@ Layer: Design
 Affected: Lore-L3 and Lore-L4 SHAKE and SM3 reference, AVX and NEON implementations
 Discovery: Trivial
 Exploitation: The 32-byte shared secret directly misses the 384- and 512-bit NGCC output-length targets; offline public-key seed search costs at most 2^256 trials, and so does the key of one captured ciphertext, through H(m)
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; encapsulation-side search by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; independently reported earlier by Make (Ke Ma); encapsulation-side search by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
 Date: 2026-10-06
-Follow-up source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 17
+Follow-up source: [Make's 2026-10-06 PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/4RWZOPBSIS36MSN5LHFQV676DD6NNWQN/), posted before this entry was filed; [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 17
 
 The submitted §3.5 (physical p. 22) openly uses 256-bit SHAKE/SM3 constructions as *temporary references* for the 384- and 512-bit sets. All twelve higher-level source trees fix `LORE_SYMBYTES=32` for hashes, seeds and shared secrets (for example `Implementations and Test_Vectors/Implementations/Reference_Implementation/Lore-SM3/Lore-L4/params.h:18`); encapsulation outputs only that many bytes (the same tree's `kem.c:118–139`, with matching paths in the other trees). The NGCC Submission Requirements §2(2) require the encapsulated key to be at least as long as its security level. Thus both submitted high-level KEM outputs miss a direct call requirement, independent of the lattice estimates.
 
@@ -113,3 +113,166 @@ sh kem-19/reproduce_bch_init_failure.sh
 ```
 
 The script checks the initialisation code in all 18 BCH trees, builds the three reference Lore-SM3 BCH trees with the Makefile flags, injects the failure only in the sending process, and compares the recipients' keys with a control run. It takes about 20 seconds.
+
+## kem-19-5: Decapsulation stores and multiplies at the secret positions of s
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Lore-L1 to -L4, SHAKE and SM3; reference, AVX and NEON implementations (all 24 trees by source); memcheck run on the eight reference sets
+Discovery: Trivial
+Exploitation: Local cache or address trace of the long-term secret's support on every decapsulation; no key recovery demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #218](https://github.com/ngcc-dev/ngcc-harness/issues/218)
+
+Lore keeps the T-ring part of the secret `s` in sparse form, as `pos[]`, `val[]` and `n_coeffs` per polynomial (`poly.h:42–44`), and every decapsulation turns it back into memory accesses at those positions. `unpack_sk` writes `t_poly.coeffs[pos[j]] = val[j]` (`indcpa.c:217–218`, Lore-SHAKE/Lore-L1 reference; the same at every level). At Lore-L1, `indcpa_dec` multiplies by `s` with `poly_sparse_mul_modt` (`polyvec.c:175–178`), which adds a 512-entry row into `c_tmp[degree + j]` with `degree = pos[i]` (`poly.c:122–133`). At Lore-L2 to -L4, `poly_from_sparse` writes `r->coeffs[s->pos[i]]` before the Toom–Cook product (`poly.c:63–67`, called from `polyvec.c:186, 192`). For two or more polynomials, `n_coeffs` also sets a loop bound and a `memcpy` length (`indcpa.c:193–195, 217`).
+
+With the secret key marked undefined, Valgrind memcheck on builds with the Makefile's `-O3 -fomit-frame-pointer` reports secret-dependent addresses in `unpack_sk` (`indcpa.c:218`) at all eight reference sets, in `poly_sparse_mul_modt` (`poly.c:132`) at Lore-L1, and in `poly_from_sparse` (`poly.c:66`) at Lore-L2 to -L4, for an honest and a tampered ciphertext. The same run with nothing marked secret reports none. The pattern is fixed per key and repeats on every call, so the observer is a local cache or address tracer. No channel was measured and nothing was recovered.
+
+Fix: Expand the T-part with a fixed-address scan (for each of the n slots, select `val[j]` with a mask when `pos[j]` equals the slot), or store it densely, and use the dense product at Lore-L1 as well.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_sparse_secret_ct.sh
+NGCC_LONG=1 sh kem-19/reproduce_sparse_secret_ct.sh
+```
+
+The script checks the cited lines in all 24 trees, builds Lore-SHAKE-L1 and -L2 with the Makefile flags, runs memcheck with the secret key marked undefined and requires the reports above, with an unmarked control that reports none. It takes about 7 seconds; `NGCC_LONG=1` runs all eight reference sets in about 30 seconds.
+
+## kem-19-6: The fixed-weight sampler rejects and indexes on secret coins
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Lore-L1 to -L4, SHAKE and SM3; reference, AVX and NEON implementations (`sampler.c` identical in all 24 trees); key generation, encapsulation and decapsulation's re-encryption; memcheck run on the eight reference sets
+Discovery: Moderate
+Exploitation: Local branch or cache trace of the coins of key generation and encapsulation, and of the re-encryption of an attacker-chosen ciphertext; no recovery demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #218](https://github.com/ngcc-dev/ngcc-harness/issues/218)
+
+The specification selects the positions and values of the fixed-weight secrets with "a constant-time algorithm (e.g., based on rejection sampling or a fixed-weight encoding)" (expandS, physical p. 22). `sample_fixed_weight` is a Fisher–Yates shuffle with rejection. It draws 16-bit values until `(uint16_t)m >= current_len` (`sampler.c:58–69`), reads and swaps `positions[choice_idx]` (`:74`, `:77`) and writes `coeffs[local_pos]` (`:88–93`), all from PRF output of its seed. It samples `s` in key generation (`indcpa.c:378`) and `s′` in encryption (`:459`). Decapsulation re-encrypts with coins `G(H(μ′) ‖ H(pk))` of the decrypted message (`kem.c:198–205`), so for a tampered ciphertext the pattern depends on the private decryption. The positions of `s′` then address the sparse product in `indcpa_enc` in the same way as the secret key's positions do in decryption.
+
+With the secret key marked undefined, memcheck at the Makefile flags reports the rejection branch (`sampler.c:69`) and the coin-indexed load (`:74`) inside `kem_dec`, from `indcpa_enc` (`indcpa.c:459`) in `crypto_kem_dec` (`kem.c:205`), at all eight reference sets, for an honest and a tampered ciphertext; an unmarked run reports none. A sampler call expects about 0.7 rejections at Lore-L1 and 27.5 at Lore-L4. A rejection costs a few instructions, so the observer is a local branch or cache tracer. No timing channel was measured and nothing was recovered.
+
+Fix: Use a fixed-work fixed-weight sampler, for example a constant-time sort of values tagged with the coefficient pattern, or draw a fixed surplus and select with masks.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_sparse_secret_ct.sh
+```
+
+The same script requires the two sampler reports in `kem_dec` and the clean unmarked control; `NGCC_LONG=1` covers all eight reference sets.
+
+## kem-19-7: Secret-key unpacking branches on bytes equal to 0xFF
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Lore-L1 to -L4, SHAKE and SM3; reference, AVX and NEON implementations (all 24 trees by source); memcheck run on the eight reference sets
+Discovery: Trivial
+Exploitation: Local branch or cache trace of which NTT-domain coefficients of the long-term secret equal 255 or 256, on every decapsulation; no recovery demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #218](https://github.com/ngcc-dev/ngcc-harness/issues/218)
+
+The secret key stores the q-part of `s` (q = 257, NTT domain) as one byte per coefficient: 0xFF marks 255 or 256, and the distinguishing bit goes to an overflow stream (`lore_poly_pack_q_split`, `poly.c:861–887` in Lore-SHAKE-L1 and -L2; the `poly.c` lines are one earlier in the SM3 trees and two earlier in Lore-SHAKE-L3 and -L4). On every decapsulation, `unpack_sk` (`indcpa.c:213`) calls `lore_poly_unpack_q_split`, which tests `if (byte == 0xFF)` for each coefficient and then reads `overflow_buf[*overflow_bit_pos / 8]` at a position counted from the earlier escapes (`poly.c:902–911`).
+
+With the secret key marked undefined, memcheck at the Makefile flags reports the branch (`poly.c:905`) inside `kem_dec` at all eight reference sets; an unmarked run reports none. A branch tracer learns the positions of the escaped coefficients, about 2·n/257 per polynomial, and the overflow read reveals how many came before. The pattern is fixed per key. No channel was measured and nothing was recovered.
+
+Fix: Store nine bits per coefficient, or unpack with masks and a masked prefix count of escapes.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_sparse_secret_ct.sh
+```
+
+The same script requires the branch report and the clean control; `NGCC_LONG=1` covers all eight reference sets.
+
+## kem-19-8: A failed allocation in Lore's SM3 XOF makes key generation return one fixed key pair
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: Lore-128, -256, -384 and -512 with the SM3 backend in the reference, AVX and NEON trees (identical `sm3_xof.c`; reference and AVX run, NEON by source); the SHAKE trees do not allocate
+Discovery: Moderate
+Exploitation: If Lore's own 33-byte allocation fails during key generation, `kem_keygen` returns 0 with a working key pair that is the same for every DRBG seed, so anyone who builds that key pair reads every session sent to it; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #191](https://github.com/ngcc-dev/ngcc-harness/issues/191)
+
+Algorithm 7 derives `(seedA, seed_sk) ← H_gen(seed)` from a fresh seed (physical p. 18). In the SM3 trees `H_gen` is `sm3_xof256` (`indcpa.c:374`). It copies its input into a buffer from Lore's own `malloc(inlen + 1)` to prepend a domain tag (`sm3_xof.c:39–44`), and when that allocation fails it writes zeros to its output and returns `void` (`:102–106`). `crypto_kem_keypair_derand` returns 0 unconditionally (`kem.c:60–74`), so the status check in `kem_keygen` (`KEM_AlgorithmInstance.c:70–73`) never fires. With `seedA` and the noise seed both zero, the key pair is KeyGen with zero seeds: one constant per level, recognisable by the 32 zero bytes at the start of the public key. Only the rejection seed `z` still comes from the DRBG.
+
+We built the four reference Lore-SM3 trees with the Makefile flags (`-O3 -fomit-frame-pointer`, API_PKC DRNG) and made the first allocation of `kem_keygen`, the 33-byte tag buffer, fail. At every level two DRBG seeds gave the same public key and secret part. In 5 of 5 sessions a third party that ran its own faulted key generation from an unrelated seed decapsulated the key an unfaulted sender had encapsulated to the victim; with an unfaulted victim it never did. AVX Lore-128 and -512 builds behaved the same. A failed noise-PRF buffer makes the sampler abort instead, and a failed matrix-XOF buffer gives keys that are not public.
+
+The allocation is Lore's own and fixed in size, and the attacker does not choose when it fails. The resulting key, however, is exposed for good, hence High. The heap copy is needless: every input has a compile-time bound, so a stack buffer of that size works.
+
+Fix: Make `sm3_xof256` and the XOF squeeze return a status and propagate it to `kem_keygen`, or build the tagged input without the heap copy; never emit zeros in place of an error.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_sm3_alloc_failure.sh xof
+```
+
+The script checks the cited lines in the 12 SM3 trees, builds the four reference Lore-SM3 trees with the Makefile flags and `malloc` wrapped, and runs the third-party decapsulation with an unfaulted-victim control. It takes about 10 seconds.
+
+## kem-19-9: Lore's `sm3_kdf` ignores the helper status, so a failed allocation leaves the session key unwritten or stale
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Lore-128, -256, -384 and -512 reference Lore-SM3 trees (run); the AVX and NEON SM3 trees only when built without their default `LORE_USE_AVX2_SM3`/`LORE_USE_NEON_SM3` option, whose `pseudoXOF` does not allocate
+Discovery: Moderate
+Exploitation: If one fixed-size allocation in the contest `pseudoXOF` fails, `kem_enc` returns 0 with the caller's unwritten key buffer, and `kem_dec` returns 0 with stale stack bytes as the rejection key or with a wrong key for an honest ciphertext; no use by an outsider is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #220](https://github.com/ngcc-dev/ngcc-harness/issues/220)
+
+`sm3_kdf` is a `void` wrapper that casts away the status of the contest `pseudoXOF` (`sm3.c:9–15`). The helper returns before writing its output when one of its two fixed-size allocations fails (`auxfunc.c:500`, `:507`). `crypto_kem_enc_derand` writes the shared secret straight into the caller's buffer (`kem.c:137`; this and the `kem.c` lines below are one later at L2–L4). `crypto_kem_dec` derives the rejection key and the success key into uninitialised stack arrays (`:215`, `:229`) and returns 0 (`:242`). The checks in `KEM_AlgorithmInstance.c:102–106` and `:131–137` therefore never fire.
+
+In the four reference trees (Makefile flags, `malloc` wrapped), a failure in the final encapsulation KDF returned 0 with the honest ciphertext and the caller's 0xA5 sentinel left in `ss`. A failure in the rejection KDF returned 0 with exactly the byte we had painted on the stack, and a failure in the success KDF returned 0 with a key that differs from the encapsulated one. In key generation the same failure inside `sm3_xof256` leaves the seed buffer unwritten; the resulting keys changed with the DRBG seed.
+
+Every failing allocation is a fixed-size buffer in the contest helper, and each result serves only the caller's own buffer, stale stack data, or nobody, hence Low.
+
+Fix: Make `sm3_kdf` and `sm3` return the helper status, check it at the three KDF calls and in `tagged_xof`, clear `ss` and return an error.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_sm3_alloc_failure.sh kdf
+```
+
+The script fails the allocation inside one chosen `pseudoXOF` call of `kem_enc` or `kem_dec` in the four reference trees and compares the results with unfaulted controls.
+
+## kem-19-10: Theorem 4.3's ciphertext hybrid needs Cv, which shares the CRT-MLWR secret of Cu
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: All Lore parameter sets (Lore-L1 to -L4); Theorem 4.3's Game G3 to G4 and G4 to G5 transitions
+Discovery: Moderate
+Exploitation: The IND-CPA bound does not follow from Definition 2.8 and MLWE as stated; no distinguisher or key recovery demonstrated
+Credit: Make (Ke Ma)
+Date: 2026-12-12
+Original source: [Make's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/4RWZOPBSIS36MSN5LHFQV676DD6NNWQN/), question 2
+
+Algorithm 11 (physical p. 20) computes Cu = (A^T s′ mod q, A^T s′ mod t) and Cv = b′_q^T s′ + Encode(µ) + e″ from one secret s′; the reference encryption uses one `sp_crt` for both (`Lore-SM3/Lore-L1/indcpa.c:466` and `:493`). Theorem 4.3 (pp. 24–25) replaces Cu by uniform values in Game G4 "under the same CRT MLWR assumption applied to Cu", charging Adv^{CRT-MLWR}_{n,t,q,k,k,χ}(B3). Only then does it replace Cv in G5 by MLWE.
+
+A reduction B3 that receives a Definition 2.8 sample (A^T, C′u) for an unknown s′ (p. 11) must still give the adversary the challenge's Cv, which depends on s′ through b′^T s′. It cannot compute Cv, and a Cv built from another secret has a different joint distribution with Cu; in a toy instance the statistical distance is 0.34. The usual argument treats [A^T; b′^T] as one (k+1)×k instance, but here the last row carries additive noise e″ and Cv compression rather than CRT rounding. That is an instance of neither Definition 2.8 nor standard MLWE, so the theorem rests on a joint assumption that the specification does not state, and §4.3's estimates are not shown to cover it.
+
+This is a gap in the stated reduction, not evidence that Lore ciphertexts are distinguishable.
+
+Fix: State the joint (k+1)-row assumption that the hybrid needs and argue its hardness at the submitted parameters, or replace Cu and Cv in one step under that assumption.
+
+### Reproducing
+
+```sh
+python3 kem-19/reproduce_cpa_hybrid_gap.py
+```
+
+The certificate checks Theorem 4.3, Games G4 and G5, Definition 2.8 and Algorithm 11 in the frozen specification and the shared secret in the reference encryption, then enumerates a toy instance. It is not a Lore attack and runs in under a second.

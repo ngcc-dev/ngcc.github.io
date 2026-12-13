@@ -242,25 +242,30 @@ sh sign-22/reproduce_challenge_space.sh
 
 The witness checks the sampler and τ in all sixteen trees, requires 20,000 sampled challenges per tree to be binary of weight exactly τ, and runs the toy forgery with an unmodified τ = 23 control.
 
-## sign-22-9: Verification ignores the public-key length and over-reads a short key
+## sign-22-9: The signature API ignores declared key lengths and over-reads short keys
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
 Affected: Rhyme-SM3 and Rhyme-SHAKE at all four levels; reference and optimized implementations
 Discovery: Trivial
-Exploitation: A caller-supplied public key shorter than its declared length is read out of bounds; no disclosure shown
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: A caller-supplied public or secret key shorter than its declared length is read out of bounds; no disclosure shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; secret-key extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-19
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/AMCVNVCBAMYAOWTK23BPEA5Y45V4GRA2/)
+Follow-up source: [GitHub issue #236](https://github.com/ngcc-dev/ngcc-harness/issues/236)
 
 `sig_verify` discards `pk_len_bytes` (`SIG_AlgorithmInstance.c:62`, identical in all sixteen trees). Once the signature decodes and passes the norm checks (`sign.c:491–502`), `crypto_sign_verify` unpacks the public key (`:504`), copying 32 bytes (`packing.c:40`) and bit-reading the rest of `CRYPTO_PUBLICKEYBYTES` (`:44`), and later absorbs the full length again (`sign.c:509`). Under AddressSanitizer, with a well-formed signature that needs no key, a 16-byte heap public key gave a 32-byte read past its end at `packing.c:40`, and a key one byte short gave a heap-buffer-overflow at `packing.c:44`, in every tree. Full-length keys ran cleanly. Callers that pass complete keys are unaffected.
+
+Extended on 2026-12-12: `sig_sign` discards `sk_len_bytes` the same way (`SIG_AlgorithmInstance.c:51`, all sixteen trees). `crypto_sign_signature` unpacks the fixed `CRYPTO_SECRETKEYBYTES` layout (`sign.c:286`, `packing.c:62–75`), ending with the 32-byte PRF key at `:74`. A secret key one byte short, in a heap buffer of exactly the declared length, is read past its end at `packing.c:74` from `sig_sign` in every tree; full-length keys sign and verify cleanly. The secret key is the key owner's own input.
 
 ### Reproducing
 
 ```sh
 sh sign-22/reproduce_short_pk.sh
 ```
+
+It also checks a one-byte-short secret key in every tree; it builds all sixteen trees and takes about 80 seconds.
 
 ## sign-22-10: Rhyme-SM3 leaks its XOF buffers on every verification
 
@@ -309,3 +314,30 @@ NGCC_LONG=1 sh sign-22/reproduce_concurrent_signing.sh
 ```
 
 The witness checks the cached arrays in all 16 trees, builds Rhyme-SM3-128 with the reference flags, and runs 100 two-thread rounds with single-thread and per-call-array controls. Key A's holder then recovers key B from its own failing signatures and signs under pk_B. It takes 25–75 seconds; `NGCC_LONG=1` adds Rhyme-SM3-384, about 3.5 minutes in all.
+
+## sign-22-12: Concurrent first verifications race on the lazily built rANS tables and reject honest signatures
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Rhyme-SM3 and Rhyme-SHAKE, all four levels, reference and optimized implementations (one `src/encoding.c`); run for reference Rhyme-SM3-128, -512 and Rhyme-SHAKE-128 and optimized Rhyme-SHAKE-128
+Discovery: Trivial
+Exploitation: Honest signatures are rejected when several threads make the first verifications in a process; later calls are unaffected and nothing wrong is accepted
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #235](https://github.com/ngcc-dev/ngcc-harness/issues/235)
+
+`crypto_sign_verify` calls `rhyme_encoding_init` (`src/sign.c:481`). That function returns if the plain `int` flag `tables_ready` is set, and otherwise builds both rANS tables and then sets the flag (`src/encoding.c:32,50–52`). `build_one` points the table's `lut` at a fresh 128 KiB `malloc` buffer before filling it (`:35–40`), and `decode_z` reads `T->lut[slot]` (`:183`). When two threads make the first verifications, one can swap in an unfilled buffer while the other, already past the flag, decodes through it. z then decodes wrongly and the challenge check fails. Each extra build also leaks a table.
+
+With the reference Makefile flags (GCC 15.2, `-O3`) and a fresh process per trial, two threads rejected 29–72 of 400–600 honest first verifications at Rhyme-SM3-128, and eight threads 611–1,413 of 1,600–2,400. With eight threads, Rhyme-SM3-512 rejected 361–433 of 1,600, Rhyme-SHAKE-128 676–1,101, and the optimized Rhyme-SHAKE-128 702. One thread never rejected, and no process crashed. The ICCS API does not promise thread safety.
+
+Fix: Build the tables once under `pthread_once`, or ship them as constant tables, and publish the flag only after `lut` is filled.
+
+### Reproducing
+
+```sh
+sh sign-22/reproduce_first_verify_race.sh
+NGCC_LONG=1 sh sign-22/reproduce_first_verify_race.sh
+```
+
+The witness checks the flag and the table build in all 16 trees, builds reference Rhyme-SM3-128 with its Makefile flags, and runs 200 fresh-process trials each with one, two and eight verifying threads. It takes about 5 seconds; `NGCC_LONG=1` adds Rhyme-SM3-512 and Rhyme-SHAKE-128 (about 20 seconds).

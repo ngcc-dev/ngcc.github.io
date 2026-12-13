@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: uHash (hash-05)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -147,6 +147,27 @@
 <pre><code class="language-sh">sh hash-05/reproduce_long_message_collision.sh
 </code></pre>
 <p>The long messages are sparse <code>MAP_NORESERVE</code> mappings; the witness takes a few seconds.</p>
+<h2 class="issue-heading" id="hash-05-7-the-final-iteration-key-counters-are-j14-one-less-than-the-specified-j15">hash-05-7: The final-iteration key counters are j+14, one less than the specified j+15</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>uHash-512, -768 and -1024; specification Algorithm 1 and §1.2.5 against §8; reference implementation</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>An implementation that follows Algorithm 1 computes a different digest for every message and reproduces none of the KATs or the §8 examples; the counters stay distinct and nonzero, and no security consequence was identified</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Follow-up source: <a href="https://cryptverify-ngcc.github.io/">Yang et al.'s revised CryptVerify report, item cv-0252556ba2</a> (<a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/OROKGTVREGTRN7RVWQLZLRY6TYLDLNGV/">announcement</a>)</p>
+<p>uHash separates the final iteration from the others only by counters XORed into the key. Algorithm 1 line 14 (physical p. 4) and §1.2.5 (p. 6) key branch j = 1, …, b with <code>K_l ⊕ (j+15)</code>, that is 16, 17, …, 15+b; the plaintext of branch j carries <code>j − 1</code>. The reference directories share one source file, which XORs 15, 16, …, 14+b into the last key byte: uHash-512 uses <code>^ 0x0f</code> (15), then <code>^ 0x1f</code>, giving 16 (<code>CryptHash_AlgorithmInstance.c:578,586</code>); uHash-768 uses 15, 16 and 17 (<code>:749,761,763</code>); uHash-1024 uses 15 to 18 (<code>:962–969</code>). The plaintext counters 0, …, b−1 agree. The specification does not say where the counter lands in the 1024-bit key; the code uses the last byte.</p>
+<p>As shipped, each instance reproduces all 4,097 KAT_2_12 vectors. §8 Example 1 (physical p. 33, the empty uHash-512 message, <code>54DEDA01…</code>) is the code's output. With only the nine counter constants raised by one, each instance reproduces none. The specification's own test vectors therefore follow the code.</p>
+<p>Fix: Print <code>K_l ⊕ (j+14)</code> in Algorithm 1 and §1.2.5, and state which key byte receives the counter.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-05/reproduce_final_tweak.sh
+</code></pre>
+<p>The script regenerates the three KAT_2_12 files with the submitted generator and checks them against <code>hash-05/kat.sha256</code>. It then compares the shipped build with one using the counters j+15 on every vector. It takes about 12 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

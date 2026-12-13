@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: PolarLAC (kem-30)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -117,6 +117,28 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh kem-30/reproduce_light_selector.sh
 </code></pre>
+<h2 class="issue-heading" id="kem-30-5-failed-xof-allocations-make-polarlacs-key-generation-encapsulation-and-decapsulation-return-wrong-results-with-success">kem-30-5: Failed XOF allocations make PolarLAC&#x27;s key generation, encapsulation and decapsulation return wrong results with success</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>PolarLAC-128, -256, -512, -512* and -Light, reference and optimized x86 implementations with the default SM3 backend (<code>-DBIT_USE_SHAKE=0</code>); the SHAKE backend does not allocate</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation in the contest <code>pseudoXOF</code> fails, <code>kem_keygen</code> returns 0 with a working key pair other than the specified one, <code>kem_enc</code> returns 0 with a ciphertext its recipient decapsulates to another key, or <code>kem_dec</code> returns 0 with a wrong key for an honest ciphertext; no use by an outsider is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/226">GitHub issue #226</a></p>
+<p><code>PKE_KeyGen</code> expands its seed with <code>bit_xof</code> and ignores the result (<code>pke.c:114</code>; optimized <code>bit_xof_bytes</code>, <code>:148</code>). It then copies the public seed and <code>seed_se</code> out of the unwritten <code>expanded</code> buffer (<code>:115–116</code>). The matrix and ternary samplers decode their buffers after an unchecked <code>bit_xof128_stream_squeeze</code> (<code>sample.c:39</code>, <code>:58</code>), and <code>PKE_Encrypt</code> and <code>PKE_Decrypt</code> return <code>void</code>. In the SM3 backend both calls reach the contest <code>pseudoXOF</code>, which returns before writing when one of its two fixed-size allocations fails (<code>auxfunc.c:486</code>, <code>:493</code>). <code>kem_keygen</code>, <code>kem_enc</code> and <code>kem_dec</code> check the DRBG and their own KDF calls (<code>KEM_AlgorithmInstance.c:112–223</code>) but not the PKE, and return 0.</p>
+<p>In all ten trees one failed allocation gave rc 0 in each operation. The seed-expansion failure gave a working key pair that differs from the one the same DRBG output produces; a noise-XOF failure in encapsulation gave a ciphertext its recipient decapsulated to another key; the same failure during decapsulation's re-encryption gave a wrong key for the honest ciphertext. Unfaulted controls agreed. Over 30 fresh processes per reference set, 61 of the 64 bytes of the faulted <code>seed_se</code> varied, and no public or fixed value appeared in it.</p>
+<p>Every failing allocation is a fixed-size buffer in the contest helper, and each result gives nobody a usable key, hence Low.</p>
+<p>Fix: Return the XOF status through <code>poly_generate_uniformQ</code>, <code>poly_generate_tenary</code>, <code>PKE_KeyGen</code>, <code>PKE_Encrypt</code> and <code>PKE_Decrypt</code>, and have the KEM functions clear their outputs and return an error, as they already do for the DRBG and the KDF.</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-30/reproduce_xof_status.sh
+</code></pre>
+<p>The script checks the cited lines and builds the ten x86 trees with the default backend and <code>malloc</code> wrapped; it fails one allocation in each of key generation, encapsulation and decapsulation and compares with an unfaulted control. It takes about 30 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

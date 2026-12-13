@@ -21,3 +21,55 @@ Constant-time fix (easy, hence Low): the specified S-box is 4-bit, so use a 16-e
 ### Reproducing
 
 Inspect `apply_S` in any reference variant and its call from `vedak_p40` (`CryptHash_AlgorithmInstance.c:243` in Vedak-512, `:241` in Vedak-768/1024); the S-box index is computed from state bytes rather than a public loop index.
+
+## hash-27-2: Declared lengths within one rate of 2^64 wrap the padded size, and the bit copy writes past it
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Vedak-512, -768 and -1024 reference implementation; the optimized and additional implementations stream the message and are not affected
+Discovery: Trivial
+Exploitation: A declared length within one rate of 2^64 bits makes the reference copy the caller's message bytes onto the heap past a block of at most 192 bytes until a read faults; the call never returns, and only a caller that declares a message of about 2^61 bytes that it does not supply reaches this
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #210](https://github.com/ngcc-dev/ngcc-harness/issues/210)
+
+`vedak_hash_bits` rounds `msg_len_bits + 2` up to a multiple of the rate r (1,536, 1,024 and 512 bits for Vedak-512, -768 and -1024) in `size_t` without an overflow check, allocates `padded_bits / 8` bytes, and copies the message into the block bit by bit up to the declared length (`Vedak-512/CryptHash_AlgorithmInstance.c:269–272,275–277`; two lines earlier in -768 and -1024). From 2^64 − 1,025 bits (Vedak-512 and -768) or 2^64 − 513 bits (Vedak-1024) up to 2^64 − 1, `padded_bits` wraps. The block is 64 bytes for most of the Vedak-512 range and 0 bytes for the other two, 0 bytes at 2^64 − 2, and one rate (192, 128 or 64 bytes) at 2^64 − 1, and the loop writes past it. One length lower the 2^61-byte `calloc` fails and the call returns an allocation error. The specification hashes any M ∈ {0,1}* (physical p. 6), but such a message cannot be held in memory.
+
+Under AddressSanitizer, a 4 KiB buffer declared at the first length of each range, at 2^64 − 2 and at 2^64 − 1 bits gave a heap overflow in the copy loop at the cited line in all three instances; one length below and a 32,768-bit message gave none. Unlike a `memcpy`, the loop reads and writes in step, so in plain GCC 15 `-O2` builds the 512 bytes after the block were all overwritten with the caller's message bytes before the read of an inaccessible page after the 4 KiB message faulted; a larger caller buffer moves the fault further.
+
+Fix: Return an error when `msg_len_bits > SIZE_MAX − r − 2`, or stream the message as the optimized implementation does.
+
+### Reproducing
+
+```sh
+sh hash-27/reproduce_length_wrap.sh
+```
+
+The witness builds each reference instance with AddressSanitizer, and requires the overflow in the copy loop at three lengths of the range, rc −3 one length below and a clean 32,768-bit control; a plain `-O2` build with a sentinel after the block (calloc wrapped) must show the sentinel overwritten with message bytes. It takes about 2 seconds.
+
+## hash-27-3: Section 2.4.3 writes the ψ rotation with the left-shift symbol, while Section 3.2.3 and the code rotate right
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: Vedak-512, -768 and -1024; specification §2.4.3 against §3.2.3 and §8; reference implementation
+Discovery: Moderate
+Exploitation: An implementation that rotates left, as §2.1 defines the symbol, computes a different permutation for 7 of the 10 rows and reproduces none of the KATs or §8 examples; no security consequence was identified
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)
+Date: 2026-12-12
+Follow-up source: [Yang et al.'s revised CryptVerify report, item cv-8f94431748](https://cryptverify-ngcc.github.io/) ([announcement](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/OROKGTVREGTRN7RVWQLZLRY6TYLDLNGV/))
+
+Section 2.1 (physical p. 4) defines `≪m` as a "left cyclic shift by m bits", and its subscript-32 form only as a "blockwise 32-bit cyclic shift by m bits". Section 2.4.3 (p. 9) builds each row map P^(i) from the word permutation P_w^(i) and `≪_32 m_i` (Table 2). Section 3.2.3 (p. 16) instead describes "a unified nibble cyclic right shift amount" for each row, and the code rotates right: `apply_P` performs `L = rotr32(L, shift); R = rotr32(R, shift);` with `shift = 4·RHO[i]` (Vedak-512 `CryptHash_AlgorithmInstance.c:227–228`, -768 and -1024 `:225–226`). The amounts 16, 4, 12, 0, 28, 0, 20, 12, 20, 4 agree with Table 2. Left and right rotations coincide only for 0 and 16, which are rows 0, 3 and 5.
+
+As shipped, each instance reproduces all 4,097 KAT_2_12 vectors. The first of them is §8's example for the empty Vedak-512 message (physical pp. 36 and 38, `3C1C2861280A7089…`). With left rotations by the same amounts, each instance reproduces none. The specification's own test vectors follow the code.
+
+Fix: Write the ψ rotation in §2.4.3 as a right rotation, and state the direction of the blockwise symbol in §2.1.
+
+### Reproducing
+
+```sh
+sh hash-27/reproduce_psi_direction.sh
+```
+
+The script regenerates the three KAT_2_12 files with the submitted generator and checks them against `hash-27/kat.sha256`. It then compares the shipped builds with left-rotating builds on every vector. It takes about 5 seconds.

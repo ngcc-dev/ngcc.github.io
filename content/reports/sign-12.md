@@ -299,3 +299,33 @@ NGCC_LONG=1 sh sign-12/reproduce_chall3_degree.sh
 ```
 
 The script checks the cited lines in all sixteen trees and counts the chall3 bits. At Galas-160F and -256F it runs the shipped commitment, opening and QuickSilver code: an honest proof is accepted; the prover refuses another key's witness, which is rejected at random Δ; three planted roots are accepted and other admissible Δ are not; with the honest witness, shifting θ1 and θ2 plants only two. A GF(2^14) model enumerates every admissible Δ. It takes about 60 seconds; `NGCC_LONG=1` tests all eight sets in about 11 minutes.
+
+## sign-12-10: A failed hash allocation makes the VOLE root key stack residue, which in some builds gives the secret key from one signature
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: Galas reference implementation, all eight sets (identical `galas/xof.c` and `ngcc/SIG_AlgorithmInstance.c`); key recovered at Galas-160F and -160S built with Clang; the optimized C++ trees have the same unchecked call (`hash.hpp:43`), not run
+Discovery: Moderate
+Exploitation: If one fixed-size allocation inside the contest hash fails while signing, the call returns a valid signature whose VOLE root key is stack residue; in a Clang build at λ = 160 the residue is a heap chunk size and two constants, so one signature gives the secret key; GCC builds and λ ≥ 256 hold pointers that need about 2^32 or more address-layout guesses; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; independently reported earlier by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; build and address-layout measurements by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #204](https://github.com/ngcc-dev/ngcc-harness/issues/204)
+Follow-up source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/RTIH2ZHFETWODD3W4KX3LIYX5YKSWOFA/), posted before this entry was filed
+
+Signing derives (K_root, iv_pre) ← H_seed(k, µ), runs VOLE.Commit(K_root, iv) and publishes d = w ⊕ u, where the witness w begins with the secret key k (Algorithms 20–21, steps 4–8, physical p. 30). `generate_hash` hashes each counter block with the contest `pseudohash` into a local `block[128]` and copies it out without checking the status (`galas/xof.c:59–68`); `pseudohash` returns before writing when one of its allocations fails. The first H3 squeeze is the root key (`ngcc/SIG_AlgorithmInstance.c:297`). The second recomputes the blocks, so iv_pre is correct and the verifier never sees the root key, and `sig_sign` returns 0 (`:384`) with a valid signature. Whoever knows the root key gets u from VOLE.Commit and k = d ⊕ u.
+
+What `block` holds depends on the build. With Clang 21 and the harness flags it held, at λ = 160, the size of glibc's top heap chunk followed by 0x40 and 0x28. A calibration run of the same caller gave that value, and in a fresh process with a new key one faulted signature gave k at 160F and 160S. Without calibration the field is a multiple of 16 normally below 256 KiB, about 2^14 candidates at 19 ms each. At λ ≥ 256, and in GCC builds at every set tested, the residue held heap, code and stack pointers. Over 4,000 processes the executable and heap bases each spanned about 2^32 pages, the heap offset 2^18 and the stack 2^30 positions, so those builds need 2^32 or more commitments unless a pointer leaks.
+
+Every allocation whose failure gives this result is a fixed-size buffer inside the contest helper; Galas's own allocations in `xof.c` crash instead. The candidate's defect is discarding the status and signing with unwritten memory.
+
+Fix: Give `generate_hash`, `generate_prg` and `xof_squeeze` a status, propagate it through H0–H4 and `sig_sign`, clear the signature on failure, and hash into fixed stack buffers without allocating.
+
+### Reproducing
+
+```sh
+sh sign-12/reproduce_h3_stale_rootkey.sh
+NGCC_LONG=1 sh sign-12/reproduce_h3_stale_rootkey.sh
+```
+
+The witness fails the first allocation of H3's first `pseudohash` call. A Clang Galas-160F calibration process prints the root key; a second process with a fresh key and layout must yield k from its faulted signature, and an unfaulted control must not; a GCC build is probed for its pointer residue. About 10 seconds; `NGCC_LONG=1` adds 160S and the 256F and 512F probes (under 2 minutes).

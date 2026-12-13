@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: C-Multi-UR-AG (kem-10)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -111,29 +111,31 @@ security/ngcc_security kem-10/lib/libCMultiURAG-512.so kem-zero
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 security/rbg_protocol_dependency.py --report-id kem-10-4
 </code></pre>
-<h2 class="issue-heading" id="kem-10-5-short-ciphertexts-reach-the-fixed-offset-parser">kem-10-5: Short ciphertexts reach the fixed-offset parser</h2>
+<h2 class="issue-heading" id="kem-10-5-short-ciphertexts-and-public-keys-reach-the-fixed-size-parsers">kem-10-5: Short ciphertexts and public keys reach the fixed-size parsers</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>CMultiURAG-128, -256 and -512 reference and optimized decapsulation</td></tr>
+<tr><th>Affected</th><td>CMultiURAG-128, -256 and -512 reference and optimized decapsulation and encapsulation</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
-<tr><th>Exploitation</th><td>A caller-supplied short ciphertext buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
+<tr><th>Exploitation</th><td>A caller-supplied short ciphertext or public-key buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; encapsulation extension by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-10-06</td></tr>
 </table></div>
 <p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GDMB53GE3SVJ3V2R6O53GBWLWIXBAWYE/">LK-PQC-Hunter's PKC Forum post</a>
-Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USDY6YVIGB3YM3F4T2KRLUU4KTMCHAZR/">C-Multi-UR-AG team's 2026-10-07 UTC response</a></p>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USDY6YVIGB3YM3F4T2KRLUU4KTMCHAZR/">C-Multi-UR-AG team's 2026-10-07 UTC response</a>; <a href="https://github.com/ngcc-dev/ngcc-harness/issues/215">GitHub issue #215</a></p>
 <p>All six <code>kem_dec</code> wrappers discard <code>ct_len_bytes</code> and pass <code>ct</code> to <code>cmultiurag_decaps</code>. Its parser reads both matrices and the salt at fixed offsets (<code>src/parsing.c:145–148</code>), so a genuinely short allocation is read beyond its end. The forum reports an AddressSanitizer over-read on reference CMultiURAG-128; our certificate checks the six source paths. No memory disclosure or cryptographic break is shown.</p>
 <p>The C-Multi-UR-AG team acknowledges the reported implementation issues in its <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USDY6YVIGB3YM3F4T2KRLUU4KTMCHAZR/">response</a>.</p>
+<p>Extended on 2026-12-12: all six <code>kem_enc</code> wrappers also discard <code>pk_len_bytes</code> (<code>KEM_CMultiURAG-128.c:40</code>). <code>cmultiurag_encaps</code> copies <code>CMULTIURAG_PUBLIC_KEY_BYTES</code> of the key into the G and H inputs (<code>src/kem.c:121</code>, <code>:132</code>) and parses it at fixed offsets (<code>src/parsing.c:100–107</code>). A public key one byte short, in a heap buffer of exactly the declared length, gives an AddressSanitizer heap-buffer-overflow read of the full key length at <code>src/kem.c:121</code> in all six trees, and <code>kem_enc</code> returns 0. Full-length keys encapsulate and decapsulate cleanly to equal keys.</p>
 <h3 id="proposed-fixes">Proposed fixes</h3>
 <p>The team plans to strengthen input-length validation and the decoder's handling of malformed inputs in a future reference-implementation update. This records its proposal without evaluating it.</p>
 <h3 id="reproducing_4">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 kem-10/reproduce_implementation_findings.py --report-id kem-10-5
+sh kem-10/reproduce_short_public_key.sh
 </code></pre>
-<p>The certificate checks source, not the forum's sanitizer run.</p>
+<p>The certificate checks source, not the forum's sanitizer run. The shell script builds the six trees with recoverable AddressSanitizer and requires the public-key over-read and clean full-length round trips; it takes about 30 seconds.</p>
 <h2 class="issue-heading" id="kem-10-6-reference-79-bit-field-multiplication-touches-a-fourth-limb">kem-10-6: Reference 79-bit field multiplication touches a fourth limb</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

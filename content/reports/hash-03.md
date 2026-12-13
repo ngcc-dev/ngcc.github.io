@@ -35,3 +35,29 @@ python3 hash-03/reproduce_backward_tree.py
 ```
 
 The offline witness checks the frozen reference source's mode structure, then finds a distinct padded same-length second preimage in a 20-bit-state toy CTR-Func construction with separate round counters. It includes changed-message and changed-padding controls. The toy substitutes a Feistel permutation for C-Engine; it does not execute the exponential full-parameter search.
+
+## hash-03-2: Declared lengths within 512 bits of 2^64 wrap the padded-buffer size
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: C-Hash-512 and C-Hash-1024, reference and optimized implementations; the alternative implementation under `Others/` (reference, optimized and additional trees, not described in the specification) wraps the same way
+Discovery: Trivial
+Exploitation: AddressSanitizer reports a memcpy of about 2^61 bytes into a 1-byte allocation only when the caller declares a message of at least 2^64 − 512 bits that it does not supply; such a message cannot be held in memory
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #205](https://github.com/ngcc-dev/ngcc-harness/issues/205)
+
+For messages of at least 1,472 bits, `pad_message` rounds `msg_len_bits + 1` up to a multiple of 736 bits as `total_bits = msg_len_bits + 1 + K` in `uint64_t` without an overflow check, allocates `total_bits / 736 · 92` bytes (at least one) and copies `msg_len_bits / 8` message bytes into the block (reference `CHash_512/CryptHash_AlgorithmInstance.c:484–488,495,500`; `:485`, `:494`, `:499` in `CHash_1024`; `:446`, `:456`, `:462` in both optimized files). Because 2^64 mod 736 is 512, every declared length from 2^64 − 512 to 2^64 − 1 bits makes the sum wrap to 224: the block count is 0, `calloc` gets one byte, and `memcpy` copies about 2^61 bytes into it. One length lower the sum does not wrap and the 2^61-byte `calloc` fails. The code under `Others/` forms the same rounding in `size_t` (`c-hash.c:130` in its 512-bit reference) and gets a 28-byte block, or none at 2^64 − 1. The specification sizes its counter for messages of more than 2^64 bits (physical p. 20), and the call accepts 2^64 − 1 bits, but such a message cannot be held in memory, so only a caller that declares a length it does not supply reaches this.
+
+Under AddressSanitizer, a 4 KiB buffer declared as 2^64 − 512 and 2^64 − 1 bits gave a copy past a 1-byte block at the cited `memcpy` in all four trees, and past a 28- or 1-byte block in the six `Others/` trees; a 32,768-bit message hashed cleanly, with one digest per width across all ten trees. A plain GCC 15 `-O2` build of the C-Hash-512 reference aborts with "buffer overflow detected" under the distribution's default `_FORTIFY_SOURCE` and ends in SIGSEGV without it, as does Clang 21 `-O2`.
+
+Fix: Return an error when `msg_len_bits > UINT64_MAX − 736`, or compute the block count as `msg_len_bits / 736 + 1`, and check the allocation.
+
+### Reproducing
+
+```sh
+sh hash-03/reproduce_length_wrap.sh
+```
+
+The witness builds the four trees and the six `Others/` trees with AddressSanitizer (AVX2 where needed), and requires the copy past a small block at both ends of the range, no 1-byte block one length below it, and a clean 32,768-bit control with one digest per width. It takes about 7 seconds.

@@ -288,3 +288,38 @@ NGCC_LONG=1 sh kex-09/reproduce_concurrent_state.sh
 ```
 
 The script checks the declarations in all eight trees and builds both TriQ-KEX-128 trees with the Makefile flags and the DRBG serialised. It counts shared and keyless static keys and eavesdropper session keys against serial controls. Counts vary with scheduling; it takes about 45 seconds, `NGCC_LONG=1` about 75.
+
+## kex-09-11: Same-key multi-instance decoding of the static TriQ-KEM ciphertexts puts all TriQ-KEX sets below target
+
+Severity: Critical
+Status: Confirmed
+Layer: Design
+Affected: TriQ-KEX-128, -256, -384 and -512, specification and all eight trees, for honest sessions received under one static key
+Discovery: Non-trivial
+Exploitation: Conditional `2^127.522`, `2^255.557`, `2^383.352` and `2^511.537` bit-operation estimates to decode one static ciphertext among `2^73`, `2^77`, `2^77` and `2^78` honest sessions under one static key; with the CK+ reveals of that session's initiator static key and responder ephemeral secrets, its session key follows; full-size decoding not executed
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #246](https://github.com/ngcc-dev/ngcc-harness/issues/246)
+
+Every session encapsulates once to each party's static TriQ-KEM key: CT_A under ek_B in M1 and CT_B under ek_A in M2 (§III-E and §III-F, physical pp. 7–8; `KEX_AlgorithmInstance.c:365, 408` at TriQ-KEX-128, with the keys from `kex_init_a`/`kex_init_b`, `:320, 336`). The first ciphertext component is u = r1 + h·r2, with r1 and r2 of fixed weight 67, 132, 196 or 260 (Table 1, physical p. 10; `src/ref/triq_pke.c:96–102`). All eight `parameters.h` files equal the TriQ-KEM files of the same tree. Ignoring the public bounded-density restriction gives a conservative [2n, n] syndrome-decoding instance of weight 2w_r, each ciphertext with n cyclic rotations, and the FSXY coins make the honest ciphertexts independent targets. A decoder returning (r1, r2) exposes r2; subtracting s·r2 from v leaves a publicly decodable codeword, and the message and salt give that ciphertext's K_A or K_B.
+
+| Set | Honest sessions under one key | DS-DOOM time | Memory, bits | Target |
+|---|---:|---:|---:|---:|
+| TriQ-KEX-128 | `2^73` | `2^127.522` | `2^100.993` | 128 |
+| TriQ-KEX-256 | `2^77` | `2^255.557` | `2^108.243` | 256 |
+| TriQ-KEX-384 | `2^77` | `2^383.352` | `2^110.152` | 384 |
+| TriQ-KEX-512 | `2^78` | `2^511.537` | `2^112.533` | 512 |
+
+These are the first below-target points under May and Sá Diogo's pinned heuristic DS-DOOM estimator; each preceding exponent is above target. The margins are below one bit, and another operation-cost convention could change the verdict. Neither the specification nor the API limits the sessions per static key, and Table 4 (physical p. 12) gives single-instance estimates only.
+
+SK = G_{K′A}(ST) ⊕ G_{K′B}(ST) ⊕ G_{K′T}(ST) (§III-G, p. 8), so a passive observer obtains one component, not a session key. TriQ-KEX claims CK+ security (Theorem V.1, p. 11), whose freshness permits revealing the initiator's static key and the responder's ephemeral secrets (r_B, r′_B, r_T,B) of a matched Test session. These give K_B = Decaps(dk_A, CT_B) and K_T, while the FSXY coins of CT_A stay hidden and K_A rests on the static KEM alone. Choosing the decoded session as the Test session gives its key at the costs above. The ephemeral CT_T is one ciphertext per key and is not affected.
+
+Fix: Choose w_r and n so that the same-key decoding cost with n rotations and 2^80 sessions stays above the level, or state and enforce a per-key limit below the first crossing (2^72, 2^76, 2^76 and 2^77 sessions).
+
+### Reproducing
+
+```sh
+NGCC_ESTIMATOR_PYTHON=/path/to/python-with-numpy-scipy sh kex-09/reproduce_multi_instance.sh
+```
+
+The script checks the parameters, ciphertext randomness and static encapsulations in all eight trees against the TriQ-KEM files. It then runs the hash-pinned DS-DOOM estimator through `security/reproduce_code_multi_instance.py` and reports the four crossings with their above-target controls; it exits 77 when the estimator cannot be downloaded.

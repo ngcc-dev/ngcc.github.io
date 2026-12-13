@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: Galas (sign-12)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -273,6 +273,30 @@ NGCC_LONG=1 sh sign-12/reproduce_fixed_key_bits.sh
 NGCC_LONG=1 sh sign-12/reproduce_chall3_degree.sh
 </code></pre>
 <p>The script checks the cited lines in all sixteen trees and counts the chall3 bits. At Galas-160F and -256F it runs the shipped commitment, opening and QuickSilver code: an honest proof is accepted; the prover refuses another key's witness, which is rejected at random Δ; three planted roots are accepted and other admissible Δ are not; with the honest witness, shifting θ1 and θ2 plants only two. A GF(2^14) model enumerates every admissible Δ. It takes about 60 seconds; <code>NGCC_LONG=1</code> tests all eight sets in about 11 minutes.</p>
+<h2 class="issue-heading" id="sign-12-10-a-failed-hash-allocation-makes-the-vole-root-key-stack-residue-which-in-some-builds-gives-the-secret-key-from-one-signature">sign-12-10: A failed hash allocation makes the VOLE root key stack residue, which in some builds gives the secret key from one signature</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Galas reference implementation, all eight sets (identical <code>galas/xof.c</code> and <code>ngcc/SIG_AlgorithmInstance.c</code>); key recovered at Galas-160F and -160S built with Clang; the optimized C++ trees have the same unchecked call (<code>hash.hpp:43</code>), not run</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation inside the contest hash fails while signing, the call returns a valid signature whose VOLE root key is stack residue; in a Clang build at λ = 160 the residue is a heap chunk size and two constants, so one signature gives the secret key; GCC builds and λ ≥ 256 hold pointers that need about 2^32 or more address-layout guesses; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; independently reported earlier by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; build and address-layout measurements by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/204">GitHub issue #204</a>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/RTIH2ZHFETWODD3W4KX3LIYX5YKSWOFA/">LK-PQC-Hunter's PKC Forum post</a>, posted before this entry was filed</p>
+<p>Signing derives (K_root, iv_pre) ← H_seed(k, µ), runs VOLE.Commit(K_root, iv) and publishes d = w ⊕ u, where the witness w begins with the secret key k (Algorithms 20–21, steps 4–8, physical p. 30). <code>generate_hash</code> hashes each counter block with the contest <code>pseudohash</code> into a local <code>block[128]</code> and copies it out without checking the status (<code>galas/xof.c:59–68</code>); <code>pseudohash</code> returns before writing when one of its allocations fails. The first H3 squeeze is the root key (<code>ngcc/SIG_AlgorithmInstance.c:297</code>). The second recomputes the blocks, so iv_pre is correct and the verifier never sees the root key, and <code>sig_sign</code> returns 0 (<code>:384</code>) with a valid signature. Whoever knows the root key gets u from VOLE.Commit and k = d ⊕ u.</p>
+<p>What <code>block</code> holds depends on the build. With Clang 21 and the harness flags it held, at λ = 160, the size of glibc's top heap chunk followed by 0x40 and 0x28. A calibration run of the same caller gave that value, and in a fresh process with a new key one faulted signature gave k at 160F and 160S. Without calibration the field is a multiple of 16 normally below 256 KiB, about 2^14 candidates at 19 ms each. At λ ≥ 256, and in GCC builds at every set tested, the residue held heap, code and stack pointers. Over 4,000 processes the executable and heap bases each spanned about 2^32 pages, the heap offset 2^18 and the stack 2^30 positions, so those builds need 2^32 or more commitments unless a pointer leaks.</p>
+<p>Every allocation whose failure gives this result is a fixed-size buffer inside the contest helper; Galas's own allocations in <code>xof.c</code> crash instead. The candidate's defect is discarding the status and signing with unwritten memory.</p>
+<p>Fix: Give <code>generate_hash</code>, <code>generate_prg</code> and <code>xof_squeeze</code> a status, propagate it through H0–H4 and <code>sig_sign</code>, clear the signature on failure, and hash into fixed stack buffers without allocating.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-12/reproduce_h3_stale_rootkey.sh
+NGCC_LONG=1 sh sign-12/reproduce_h3_stale_rootkey.sh
+</code></pre>
+<p>The witness fails the first allocation of H3's first <code>pseudohash</code> call. A Clang Galas-160F calibration process prints the root key; a second process with a fresh key and layout must yield k from its faulted signature, and an unfaulted control must not; a GCC build is probed for its pointer residue. About 10 seconds; <code>NGCC_LONG=1</code> adds 160S and the 256F and 512F probes (under 2 minutes).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

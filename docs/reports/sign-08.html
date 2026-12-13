@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: DARTS (sign-08)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -128,21 +128,24 @@ sh sign-08/reproduce_seed_width_runtime.sh
 <tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>DARTS128, DARTS256 and DARTS512 reference implementations and AVX2 DARTS512; AVX2 DARTS128 did not show it and the NEON tree was not run</td></tr>
+<tr><th>Affected</th><td>DARTS128, DARTS256 and DARTS512 reference and NEON implementations (NEON by source) and AVX2 DARTS512; AVX2 DARTS128 did not show it</td></tr>
 <tr><th>Discovery</th><td>Non-trivial</td></tr>
 <tr><th>Exploitation</th><td>After a rejected attempt the mask is not uniform, and accepted signatures carry a measurable public bias in two response coefficients; no key recovery demonstrated</td></tr>
-<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to the NEON tree by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-11-15</td></tr>
 </table></div>
+<p>Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/201">GitHub issue #201</a></p>
 <p><code>expandY</code> should return a mask and two independent bits <code>(b, b′)</code> (Algorithm 7, line 5, p. 9). <code>polyfixveclk_sample_hyperball</code> samples the mask polynomials with nonces <code>ni++</code>, then derives the byte holding <code>b</code> and <code>b′</code> from <code>seed ‖ ni</code> with the next, unused nonce, and returns <code>ni</code> without advancing it (<code>polyfix.c:256–261,288–299</code>). When the attempt is rejected, <code>sign.c:169</code> calls the function again with that counter, and the first Gaussian stream of the new mask starts from the same <code>seed ‖ ni</code>. Its first output byte, which was the previous attempt's <code>(b, b′)</code> byte, now supplies the sign bits of coefficients 0–7 of the first mask polynomial.</p>
 <p>With the archived reference DARTS128, the sign of each of those eight mask coefficients equalled the corresponding bit of the previous attempt's byte in 200 of 200 trials. The rejection decision depends on <code>b</code> and <code>b′</code>, so the reuse survives into accepted signatures: over 40,000 verified signatures, response coefficient 1 of the first polynomial was negative 41.4% of the time and coefficient 0 48.5%, against 49.6–50.5% for coefficients 2–15.</p>
 <p>The mask is therefore not uniform on the hyperball after the first attempt, and the security argument's rejection-sampling step does not apply as written. Whether the bias depends on the key was not examined and no recovery was attempted.</p>
+<p>Extended on 2026-12-12: the NEON tree (<code>Optimized_Implementation/DARTS_neon/DARTS{128,256,512}</code>) builds the reference <code>sign.c</code>, <code>sample_gauss_N</code> and SM3 XOF code and the same <code>polyfixveclk_sample_hyperball</code>, with the cited lines at the same numbers. A retry therefore reuses the previous attempt's (b, b′) byte as mask sign bits there too. This was compared by source; the NEON tree was not built.</p>
 <h3 id="reproducing_4">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">d=sign-08/Implementations/Reference_Implementation/DARTS128
 sed -n '256,261p' &quot;$d/polyfix.c&quot;; sed -n '288,299p' &quot;$d/polyfix.c&quot;; sed -n '169p' &quot;$d/sign.c&quot;
+sh sign-08/reproduce_sign_byte_neon.sh
 </code></pre>
-<p>This is a source witness: the nonce use, the derivation of the sign byte from the unconsumed nonce, and the retry call. The match rates and signature frequencies came from a driver against the archived code and are not part of the witness.</p>
+<p>This is a source witness: the nonce use, the derivation of the sign byte from the unconsumed nonce, and the retry call. The match rates and signature frequencies came from a driver against the archived code and are not part of the witness. The script compares the NEON <code>sign.c</code>, <code>sample_gauss_N</code>, SM3 XOF and <code>polyfixveclk_sample_hyperball</code> with the reference text at all three sets.</p>
 <h2 class="issue-heading" id="sign-08-6-low-bits-decoding-accepts-noncanonical-fields-giving-byte-distinct-valid-signatures">sign-08-6: Low-bits decoding accepts noncanonical fields, giving byte-distinct valid signatures</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
@@ -257,20 +260,24 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
 <tr><th>Affected</th><td>DARTS128, DARTS256 and DARTS512 in the nine SM3 trees (reference and AVX2 run, NEON by source); the FIPS202 trees use SHAKE and do not allocate</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
-<tr><th>Exploitation</th><td>If DARTS's own fixed 96- or 128-byte allocation fails during signing, the call returns a valid signature from which anyone with the public key recovers the signing key; no way to force that failure is shown</td></tr>
-<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; message-digest path and AVX2 runs by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>If DARTS's own fixed 96- or 128-byte allocation fails during signing, the call returns a valid signature from which anyone with the public key recovers the signing key; no way to force that failure is shown; a failed fixed-size allocation in the verifier's challenge recomputation makes a signature carrying a public constant challenge verify for any message</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; message-digest path and AVX2 runs by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to the verifier's challenge by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-12-06</td></tr>
 </table></div>
-<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/126">GitHub issue #126</a></p>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/126">GitHub issue #126</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/202">GitHub issue #202</a></p>
 <p>Signing derives µ = H1(pk, M) and the mask seed H1(K, µ) (Algorithm 7, steps 2–3, physical p. 9) with <code>sm3_xof_absorb_twice</code> (<code>sign.c:157–160</code>). This <code>void</code> wrapper copies its inputs into <code>malloc(in1len + in2len)</code> (<code>symmetric.c:19</code>); if that fails it zeroes the state and returns (<code>:20–23</code>), and it discards the <code>pseudohash</code> status (<code>:28</code>), as the other wrappers discard theirs. The zeroed state squeezes a public constant, and signing and key generation still return 0 (<code>sign.c:270</code>, <code>:100</code>).</p>
 <p>When the 96-byte (DARTS512: 128-byte) copy of K ‖ µ fails, the masks (y, b) come from that constant. The signature gives ⌊z1⌉ = ⌊y1⌉ + (−1)^b·c·(s0, s1) exactly, so (s0, s1) follows by solving along the public attempt sequence, and e from A·s ≡ (q+1)/2·α (Eq. (1), p. 8). From one such signature and the public key, the witness recovered the key in the reference and AVX2 trees at all three levels, and the rebuilt key signed a fresh message that the public key accepted. Ordinary signatures give no solution.</p>
 <p>Two more paths fail open. A failed allocation inside <code>pseudohash</code> during key generation (<code>auxfunc.c:229–233</code>) gives one key pair for every seed. A failed message-sized <code>malloc(|pk| + |m|)</code> makes µ the constant for every message: under <code>RLIMIT_AS</code>, a signer returned a signature on a 200 MiB message that a verifier under the same limit accepted for a different 240 MiB message. The key-recovery allocation is DARTS's own fixed-size buffer; the attacker cannot choose when it fails, but one such signature exposes the long-term key.</p>
-<p>Fix: Return a status from the wrappers, check it in key generation, signing and verification, and absorb K ‖ µ without allocating.</p>
+<p>Extended on 2026-12-12: the verifier's challenge recomputation fails open as well. <code>crypto_sign_verify</code> recomputes c1 from Pack(w̃1) and µ̃ with <code>poly_challenge</code> (<code>sign.c:341</code>; Algorithm 8 step 7, physical p. 9), which absorbs both through <code>sm3_xof_absorb_twice</code> (reference <code>poly.c:872</code>, AVX2 <code>:1224</code>, NEON <code>:984</code>). When that wrapper's 704-, 1,216- or 2,624-byte copy fails, the zeroed state squeezes one challenge c<em> for every input. We set the challenge bitmap of a signature made under an unrelated key to c</em>. With the copy failed, the unmodified verifier accepted it under the victim's public key for two messages, and under another public key, in the reference and AVX2 trees at all three levels. Without the failure it was rejected, and under the failure an honest signature and c* with one coefficient moved were rejected. The allocation is DARTS's own but fixed-size, and the forgery works only in that verification.</p>
+<p>Fix: Return a status from the wrappers, check it in key generation, signing, verification and <code>poly_challenge</code>, and absorb K ‖ µ and highbits ‖ µ without allocating.</p>
 <h3 id="reproducing_10">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh sign-08/reproduce_xof_alloc_failure.sh
+sh sign-08/reproduce_verify_challenge_fault.sh
 </code></pre>
 <p>The script checks the wrapper in the nine SM3 trees, then builds each reference and AVX2 set with <code>malloc</code> wrapped and fails, per check, the K ‖ µ copy, the first key-generation allocation, or the digest copy in a signer and a verifier, each with an unfaulted control. It takes about 75 seconds.</p>
+<p>The second script fails the challenge copy in one verification per set, reference and AVX2, with three controls; about 15 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: JuziHash (hash-13)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -44,6 +44,49 @@
 <h3 id="reproducing">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <p>Compare the call requirement with §5.5 (physical PDF pages 19–20) and Table 2 (page 24) of the specification.</p>
+<h2 class="issue-heading" id="hash-13-2-juzihash-1024s-digest-alone-determines-the-digest-of-a-rate-cancelling-extension">hash-13-2: JuziHash-1024&#x27;s digest alone determines the digest of a rate-cancelling extension</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>JuziHash-1024 specification and Reference and Optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Two permutation calls predict H(pad(M) ‖ R) from H(M), a distinguisher from a random oracle with no hidden bits to guess; no collision, preimage or second preimage, and no extension of a secret-prefix digest</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/245">GitHub issue #245</a></p>
+<p>JuziHash-1024 XORs each 1024-bit block into the rate words S0, S1, S4, S5, applies P2048 and XORs the old capacity into the new one (f_DM, §3.5.2, physical pp. 11–12). The final length block Len1024(ℓ) goes through the same f_DM (§4.1 and 4.3, pp. 13–14), and the digest is the whole capacity S2‖S3‖S6‖S7 (§4.4). The code matches: <code>juzi_update_dm</code> at <code>CryptHash_AlgorithmInstance.c:241–258</code>, length block at <code>:282–283</code>, capacity output at <code>:286–289</code>; optimized <code>juzi_avx2_update_dm</code> at <code>:320–324</code>. Let R be the hidden rate after hashing M and D = H(M). The message M′ = pad(M) ‖ R is block-aligned: processing pad(M) reproduces R ‖ D, absorbing R cancels the rate, and padding adds only Len1024(|M′|). Hence H(M′) = Cap(f_DM(f_DM(0 ‖ D, 0), Len1024(|M′|))), which involves no hidden bit.</p>
+<p>Section 5.4 (pp. 18–19) argues that to process an additional block "the attacker would need the full state H(N), including the hidden rate projection", that "the digest alone is therefore not a valid starting state for another compression call", and that no finalization constant is needed. For the block R, the digest alone is a valid starting state. A distinguisher fixes the prediction with two permutation queries and compares it with M′'s digest; a random oracle matches with probability 2^-1024. JuziHash claims no indifferentiability, and an attacker who knows only H(K ‖ m) cannot form the extension, so Table 2's levels are unaffected. JuziHash-512 is not affected, because its digest lies in the rate while S4, S5 and the capacity stay hidden.</p>
+<p>Fix: XOR a fixed non-zero constant into the capacity before P2048 for the length block only, or add a distinct output call. This changes the outputs and KATs.</p>
+<h3 id="reproducing_1">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-13/reproduce_final_block_replay.sh
+</code></pre>
+<p>The witness builds the submitted reference and optimized <code>CryptHash</code> with their flags. A chain model must reproduce the digest, and on 30 messages the digest of pad(M) ‖ R must equal the prediction from the digest and length alone, while a flipped bit of R and a flipped digest bit must fail. It takes under a second.</p>
+<h2 class="issue-heading" id="hash-13-3-section-33-applies-the-mds-layer-along-one-array-dimension-per-round-but-the-code-and-appendix-a3-mix-bytes-that-lie-on-no-such-line">hash-13-3: Section 3.3 applies the MDS layer along one array dimension per round, but the code and Appendix A.3 mix bytes that lie on no such line</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>JuziHash-512 and JuziHash-1024; specification §3.3 against Appendix A.3, Appendix B and the reference implementation</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>An implementation of §3.3's MDS layer computes a different permutation, initial state and digest for every message; no security consequence was identified</td></tr>
+<tr><th>Credit</th><td>Cryptanalysts001 (ISCAS) <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#121;&#117;&#102;&#101;&#105;&#50;&#48;&#50;&#49;&#64;&#105;&#115;&#99;&#97;&#115;&#46;&#97;&#99;&#46;&#99;&#110;">&#121;&#117;&#102;&#101;&#105;&#50;&#48;&#50;&#49;&#64;&#105;&#115;&#99;&#97;&#115;&#46;&#97;&#99;&#46;&#99;&#110;</a></td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/4HMJH43IJJK7E3EQRBKCFMWJIKUVBHXE/">ISCAS's CryptHash Forum post</a>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/I2AZZW4Y3MWZ3TSXARZUKOZAPPJ3NCSH/">Juzi team's reply</a></p>
+<p>Section 3.3 (physical p. 8) treats the state as T[a][b][c][d] and applies the MDS layer of round i "along dimension (3 − i) mod 4", so each mixed 4-byte line varies one index of T. Appendix A.1 (p. 30) fixes T[a][b][c][d] = X_{64a+16b+4c+d}. Appendix A.3 (p. 31) and both reference files instead mix (S0,j, …, S3,j) and (S4,j, …, S7,j) for each offset j (<code>CryptHash_AlgorithmInstance.c:139–140</code>, called once per round at <code>:216</code>). Those are bytes j, j+32, j+64 and j+96, which vary in a and b at once. The lines of T through byte 0 are {0,1,2,3}, {0,4,8,12}, {0,16,32,48} and {0,64,128,192}, while the code maps X_0 = 1 to bytes 0, 32, 64 and 96 (values 2, 1, 1, 3). No choice of dimension reproduces the code.</p>
+<p>Replacing only the MDS call with §3.3's rule, keeping Appendix A.4's byte permutation and everything else, gives initial states that differ from Appendix B.1 and B.2 and a different digest of "abc" at both sizes. Unchanged, the code reproduces both Appendix B states. The team's reply agrees that the main-text description is inconsistent with Appendix A and the implementations.</p>
+<p>Fix: Replace the §3.3 dimension schedule with Appendix A.3's fixed (S0..S3), (S4..S7) grouping.</p>
+<h3 id="reproducing_2">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-13/reproduce_mds_dimension.sh
+</code></pre>
+<p>The script builds the reference source unchanged and with its MDS call replaced by the §3.3 rule, and compares both with Appendix B. It takes under a second.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

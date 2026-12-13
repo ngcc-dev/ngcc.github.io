@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: NSS-HQC (kem-26)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -348,6 +348,29 @@ fixed-weight solutions.</p>
 <pre><code class="language-sh">sh kem-26/reproduce_cold_decode.sh
 </code></pre>
 <p>The script checks the <code>gf_init</code> call sites in all eight trees, builds reference NSS-HQC-128 and -256 with the Makefile flags, decodes constructed words at and below the radius in fresh and warmed processes, and replays the three pinned NSS-HQC-256 encapsulations and two neighbours. It takes about 10 seconds.</p>
+<h2 class="issue-heading" id="kem-26-11-the-api-wrapper-returns-a-decapsulation-failure-code-on-implicit-rejection">kem-26-11: The API wrapper returns a decapsulation-failure code on implicit rejection</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>NSS-HQC-128, -256, -384 and -512; <code>nss_hqc_dec</code> and the <code>kem_dec</code> wrapper of all eight reference and optimized trees (identical files)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Ciphertext-validity oracle through the public return value; no standalone IND-CCA break demonstrated</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/214">GitHub issue #214</a></p>
+<p>The rejection secret σ "is used exclusively in the KEM layer for implicit rejection", so that invalid ciphertexts yield a pseudorandom key "rather than returning ⊥" (§2.8, physical p. 17). Algorithm 6 returns only <code>K′ ← CTSelect(b_ok, K_acc, K_rej)</code> (§2.9.3, physical p. 23), and the text adds that this keeps decoding failures and re-encryption mismatches from serving as an oracle (physical p. 24). <code>nss_hqc_dec</code> computes both keys and selects in constant time (<code>nss_hqc_core.c:1049–1055</code>), then executes <code>return ok ? NSS_OK : NSS_ERR_DECAP;</code> with <code>NSS_ERR_DECAP</code> equal to −1 (<code>:1057</code>, <code>:22</code>). <code>kem_dec</code> returns that value (<code>KEM_AlgorithmInstance.c:55</code>), and the built-in self-test requires it for tampered ciphertexts (<code>nss_hqc_core.c:1147</code>). All eight trees ship the same two files.</p>
+<p>A modified ciphertext of the correct size therefore reports its invalidity through the return value. In all eight trees, a one-bit change at the first, middle or last byte of an honest ciphertext made <code>kem_dec</code> return −1 after writing a deterministic key that differs from the encapsulated one; two honest ciphertexts returned 0 with their encapsulated keys.</p>
+<p>Explicit-rejection transforms can be secure, so the status alone is not an IND-CCA break; the finding is that the submitted API exposes the branch that the specified transform keeps implicit.</p>
+<p>Fix: Return 0 after every decapsulation of a correctly sized ciphertext, reserve negative codes for API errors, and update the self-test.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-26/reproduce_rejection_status.sh
+NGCC_LONG=1 sh kem-26/reproduce_rejection_status.sh
+</code></pre>
+<p>The script checks the cited lines in all eight trees, builds the four reference sets with the submitted flags (<code>-std=c99 -O2</code>) and decapsulates an honest ciphertext, a second honest ciphertext and the first with one bit flipped at three positions. It takes about 15 seconds; <code>NGCC_LONG=1</code> adds the four optimized trees (about 30 seconds).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

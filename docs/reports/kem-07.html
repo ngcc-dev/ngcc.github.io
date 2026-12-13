@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: BRQC (kem-07)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -86,29 +86,31 @@
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 security/rbg_protocol_dependency.py --report-id kem-07-3
 </code></pre>
-<h2 class="issue-heading" id="kem-07-4-short-ciphertexts-reach-brqcs-fixed-offset-parser">kem-07-4: Short ciphertexts reach BRQC&#x27;s fixed-offset parser</h2>
+<h2 class="issue-heading" id="kem-07-4-short-ciphertexts-and-public-keys-reach-brqcs-fixed-size-parsing">kem-07-4: Short ciphertexts and public keys reach BRQC&#x27;s fixed-size parsing</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>BRQC-128, -256 and -512 reference and optimized decapsulation</td></tr>
+<tr><th>Affected</th><td>BRQC-128, -256 and -512 reference and optimized decapsulation and encapsulation</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
-<tr><th>Exploitation</th><td>A caller-supplied short ciphertext buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
+<tr><th>Exploitation</th><td>A caller-supplied short ciphertext or public-key buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; encapsulation extension by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-10-06</td></tr>
 </table></div>
 <p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/BJDASBVXJPRXRQFJCXGSNASJJ32MQ5XI/">LK-PQC-Hunter's PKC Forum post</a>
-Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/5MLFK3CWBXOOL44LXIKN47FTBXK2MORV/">BRQC team's 2026-10-07 UTC response</a></p>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/5MLFK3CWBXOOL44LXIKN47FTBXK2MORV/">BRQC team's 2026-10-07 UTC response</a>; <a href="https://github.com/ngcc-dev/ngcc-harness/issues/215">GitHub issue #215</a></p>
 <p>All six <code>kem_dec</code> wrappers discard <code>ct_len_bytes</code> and pass <code>ct</code> to <code>brqc_decaps</code>. Its parser reads two fixed-length vectors and the salt at fixed offsets (<code>src/parsing.c:166–169</code>), so an actually short buffer is read beyond its allocation. The forum post reports an AddressSanitizer over-read on reference BRQC-128; our certificate checks the same source path in all six trees. Full-length malformed ciphertexts did not crash in the reported tests. No secret disclosure or cryptographic break is demonstrated. The post also points out a negative-degree initialization and an incorrect allocation-result check in the bundled <code>rbc</code> library, but establishes no triggering input or memory harm for either; those source-review notes are not classified as separate vulnerabilities here.</p>
 <p>The BRQC team acknowledges the missing ciphertext-length validation and the two source-level robustness concerns in its <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/5MLFK3CWBXOOL44LXIKN47FTBXK2MORV/">response</a>.</p>
+<p>Extended on 2026-12-12: all six <code>kem_enc</code> wrappers also discard <code>pk_len_bytes</code> (<code>KEM_BRQC-128.c:50</code>). <code>brqc_encaps</code> copies <code>BRQC_PUBLIC_KEY_BYTES</code> of the key into the G and H inputs (<code>src/kem.c:124</code>, <code>:136</code>) and parses it at fixed offsets (<code>src/parsing.c:122–129</code>). A public key one byte short, in a heap buffer of exactly the declared length, gives an AddressSanitizer heap-buffer-overflow read of the full key length at <code>src/kem.c:124</code> in all six trees, and <code>kem_enc</code> returns 0. Full-length keys encapsulate and decapsulate cleanly to equal keys.</p>
 <h3 id="proposed-fixes">Proposed fixes</h3>
 <p>The team plans to validate ciphertext lengths, handle negative degree differences, correct the allocation-result check, and review loop bounds and error handling in a future reference-implementation update. This records its proposal without evaluating it.</p>
 <h3 id="reproducing_3">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 kem-07/reproduce_short_ciphertext.py
+sh kem-07/reproduce_short_public_key.sh
 </code></pre>
-<p>This source certificate checks the missing length guard and fixed-offset reads; it does not rerun the forum's sanitizer test.</p>
+<p>This source certificate checks the missing length guard and fixed-offset reads; it does not rerun the forum's sanitizer test. The shell script builds the six trees with recoverable AddressSanitizer and requires the public-key over-read and clean full-length round trips; it takes about 30 seconds.</p>
 <h2 class="issue-heading" id="kem-07-5-failed-hash-or-seeding-allocations-give-zero-coins-and-public-derived-keys">kem-07-5: Failed hash or seeding allocations give zero coins and public-derived keys</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

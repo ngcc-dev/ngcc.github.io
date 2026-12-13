@@ -79,3 +79,32 @@ sh kem-35/reproduce_sm3_alloc_failure.sh
 ```
 
 The witness checks the cited lines, builds the reference sets with the Makefile's sources and the AVX2 sets with the CMake flags, fails one allocation of a chosen size, and compares each call with an unfaulted control. It takes about 75 seconds.
+
+## kem-35-3: Without the Gaussian and independence steps, Eq. (9) no longer certifies a 2^-512 failure rate for Scloud+-512
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: Scloud+-512 specification (Section 3.1.4, Table 16)
+Discovery: Moderate
+Exploitation: The Eq. (9) ball-test failure probability is about 2^-510.6 per block with the exact noise law and shared row vectors, against 2^-552.6 in Table 16; about 2^-429.6 honest failures are expected in 2^80 decapsulations; no failure-based attack is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #198](https://github.com/ngcc-dev/ngcc-harness/issues/198)
+
+Section 3.1.4 (physical pp. 19–20) counts a decryption as correct when every 128-coordinate block ε_j of E_total = S′E + E2 − E1S satisfies ‖ε_j‖² ≤ 131,072 for Scloud+-512 (Eq. 9). Eq. (10) then treats the coordinates as independent Gaussians ("Assuming independence of the components of E_total", p. 19) and gives 2^-552.6 (Table 16, p. 20); page 11 states that every set is below 2^-λ "with some margin". The code samples i.i.d. BD(1/12) entries (`sample.c:421–458`) and decodes rows 0–7 and 8–15 of the row-major 16 × 16 matrix D = C2 − C1S as the two blocks (`encode.c:456–502`, `pke.c:138–158`), so the 16 coordinates of a row share S′_i and E1_i.
+
+Evaluated exactly, the block failure probability of Eq. (9) is 2^-519.4 with independent coordinates of the exact marginal law. If the coordinates of each row share W = hw(S′_i) + hw(E1_i) ~ Bin(4800, 22/144), with the columns still treated as fresh, it lies between 2^-510.57 and 2^-510.54, above 2^-512 for one block and 2^-509.6 for the two. Sharing within columns alone gives 2^-515.4. A Monte Carlo of the full noise over 8·10^6 blocks at shallow thresholds lies above the row model.
+
+The ball test is only a sufficient condition and the decoder corrects many errors beyond it, so the actual failure rate is probably lower and has not been shown to exceed 2^-512; what fails is the submitted certificate. Scloud+-128 to -384 keep their margins in the independent exact model.
+
+Fix: Bound the failure rate without the independence step, by conditioning on the row and column weights or by bounding the decoder beyond the packing radius; if the ball test must certify 2^-512, reduce the noise or enlarge q/g and republish Table 16.
+
+### Reproducing
+
+```sh
+sh kem-35/reproduce_dfr_ball.sh
+NGCC_LONG=1 sh kem-35/reproduce_dfr_ball.sh
+```
+
+The witness checks the cited parameter, sampler and block lines, reproduces Table 16 from Eq. (10), and evaluates the independent exact model and a proven lower bound for the row model (2^-511.41 with squares binned by 8) in about 35 seconds on two jobs. `NGCC_LONG=1` computes the exact row and column brackets (about 40 minutes on two jobs).

@@ -31,6 +31,11 @@ h1 { font-size: 1.7rem; line-height: 1.25; margin: 1rem 0; }
 h2 { font-size: 1.3rem; margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: 0.2rem; }
 h3 { font-size: 1.1rem; margin-top: 1.5rem; }
 .crumb { color: var(--muted); font-size: 0.9rem; margin: 0; }
+.notice {
+  display: inline-block; max-width: 100%; margin: 0.25rem 0 0.75rem; padding: 0.65rem 1rem;
+  background: var(--head); border: 1px solid var(--line); border-left: 3px solid var(--link);
+  border-radius: 4px; font-size: 0.95rem;
+}
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
 code { background: var(--code); padding: 0.05em 0.3em; border-radius: 3px; }
 pre { background: var(--code); padding: 0.75rem 1rem; overflow-x: auto; border-radius: 4px; }

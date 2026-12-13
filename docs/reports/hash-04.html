@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: CHAMP (hash-04)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -177,6 +177,27 @@ python3 hash-04/reproduce_lift_window.py
 <pre><code class="language-sh">python3 hash-04/reproduce_palindrome_classes.py
 </code></pre>
 <p>The independent witness checks both CHAMP generator pairs and reversal forms at the submitted primes, constructs class-based collisions at a small prime, verifies the paper's 144-bit toy collision and a changed-bit control, and exercises the short-message decoder on the main pair. It does not perform a full-size birthday search.</p>
+<h2 class="issue-heading" id="hash-04-8-the-c-implementations-write-each-digest-entry-little-endian-while-the-specifications-reference-listing-writes-it-big-endian">hash-04-8: The C implementations write each digest entry little-endian, while the specification&#x27;s reference listing writes it big-endian</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>CHAMP-512 and CHAMP-1024; reference and optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>An implementation that follows the specification's listing outputs, for every message, the C digest with each of its four entries byte-reversed; the map is a public bijection, and no security consequence was identified</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Tsinghua Hash Lab <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#99;&#117;&#105;&#104;&#114;&#50;&#54;&#64;&#109;&#97;&#105;&#108;&#115;&#46;&#116;&#115;&#105;&#110;&#103;&#104;&#117;&#97;&#46;&#101;&#100;&#117;&#46;&#99;&#110;">&#99;&#117;&#105;&#104;&#114;&#50;&#54;&#64;&#109;&#97;&#105;&#108;&#115;&#46;&#116;&#115;&#105;&#110;&#103;&#104;&#117;&#97;&#46;&#101;&#100;&#117;&#46;&#99;&#110;</a> and by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/QNMIAAKIPHG5FEK7QZEE2ZYBOWQHCZUE/">Tsinghua Hash Lab's CryptHash Forum post of 2026-09-22</a>; <a href="https://cryptverify-ngcc.github.io/">Yang et al.'s revised CryptVerify report, item cv-9dd753416c</a> (<a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/OROKGTVREGTRN7RVWQLZLRY6TYLDLNGV/">announcement</a>)</p>
+<p>Section 5 (physical p. 3) inverts each nonzero entry of the matrix product H_M(X), converts it to a 256-bit string (128-bit for CHAMP-512) without stating a bit or byte order, and concatenates h11, h21, h12, h22. Listing 1 of Section 6 (pp. 4–5), the designers' reference code, writes entry k as <code>digest[32*(k-1)+j+1] = (vals[k] &gt;&gt; (8*(31-j))) &amp; 0xff</code>, most significant byte first. Both C instances, in the reference and optimized trees, write the same four entries in the same order, but limb 0 first and the least significant byte of each limb first (reference CHAMP-512 <code>CryptHash_AlgorithmInstance.c:309–321</code> and CHAMP-1024 <code>:338–350</code>; optimized <code>:593–605</code> and <code>:718–730</code>). Each entry therefore comes out byte-reversed.</p>
+<p>Ten messages of 0 to 1,031 bits were checked, including partial bytes. On all ten, all four builds differ from a model of the listing and equal the same model with each entry written little-endian. The KATs were generated from the C code, and the specification has no test vectors of its own.</p>
+<p>Fix: Write each entry most significant byte first in the code, or state the code's byte order in Section 5 and change the listing to it.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-04/reproduce_digest_byte_order.sh
+</code></pre>
+<p>The script builds both instances in the reference and optimized trees and compares their digests with a Python model of Listing 1 and with the same model writing each entry little-endian. It takes about two seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

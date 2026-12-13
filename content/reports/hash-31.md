@@ -3,22 +3,24 @@ Candidate: The ZC-DMC Hash Function
 Family: Symmetric (feed-forward sponge)
 Archive: [ZC-DMC.zip](https://www.niccs.org.cn/niccs/Proposal/Cryptographic%20Hash%20Algorithms/Round%201%20candidates/ZC-DMC.zip) (SHA-256: `b6da323d388d3411b882228152f25626999502b8c246cc0c9b64a0a9d72eaaac`)
 
-## hash-31-1: Cross-domain distinguisher between ZC-1536-512 and ZC-1536-768
+## hash-31-1: Cross-domain distinguisher between same-width ZC-DMC instances
 
 Severity: Medium
 Status: Confirmed
 Layer: Design
-Affected: Specified ZC-DMC-1536-512 and ZC-DMC-1536-768 construction
+Affected: Specified ZC-DMC construction: every pair of instances of one width (ZC-DMC-1536-512, -768 and -1024; ZC-DMC-1280-512, -768 and -1024)
 Discovery: Moderate
 Exploitation: Moderate
-Credit: Tsinghua Hash Lab <cuihr26@mails.tsinghua.edu.cn>
+Credit: Tsinghua Hash Lab <cuihr26@mails.tsinghua.edu.cn>; extension to the other five same-width pairs by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-09-22
 Original source: [CryptHashForum report](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/CVL24T5A4ILSD6V2GACF73MENNFQC3JB/)
-Follow-up source: [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/)
+Follow-up source: [ZC-DMC team's v1.1 notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/); [GitHub issue #196](https://github.com/ngcc-dev/ngcc-harness/issues/196)
 
 The two instances share the same 1536-bit permutation and zero initial state, while moving the rate/capacity feed-forward boundary. Further extension to Tsinghua Hash Lab's analysis: take a common first 704-bit block (zero-extended to 960 bits for the 512 profile), then a zero block. After these two absorptions the states differ only at bits 704–959, by `D = P(B1)[704:960]`. Putting `D` in that region of the 512 profile's third block makes both final permutation inputs equal. Feed-forward leaves their first 704 state bits equal, so the first 64-bit squeeze blocks agree. The first-block counter value 13 gives the four-bit suffix needed to make both final blocks valid under the mandatory `M || 01 || 10*1` padding.
 
 The official 512- and 768-bit `CryptHash` libraries return the same first eight digest bytes, `7a07b396b47dfec4`, for the constructed messages. A one-bit control differs. This is a cross-profile distinguisher (ideal probability `2^-64`), **not** a same-instance or full-digest collision.
+
+Extended on 2026-12-12: the construction does not depend on the 512/768 pair. For two instances of one width with rates r_A > r_B (960, 704 and 448 bits for ZC-1536; 704, 448 and 192 bits for ZC-1280), the first block is LE32(ctr) ∥ 0 (zero-extended for A), the second is zero, and the third is B's padded final block, followed for A by D = P(B1 ∥ 0)[r_B : r_A]; ctr is the smallest value for which D ends in 0111. The official libraries return equal first eight digest bytes for all five other pairs: 1536-512/-1024 `e4568afac285c271` (ctr 13), 1536-768/-1024 `3124444bde29506d` (ctr 17), 1280-512/-768 `be06bae6a08585b6` (ctr 3), 1280-512/-1024 `741c19d4193f47c3` (ctr 3) and 1280-768/-1024 `00edb8faa9787168` (ctr 1). One-bit controls differ, and bytes 8–15 differ in every pair.
 
 Follow-up analysis: the [Iphe Algorithm Group's cross-rate note, posted by 崔灏睿 on 2026-09-23](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/BWXG6OPAIQL32FMWWYJ3C4D6QMRGHGP4/) gives an independent three-block ZC-DMC witness. The [ZC-DMC team's response on 2026-09-23](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/R4Y2U6SYSDUPFSVPGYIYSXGWVGQKVIDJ/) acknowledges the relation; this report concerns the archived zero-IV submission.
 
@@ -28,7 +30,7 @@ The [ZC-DMC team's response](https://list.niccs.org.cn/archives/list/crypthashfo
 
 ### Reproducing
 
-From the repository root, run `make -C hash-31 exploit`. The witness uses only the two official archived hash libraries for its verdict and prints `CONFIRMED hash-31-1`.
+From the repository root, run `make -C hash-31 exploit`. The witness uses only the two official archived hash libraries for its verdict and prints `CONFIRMED hash-31-1`. `make -C hash-31 exploit-all` runs the same check for all six same-width pairs with hard-coded values of D, each computed with one call of the archived permutation; its verdict uses only the six official libraries.
 
 ## hash-31-2: Message modification gives a conditional 2^288 collision estimate
 

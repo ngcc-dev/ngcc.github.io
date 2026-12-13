@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: ZEN (kem-41)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -284,6 +284,27 @@ NGCC_LONG=1 sh kem-41/reproduce_intt_overflow.sh
 <pre><code class="language-sh">sh kem-41/reproduce_m4_hm_length.sh
 </code></pre>
 <p>The script checks the cited lines and that the package's <code>m4/</code> and <code>ref/</code> files are identical, builds the reference ZEN_128/256/512 and the package's portable copies outside the tree, and runs one shared key with 50 encapsulations each way. ZEN-256 must agree in none, with identical keys and full self round trips; the 96-byte copy, ZEN-128 and ZEN-512 must agree in all. It takes about 16 seconds.</p>
+<h2 class="issue-heading" id="kem-41-11-four-optimized-zen-trees-drop-the-reference-length-checks-so-short-inputs-are-read-past-their-end">kem-41-11: Four optimized ZEN trees drop the reference length checks, so short inputs are read past their end</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ZEN_128, ZEN_256 and ZEN_512 in the Cortex-M4 package (<code>m4/</code> and its portable <code>ref/</code> copy), the Cortex-M3 and ARMv8 trees and the FPGA software; run for the Cortex-M4 <code>ref/</code> copies and the FPGA software, the others by source; the reference, x86AVX2 and ARMv7 trees are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A caller-supplied public key, secret key or ciphertext shorter than its fixed size is read out of bounds and the call returns 0; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; Cortex-M3, ARMv8 and FPGA-software scope by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/229">GitHub issue #229</a></p>
+<p>The reference <code>kem_enc</code> returns −2 unless <code>pk_len_bytes</code> equals the public-key size, and <code>kem_dec</code> returns −3 unless <code>sk_len_bytes</code> and <code>ct_len_bytes</code> match (<code>Reference_Implementation/ZEN_128/KEM_AlgorithmInstance.c:114,149</code>). The x86AVX2 and ARMv7 wrappers do the same. The Cortex-M4 package's wrappers (<code>crypto_kem/ZEN-&lt;n&gt;/{m4,ref}/KEM_AlgorithmInstance.c</code>), the Cortex-M3 wrappers and the FPGA software never use the three lengths, and the ARMv8 wrappers cast them to <code>void</code>. Each then hashes the full public key in <code>kem_enc</code> (<code>:110</code> in the Cortex-M4 ZEN-128 <code>ref/</code> copy). In <code>kem_dec</code> it decodes the full ciphertext (<code>pke_dec</code>, <code>:133</code>) and copies the rejection key from the end of the secret key (<code>:140</code>).</p>
+<p>We built the Cortex-M4 <code>ref/</code> copies, with the package's <code>common/auxfunc.c</code> and <code>drng.c</code>, and the FPGA software on x86 with AddressSanitizer (GCC 15.2). At all three levels of both, a public key, secret key or ciphertext one byte short, in a heap buffer of exactly the declared length, was read past its end. The reads were in the public-key hash, in <code>poly_ciphertext_unpack</code> and in the secret-key copy. The calls returned 0, and full-length controls round-tripped with no report. The <code>m4/</code>, Cortex-M3 and ARMv8 builds need ARM assembly and were checked by source. Callers that pass complete inputs are unaffected.</p>
+<p>Fix: Copy the reference wrapper's length checks into the affected wrappers, together with its writes of <code>*ss_len_bytes</code> and <code>*ct_len_bytes</code>, which the Cortex-M4, Cortex-M3 and FPGA wrappers also omit.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-41/reproduce_short_inputs.sh
+</code></pre>
+<p>The witness checks all 24 wrappers by source and builds the six portable trees outside the repository. It requires a clean full-length round trip and the three over-reads at each level, and takes about 7 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

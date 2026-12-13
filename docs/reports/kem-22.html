@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: Mithril (kem-22)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -73,6 +73,49 @@ gcc -O2 -DRRLWR_SECURITY_LEVEL=256 -I&quot;$D&quot; -I&quot;$D/utils&quot; -I&qu
 <pre><code class="language-sh">sh kem-22/reproduce_sampler_map.sh
 </code></pre>
 <p>The witness compares the unmodified samplers with the Section 4 formulas on XOF streams built from the specification text, then cross-decapsulates between the submitted build and builds whose <code>D_A</code> or <code>D_s</code> follows Section 4. A build with the same replacements but the code's map is the control. About 30 seconds.</p>
+<h2 class="issue-heading" id="kem-22-3-encryption-and-decryption-pack-the-message-and-c_m-components-in-ascending-x-degree-order">kem-22-3: Encryption and decryption pack the message and c_m components in ascending x-degree order</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Mithril-256 and -512, reference implementation; the optimized and additional trees' generic C path has the same loop (source only); Mithril-128 (ℓ = 1) is unaffected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>None; an implementation that follows Section 4 agrees with the submitted code on no shared secret at Mithril-256 and -512; the distribution is unchanged</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/242">GitHub issue #242</a></p>
+<p>Section 4 embeds the message in the ℓ top x-degrees of the ring element and fixes their order: "v_i = g_{k−1−i}. Thus the packed message and ciphertext components are serialized in descending x-degree order: the first R_{2,n} component is g_{k−1}(y), followed by g_{k−2}(y), …, g_{k−ℓ}(y)" (physical p. 21). Algorithm 1 adds message component i to <code>v′_i</code> and packs <code>c_m</code> in that order (Enc lines 5–6, physical p. 20). The reference <code>ring_mul_Awin_add_msg_pack_t</code> and <code>ring_mul_Awin_sub_cm_pack_msg</code> loop over degrees i = k − 1 down to k − ℓ and write slot <code>out = i − (k − ℓ)</code> with message block <code>out</code> (<code>arith/ring.c:127–142</code>, <code>:151–165</code>), so slot 0 holds degree k − ℓ: ascending order.</p>
+<p>We multiplied <code>b·s′</code> out by schoolbook in <code>(Z[y]/(yⁿ+1))[x]/(x^k − y − 2)</code> (eq. (7)) from the submitted key and coins and re-packed every <code>c_m</code> slot. At Mithril-256, slot 0 holds degree 7 and slot 1 degree 8, where the specification puts degree 8 first; at Mithril-512, slots 0–3 hold degrees 13–16. A build whose two loops write slot k − 1 − i agreed with the submitted build in 0 of 200 KEM sessions in each direction at Mithril-256 and -512, and in 200 of 200 at Mithril-128, where the two orders coincide; each build agreed with itself. The reporter notes that the team's later v1.2 source uses the specified order; that revision was not evaluated. No security consequence follows.</p>
+<p>Fix: Write slot k − 1 − i in both loops and regenerate the Mithril-256 and -512 KATs, or state the ascending order in Section 4.</p>
+<h3 id="reproducing_2">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-22/reproduce_component_order.sh
+</code></pre>
+<p>The script checks the two loops in the three reference trees, reports which x-degree each <code>c_m</code> slot of the submitted encryption holds, and cross-decapsulates 200 sessions per direction between the submitted build and a copy with the specified order, with Mithril-128 as the control. It takes about 8 seconds.</p>
+<h2 class="issue-heading" id="kem-22-4-a-failed-hash-allocation-leaves-the-previous-session-key-in-encapsulation">kem-22-4: A failed hash allocation leaves the previous session key in encapsulation</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Mithril-128, -256 and -512, reference (run) and optimized (same wrapper and call, by source) implementations; the Additional_Implementation trees use SHAKE, which does not allocate</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one hash allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/222">GitHub issue #222</a></p>
+<p><code>kem_enc</code> keeps the session key and the encryption coins in one uninitialised stack array <code>K_seedSp</code> (<code>kem.c:81</code>) and fills it with <code>RRLWR_KEM_HASH_G</code> (<code>:97</code>). That is a <code>void</code> wrapper whose last step is the contest <code>pseudoXOF</code> (<code>hash_domain.h:240–257</code>, <code>parameters.h:67–73</code>). When the helper's first allocation fails (<code>utils/auxfunc.c:486</code>), it returns without writing. <code>kem_enc</code> then encrypts under the stale <code>seedSp</code> (<code>:100</code>), copies the stale <code>K</code> into <code>ss</code> (<code>:103</code>) and returns 0 (<code>:108</code>). <code>kem_dec</code> uses the same wrappers; there a failure leads to rejection, or leaves the rejection key stale (<code>:147</code>, by source).</p>
+<p>In the witness one process encapsulates to Mallory and then to Bob with that allocation failing. Called again from the same place, <code>K_seedSp</code> still holds the previous call's values, so the key returned for Bob equals the key Mallory decapsulates from her own ciphertext, and Bob derives the implicit-rejection key. This held at all three levels with <code>-O2</code> and <code>-O0</code>, and at -256 and -512 with <code>-O3</code> and with the Makefile flags. Without the fault, or with the stack overwritten between the sessions, Mallory's key does not match.</p>
+<p>The failing allocation is a fixed-size buffer inside the contest helper, the reused value depends on the call sequence and the stack layout, and only the previous recipient holds it, hence Low.</p>
+<p>Fix: Make the <code>hash_domain.h</code> wrappers return the <code>pseudoXOF</code> status, check it in <code>kem_enc</code>, <code>kem_dec</code> and <code>pke_*</code>, and clear <code>ss</code> on failure.</p>
+<h3 id="reproducing_3">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-22/reproduce_stale_encaps_key.sh
+</code></pre>
+<p>The script checks the cited lines in the six SM3 trees and the SHAKE mapping of the Additional trees, builds the three reference trees with <code>malloc</code> wrapped, and requires Mallory to predict the Alice–Bob key in the faulted run only. It takes about 5 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

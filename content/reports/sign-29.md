@@ -63,13 +63,18 @@ Layer: Implementation
 Affected: Tins128, Tins256 and Tins512 reference, optimized and additional verifiers
 Discovery: Trivial
 Exploitation: An oversized untrusted signature causes an attacker-sized stack overwrite before verification; no control-flow exploit was attempted
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; inserted-node extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-10-06
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/BZPZIT2TNBMEG7CPGNOUELVXPYUAQTDZ/)
+Follow-up source: [GitHub issue #195](https://github.com/ngcc-dev/ngcc-harness/issues/195)
 
 `sig_verify` derives `path_size = (sn_len_bytes - NTemp) / NODE_SIZE` without checking either bound, then copies `NODE_SIZE * path_size` bytes into fixed `node path[T_OPEN]` (current reference `SIG_TINS128.c:350–365`; analogous code in the other tiers). An oversized supplied signature writes beyond that stack array; a short signature can underflow the unsigned subtraction or be read before this point. We independently reproduced a 3,140-byte write into Tins128's 2,500-byte `path` with AddressSanitizer. This is attacker-controlled memory corruption, not merely a build failure; code execution has not been shown.
 
 Extended on 2026-10-17 (Markku-Juhani O. Saarinen, with AI assistance): the same missing exact-length check also lets a verifier ignore appended bytes. For an honest signature `sn_len_bytes - NTemp` is a multiple of `NODE_SIZE`, so appending `r < NODE_SIZE` bytes leaves `path_size` and every later parse offset unchanged, and the extra bytes are never read. The verifier therefore sees exactly the inputs of the honest signature (local trees `SIG_TINS128.c:354–371`, `SIG_TINS256.c:352–369`, `SIG_TINS512.c:360–377`, with `NODE_SIZE` = 16, 32 and 64 bytes). Appending `NODE_SIZE` bytes adds one path node and shifts every later field. In a fresh-process test, each signature ended at a `PROT_NONE` guard page while `sn_len_bytes` claimed up to `NODE_SIZE − 1` extra bytes, and all three verifiers returned without touching the guard page. Moving the last real signature byte into the guard page, or appending `NODE_SIZE` bytes, faulted. Tins256 accepted its honest signature and every extension in fresh processes. For Tins128 and Tins512 the verdict is not useful evidence: the Tins128 verifier compares the recomputed challenge with an uninitialized buffer, and the Tins512 verifier decodes overwritten auxiliary data, so both rejected even the honest signature in a fresh process. An earlier in-process run, after signing in the same process, saw Tins128 accept 1, 5 and 15 extra bytes. That run did not exclude stale stack state. A direct ctypes loop over appended lengths aborts at the first `NODE_SIZE` extension when `path_size` is already `T_OPEN`, because the prebuilt libraries' `_FORTIFY_SOURCE` check catches the oversized copy into `path[T_OPEN]`. That abort is the overflow described above. The guard-page reproducer runs each case in its own process for this reason. The extension yields signature aliases, not a fresh-message forgery, so it does not change the rating.
+
+Extended on 2026-12-12: whole nodes inserted where the opening path ends are also ignored, so the statement above that an appended node shifts every later field does not hold for an insertion. `bavc_rec` receives no path length and copies, in order, only the revealed nodes it needs (`bavc_commit.c:215–250`), and nothing compares that count with `path_size`. Honest Tins256 signatures carried 250–254 path nodes in our runs (T_OPEN = 255). With 32 junk bytes inserted before `proof` and `sn_len_bytes` raised by 32, `path_size` grows by one and every later field keeps its position. In the reference, optimized and additional Tins256 trees, all six signatures per tree verified with one inserted node, and five of five with two. Flipping the last real path byte, appending the same node at the end, or verifying the aliased signature for another message was rejected. A bound `path_size ≤ T_OPEN` and a divisibility check on `sn_len_bytes − NTemp` both pass these signatures. Tins128 and Tins512 share the parsing; their verifiers reject honest signatures for the reasons given above.
+
+Fix: Compute the number of revealed nodes from the challenge before parsing and require `sn_len_bytes = NTemp + NODE_SIZE·revealed`, or have `bavc_rec` return the number of nodes it consumed and reject unless it equals `path_size`.
 
 ### Reproducing
 
@@ -77,9 +82,11 @@ Extended on 2026-10-17 (Markku-Juhani O. Saarinen, with AI assistance): the same
 python3 sign-29/reproduce_implementation_findings.py --report-id sign-29-3
 sh sign-29/reproduce_path_overflow.sh
 python3 sign-29/reproduce_appended_bytes.py
+sh sign-29/reproduce_path_insert.sh
+NGCC_LONG=1 sh sign-29/reproduce_path_insert.sh
 ```
 
-The first command checks the current SHA-256-pinned ZIP's bounds and copy. The second rebuilds that ZIP and checks a normal-length control and the oversized-signature write under AddressSanitizer; it needs a C compiler and archive download unless `TINS_ARCHIVE` points to a local copy. The third uses the prebuilt `sign-29/lib` libraries (built from the local extracted trees) and runs the guard-page test for appended bytes at all three levels, with the read-detection and `NODE_SIZE` controls. It takes about one minute.
+The first command checks the current SHA-256-pinned ZIP's bounds and copy. The second rebuilds that ZIP and checks a normal-length control and the oversized-signature write under AddressSanitizer; it needs a C compiler and archive download unless `TINS_ARCHIVE` points to a local copy. The third uses the prebuilt `sign-29/lib` libraries (built from the local extracted trees) and runs the guard-page test for appended bytes at all three levels, with the read-detection and `NODE_SIZE` controls. It takes about one minute. The fourth builds the reference and optimized Tins256 trees with their README commands and requires inserted-node aliases to verify while the three controls reject (about 35 seconds); `NGCC_LONG=1` adds the additional tree and six signatures per tree, about 2 minutes 15 seconds.
 
 ## sign-29-4: Tins128 compares its challenge with an uninitialized buffer
 

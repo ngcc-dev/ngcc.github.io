@@ -119,3 +119,31 @@ Under AddressSanitizer, an honest key with 9 or 40 zero low bytes in its second 
 ```sh
 sh kem-30/reproduce_light_selector.sh
 ```
+
+## kem-30-5: Failed XOF allocations make PolarLAC's key generation, encapsulation and decapsulation return wrong results with success
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: PolarLAC-128, -256, -512, -512* and -Light, reference and optimized x86 implementations with the default SM3 backend (`-DBIT_USE_SHAKE=0`); the SHAKE backend does not allocate
+Discovery: Moderate
+Exploitation: If one fixed-size allocation in the contest `pseudoXOF` fails, `kem_keygen` returns 0 with a working key pair other than the specified one, `kem_enc` returns 0 with a ciphertext its recipient decapsulates to another key, or `kem_dec` returns 0 with a wrong key for an honest ciphertext; no use by an outsider is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #226](https://github.com/ngcc-dev/ngcc-harness/issues/226)
+
+`PKE_KeyGen` expands its seed with `bit_xof` and ignores the result (`pke.c:114`; optimized `bit_xof_bytes`, `:148`). It then copies the public seed and `seed_se` out of the unwritten `expanded` buffer (`:115–116`). The matrix and ternary samplers decode their buffers after an unchecked `bit_xof128_stream_squeeze` (`sample.c:39`, `:58`), and `PKE_Encrypt` and `PKE_Decrypt` return `void`. In the SM3 backend both calls reach the contest `pseudoXOF`, which returns before writing when one of its two fixed-size allocations fails (`auxfunc.c:486`, `:493`). `kem_keygen`, `kem_enc` and `kem_dec` check the DRBG and their own KDF calls (`KEM_AlgorithmInstance.c:112–223`) but not the PKE, and return 0.
+
+In all ten trees one failed allocation gave rc 0 in each operation. The seed-expansion failure gave a working key pair that differs from the one the same DRBG output produces; a noise-XOF failure in encapsulation gave a ciphertext its recipient decapsulated to another key; the same failure during decapsulation's re-encryption gave a wrong key for the honest ciphertext. Unfaulted controls agreed. Over 30 fresh processes per reference set, 61 of the 64 bytes of the faulted `seed_se` varied, and no public or fixed value appeared in it.
+
+Every failing allocation is a fixed-size buffer in the contest helper, and each result gives nobody a usable key, hence Low.
+
+Fix: Return the XOF status through `poly_generate_uniformQ`, `poly_generate_tenary`, `PKE_KeyGen`, `PKE_Encrypt` and `PKE_Decrypt`, and have the KEM functions clear their outputs and return an error, as they already do for the DRBG and the KDF.
+
+### Reproducing
+
+```sh
+sh kem-30/reproduce_xof_status.sh
+```
+
+The script checks the cited lines and builds the ten x86 trees with the default backend and `malloc` wrapped; it fails one allocation in each of key generation, encapsulation and decapsulation and compares with an unfaulted control. It takes about 30 seconds.

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: MOZI (hash-20)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -164,6 +164,28 @@ pdftotext -f 8 -l 9 -layout hash-20/hash-20-spec.pdf - | grep -A8 -e 'where α t
 <pre><code class="language-sh">sh hash-20/reproduce_length_wrap.sh
 </code></pre>
 <p>The witness builds each reference instance with AddressSanitizer, requires the write past the <code>malloc(0)</code> block at the cited <code>memcpy</code> line for the declared length 2^64 − 8 bits, and requires <code>"abc"</code> to hash with return code 0 and no report. It takes about five seconds.</p>
+<h2 class="issue-heading" id="hash-20-7-xof-output-requests-near-231-bits-return-success-without-output">hash-20-7: XOF output requests near 2^31 bits return success without output</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Mozi-384-XOF and Mozi-512-XOF reference implementation (harness flags, no optimization and Clang 21 alike); the fixed-length instances reject other digest lengths, and the optimized implementation has no XOF instance</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A request for one of the top 1,023 (Mozi-512-XOF) or 1,279 (Mozi-384-XOF) positive <code>int</code> output lengths, about 256 MiB of output, returns 0 and leaves the output buffer untouched</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/207">GitHub issue #207</a></p>
+<p>The XOF <code>CryptHash</code> passes <code>digest_len_bits</code> to <code>hash_sponge</code> as the output length, and the squeeze computes <code>output_blocks = (output_len_bits + rate*8 - 1) / (rate*8)</code> and <code>output_len_bytes = (output_len_bits + 7) / 8</code> in <code>int</code> (<code>MOZI-512-XOF/CryptHash_AlgorithmInstance.c:179–181</code> and the same lines in <code>MOZI-384-XOF</code>; <code>CryptHash</code> at <code>:200–203</code>). With rates of 128 and 160 bytes, every request above INT_MAX − 1,023 bits (Mozi-512-XOF) or INT_MAX − 1,279 bits (Mozi-384-XOF) overflows the sum. The overflow is undefined; in the harness build (<code>-fwrapv</code>), at <code>-O0</code>, and in GCC 15 and Clang 21 <code>-O2</code> builds it wraps negative, the squeeze loop does not run, and the function returns 0. The specification defines the XOF output for an arbitrary bit length (Table 1 and Algorithm 1, physical pp. 4–5), and a 256 MiB output buffer is an ordinary allocation, so an honest caller can make this request.</p>
+<p>Hashing <code>"abc"</code> into a 0xA5-filled buffer, requests of INT_MAX − 1,022 and INT_MAX bits (Mozi-512-XOF) and INT_MAX − 1,278 bits (Mozi-384-XOF) returned 0 and changed no byte, while one bit shorter the whole 268 MB stream was written. A GCC 15 <code>-O3</code> build wrote 256 bytes at INT_MAX − 1,022 and none at INT_MAX. The caller receives success and whatever its buffer already held.</p>
+<p>Fix: Compute <code>output_blocks</code> and <code>output_len_bytes</code> in <code>size_t</code> and reject non-positive requests, or reject requests above a supported maximum.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-20/reproduce_xof_int_overflow.sh
+NGCC_LONG=1 sh hash-20/reproduce_xof_int_overflow.sh
+</code></pre>
+<p>The witness builds both XOF instances with the harness flags and requires rc 0 with no byte written at the first failing length and at INT_MAX, and the full stream one bit shorter; <code>NGCC_LONG=1</code> repeats this for a build without optimization. It needs about 260 MB and takes about 8 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

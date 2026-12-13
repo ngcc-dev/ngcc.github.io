@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: SQIsignTriangle (sign-27)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -225,7 +225,7 @@ pdftotext -f 55 -l 55 -layout sign-27/sign-27-spec.pdf - | grep -B1 'guessing te
 <tr><th>Date</th><td>2026-12-11</td></tr>
 </table></div>
 
-<p>A signature holds E_aux_A, four coefficients r1, r2, s1, s2 of the auxiliary basis relative to E_aux's canonical basis, and q (<code>encode_verification.c:173–199,269–281</code>). The decoder recomputes the canonical basis from E_aux_A and rebuilds x(P_aux), x(Q_aux) and x(P_aux − Q_aux) from (r1, r2), (s1, s2) and their difference (<code>:201–241</code>). Two further encodings of the same response verify. First, x-only points do not carry a common sign, so (−r1, −r2, −s1, −s2) mod 2^e_rsp gives the same basis. Second, A and −A define isomorphic curves via (x, y) ↦ (−x, iy). Mapping the decoded basis by x ↦ −x and re-encoding it with the submitted <code>new_signature_to_bytes</code> gives a new curve field and new coefficients. All these coefficients are below 2^e_rsp, so rejecting coefficient bits at or above e_rsp removes neither alias.</p>
+<p>A signature holds E_aux_A, four coefficients r1, r2, s1, s2 of the auxiliary basis relative to E_aux's canonical basis, and q (<code>encode_verification.c:173–199,269–281</code>). The decoder recomputes the canonical basis from E_aux_A and rebuilds x(P_aux), x(Q_aux) and x(P_aux − Q_aux) from (r1, r2), (s1, s2) and their difference (<code>:201–241</code>). Two further encodings of the same response verify. First, x-only points do not carry a common sign, so (−r1, −r2, −s1, −s2) mod 2^e_rsp gives the same basis. Second, A and −A define isomorphic curves via (x, y) ↦ (−x, iy). Mapping the decoded basis by x ↦ −x and re-encoding it with the submitted <code>new_signature_to_bytes</code> gives a new curve field and new coefficients. All these coefficients are below 2^e_rsp, so rejecting coefficient bits at or above e_rsp removes neither alias. The coefficient negation is the M ↦ −M sign ambiguity that Ray describes for the basis-change matrix of NIST SQIsign (<a href="https://eprint.iacr.org/2026/1305">ePrint 2026/1305</a>, §3).</p>
 <p>We built the reference trees with the harness Makefile flags, made one signature per level and verified each case in a separate child process. Both transformed signatures verified for the original message at all four levels, and were rejected for a changed message. Negating only r1 and r2, and writing −A without transporting the basis, were rejected. The negated signatures differ from the original in 112, 140, 224 and 448 bytes, the −A ones in 118, 217, 352 and 704 bytes (Levels 1, 2, 5, 6). The other Montgomery models of E_aux were not tried.</p>
 <p>The submission states EUF-CMA security (§6.4, physical p. 54) and lists "strong EUF-CMA security" among its features (physical p. 60). These are new valid signatures on already signed messages, so they violate that claim; they give no signature on a new message.</p>
 <p>Fix: Serialise canonically: fix one Montgomery model of E_aux, fix the sign of the coefficients (for example, require the first nonzero coefficient to be below 2^(e_rsp−1)), and reject every other encoding.</p>
@@ -255,6 +255,29 @@ pdftotext -f 55 -l 55 -layout sign-27/sign-27-spec.pdf - | grep -B1 'guessing te
 <pre><code class="language-sh">sh sign-27/reproduce_secret_norm_inverse.sh
 </code></pre>
 <p>This is a source witness. It checks the cited calls, including the Hermite normal form, in all eight trees and prints them; no timing is measured.</p>
+<h2 class="issue-heading" id="sign-27-11-replacing-the-last-small-degree-step-of-the-auxiliary-isogeny-gives-another-valid-signature">sign-27-11: Replacing the last small-degree step of the auxiliary isogeny gives another valid signature</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>SQIsignTriangle Levels 1, 2, 5 and 6, reference and optimized implementations (<code>sign.c</code> and <code>verify.c</code> are byte-identical in all eight trees), and Algorithm 4.3 of the specification</td></tr>
+<tr><th>Discovery</th><td>Non-trivial</td></tr>
+<tr><th>Exploitation</th><td>Public transformation of a signature into up to ℓ further same-message signatures in O(ℓ) ℓ-isogeny evaluations when a prime ℓ divides the auxiliary degree; 59 of 200 honest Level-1 signatures had ℓ = 3; no fresh-message forgery</td></tr>
+<tr><th>Credit</th><td>Dustin Ray (Anchorage Digital), following an observation by Luca De Feo; application to SQIsignTriangle and witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://eprint.iacr.org/2026/1305">Ray, <em>Auxiliary Isogeny Freedom in SQIsign's Two-Dimensional Representation</em>, ePrint 2026/1305</a>, §6, Proposition 6.1</p>
+<p>A signature carries E_aux and the images P_aux, Q_aux under an auxiliary isogeny φ_aux: E_com → E_aux of degree 2^e_rsp − q (Algorithm 4.2, physical p. 39; <code>sign.c:94–95</code>). E_aux is not hashed; it enters verification only through the kernel ⟨([q]P_pk, P_aux), ([q]Q_pk, Q_aux)⟩ (Algorithm 4.3, p. 40; <code>verify.c:56–72</code>), and by Kani's lemma any auxiliary isogeny of that degree gives a codomain containing E_com. If a prime ℓ divides 2^e_rsp − q, then φ_aux = ρ̂ ∘ τ for an ℓ-isogeny ρ from E_aux. Anyone can try each ρ, recover τ = ℓ^-1·ρ ∘ φ_aux on the torsion images and compose it with another ℓ-isogeny ρ′, which gives an auxiliary isogeny ρ′ ∘ τ of the same degree to a new curve E″.</p>
+<p>With the harness Makefile flags we took the first signature with 3 | 2^e_rsp − q at each level, re-encoded the 4 × 3 candidates (ρ, ρ′) with the submitted <code>new_signature_to_bytes</code> and verified each in a child process. At all four levels exactly the three candidates of one ρ verified for the original message, on curves with a new j-invariant and all coefficients below 2^e_rsp (175–176 of 204 bytes changed at Level 1); the other nine and all changed messages were rejected. 137 of the 200 Level-1 signatures had an odd prime factor ℓ ≤ 47.</p>
+<p>The submission claims "strong EUF-CMA security" (physical p. 60), which these same-message signatures violate. Canonical serialisation cannot remove them, since E″ is a different curve, and a degree check cannot detect them, since q and the response are unchanged.</p>
+<p>Fix: Withdraw the strong EUF-CMA claim, or require 2^e_rsp − q to be prime (the signer resamples, the verifier tests it), so that no small step can be exchanged.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-27/reproduce_aux_reroute.sh
+NGCC_LONG=1 sh sign-27/reproduce_aux_reroute.sh
+</code></pre>
+<p>The script checks the cited lines in all eight trees, builds Level 1 with <code>sign-27/reproduce_aux_reroute.c</code> and computes the 3-isogenies in <code>sign-27/reproduce_aux_reroute.py</code>. It needs GMP and takes about 5 seconds; <code>NGCC_LONG=1</code> adds Levels 2, 5 and 6 and the 200-signature tally (about 80 seconds).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

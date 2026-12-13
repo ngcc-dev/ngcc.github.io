@@ -283,3 +283,31 @@ NGCC_LONG=1 sh sign-25/reproduce_hint_fallback.sh
 ```
 
 The script checks the cited code in all sixteen directories and the specification text, and counts the usable indices for the eight primes. It then builds Level1-eff in both modes with the release flags and `sign-25/reproduce_hint_fallback.c`, decodes index 0 on honest curves, and verifies honest and cleared-index signatures in child processes. It tabulates the hints of 24 signatures per mode (200 with `NGCC_LONG=1`). It needs GMP and takes about 15 seconds (30 with `NGCC_LONG=1`).
+
+## sign-25-10: Replacing the last small-degree step of the auxiliary isogeny gives another valid signature
+
+Severity: Medium
+Status: Probable
+Layer: Design
+Affected: All sixteen SQIsign2D2 instances (Levels 1, 2, 3 and 5; eff and sec; compressed and uncompressed), reference and optimized implementations, by source and specification; not run
+Discovery: Non-trivial
+Exploitation: Public transformation of a signature into further same-message signatures in O(ℓ) ℓ-isogeny evaluations when a prime ℓ divides the auxiliary degree 2^a − q; not demonstrated; no fresh-message forgery
+Credit: Dustin Ray (Anchorage Digital), following an observation by Luca De Feo; application to SQIsign2D2 by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [Ray, *Auxiliary Isogeny Freedom in SQIsign's Two-Dimensional Representation*, ePrint 2026/1305](https://eprint.iacr.org/2026/1305), §6, Proposition 6.1
+
+Signing builds an auxiliary isogeny φ_aux: E_A → E_aux of degree d = 2^a − q (Algorithm 3.2, lines 25–26, physical p. 50; `sqisign/sign.c:373,820` in Level1-eff), and the challenge hash covers only j(E_com), j(E_A) and the message (`:319–320`). The uncompressed verifier takes E_aux and its hint from the signature and accepts when the (2^a, 2^a)-isogeny on E_chl × E_aux has a codomain factor with j(E_A) (p. 52; `:1035,1056,1061,1101`). The compressed verifier takes E_diag, which ends an isogeny of degree d from E_chl (E3 of Algorithm 3.5, p. 55), selects E_chl from the codomain with a signature bit and compares the hash (Algorithm 3.6, p. 56; `:1138,1141,1166,1205`).
+
+By Kani's lemma, any isogeny of degree d in place of the transmitted one keeps the E_A or E_chl factor. If a prime ℓ divides d, anyone can try each ℓ-isogeny ρ from the transmitted curve, recover the rest of the isogeny as ℓ^-1·ρ on its 2^a-torsion images and compose it with another ℓ-isogeny ρ′. Re-encoding needs only public data (a hint, a matrix and, compressed, the bit hint_curve), and the 3-torsion checks see only the unchanged response. Algorithm 2.26 requires d prime to 3 (p. 45), so ℓ ≥ 5; heuristically about 58% of such d have a prime factor between 5 and 47.
+
+SQIsign2D2 claims EUF-CMA only (physical pp. 8 and 106), which these signatures do not break; under that claim same-message signatures are Medium. No rerouted SQIsign2D2 signature was built or verified.
+
+Fix: State that SQIsign2D2 is not strongly unforgeable; removing the freedom would need a prime auxiliary degree that the verifier can check, and the signature does not carry q.
+
+### Reproducing
+
+```sh
+sh sign-25/reproduce_aux_reroute.sh
+```
+
+This source witness checks the cited lines in all sixteen source directories and the specification text on physical pp. 8, 45, 50, 52, 55 and 56, and prints the Level1-eff lines. It shows that the auxiliary-side curve comes from the signature and is not hashed; it builds and verifies no signature.

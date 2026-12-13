@@ -89,25 +89,30 @@ NGCC_LONG=1 sh sign-23/reproduce_seed_collision.sh
 
 The script copies the SHUTTLE-128 reference tree to a temporary directory, inserts the seed truncation directly after `seed_y` is squeezed, and builds a 20-bit and an unmodified variant. It runs the collision route on 4,096 signatures, the multi-target enumeration on 256 signatures and the full-width table identity, with the full-width, non-matching-pair, flipped-seed and changed-message controls (about 30 seconds). `NGCC_LONG=1` uses 24 bits and 16,384 signatures. It then builds the SHUTTLE-256 and SHUTTLE-512 reference trees with the same patch and runs the multi-target enumeration at 16 bits on 256 signatures, and the table identity at their shipped widths.
 
-## sign-23-4: Verification ignores the public-key length and over-reads a short key
+## sign-23-4: The signature API ignores declared key lengths and over-reads short keys
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
 Affected: SHUTTLE-128, -256 and -512; reference, AVX2 optimized and AVX-512 additional implementations
 Discovery: Trivial
-Exploitation: A caller-supplied public key shorter than its declared length is read out of bounds; no disclosure shown
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: A caller-supplied public or secret key shorter than its declared length is read out of bounds; no disclosure shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; secret-key extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-19
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/RJJWZ7MBZCXXDMQMUOIUWNPNPA7ENHB7/)
+Follow-up source: [GitHub issue #238](https://github.com/ngcc-dev/ngcc-harness/issues/238)
 
 `sig_verify` discards `pk_len_bytes`, and `unpack_pk` (`packing.c:154`) reads the fixed-size public key. Each of the nine trees, built with its own Makefile flags and AddressSanitizer, reads past a valid public key held in a heap buffer one byte short and declared at that length; the full-length buffer verifies cleanly. Callers that pass complete keys are unaffected.
+
+Extended on 2026-12-12: `sig_sign` casts `sk_len_bytes` to `void` as well (`SIG_AlgorithmInstance.c:130–131`, all nine trees). `crypto_sign_signature_rnd` unpacks the fixed `CRYPTO_SECRETKEYBYTES` layout (`sign.c:389`), ending with the e′ polynomials (`packing.c:281`). In all nine trees, a secret key one byte short, in a heap buffer of exactly the declared length, is read past its end at `packing.c:281` from `sig_sign`; full-length keys sign and verify cleanly. The secret key is the key owner's own input.
 
 ### Reproducing
 
 ```sh
 sh sign-23/reproduce_short_pk.sh
 ```
+
+It also checks a one-byte-short secret key; it builds all nine trees and takes about 65 seconds.
 
 ## sign-23-5: With Clang, the ApproxLog row scan branches on the secret segment index during signing
 
@@ -191,3 +196,29 @@ sh sign-23/reproduce_gauss_accept_branch.sh
 ```
 
 The script checks the cited lines in the nine trees, runs memcheck with only K undefined on reference and optimized SHUTTLE-256 under GCC and Clang, and runs the replica trace with the even/odd null control. It takes about 40 seconds.
+
+## sign-23-8: Signing and verification refuse every message longer than 8 KiB
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: SHUTTLE-128, -256 and -512; reference (run), AVX2 optimized and AVX-512 additional implementations (identical `sign.c`)
+Discovery: Trivial
+Exploitation: Messages longer than 8192 bytes cannot be signed, and the verifier rejects their signatures from an implementation that follows the specification; nothing is truncated and no forgery follows
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #237](https://github.com/ngcc-dev/ngcc-harness/issues/237)
+
+The specification computes µ ← Hmsg(tr ∥ M) for an arbitrary-length message M ∈ {0,1}* and notes that µ may be precomputed for large or streamed messages (§2.3.3, physical pp. 12–13). The call requires every signature key pair to handle messages of up to 2^63 bits. All nine trees share one `sign.c`, which stages `0x06 ∥ tr ∥ M` in a stack buffer of `1 + CHALLENGESEEDBYTES + MU_STAGE_CAP` bytes for a one-shot XOF absorb, with `MU_STAGE_CAP` = 8192 (`sign.c:360`). `sign_internal` and `crypto_sign_verify` return −4 for any longer message (`:418–419`, `:707–710`); the comment above the constant places streaming absorb out of scope (`:356–359`).
+
+At all three levels the reference signer, built with its Makefile flags, signed and verified 0- and 8192-byte messages and returned −4 for 8193 and 65,536 bytes. The same sources with only the cap raised to 2^17 compute Hmsg as specified. They signed both lengths and verified the signatures, which the submitted verifier rejected with −4. The limit fails closed on both sides: nothing is truncated or aliased, and no forgery follows.
+
+Fix: Absorb `0x06 ∥ tr` and then M incrementally through the XOF interface in both functions, and remove the staging buffer and its cap.
+
+### Reproducing
+
+```sh
+sh sign-23/reproduce_message_cap.sh
+```
+
+The witness checks that the nine `sign.c` copies are identical and builds the three reference sets and a raised-cap copy outside the tree. It requires the refusals, the raised-cap round trips and the submitted verifier's −4, and takes about 6 seconds.

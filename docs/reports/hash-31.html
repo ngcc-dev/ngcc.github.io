@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: The ZC-DMC Hash Function (hash-31)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -26,28 +26,29 @@
 <tr><th>Performance</th><td><a href="../performance/x86_1/hash-31.html">x86_1</a> · <a href="../performance/arm_1/hash-31.html">arm_1</a></td></tr>
 </table></div>
 
-<h2 class="issue-heading issue-heading-first" id="hash-31-1-cross-domain-distinguisher-between-zc-1536-512-and-zc-1536-768">hash-31-1: Cross-domain distinguisher between ZC-1536-512 and ZC-1536-768</h2>
+<h2 class="issue-heading issue-heading-first" id="hash-31-1-cross-domain-distinguisher-between-same-width-zc-dmc-instances">hash-31-1: Cross-domain distinguisher between same-width ZC-DMC instances</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
 <tr><th>Scope</th><td>design</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>Specified ZC-DMC-1536-512 and ZC-DMC-1536-768 construction</td></tr>
+<tr><th>Affected</th><td>Specified ZC-DMC construction: every pair of instances of one width (ZC-DMC-1536-512, -768 and -1024; ZC-DMC-1280-512, -768 and -1024)</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
 <tr><th>Exploitation</th><td>Moderate</td></tr>
-<tr><th>Credit</th><td>Tsinghua Hash Lab <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#99;&#117;&#105;&#104;&#114;&#50;&#54;&#64;&#109;&#97;&#105;&#108;&#115;&#46;&#116;&#115;&#105;&#110;&#103;&#104;&#117;&#97;&#46;&#101;&#100;&#117;&#46;&#99;&#110;">&#99;&#117;&#105;&#104;&#114;&#50;&#54;&#64;&#109;&#97;&#105;&#108;&#115;&#46;&#116;&#115;&#105;&#110;&#103;&#104;&#117;&#97;&#46;&#101;&#100;&#117;&#46;&#99;&#110;</a></td></tr>
+<tr><th>Credit</th><td>Tsinghua Hash Lab <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#99;&#117;&#105;&#104;&#114;&#50;&#54;&#64;&#109;&#97;&#105;&#108;&#115;&#46;&#116;&#115;&#105;&#110;&#103;&#104;&#117;&#97;&#46;&#101;&#100;&#117;&#46;&#99;&#110;">&#99;&#117;&#105;&#104;&#114;&#50;&#54;&#64;&#109;&#97;&#105;&#108;&#115;&#46;&#116;&#115;&#105;&#110;&#103;&#104;&#117;&#97;&#46;&#101;&#100;&#117;&#46;&#99;&#110;</a>; extension to the other five same-width pairs by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-09-22</td></tr>
 </table></div>
 <p>Original source: <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/CVL24T5A4ILSD6V2GACF73MENNFQC3JB/">CryptHashForum report</a>
-Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/">ZC-DMC team's v1.1 notice</a></p>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/">ZC-DMC team's v1.1 notice</a>; <a href="https://github.com/ngcc-dev/ngcc-harness/issues/196">GitHub issue #196</a></p>
 <p>The two instances share the same 1536-bit permutation and zero initial state, while moving the rate/capacity feed-forward boundary. Further extension to Tsinghua Hash Lab's analysis: take a common first 704-bit block (zero-extended to 960 bits for the 512 profile), then a zero block. After these two absorptions the states differ only at bits 704–959, by <code>D = P(B1)[704:960]</code>. Putting <code>D</code> in that region of the 512 profile's third block makes both final permutation inputs equal. Feed-forward leaves their first 704 state bits equal, so the first 64-bit squeeze blocks agree. The first-block counter value 13 gives the four-bit suffix needed to make both final blocks valid under the mandatory <code>M || 01 || 10*1</code> padding.</p>
 <p>The official 512- and 768-bit <code>CryptHash</code> libraries return the same first eight digest bytes, <code>7a07b396b47dfec4</code>, for the constructed messages. A one-bit control differs. This is a cross-profile distinguisher (ideal probability <code>2^-64</code>), <strong>not</strong> a same-instance or full-digest collision.</p>
+<p>Extended on 2026-12-12: the construction does not depend on the 512/768 pair. For two instances of one width with rates r_A &gt; r_B (960, 704 and 448 bits for ZC-1536; 704, 448 and 192 bits for ZC-1280), the first block is LE32(ctr) ∥ 0 (zero-extended for A), the second is zero, and the third is B's padded final block, followed for A by D = P(B1 ∥ 0)[r_B : r_A]; ctr is the smallest value for which D ends in 0111. The official libraries return equal first eight digest bytes for all five other pairs: 1536-512/-1024 <code>e4568afac285c271</code> (ctr 13), 1536-768/-1024 <code>3124444bde29506d</code> (ctr 17), 1280-512/-768 <code>be06bae6a08585b6</code> (ctr 3), 1280-512/-1024 <code>741c19d4193f47c3</code> (ctr 3) and 1280-768/-1024 <code>00edb8faa9787168</code> (ctr 1). One-bit controls differ, and bytes 8–15 differ in every pair.</p>
 <p>Follow-up analysis: the <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/BWXG6OPAIQL32FMWWYJ3C4D6QMRGHGP4/">Iphe Algorithm Group's cross-rate note, posted by 崔灏睿 on 2026-09-23</a> gives an independent three-block ZC-DMC witness. The <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/R4Y2U6SYSDUPFSVPGYIYSXGWVGQKVIDJ/">ZC-DMC team's response on 2026-09-23</a> acknowledges the relation; this report concerns the archived zero-IV submission.</p>
 <h3 id="proposed-fixes">Proposed fixes</h3>
 <p>The <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/R4Y2U6SYSDUPFSVPGYIYSXGWVGQKVIDJ/">ZC-DMC team's response</a> proposes distinct three-bit IV tags for the profiles. This section records the proposal without evaluating it. The <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/WQQOEYRIFH64YAY7TQCM3NUBMNZGV53D/">ZC-DMC team's v1.1 notice</a> (2026-12-09) adopts it: the final three bits of the initial state are 001, 010 and 100 for the 512-, 768- and 1024-bit digests. The revision was not evaluated; this entry concerns the Round 1 archive.</p>
 <h3 id="reproducing">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
-<p>From the repository root, run <code>make -C hash-31 exploit</code>. The witness uses only the two official archived hash libraries for its verdict and prints <code>CONFIRMED hash-31-1</code>.</p>
+<p>From the repository root, run <code>make -C hash-31 exploit</code>. The witness uses only the two official archived hash libraries for its verdict and prints <code>CONFIRMED hash-31-1</code>. <code>make -C hash-31 exploit-all</code> runs the same check for all six same-width pairs with hard-coded values of D, each computed with one call of the archived permutation; its verdict uses only the six official libraries.</p>
 <h2 class="issue-heading" id="hash-31-2-message-modification-gives-a-conditional-2288-collision-estimate">hash-31-2: Message modification gives a conditional 2^288 collision estimate</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

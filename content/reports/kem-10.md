@@ -102,22 +102,24 @@ The bundled implementation works consistently. The Low impact is key-format and 
 python3 security/rbg_protocol_dependency.py --report-id kem-10-4
 ```
 
-## kem-10-5: Short ciphertexts reach the fixed-offset parser
+## kem-10-5: Short ciphertexts and public keys reach the fixed-size parsers
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: CMultiURAG-128, -256 and -512 reference and optimized decapsulation
+Affected: CMultiURAG-128, -256 and -512 reference and optimized decapsulation and encapsulation
 Discovery: Trivial
-Exploitation: A caller-supplied short ciphertext buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: A caller-supplied short ciphertext or public-key buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; encapsulation extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-10-06
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GDMB53GE3SVJ3V2R6O53GBWLWIXBAWYE/)
-Follow-up source: [C-Multi-UR-AG team's 2026-10-07 UTC response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USDY6YVIGB3YM3F4T2KRLUU4KTMCHAZR/)
+Follow-up source: [C-Multi-UR-AG team's 2026-10-07 UTC response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USDY6YVIGB3YM3F4T2KRLUU4KTMCHAZR/); [GitHub issue #215](https://github.com/ngcc-dev/ngcc-harness/issues/215)
 
 All six `kem_dec` wrappers discard `ct_len_bytes` and pass `ct` to `cmultiurag_decaps`. Its parser reads both matrices and the salt at fixed offsets (`src/parsing.c:145–148`), so a genuinely short allocation is read beyond its end. The forum reports an AddressSanitizer over-read on reference CMultiURAG-128; our certificate checks the six source paths. No memory disclosure or cryptographic break is shown.
 
 The C-Multi-UR-AG team acknowledges the reported implementation issues in its [response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USDY6YVIGB3YM3F4T2KRLUU4KTMCHAZR/).
+
+Extended on 2026-12-12: all six `kem_enc` wrappers also discard `pk_len_bytes` (`KEM_CMultiURAG-128.c:40`). `cmultiurag_encaps` copies `CMULTIURAG_PUBLIC_KEY_BYTES` of the key into the G and H inputs (`src/kem.c:121`, `:132`) and parses it at fixed offsets (`src/parsing.c:100–107`). A public key one byte short, in a heap buffer of exactly the declared length, gives an AddressSanitizer heap-buffer-overflow read of the full key length at `src/kem.c:121` in all six trees, and `kem_enc` returns 0. Full-length keys encapsulate and decapsulate cleanly to equal keys.
 
 ### Proposed fixes
 
@@ -127,9 +129,10 @@ The team plans to strengthen input-length validation and the decoder's handling 
 
 ```sh
 python3 kem-10/reproduce_implementation_findings.py --report-id kem-10-5
+sh kem-10/reproduce_short_public_key.sh
 ```
 
-The certificate checks source, not the forum's sanitizer run.
+The certificate checks source, not the forum's sanitizer run. The shell script builds the six trees with recoverable AddressSanitizer and requires the public-key over-read and clean full-length round trips; it takes about 30 seconds.
 
 ## kem-10-6: Reference 79-bit field multiplication touches a fourth limb
 

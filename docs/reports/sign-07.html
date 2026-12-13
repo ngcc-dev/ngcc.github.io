@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: CS (sign-07)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -292,7 +292,7 @@ Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">G
 <pre><code class="language-sh">sh sign-07/reproduce_rans_count_overread.sh
 </code></pre>
 <p>The script checks <code>sigDecode</code> in all six trees and measures the over-read with a guard page and a binary search on the slack. It requires the honest control to verify, and requires the AddressSanitizer report. It takes about a minute.</p>
-<h2 class="issue-heading" id="sign-07-12-a-failed-mask-seed-allocation-makes-signing-reuse-the-previous-calls-masks-and-leaks-the-secret-key">sign-07-12: A failed mask-seed allocation makes signing reuse the previous call&#x27;s masks and leaks the secret key</h2>
+<h2 class="issue-heading" id="sign-07-12-a-failed-hash-allocation-makes-signing-reuse-the-previous-calls-masks-or-verification-accept-a-keyless-forgery">sign-07-12: A failed hash allocation makes signing reuse the previous call&#x27;s masks, or verification accept a keyless forgery</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
@@ -300,20 +300,24 @@ Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/64">G
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
 <tr><th>Affected</th><td>CS-128, CS-256 and CS-512; reference and optimized implementations (identical <code>cs.c</code> and <code>symmetric.h</code>; the witness runs the reference)</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
-<tr><th>Exploitation</th><td>If one fixed-size allocation fails while signing, the call returns a valid signature whose masks are those of the previous signing call; with that previous signature it gives the secret polynomials from public data; no way to force the failure is shown</td></tr>
-<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; key recovery by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation fails while signing, the call returns a valid signature whose masks are those of the previous signing call; with that previous signature it gives the secret polynomials from public data; no way to force the failure is shown; if the fixed-size input copy of the verifier's final challenge hash fails, a signature built from the public key alone verifies for a chosen message</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; key recovery by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to verification by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-12-06</td></tr>
 </table></div>
-<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/132">GitHub issue #132</a></p>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/132">GitHub issue #132</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/200">GitHub issue #200</a></p>
 <p>Algorithm 11 derives the mask seed ρ′ from K and µ, or freshly at random, and expands every mask from it (lines 5–8, physical p. 20). <code>CS_Sign</code> computes <code>H(rhoprime, HBYTES, buf, 2 * HBYTES + SEEDBYTES)</code> over K ‖ rnd ‖ µ (<code>cs.c:92–95</code>), where <code>H</code> is a macro that discards the <code>pseudoXOF</code> status (<code>symmetric.h:10</code>). <code>pseudoXOF</code> returns before writing when it cannot allocate its 84-, 164- or 324-byte copy of the input, or its output buffer (<code>auxfunc.c:486–497</code>). <code>ExpandMask</code> and <code>SampleSign</code> then read the unwritten stack array <code>rhoprime</code> (<code>cs.c:76,99,120</code>), and <code>CS_Sign</code> returns 0 (<code>cs.c:136</code>).</p>
 <p><code>rhoprime</code> lies in <code>CS_Sign</code>'s own frame and is not cleared, so a call that follows another directly still holds the previous seed. Built as the README describes (<code>gcc *.c -O2</code>, with <code>-fcommon</code> and the harness <code>NTT.h</code> stand-in), eight rounds of an ordinary signature followed at once by a faulted one gave eight valid faulted signatures at each level. In 4, 4 and 5 rounds at CS-128, -256 and -512, both signatures were accepted at the same attempt and so had the same masks. Then z0 − z0′ = c_eff − c_eff′ is a known short polynomial, and z_{j+1} − z′_{j+1} = (z0 − z0′)·s_j gives each s_j by exact division, equal to the key. Clang 21 builds gave the same counts, and ordinary pairs never shared a mask.</p>
 <p>The failing allocation is a fixed-size buffer in the contest's helper, and the attacker cannot cause it. What the seed holds depends on what ran between the two calls. The candidate's defect is discarding the status and returning a signature.</p>
-<p>Fix: Make <code>H</code> and <code>G</code> functions that return the <code>pseudoXOF</code> status, check it in <code>CS_Sign</code>, <code>ExpandMask</code>, key generation and verification, and clear <code>sig</code> on failure.</p>
+<p>Extended on 2026-12-12: verification has the same defect. <code>CS_Verify</code> writes µ = H(H(pk), M) into <code>mu[0..HBYTES)</code> (<code>cs.c:173–177</code>), appends w1 and the parity of z0 − c, and hashes the array in place, <code>H(mu, HBYTES, mu, sizeof(mu))</code> (<code>:197</code>), before comparing it with c̃ (<code>:198</code>; Algorithm 12 line 12, physical p. 21). When that call's 548-, 900- or 2,116-byte input copy or its output buffer cannot be allocated, <code>mu</code> still holds the public µ and the comparison no longer binds w1. A forger with the public key sets c̃ = µ and z0 = z1 = 0, and for each coefficient chooses the w1 value nearest HighBits(v) within the z2 bound. With that allocation failed, <code>sig_verify</code> accepted such a signature on a never-signed message at all three levels. It was rejected without the failure; under the failure, the same bytes on a message differing in one byte and an honest signature were rejected. The allocation has a fixed size, so the attacker cannot cause it, and the forgery works only in that verification.</p>
+<p>Fix: Make <code>H</code> and <code>G</code> functions that return the <code>pseudoXOF</code> status, check it in <code>CS_Sign</code>, <code>ExpandMask</code>, key generation and verification, hash the verifier's challenge into a separate buffer, and clear <code>sig</code> on failure.</p>
 <h3 id="reproducing_11">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh sign-07/reproduce_stale_mask_seed.sh
+sh sign-07/reproduce_verify_challenge_fault.sh
 </code></pre>
 <p>The witness checks the macro and seed derivation in all six trees, builds each reference set with <code>malloc</code> wrapped, signs eight ordinary/faulted pairs back to back, and solves every same-mask pair for s from public data, compared with the key. A run without failures is the control. About 8 seconds.</p>
+<p>The second script fails the input copy of the verifier's challenge hash in one verification per level and checks the forgery against three controls; about 5 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

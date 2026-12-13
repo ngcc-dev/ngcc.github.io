@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: YuanYang.KEM (kem-40)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -123,7 +123,7 @@
 <pre><code class="language-sh">python3 kem-40/reproduce_truncated_encryption_seed.py
 </code></pre>
 <p>The source certificate verifies the seed cap, 55-byte DRBG state, first-output dependency, ciphertext tail and final key derivation. It checks the 512/1024 sets as unaffected controls; it does not enumerate 2^440 states.</p>
-<h2 class="issue-heading" id="kem-40-6-a-failed-hash-makes-the-encryption-coins-public">kem-40-6: A failed hash makes the encryption coins public</h2>
+<h2 class="issue-heading" id="kem-40-6-failed-hash-allocations-make-the-encryption-coins-public-or-return-the-rejection-secret">kem-40-6: Failed hash allocations make the encryption coins public or return the rejection secret</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
@@ -131,20 +131,24 @@
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
 <tr><th>Affected</th><td>yuanyang-512, -1024 and -2048, reference and optimized implementations</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
-<tr><th>Exploitation</th><td>If one hash allocation fails, encapsulation returns success under coins derived from the public key; the attacker recovers the message and the shared secret from the public key and ciphertext; no remote way to force the failure is shown</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; recovery witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>If one hash allocation fails, encapsulation returns success under coins derived from the public key, and the attacker recovers the message and the shared secret from the public key and ciphertext; in decapsulation a failed final hash returns the rejection secret K′ as the key of an invalid ciphertext, to the key owner only; no remote way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; recovery witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to decapsulation by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-11-16</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/R2OTAXCPHOWKSG4O4FCJGYFFQXXSEP5S/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/R2OTAXCPHOWKSG4O4FCJGYFFQXXSEP5S/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/228">GitHub issue #228</a></p>
 <p><code>yy_encapsulate_API</code> builds <code>tmphash = msg ‖ Hash(pk) ‖ 42</code> and overwrites it in place with <code>pseudohash(1024, tmphash, ..., tmphash)</code> to obtain <code>K ‖ seed</code> (<code>kem.c:160–163</code>). It discards the helper's status. When the helper's internal allocation fails it returns without writing, so <code>tmphash</code> keeps <code>msg ‖ Hash(pk)</code>. The coins passed to encryption at <code>tmphash + YY_SEC/8</code> (<code>:165</code>) are then <code>Hash(pk)</code> followed by a constant, and the final key is derived from <code>msg</code> instead of <code>K</code>. The function returns 0.</p>
 <p>In all six trees the witness fails that allocation once. An attacker holding only the public key and the ciphertext derives the coins from the public key, strips the encryption mask to recover <code>msg</code>, re-encrypts to reproduce the ciphertext byte for byte, and computes the returned shared secret. The receiver's decapsulation disagrees. Unfaulted controls fail the attacker's check.</p>
 <p>The failing allocation is a fixed-size buffer inside the contest helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.</p>
+<p>Extended on 2026-12-12: decapsulation drops the status of its final in-place hash, <code>pseudohash(512, tmphash, …, tmphash)</code> (<code>kem.c:272</code>). When that hash's first allocation fails, <code>tmphash</code> still holds the constant-time selection of <code>:265–269</code>. <code>kem_dec</code> then returns 0 with K′, the per-key rejection secret stored in <code>sk</code> (<code>kem-keygen.c:177–178</code>), as the key of every invalid ciphertext, and with the unhashed pre-key for a valid one, which disagrees with the sender. In all six trees the witness observed both. After one faulted call the rejection key of any other ciphertext equalled H(returned ‖ c ‖ 43). K′ reaches only the key owner. A sender learns it only if the owner reveals a rejected session key, and even then it only makes rejection keys predictable; it gives no session key or decryption key, so this path alone would be Low.</p>
 <p>Reclassified from High to Medium on 2026-11-23. Anyone can exploit the faulted result from public data, but the failing allocation is a fixed-size buffer inside the contest's provisional helper, which a replacement need not have, and the attacker cannot cause the failure.</p>
 <h3 id="reproducing_5">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh kem-40/reproduce_public_coins.sh
+sh kem-40/reproduce_decaps_final_hash.sh
 </code></pre>
 <p>The witness wraps <code>malloc</code> to fail the fourth allocation of the encapsulation and runs the attacker with the scheme's own encoder.</p>
+<p>The second script fails the final hash of one decapsulation in every reference and optimized instance and compares with unfaulted honest and invalid decapsulations; about 8 seconds.</p>
 <h2 class="issue-heading" id="kem-40-7-encapsulation-ignores-the-declared-public-key-length">kem-40-7: Encapsulation ignores the declared public-key length</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
@@ -185,6 +189,50 @@
 python3 kem-40/reproduce_overflow_locator.py
 </code></pre>
 <p>The first script builds the submitted YuanYang.KEM-512 decryption. It constructs a valid key whose f̄ has a false shift for an overflow at position 5, then decrypts a crafted single-overflow ciphertext at each of the 256 positions. At every position, the index the code applies equals the OR of the shifts that pass the containment test. Position 5 is corrected at 133, 250 positions are corrected correctly (control), and Algorithm 5's equality test accepts only 5. The second, PQC-X's script, recomputes the probabilities from the sources. Each runs in a few seconds.</p>
+<h2 class="issue-heading" id="kem-40-9-at-the-submitted-flags-gcc-compiles-the-sign-selection-of-the-encryption-noise-into-a-branch-in-yuanyang-512">kem-40-9: At the submitted flags, GCC compiles the sign selection of the encryption noise into a branch in yuanyang-512</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>yuanyang-512 reference and optimized implementations built with GCC 15.2 and the Makefile's <code>-Ofast -fopenmp</code> (also <code>-O3</code>); yuanyang-1024 and -2048, GCC <code>-O2</code> and Clang 21 <code>-Ofast</code> builds compile to conditional moves</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Local branch trace of 512 coin-derived sign bits per encryption, in encapsulation and in the re-encryption of an attacker-chosen ciphertext; no timing measured and nothing recovered</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/219">GitHub issue #219</a></p>
+<p><code>ring_samp</code> draws each coefficient of the encryption noise <code>s</code> from one PRNG byte and selects its sign with <code>s[u]=sign? value : -value;</code> (<code>kem.c:80–87</code>); the loop for <code>e</code> multiplies by <code>1-2*(random&amp;1)</code> instead. The PRNG is seeded with the encryption coins (<code>kem.c:105–120</code>). Decapsulation re-encrypts with coins <code>H(m′ ‖ H(pk))</code> of the decrypted message (<code>kem.c:250–260</code>), so for a tampered ciphertext they derive from the private decryption result. The six <code>kem.c</code> files are identical.</p>
+<p>GCC 15.2 with the Makefile's <code>-std=c99 -Wpedantic -Wall -Wextra -Ofast -fopenmp</code> compiles line 86 of yuanyang-512 to <code>and $0x1,%edi; je</code>, one conditional branch per coefficient (512 per encryption), inlined into <code>yy_encode_message</code>; <code>-O3</code> gives the same. With the secret key marked undefined, Valgrind memcheck reports the branch (<code>ring_samp (kem.c:86)</code>) inside <code>kem_dec</code> for an honest and a tampered ciphertext in the reference and optimized yuanyang-512 builds. The <code>-O2</code> build, the run with nothing marked secret, and yuanyang-1024 and -2048 at the Makefile flags report nothing there. A branch tracer learns the sign bit of every coefficient draw, which fingerprints the coins and hence the decrypted message of a chosen ciphertext. No timing channel was measured and no recovery was attempted.</p>
+<p>Fix: Write the selection like the <code>e</code> loop, <code>s[u]=value*(2*sign-1);</code>, or with a mask.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-40/reproduce_sign_branch.sh
+NGCC_LONG=1 sh kem-40/reproduce_sign_branch.sh
+</code></pre>
+<p>The script checks the cited line in all six trees and the Makefile flags, builds yuanyang-512 at the Makefile flags and at <code>-O2</code>, and requires the memcheck report only in the former and only with the key marked secret. It takes about 9 seconds; <code>NGCC_LONG=1</code> adds the optimized yuanyang-512 and requires clean yuanyang-1024 and -2048 builds (about 18 seconds).</p>
+<h2 class="issue-heading" id="kem-40-10-a-failed-drbg-instantiation-in-encryption-makes-the-encapsulated-key-computable-from-the-ciphertext">kem-40-10: A failed DRBG instantiation in encryption makes the encapsulated key computable from the ciphertext</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>yuanyang-512, -1024 and -2048, reference and optimized implementations</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If the encryption DRBG's fixed-size seed allocation fails, encapsulation returns success under coins from the all-zero DRBG state; anyone recovers the message from the ciphertext alone and the shared secret from the public key and ciphertext; no way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/199">GitHub issue #199</a></p>
+<p>Algorithm 3 derives msg′, s and e from the seed ρ and appends F(msg′) ⊕ msg (physical p. 10). <code>yy_encrypt</code> instantiates a local SM3 DRBG from the seed with <code>init_random_number(&amp;drng, seed, ...)</code> and discards its status (<code>kem.c:111</code>); the check that follows reads only the sampler wrapper's status (<code>:114–115</code>). <code>SM3_DRNG_Instantiate</code> clears the context and then allocates its 55-byte seed buffer; if that fails it returns an error with the context still all zero (<code>drng.c:243–248</code>). The blinding message, s and e then come from the all-zero state, which is the same for every message, key and caller. <code>yy_encode_message</code> ignores the result (<code>:142</code>) and <code>yy_encapsulate_API</code> returns 0 (<code>:171</code>).</p>
+<p>In all six trees the witness failed that allocation in two of four encapsulations under each of two keys. The mask on the ciphertext tail is one constant per parameter set, so msg is the tail XOR the mask. Re-encryption under the zero state reproduced each faulted ciphertext byte for byte, and K = H(msg ‖ H(pk) ‖ 42) and H(K ‖ ct ‖ 43) matched the returned key in every faulted call and in no unfaulted control. The receiver's re-encryption check fails, so the exposure is the encapsulator's copy of the key; in decapsulation the same failure ends in implicit rejection.</p>
+<p>The failing allocation is a fixed-size buffer inside the contest's <code>drng.c</code>, KEM inputs have fixed sizes, and memory pressure or a resource limit is needed. The candidate's defect is discarding the DRBG status and returning success.</p>
+<p>Fix: Check the <code>init_random_number</code> status in <code>yy_encrypt</code>, return it through <code>yy_encode_message</code> and fail closed in <code>yy_encapsulate_API</code>, or expand the coins with a specified XOF that does not allocate.</p>
+<h3 id="reproducing_9">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-40/reproduce_encrypt_drng_init.sh
+</code></pre>
+<p>The witness wraps <code>malloc</code> and <code>init_random_number</code> so that only the encryption DRBG's seed allocation fails, with unfaulted controls under the same keys; about 10 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

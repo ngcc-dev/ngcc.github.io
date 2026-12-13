@@ -10,16 +10,18 @@ Status: Confirmed
 Layer: Implementation
 Affected: Uniform-API reference wrappers, all three parameter sets
 Discovery: Trivial
-Exploitation: Trivial after later long-term-key compromise
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; failure count under the kept key by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
+Exploitation: Trivial after later long-term-key compromise; a former peer of both parties needs only their static secret keys
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; failure count under the kept key and static-key reach by Hugo Louiso and Jintai Ding (PQC-X), with AI assistance
 Date: 2026-09-21
-Follow-up source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 7
+Follow-up source: [GitHub issue #64](https://github.com/ngcc-dev/ngcc-harness/issues/64), finding 7; [PQC-X follow-up afs-kex-implem-1](https://pqaic.org/ngcc/finding/afs-kex-implem-1.html)
 
 The specification requires fresh AFS ephemeral key material for each session and claims completed-session forward secrecy after later compromise of long-term keys.
 
 The uniform wrapper instead generates `seed_e` and calls the ephemeral key generator inside `kex_init_self`. It embeds the resulting `pk_e/sk_e` into the composite public and secret keys returned as the party's long-term material and stores `seed_e` in the persistent state. Later pass functions reuse that material and never generate a fresh per-session ephemeral key.
 
 This gives a direct completed-session key-recovery attack. A passive attacker records `m1 = ct_B` and the `ct_A` prefix of `m2`. After the session completes, compromise of the two API long-term secret keys exposes `csk_B` and `csk_A` in their first halves. The attacker decapsulates the recorded ciphertexts to recover `K_B` and `K_A`, then computes the public session KDF `XOF(K_B || K_A)`. The result is the exact erased session key. No cryptanalysis or search is required.
+
+Extended on 2026-12-12: a former peer needs only the static keys. Each session sends the party's stored `seed_e` to its peer as `c_seed = K_ENC ⊕ seed` (`KEX_AlgorithmInstance.c:198`, `:228`), and the peer recovers it to check the composite key (`:235`, `:264`); Fig. 3 (physical pp. 10–11) does the same with a seed drawn for each session. With the kept seed, an attacker that has completed one ordinary session with A, as responder, and one with B, as initiator, holds `seed_A` and `seed_B` for all their sessions. When only the static KEM secret keys `sk_s` (the second halves of `ska` and `skb`) are later revealed, it adds `sk_e(seed)` to them, which gives both composite keys (equal to the API's `csk` except for the rejection value `z`). It then decapsulates a recorded A–B session's `m1` and `ct_A` and recovers that session's key at C128, C256 and C512; the static keys alone do not. The interface offers no way to refresh the ephemeral key: a second `kex_init` also replaces `pk_s`, and a fresh seed placed in the state makes the peer's pass 4 return −1. The fifteen wrapper copies are identical.
 
 Ephemeral AFS keys must be generated for each protocol execution, kept outside long-term key serialization, and erased when the session completes.
 
@@ -49,6 +51,12 @@ python3 kex-02/reproduce_natural_failures.py
 ```
 
 It computes the C128 failure rate under one composite key from the submitted parameters, noise calls and block code.
+
+```sh
+sh kex-02/reproduce_peer_seed.sh
+```
+
+This script runs one session of an attacker with each party and a later A–B session at C128, C256 and C512, and recovers that session's key from the attacker's two seeds and the static secret keys, with three controls. It takes about 3 seconds and needs gcc.
 
 ## kex-02-2: Secret-derived decryption coefficients take a sign branch
 

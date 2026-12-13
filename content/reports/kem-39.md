@@ -252,27 +252,33 @@ sh kem-39/reproduce_bch_bounds.sh
 
 The witness builds the three reference sets with AddressSanitizer and an observation hook, crafts the t-error ciphertexts, and runs the Clang `-O2` crash with the one-error and enlarged-array controls (that part is skipped without Clang).
 
-## kem-39-9: Decapsulation reads past the error-locator array and past a short ciphertext
+## kem-39-9: Decapsulation reads past the error-locator array, and the KEM API reads past short ciphertexts and public keys
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: WeaverKEM-256 and -512 for the error-locator read; all three sets for the ciphertext length; reference and optimized implementations
+Affected: WeaverKEM-256 and -512 for the error-locator read; all three sets for the ciphertext and public-key lengths; reference and optimized implementations (public key run on the reference trees)
 Discovery: Trivial
-Exploitation: Out-of-bounds stack reads on every honest WeaverKEM-256 and -512 decapsulation that write back unchanged values, and an out-of-bounds read of a caller-supplied short ciphertext; no disclosure or corruption shown
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: Out-of-bounds stack reads on every honest WeaverKEM-256 and -512 decapsulation that write back unchanged values, and out-of-bounds reads of a caller-supplied short ciphertext or public key; no disclosure or corruption shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; encapsulation extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-19
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/SCHPYCDJBS43AXI326FCVKOXSY4TQDJE/)
+Follow-up source: [GitHub issue #227](https://github.com/ngcc-dev/ngcc-harness/issues/227)
 
 `compute_error_locator_polynomial` updates `elp->c[j + k]` with indices up to `3t − 2` in a `2t + 1`-entry stack array (`bch_low.c:184`, `bch_high.c:181`). Under AddressSanitizer every honest WeaverKEM-256 and -512 decapsulation reports a stack-buffer-overflow READ there; WeaverKEM-128 is clean. The value XORed in is nonzero only for indices up to `2t − 1`, so the out-of-range bytes are rewritten unchanged: an instrumented copy saw no nonzero out-of-range XOR over honest, crafted and random ciphertexts and exhaustive or random sweeps of the decoder inputs, and a symbolic sweep of all discrepancy patterns gives the same bound.
 
 All six `kem_dec` wrappers discard `ct_len_bytes`. An honest ciphertext in a heap buffer one byte short, declared at that length, is read past its end at all three levels; the full-length buffer is clean. Callers that pass complete ciphertexts are unaffected by this part.
 
+Extended on 2026-12-12: all six `kem_enc` wrappers likewise cast `pk_len_bytes` to `void` (`KEM_WeaverKEM-128.c:83`; `:82` at -256 and -512). `crypto_kem_enc_derand` hashes `WEAVER_PUBLICKEYBYTES` of the key (`kem_cca.c:112`; `:109` in the optimized trees) before `indcpa_enc` unpacks it (`indcpa.c:349`). A public key one byte short, in a heap buffer of exactly the declared length, is read past its end by that hash at all three reference levels, and `kem_enc` returns 0. Full-length controls are clean and round-trip.
+
 ### Reproducing
 
 ```sh
 sh kem-39/reproduce_bch_bounds.sh
+sh kem-39/reproduce_short_public_key.sh
 ```
+
+The second script builds the three reference levels with AddressSanitizer and requires the one-byte-short public-key over-read and clean full-length round trips; it takes about 5 seconds.
 
 ## kem-39-10: Optimized WeaverKEM AVX2 kernels access past stack arrays, and Clang WeaverKEM-256 builds fail every round trip
 

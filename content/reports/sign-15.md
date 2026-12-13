@@ -36,17 +36,17 @@ IDS=sign-15 ./download.sh
 ./extract.sh sign-15
 ```
 
-## sign-15-2: Trivial hint-padding malleability violates SUF-CMA
+## sign-15-2: Non-canonical hint encodings violate SUF-CMA
 
 Severity: High
 Status: Confirmed
 Layer: Implementation
-Affected: Reference implementation, all four parameter sets
+Affected: All four parameter sets, reference and optimized implementations (one `packing.c` per set)
 Discovery: Trivial
 Exploitation: Trivial
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to position order, duplicates and the optimized trees by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-09-21
-Follow-up source: [Song-Anxiao's independent assessment](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/QUKIQWX7B5D2UYVTGSZ3JC6IVELQWA2Q/)
+Follow-up source: [Song-Anxiao's independent assessment](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/QUKIQWX7B5D2UYVTGSZ3JC6IVELQWA2Q/); [GitHub issue #194](https://github.com/ngcc-dev/ngcc-harness/issues/194)
 
 The signature decoder stops after the cumulative number of encoded hint indices but does not require the remaining fixed-size hint slots to be canonical. Verification compares only the decoded algebraic values and ignores changes in those unused slots.
 
@@ -54,7 +54,9 @@ For each of `lwrdsa128`, `lwrdsa192`, `lwrdsa256`, and `lwrdsa512`, flipping the
 
 The attack needs only one ordinary valid signature. It does not forge a new message and therefore does not by itself violate EUF-CMA, but it directly violates the specification's SUF-CMA claim.
 
-Verification must reject any noncanonical unused hint slot and enforce all stated hint-weight and ordering constraints. The separate heap over-read (`sign-15-1`) and ATLAS-192 parameter shortfall (`sign-15-3`) are reported on this page and are not needed for this attack.
+Extended on 2026-12-12: the decoder also ignores the order and multiplicity of the used positions. `unpack_sig` sets `h->vec[i].coeffs[pos] = 1` for each listed position (`packing.c:224`, `:219`, `:217`; ATLAS-512 `:305`). It checks neither that positions increase within a polynomial nor that they are distinct, nor that the cumulative counts are non-decreasing and at most ω. Swapping two adjacent used positions, or repeating the last used position in the next slot and raising the counts from its polynomial on, leaves h unchanged and changes no unused byte. In both trees at all four sets, with the Makefile flags, both edits of 50 honest signatures per set verified, as did the unused-slot flip. Replacing a used position by one the polynomial does not use was rejected, and no variant verified for another message. A check that only zeroes the unused slots leaves both edits working.
+
+Verification must require strictly increasing positions within each polynomial, non-decreasing counts of at most ω, and zero unused slots, including the 9-bit padding at ATLAS-512. The separate heap over-read (`sign-15-1`) and ATLAS-192 parameter shortfall (`sign-15-3`) are reported on this page and are not needed for this attack.
 
 ### Reproducing
 
@@ -64,11 +66,12 @@ make -C sign-15
 for lib in sign-15/lib/*.so; do
     tools/ngcc_attack sig-hint-padding "$lib"
 done
+sh sign-15/reproduce_hint_order.sh
 ```
 
 Each parameter set prints `CONFIRMED`: the driver changes bit 7 in an ignored
 hint slot, restores the message buffer that this verifier unexpectedly
-overwrites, and requires the byte-distinct signature to verify.
+overwrites, and requires the byte-distinct signature to verify. The shell script builds both trees at all four sets with their Makefile flags and requires the swapped and duplicated encodings of 20 signatures per set to verify, a substituted position to be rejected, and no variant to verify for another message; about 18 seconds.
 
 ## sign-15-3: The ATLAS-192 challenge space is below 192 bits
 

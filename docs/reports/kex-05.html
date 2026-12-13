@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: Loom (kex-05)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -333,6 +333,29 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh kex-05/reproduce_short_messages.sh
 </code></pre>
 <p>The witness builds the three reference levels with AddressSanitizer, hands each input over, including the own secret key in passes 3 and 4, in an exactly sized short heap buffer, and requires an over-read in the cited function. The unmodified session and an m3 23 bytes short must complete. It then runs the m2 tag check. It takes about 15 seconds.</p>
+<h2 class="issue-heading" id="kex-05-14-the-embedded-shuttle-signers-bit-masking-seed-lets-a-passive-observer-recover-identity-keys-below-every-loom-level">kex-05-14: The embedded Shuttle signer&#x27;s λ-bit masking seed lets a passive observer recover identity keys below every Loom level</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-probable">Probable</span></td></tr>
+<tr><th>Affected</th><td>LoomKEX-128, -256 and -512, specification (SIG normatively instantiated by Shuttle) and the reference and optimized trees; run on the three reference levels with a reduced-width seed</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A passive observer who stores the m3 or m4 signatures of Q handshakes under one identity key finds one masking seed in about 2^λ/Q evaluations of a public function, 2^64, 2^192 and 2^448 at Q = 2^64, and solves s1 from that signature; end to end only with 12- and 16-bit seeds</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; reduced-width search on the embedded code by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/247">GitHub issue #247</a></p>
+<p>Loom authenticates both parties with Shuttle, "normatively instantiated" at the same level (§2.2.8 and Table 2, physical p. 12). Its signer sources are byte-identical to the submitted Shuttle files: every <code>sig/*.c</code> in the reference trees, and all but <code>poly_ntt.c</code> in the optimized trees. Shuttle derives <code>seed_y ← ExpandSigningSeeds(K ‖ rnd ‖ µ ‖ κ, λ/8)</code> (Shuttle specification, Algorithm 2 line 10, physical p. 17), and the code squeezes <code>SEEDBYTES = LAMBDA/8</code> bytes (<code>loom/sigparams.h:141</code>, optimized <code>:156</code>; <code>sig/polyvec.c:116–137</code>). <code>seed_y</code> alone fixes <code>y = SampleY(seed_y)</code> (<code>sig/sign.c:461, 468</code>). So T(pk, seed) = EncodeCom(w_h, w_0), computed from the public key and a seed guess, equals the verifier's commitment of the signature made with that seed. One evaluation tests a guess against all stored signatures, and a hit gives s1 = (z1 − y′1)/c′ from that signature.</p>
+<p>Each handshake signs once per party, the initiator at <code>loom/loom.c:431</code> and the responder at <code>:490</code>, and <code>loom_auth_write</code> copies the signature into m3 or m4 in clear (<code>:142–161</code>; Algorithms 4–5, physical p. 8). The initiator signs before it has authenticated the responder. With Q handshakes the search needs about 2^λ/Q evaluations: 2^64, 2^192 and 2^448 at Q = 2^64, and 2^48, 2^176 and 2^432 at 2^80. At Loom-128 about Q²/2^129 seed collisions give a second route near 2^64 handshakes. The result is an equivalent identity key and impersonation of its owner, against the SIG UF-CMA that Theorem 4.13 (physical p. 34) assumes. The specification sets no limit on sessions per identity key.</p>
+<p>With seed_y cut to its low 12 bits by a link-time wrapper, the unmodified reference code ran 64 handshakes per level between two fixed identities. From the public keys and wire messages alone, enumerating all 2^12 seeds found every signature's seed at all three levels. Each signature with an invertible c′ gave the identity key's exact s1, and the completed keys of both parties signed fresh messages that the unmodified verifier accepted. With 16 bits and 256 handshakes the same held. At the shipped width the true seed of each signature hits its own entry, a changed seed misses, and the enumeration finds nothing. The 2^64-scale search was not run, hence Probable.</p>
+<p>Fix: Derive the masking seed with at least λ + 80 bits (for example 2λ) in a separate constant, leaving <code>SEEDBYTES</code> for seedA and ξ.</p>
+<h3 id="reproducing_13">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-05/reproduce_mask_seed.sh
+NGCC_LONG=1 sh kex-05/reproduce_mask_seed.sh
+</code></pre>
+<p>The script checks the byte identity with the Shuttle files, the seed width and both signing calls in all six trees. It builds the three reference levels with a wrapper that records each seed and, in the reduced model, keeps 12 bits (16 with <code>NGCC_LONG=1</code>), and enumerates all seeds against 64 handshakes per level (256), with a shipped-width control. About 70 seconds; <code>NGCC_LONG=1</code> about 15 minutes.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

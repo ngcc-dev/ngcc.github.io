@@ -102,8 +102,9 @@ Exploitation: An implementation that follows the printed key expansion computes 
 Credit: Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)
 Date: 2026-11-19
 Original source: [Yang et al.'s formal verification report, finding 1](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/7RGEIZ5TI5BTESVHWRVJMTQHX5CMYUB5/attachment/4/FormalVerificationReportonNGCCHashCandidates.pdf)
+Follow-up source: [MoFang team's revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/MKUGDOEMKQFY4M7UWJT5EF5AMOCUKITQ/); [Yang et al.'s revised CryptVerify report, item cv-e5bcab1b34](https://cryptverify-ngcc.github.io/)
 
-Figure 5 (§2.4, physical p. 9) numbers each message word (x, y) with x the column and y the row, the convention under which the code's rotation tables equal Tables 3 and 6. In that convention Algorithm 3 (§2.4.4, p. 14) transposes the first block with C[x,y] = B[y, 2x+y] (line 7) and the second with C[x,y] = B[x+2y, x] (line 18). The reference `MessageExpansion1`, which stores word (x, y) as `key[y][x]`, does the opposite: the first block uses `key0[j][(j+2*i)%3]` (`CryptHash_AlgorithmInstance.c:138`, B[x+2y, x]) and the second `key1[(i+2*j)%3][i]` (`:150`, B[y, 2x+y]). Algorithm 4 (p. 15, lines 4, 12 and 23) for MoFang-768 and -1024 is exchanged the same way on all three blocks. The two maps are inverse permutations, and the code's choice fits the printed formulas only if B[x,y] is read as row x, column y, contrary to Figure 5; Table 5 (p. 13) fits either reading.
+Figure 5 (§2.4, physical p. 9) numbers each message word (x, y) with x the column and y the row, the convention under which the code's rotation tables equal Tables 3 and 6. In that convention Algorithm 3 (§2.4.4, p. 14) transposes the first block with C[x,y] = B[y, 2x+y] (line 7) and the second with C[x,y] = B[x+2y, x] (line 18). The reference `MessageExpansion1`, which stores word (x, y) as `key[y][x]`, does the opposite: the first block uses `key0[j][(j+2*i)%3]` (`CryptHash_AlgorithmInstance.c:138`, B[x+2y, x]) and the second `key1[(i+2*j)%3][i]` (`:150`, B[y, 2x+y]). Algorithm 4 (p. 15, lines 4, 12 and 23) for MoFang-768 and -1024 is exchanged the same way on all three blocks. Line 23 of Algorithm 4 also assigns `B[x, y] ← A[y, 2x + y]`, which discards the S-box output of lines 18–20 and leaves line 26 rotating the second block's `C`, whereas the code transposes the third block's own words; the [MoFang team's revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/MKUGDOEMKQFY4M7UWJT5EF5AMOCUKITQ/) (2026-09-29) corrects the line to `C[x, y] ← B[y, 2x + y]` as a typographical error. The two maps are inverse permutations, and the code's choice fits the printed formulas only if B[x,y] is read as row x, column y, contrary to Figure 5; Table 5 (p. 13) fits either reading.
 
 The shipped MoFang-256 and -768 reproduce all 4,097 KAT_2_12 vectors. With only the transposition expressions changed to the printed formulas in the Figure 5 convention, they reproduce none.
 
@@ -115,23 +116,26 @@ sh hash-19/reproduce_spec_mismatch.sh
 
 The witness regenerates each KAT_2_12 file with the shipped NGCC generator and uses it only if its canonical SHA-256 equals the official file's entry in `hash-19/kat.sha256`.
 
-## hash-19-5: MoFang-768-XOF output beyond 768 bits does not follow Algorithm 6
+## hash-19-5: MoFang-768-XOF output lengths other than 768 bits do not follow Algorithm 6
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: MoFang-768-XOF for requested lengths above 768 bits; reference and optimized implementations; specification Algorithm 6, lines 17–22
+Affected: MoFang-768-XOF for requested lengths other than 768 bits; reference and optimized implementations; specification Algorithm 6, lines 16–22
 Discovery: Moderate
-Exploitation: A request for more than 768 bits returns output that differs from Algorithm 6 from bit 768 onward, and Algorithm 6 itself returns the requested length only for multiples of 768; the 768-bit KATs are unaffected; no security consequence identified
-Credit: Zhengyang Wang, Yichuan Cao, Kunyu Wu, Hongbo Li and Xiao-Shan Gao, with MechCrypto assistance; comparison with the code by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: A request for more than 768 bits returns output that differs from Algorithm 6 from bit 768 onward, and a shorter request returns the first ℓ bits of L, then R, instead of ℓ/2 bits of each half; Algorithm 6 itself returns the requested length only for multiples of 768 and leaves odd lengths undefined; the 768-bit KATs are unaffected; no security consequence identified
+Credit: Zhengyang Wang, Yichuan Cao, Kunyu Wu, Hongbo Li and Xiao-Shan Gao, with MechCrypto assistance; comparison with the code by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to requests shorter than 768 bits by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)
 Date: 2026-11-28
 Reference: [Wang, Cao, Wu, Li and Gao, *MechCrypto: Agent-Assisted Cryptanalysis of the First-Round NGCC Candidates*, ePrint 2026/3050](https://eprint.iacr.org/2026/3050); [result for this candidate](https://github.com/MechMath/NGCC-results/tree/main/hash-function/hash-19_MoFang-Hash-Function)
+Follow-up source: [Yang et al.'s revised CryptVerify report, item cv-d580cf8103](https://cryptverify-ngcc.github.io/)
 
 Algorithm 6 (physical p. 18) extends MoFang-768-XOF beyond 768 bits by repeating `(L, R) ← CF(L ⊕ 2_n, R, 0)` (line 20) and appending `MSB_t(L) ‖ MSB_t(R)`. Here `t` is 384, except in the last of `λ = ⌊ℓ/768⌋` iterations, where `t = ℓ mod 384` (lines 18–22). Each iteration appends `2t` bits. For `ℓ = 768λ + r` the algorithm returns `768λ + 2(r mod 384)` bits, which equals `ℓ` only when `r = 0`. For `ℓ = 1000` it returns 1,232 bits.
 
 The submitted code returns exactly `⌈ℓ/8⌉` bytes. It emits 96-byte blocks, 48 bytes of L followed by 48 bytes of R, and cuts the last block at the requested length (`MoFang-768-XOF/CryptHash_AlgorithmInstance.c:292–321`). A partial last block therefore comes from L first, not from equal parts of L and R. Before each further compression the code XORs the constant 2 into `in_h`, the R half (`:297`), while line 20 and the code's own absorbing loop (`:267`) apply it to L. The optimized source does the same (`:312`).
 
 With the reference source built unchanged, a 1,000-bit request for "abc" writes 125 bytes, equal to the first 125 bytes of a 1,536-bit request. Moving the constant at line 297 to the L half, as line 20 specifies, changes the 1,536-bit output from byte 96 onward and leaves the first 96 bytes unchanged.
+
+Extended on 2026-12-12: for ℓ < 768, Algorithm 6 keeps the XOF domain 1111 (lines 10–11), skips the loop and returns MSB_{ℓ/2}(L) ‖ MSB_{ℓ/2}(R) (line 16); for odd ℓ the split is undefined. The code returns the first ⌈ℓ/8⌉ bytes of its L-then-R stream, so ℓ ≤ 384 comes from L alone. Built unchanged, a 256-bit request for "abc" returns the first 32 bytes of the 768-bit output, where line 16 gives bytes 0–15 and 48–63; 512- and 640-bit requests differ likewise, while the 768-bit output reproduces the KATs.
 
 The instance's digest length is 768 bits, so the submitted KATs do not exercise the continuation, and the call does not require an XOF. The reporters identified the output-length error of Algorithm 6.
 
@@ -140,9 +144,10 @@ The instance's digest length is 768 bits, so the submitted KATs do not exercise 
 ```sh
 pdftotext -f 18 -l 18 -layout hash-19/hash-19-spec.pdf - | grep -n "mod 384\|CF(L ⊕ 2n , R, 0)"
 sed -n '292,321p' "hash-19/MoFang/Implementations/Reference_Implementation/MoFang-768-XOF/CryptHash_AlgorithmInstance.c"
+sh hash-19/reproduce_xof_short_output.sh
 ```
 
-This is a source witness.
+The first two commands are a source witness. The script regenerates KAT_2_12 with the submitted generator, checks it against `hash-19/kat.sha256`, and compares 256-, 512- and 640-bit requests with line 16 of Algorithm 6 (under a second).
 
 ## hash-19-6: Rotations by zero shift by 64, giving wrong digests that expose message words in Clang builds
 
@@ -194,3 +199,29 @@ sh hash-19/reproduce_length_wrap.sh
 ```
 
 The witness builds all twelve trees with AddressSanitizer, passes a 4 KiB buffer with declared lengths 2^64 − 1152 bits (the memcpy must write past a 1-byte region) and 2^64 − 1153 bits (must return −1), and takes about five seconds.
+
+## hash-19-8: MoFang-256-XOF keys each further output block with the last message block instead of the zero block of Algorithm 5
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: MoFang-256-XOF for requested lengths above 256 bits; reference and optimized implementations; specification Algorithm 5, line 16
+Discovery: Moderate
+Exploitation: A request for more than 256 bits returns output that differs from Algorithm 5 from bit 256 onward; the 256-bit KATs are unaffected; no security consequence identified
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)
+Date: 2026-12-12
+Follow-up source: [Yang et al.'s revised CryptVerify report, item cv-42b655d883](https://cryptverify-ngcc.github.io/) ([announcement](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/OROKGTVREGTRN7RVWQLZLRY6TYLDLNGV/))
+
+Algorithm 5 (physical p. 17) extends MoFang-256-XOF beyond 256 bits by repeating `I ← CF(I ⊕ 1_n, 0)` (line 16), which compresses a zero message block, and appending `MSB_t(I)`. The reference code keeps the key array `K` of the absorbing loop (`MoFang-256-XOF/CryptHash_AlgorithmInstance.c:221–241`). It then calls `MoFang_BC_1_DM(state, K)` again for each further block (`:249–253`), so every continuation is keyed by the last padded message block. The optimized source clears `K` only inside the absorbing loop (`:236`) and does the same (`:260`).
+
+Two builds of the reference source were compared: unchanged, and with `K` cleared before the output loop. On 768-bit requests for "abc" and for the empty message they agree in the first 256 bits and differ in bits 256 to 767. A 768-bit request is used because Algorithm 5 selects the MoFang-512 domain when ℓ = 512 (lines 3–4). The instance's digest length is 256 bits, so the submitted KATs do not exercise the continuation, and the call does not require an XOF.
+
+Fix: Clear `K` before the output loop in both sources, so that each continuation compresses a zero block.
+
+### Reproducing
+
+```sh
+sh hash-19/reproduce_xof256_continuation.sh
+```
+
+The script builds the reference source as shipped and with `K` cleared, and compares their 768-bit outputs. It takes under a second.

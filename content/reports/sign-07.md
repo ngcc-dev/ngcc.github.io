@@ -330,17 +330,18 @@ sh sign-07/reproduce_rans_count_overread.sh
 
 The script checks `sigDecode` in all six trees and measures the over-read with a guard page and a binary search on the slack. It requires the honest control to verify, and requires the AddressSanitizer report. It takes about a minute.
 
-## sign-07-12: A failed mask-seed allocation makes signing reuse the previous call's masks and leaks the secret key
+## sign-07-12: A failed hash allocation makes signing reuse the previous call's masks, or verification accept a keyless forgery
 
 Severity: Medium
 Status: Confirmed
 Layer: Implementation
 Affected: CS-128, CS-256 and CS-512; reference and optimized implementations (identical `cs.c` and `symmetric.h`; the witness runs the reference)
 Discovery: Moderate
-Exploitation: If one fixed-size allocation fails while signing, the call returns a valid signature whose masks are those of the previous signing call; with that previous signature it gives the secret polynomials from public data; no way to force the failure is shown
-Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; key recovery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: If one fixed-size allocation fails while signing, the call returns a valid signature whose masks are those of the previous signing call; with that previous signature it gives the secret polynomials from public data; no way to force the failure is shown; if the fixed-size input copy of the verifier's final challenge hash fails, a signature built from the public key alone verifies for a chosen message
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; key recovery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to verification by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-06
 Original source: [GitHub issue #132](https://github.com/ngcc-dev/ngcc-harness/issues/132)
+Follow-up source: [GitHub issue #200](https://github.com/ngcc-dev/ngcc-harness/issues/200)
 
 Algorithm 11 derives the mask seed ρ′ from K and µ, or freshly at random, and expands every mask from it (lines 5–8, physical p. 20). `CS_Sign` computes `H(rhoprime, HBYTES, buf, 2 * HBYTES + SEEDBYTES)` over K ‖ rnd ‖ µ (`cs.c:92–95`), where `H` is a macro that discards the `pseudoXOF` status (`symmetric.h:10`). `pseudoXOF` returns before writing when it cannot allocate its 84-, 164- or 324-byte copy of the input, or its output buffer (`auxfunc.c:486–497`). `ExpandMask` and `SampleSign` then read the unwritten stack array `rhoprime` (`cs.c:76,99,120`), and `CS_Sign` returns 0 (`cs.c:136`).
 
@@ -348,12 +349,17 @@ Algorithm 11 derives the mask seed ρ′ from K and µ, or freshly at random, an
 
 The failing allocation is a fixed-size buffer in the contest's helper, and the attacker cannot cause it. What the seed holds depends on what ran between the two calls. The candidate's defect is discarding the status and returning a signature.
 
-Fix: Make `H` and `G` functions that return the `pseudoXOF` status, check it in `CS_Sign`, `ExpandMask`, key generation and verification, and clear `sig` on failure.
+Extended on 2026-12-12: verification has the same defect. `CS_Verify` writes µ = H(H(pk), M) into `mu[0..HBYTES)` (`cs.c:173–177`), appends w1 and the parity of z0 − c, and hashes the array in place, `H(mu, HBYTES, mu, sizeof(mu))` (`:197`), before comparing it with c̃ (`:198`; Algorithm 12 line 12, physical p. 21). When that call's 548-, 900- or 2,116-byte input copy or its output buffer cannot be allocated, `mu` still holds the public µ and the comparison no longer binds w1. A forger with the public key sets c̃ = µ and z0 = z1 = 0, and for each coefficient chooses the w1 value nearest HighBits(v) within the z2 bound. With that allocation failed, `sig_verify` accepted such a signature on a never-signed message at all three levels. It was rejected without the failure; under the failure, the same bytes on a message differing in one byte and an honest signature were rejected. The allocation has a fixed size, so the attacker cannot cause it, and the forgery works only in that verification.
+
+Fix: Make `H` and `G` functions that return the `pseudoXOF` status, check it in `CS_Sign`, `ExpandMask`, key generation and verification, hash the verifier's challenge into a separate buffer, and clear `sig` on failure.
 
 ### Reproducing
 
 ```sh
 sh sign-07/reproduce_stale_mask_seed.sh
+sh sign-07/reproduce_verify_challenge_fault.sh
 ```
 
 The witness checks the macro and seed derivation in all six trees, builds each reference set with `malloc` wrapped, signs eight ordinary/faulted pairs back to back, and solves every same-mask pair for s from public data, compared with the key. A run without failures is the control. About 8 seconds.
+
+The second script fails the input copy of the verifier's challenge hash in one verification per level and checks the forgery against three controls; about 5 seconds.

@@ -62,3 +62,29 @@ sh hash-12/reproduce_secret_branch_timing.sh
 ```
 
 The witness requires the taint result and the exact instruction-count relation, and prints the timing figures as information. It needs Valgrind.
+
+## hash-12-3: The final block is not separated, so the digest and 64 hidden bits determine the digest of a rate-cancelling extension
+
+Severity: Medium
+Status: Confirmed
+Layer: Design
+Affected: Iphe-512, Iphe-768 and Iphe-1024 specification and Reference, Optimized and Additional implementations
+Discovery: Moderate
+Exploitation: About 2^65 permutation evaluations distinguish Iphe from a random oracle; no collision, preimage or second preimage, and no extension of a secret-prefix digest
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #244](https://github.com/ngcc-dev/ngcc-harness/issues/244)
+
+Algorithm 1 (physical p. 8) absorbs every padded block the same way: it XORs the block into the r-bit rate, saves the capacity, applies f and XORs the saved capacity back. The last block carries no constant, flag or separate output call, and the digest is the first d capacity bits (§3.3). The code matches: the final padded blocks use the ordinary absorb, permutation and feed-forward (reference `CryptHash_AlgorithmInstance.c:175–189`; Optimized `:325–339`; Additional `:137–151`). Write the state after Pad(M) as R ‖ z ‖ u, with z = H(M) and u the last 64-bit capacity word (c = d + 64). For M′ = Pad(M) ‖ R, absorbing R cancels the rate, and because |M′| is a multiple of r, Pad(M′) adds the fixed block 1 0^(r−2) 1 (§2.3, p. 7). Hence H(M′) = G(z, u), a public function of the digest and 64 hidden bits.
+
+Enumerating u gives 2^64 candidates fixed before R is obtained. Iphe's H(M′) always lies among them, whereas a d-bit random oracle does so with probability 2^(64−d); this costs about 2^65 permutation evaluations at every set. Section 6.1 (p. 21) argues that continuing the computation "requires the full 2048-bit internal state, including the rate part", but for the block R the rate cancels. Iphe claims no indifferentiability, and an attacker who knows only a secret-prefix digest cannot form M′, so the Table 4 bounds and the stated length-extension conclusion stand.
+
+Fix: XOR a fixed non-zero constant into the capacity for the final padded block only. This changes the outputs and KATs.
+
+### Reproducing
+
+```sh
+sh hash-12/reproduce_final_block_replay.sh
+```
+
+The witness builds all nine trees with the submitted `CryptHash`. An independent Sponge-F model must reproduce each digest, and over twelve messages the digest of Pad(M) ‖ R must equal the prediction from the capacity words alone, while a wrong u and a flipped bit of R must fail. It takes about 2 seconds.

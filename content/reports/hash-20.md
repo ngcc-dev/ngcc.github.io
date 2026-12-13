@@ -178,3 +178,30 @@ sh hash-20/reproduce_length_wrap.sh
 ```
 
 The witness builds each reference instance with AddressSanitizer, requires the write past the `malloc(0)` block at the cited `memcpy` line for the declared length 2^64 − 8 bits, and requires `"abc"` to hash with return code 0 and no report. It takes about five seconds.
+
+## hash-20-7: XOF output requests near 2^31 bits return success without output
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Mozi-384-XOF and Mozi-512-XOF reference implementation (harness flags, no optimization and Clang 21 alike); the fixed-length instances reject other digest lengths, and the optimized implementation has no XOF instance
+Discovery: Trivial
+Exploitation: A request for one of the top 1,023 (Mozi-512-XOF) or 1,279 (Mozi-384-XOF) positive `int` output lengths, about 256 MiB of output, returns 0 and leaves the output buffer untouched
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #207](https://github.com/ngcc-dev/ngcc-harness/issues/207)
+
+The XOF `CryptHash` passes `digest_len_bits` to `hash_sponge` as the output length, and the squeeze computes `output_blocks = (output_len_bits + rate*8 - 1) / (rate*8)` and `output_len_bytes = (output_len_bits + 7) / 8` in `int` (`MOZI-512-XOF/CryptHash_AlgorithmInstance.c:179–181` and the same lines in `MOZI-384-XOF`; `CryptHash` at `:200–203`). With rates of 128 and 160 bytes, every request above INT_MAX − 1,023 bits (Mozi-512-XOF) or INT_MAX − 1,279 bits (Mozi-384-XOF) overflows the sum. The overflow is undefined; in the harness build (`-fwrapv`), at `-O0`, and in GCC 15 and Clang 21 `-O2` builds it wraps negative, the squeeze loop does not run, and the function returns 0. The specification defines the XOF output for an arbitrary bit length (Table 1 and Algorithm 1, physical pp. 4–5), and a 256 MiB output buffer is an ordinary allocation, so an honest caller can make this request.
+
+Hashing `"abc"` into a 0xA5-filled buffer, requests of INT_MAX − 1,022 and INT_MAX bits (Mozi-512-XOF) and INT_MAX − 1,278 bits (Mozi-384-XOF) returned 0 and changed no byte, while one bit shorter the whole 268 MB stream was written. A GCC 15 `-O3` build wrote 256 bytes at INT_MAX − 1,022 and none at INT_MAX. The caller receives success and whatever its buffer already held.
+
+Fix: Compute `output_blocks` and `output_len_bytes` in `size_t` and reject non-positive requests, or reject requests above a supported maximum.
+
+### Reproducing
+
+```sh
+sh hash-20/reproduce_xof_int_overflow.sh
+NGCC_LONG=1 sh hash-20/reproduce_xof_int_overflow.sh
+```
+
+The witness builds both XOF instances with the harness flags and requires rc 0 with no byte written at the first failing length and at INT_MAX, and the full stream one bit shorter; `NGCC_LONG=1` repeats this for a build without optimization. It needs about 260 MB and takes about 8 seconds.

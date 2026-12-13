@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: DKEM (Ding Key Encapsulation) (kem-13)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -136,27 +136,31 @@ or a failure-oracle key-recovery attack.</p>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">make -C kem-13 reproduce-truncated
 </code></pre>
-<h2 class="issue-heading" id="kem-13-5-dkem-512-returns-an-unwritten-key-buffer-when-its-kdf-fails">kem-13-5: DKEM-512 returns an unwritten key buffer when its KDF fails</h2>
+<h2 class="issue-heading" id="kem-13-5-dkem-returns-an-unwritten-key-buffer-when-its-kdf-fails-and-a-stale-stack-key-pair-when-its-seed-expansion-fails">kem-13-5: DKEM returns an unwritten key buffer when its KDF fails and a stale-stack key pair when its seed expansion fails</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>DKEM-512, reference implementation (optimized, AArch64 and Cortex-M4 trees identical by source); DKEM-128 and DKEM-256 are not affected</td></tr>
+<tr><th>Affected</th><td>DKEM-128, -256 and -512 key generation and DKEM-512 encapsulation and decapsulation, reference implementation (optimized, AArch64 and Cortex-M4 trees identical by source)</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
-<tr><th>Exploitation</th><td>If the KDF's allocation fails, encapsulation returns success without writing the shared secret, and decapsulation of an invalid ciphertext returns the caller's buffer instead of the rejection key; the value returned is whatever the caller's buffer held</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; DKEM-512 consequence and witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>If the KDF's allocation fails, encapsulation returns success without writing the shared secret, and decapsulation of an invalid ciphertext returns the caller's buffer instead of the rejection key; the value returned is whatever the caller's buffer held; if the seed-expansion allocation in key generation fails, <code>kem_keygen</code> returns 0 with the DRNG coins published as the matrix seed and the secret sampled from an unwritten noise seed</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; DKEM-512 consequence and witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to key generation by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-11-16</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/LZTZZMTHFMSIZEDJ63DMV2PP2F7AK4OK/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/LZTZZMTHFMSIZEDJ63DMV2PP2F7AK4OK/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/217">GitHub issue #217</a></p>
 <p>At DKEM-512 the 64-byte key-derivation function <code>dke_kem_kdf</code> calls the contest's <code>pseudohash</code> through a <code>void</code> path (<code>dkecca.c:31–38</code>). When the helper's internal allocation fails, it returns without writing the output. Encapsulation then returns 0 with the shared-secret buffer untouched. Decapsulation writes the rejection key with the same KDF (<code>dkecca.c:111</code>) and then substitutes the real key only for a valid ciphertext. If that KDF fails on an invalid ciphertext, the caller receives its own unwritten buffer in place of the pseudorandom rejection key. DKEM-128 and DKEM-256 use a 256-bit SM3 call that does not allocate.</p>
 <p>With a zero-filled caller buffer, the witness observed an all-zero shared secret from encapsulation and from decapsulation of an invalid ciphertext, both with return code 0; unfaulted controls returned nonzero keys. The returned value is not produced by the candidate: it is the caller's prior buffer contents, which are predictable only when the caller clears or reuses that buffer.</p>
+<p>Extended on 2026-12-12: key generation expands the coins in place with <code>dke_hash_g</code>, a <code>void</code> wrapper around the contest <code>pseudoXOF</code> (<code>dkecpa.c:35–36</code>, <code>dke_hash.c:45–50</code>), at all three levels. When the helper's first allocation fails, rho in the public key is the raw DRNG coins and the noise seed σ is never written, so s and e come from stale stack. In 12 of 12 fresh processes per set <code>kem_keygen</code> returned 0 with the coins as rho, a working key pair and a secret other than the specified one. Between processes 31, 31 and 53 of the 32, 32 and 64 σ bytes varied (<code>build.sh</code> flags), so the DKEM-512 secret comes from at most 2^424 seeds (2^296 with the harness flags). At -128 and -256, σ held part of the secret <code>z</code>. No public value was found in σ and no search was run.</p>
 <p>Reclassified from Medium to Low on 2026-11-23. The returned value is the caller's own buffer, which an attacker can predict only if the caller cleared or reused it.</p>
 <h3 id="reproducing_4">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh kem-13/reproduce_unwritten_kdf.sh
+sh kem-13/reproduce_keygen_hash_g.sh
 </code></pre>
 <p>The witness builds reference DKEM-512 with <code>malloc</code> wrapped to fail the KDF's allocation once and checks the encapsulation and invalid-ciphertext decapsulation paths against unfaulted controls.</p>
+<p>The second script fails the seed-expansion allocation of key generation in 12 fresh processes per set and requires rc 0, the coins in the public key and a working key pair with another secret, with unfaulted controls; about 3 seconds.</p>
 <h2 class="issue-heading" id="kem-13-6-avx2-matrix-sampling-reads-past-its-stack-buffer">kem-13-6: AVX2 matrix sampling reads past its stack buffer</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

@@ -73,22 +73,24 @@ The archived implementation is internally consistent. The Low impact is key-form
 python3 security/rbg_protocol_dependency.py --report-id kem-07-3
 ```
 
-## kem-07-4: Short ciphertexts reach BRQC's fixed-offset parser
+## kem-07-4: Short ciphertexts and public keys reach BRQC's fixed-size parsing
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: BRQC-128, -256 and -512 reference and optimized decapsulation
+Affected: BRQC-128, -256 and -512 reference and optimized decapsulation and encapsulation
 Discovery: Trivial
-Exploitation: A caller-supplied short ciphertext buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: A caller-supplied short ciphertext or public-key buffer causes an out-of-bounds read; no disclosure or key recovery is demonstrated
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; encapsulation extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-10-06
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/BJDASBVXJPRXRQFJCXGSNASJJ32MQ5XI/)
-Follow-up source: [BRQC team's 2026-10-07 UTC response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/5MLFK3CWBXOOL44LXIKN47FTBXK2MORV/)
+Follow-up source: [BRQC team's 2026-10-07 UTC response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/5MLFK3CWBXOOL44LXIKN47FTBXK2MORV/); [GitHub issue #215](https://github.com/ngcc-dev/ngcc-harness/issues/215)
 
 All six `kem_dec` wrappers discard `ct_len_bytes` and pass `ct` to `brqc_decaps`. Its parser reads two fixed-length vectors and the salt at fixed offsets (`src/parsing.c:166–169`), so an actually short buffer is read beyond its allocation. The forum post reports an AddressSanitizer over-read on reference BRQC-128; our certificate checks the same source path in all six trees. Full-length malformed ciphertexts did not crash in the reported tests. No secret disclosure or cryptographic break is demonstrated. The post also points out a negative-degree initialization and an incorrect allocation-result check in the bundled `rbc` library, but establishes no triggering input or memory harm for either; those source-review notes are not classified as separate vulnerabilities here.
 
 The BRQC team acknowledges the missing ciphertext-length validation and the two source-level robustness concerns in its [response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/5MLFK3CWBXOOL44LXIKN47FTBXK2MORV/).
+
+Extended on 2026-12-12: all six `kem_enc` wrappers also discard `pk_len_bytes` (`KEM_BRQC-128.c:50`). `brqc_encaps` copies `BRQC_PUBLIC_KEY_BYTES` of the key into the G and H inputs (`src/kem.c:124`, `:136`) and parses it at fixed offsets (`src/parsing.c:122–129`). A public key one byte short, in a heap buffer of exactly the declared length, gives an AddressSanitizer heap-buffer-overflow read of the full key length at `src/kem.c:124` in all six trees, and `kem_enc` returns 0. Full-length keys encapsulate and decapsulate cleanly to equal keys.
 
 ### Proposed fixes
 
@@ -98,9 +100,10 @@ The team plans to validate ciphertext lengths, handle negative degree difference
 
 ```sh
 python3 kem-07/reproduce_short_ciphertext.py
+sh kem-07/reproduce_short_public_key.sh
 ```
 
-This source certificate checks the missing length guard and fixed-offset reads; it does not rerun the forum's sanitizer test.
+This source certificate checks the missing length guard and fixed-offset reads; it does not rerun the forum's sanitizer test. The shell script builds the six trees with recoverable AddressSanitizer and requires the public-key over-read and clean full-length round trips; it takes about 30 seconds.
 
 ## kem-07-5: Failed hash or seeding allocations give zero coins and public-derived keys
 

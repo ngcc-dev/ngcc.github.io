@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: Vedak (hash-27)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -44,6 +44,48 @@
 <h3 id="reproducing">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <p>Inspect <code>apply_S</code> in any reference variant and its call from <code>vedak_p40</code> (<code>CryptHash_AlgorithmInstance.c:243</code> in Vedak-512, <code>:241</code> in Vedak-768/1024); the S-box index is computed from state bytes rather than a public loop index.</p>
+<h2 class="issue-heading" id="hash-27-2-declared-lengths-within-one-rate-of-264-wrap-the-padded-size-and-the-bit-copy-writes-past-it">hash-27-2: Declared lengths within one rate of 2^64 wrap the padded size, and the bit copy writes past it</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Vedak-512, -768 and -1024 reference implementation; the optimized and additional implementations stream the message and are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A declared length within one rate of 2^64 bits makes the reference copy the caller's message bytes onto the heap past a block of at most 192 bytes until a read faults; the call never returns, and only a caller that declares a message of about 2^61 bytes that it does not supply reaches this</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/210">GitHub issue #210</a></p>
+<p><code>vedak_hash_bits</code> rounds <code>msg_len_bits + 2</code> up to a multiple of the rate r (1,536, 1,024 and 512 bits for Vedak-512, -768 and -1024) in <code>size_t</code> without an overflow check, allocates <code>padded_bits / 8</code> bytes, and copies the message into the block bit by bit up to the declared length (<code>Vedak-512/CryptHash_AlgorithmInstance.c:269–272,275–277</code>; two lines earlier in -768 and -1024). From 2^64 − 1,025 bits (Vedak-512 and -768) or 2^64 − 513 bits (Vedak-1024) up to 2^64 − 1, <code>padded_bits</code> wraps. The block is 64 bytes for most of the Vedak-512 range and 0 bytes for the other two, 0 bytes at 2^64 − 2, and one rate (192, 128 or 64 bytes) at 2^64 − 1, and the loop writes past it. One length lower the 2^61-byte <code>calloc</code> fails and the call returns an allocation error. The specification hashes any M ∈ {0,1}* (physical p. 6), but such a message cannot be held in memory.</p>
+<p>Under AddressSanitizer, a 4 KiB buffer declared at the first length of each range, at 2^64 − 2 and at 2^64 − 1 bits gave a heap overflow in the copy loop at the cited line in all three instances; one length below and a 32,768-bit message gave none. Unlike a <code>memcpy</code>, the loop reads and writes in step, so in plain GCC 15 <code>-O2</code> builds the 512 bytes after the block were all overwritten with the caller's message bytes before the read of an inaccessible page after the 4 KiB message faulted; a larger caller buffer moves the fault further.</p>
+<p>Fix: Return an error when <code>msg_len_bits &gt; SIZE_MAX − r − 2</code>, or stream the message as the optimized implementation does.</p>
+<h3 id="reproducing_1">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-27/reproduce_length_wrap.sh
+</code></pre>
+<p>The witness builds each reference instance with AddressSanitizer, and requires the overflow in the copy loop at three lengths of the range, rc −3 one length below and a clean 32,768-bit control; a plain <code>-O2</code> build with a sentinel after the block (calloc wrapped) must show the sentinel overwritten with message bytes. It takes about 2 seconds.</p>
+<h2 class="issue-heading" id="hash-27-3-section-243-writes-the-rotation-with-the-left-shift-symbol-while-section-323-and-the-code-rotate-right">hash-27-3: Section 2.4.3 writes the ψ rotation with the left-shift symbol, while Section 3.2.3 and the code rotate right</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Vedak-512, -768 and -1024; specification §2.4.3 against §3.2.3 and §8; reference implementation</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>An implementation that rotates left, as §2.1 defines the symbol, computes a different permutation for 7 of the 10 rows and reproduces none of the KATs or §8 examples; no security consequence was identified</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance, in this candidate's specification notes of 2026-09-21; independently reported by Zhiqiang Yang, Lin Ao, Yue Li, Xin Yi, Ling Song and Lei Wang, using the CryptVerify tool (Cryptol and SAW)</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Follow-up source: <a href="https://cryptverify-ngcc.github.io/">Yang et al.'s revised CryptVerify report, item cv-8f94431748</a> (<a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/OROKGTVREGTRN7RVWQLZLRY6TYLDLNGV/">announcement</a>)</p>
+<p>Section 2.1 (physical p. 4) defines <code>≪m</code> as a "left cyclic shift by m bits", and its subscript-32 form only as a "blockwise 32-bit cyclic shift by m bits". Section 2.4.3 (p. 9) builds each row map P^(i) from the word permutation P_w^(i) and <code>≪_32 m_i</code> (Table 2). Section 3.2.3 (p. 16) instead describes "a unified nibble cyclic right shift amount" for each row, and the code rotates right: <code>apply_P</code> performs <code>L = rotr32(L, shift); R = rotr32(R, shift);</code> with <code>shift = 4·RHO[i]</code> (Vedak-512 <code>CryptHash_AlgorithmInstance.c:227–228</code>, -768 and -1024 <code>:225–226</code>). The amounts 16, 4, 12, 0, 28, 0, 20, 12, 20, 4 agree with Table 2. Left and right rotations coincide only for 0 and 16, which are rows 0, 3 and 5.</p>
+<p>As shipped, each instance reproduces all 4,097 KAT_2_12 vectors. The first of them is §8's example for the empty Vedak-512 message (physical pp. 36 and 38, <code>3C1C2861280A7089…</code>). With left rotations by the same amounts, each instance reproduces none. The specification's own test vectors follow the code.</p>
+<p>Fix: Write the ψ rotation in §2.4.3 as a right rotation, and state the direction of the blockwise symbol in §2.1.</p>
+<h3 id="reproducing_2">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-27/reproduce_psi_direction.sh
+</code></pre>
+<p>The script regenerates the three KAT_2_12 files with the submitted generator and checks them against <code>hash-27/kat.sha256</code>. It then compares the shipped builds with left-rotating builds on every vector. It takes about 5 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: COMPASS-KEM (kem-11)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -69,28 +69,32 @@ sh kem-11/reproduce_encaps_message_search.sh
 <pre><code class="language-sh">python3 kem-11/reproduce_biased_mlwr_gap.py
 </code></pre>
 <p>The certificate extracts the theorem's condition, checks each implementation's parameters and CBD call, and evaluates the optimistic entropy bound.</p>
-<h2 class="issue-heading" id="kem-11-3-a-failed-hash-allocation-leaves-the-previous-session-key-in-encapsulation">kem-11-3: A failed hash allocation leaves the previous session key in encapsulation</h2>
+<h2 class="issue-heading" id="kem-11-3-a-failed-hash-allocation-leaves-the-previous-session-key-in-encapsulation-or-a-stale-stack-seed-in-key-generation">kem-11-3: A failed hash allocation leaves the previous session key in encapsulation or a stale-stack seed in key generation</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>COMPASS-KEM-128, -256, -384 and -512, reference and optimized implementations</td></tr>
+<tr><th>Affected</th><td>COMPASS-KEM-128, -256, -384 and -512, reference and optimized implementations; key generation run on the reference trees</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
-<tr><th>Exploitation</th><td>If one hash allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>If one hash allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds, and key generation returns a working key pair whose secret is sampled from stale stack bytes; no remote way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to key generation by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-11-20</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/QJQS6ALEKKNICEISNLNUZS265O4Y523T/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/QJQS6ALEKKNICEISNLNUZS265O4Y523T/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/216">GitHub issue #216</a></p>
 <p><code>crypto_kem_enc_derand</code> keeps the key and coins in an uninitialised stack array <code>kr</code> (<code>kem.c:85</code> in the reference trees, <code>:84</code> in the optimized) and fills it with <code>hash_g</code> (<code>:91</code>), a macro for the contest's <code>pseudohash</code> whose status is not checked (<code>symmetric.h:42–43</code>). When the helper's first allocation fails (<code>auxfunc.c:229</code>) it returns without writing <code>kr</code>. Encapsulation then encrypts with the coins in <code>kr</code> (<code>kem.c:94</code>), copies its first half into the shared secret (<code>:96</code>), and returns 0.</p>
 <p>In the witness one process encapsulates to Mallory and then to Bob with that allocation failing. The stale <code>kr</code> is the previous call's, so the key returned for Bob equals the key Mallory decapsulated, in all eight builds. Without the fault, and when the stack is overwritten between the two calls, Mallory's key does not match. The reused value depends on the call sequence and on the compiler's stack layout.</p>
 <p>The post lists the unchecked statuses of <code>pseudoXOF</code>, <code>sm3hash</code> and <code>pseudohash</code> as a maintenance detail; it does not report this consequence. The failing allocation is a fixed-size buffer inside the contest helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.</p>
+<p>Extended on 2026-12-12: key generation hashes <code>coins ‖ K</code> in place with the same unchecked <code>hash_g</code> (<code>indcpa.c:257–259</code>; optimized <code>:451</code>). When the helper's first allocation fails, <code>buf</code> keeps the raw coins as the public seed and <code>K</code> followed by 31 stale stack bytes as the noise seed. The secret is sampled from that seed (<code>:263–264</code>) and <code>crypto_kem_keypair</code> returns 0 (<code>kem.c:26–36, 51–58</code>). With the Makefile flags, 16 of 16 fresh processes per set returned a working key pair whose secret we recomputed from <code>K ‖ stale bytes</code>. Between processes 17, 31, 14 and 20 of the 32 seed bytes varied at COMPASS-KEM-128, -256, -384 and -512, so these secrets come from at most 2^136, 2^248, 2^112 and 2^160 seeds. With another caller the -128 seed held only zeros, a canary-like value and an address; with the harness flags 29 bytes varied at every set. Byte 0 is always <code>K</code>, so a faulted COMPASS-KEM-256 key has at most 2^248 seeds in any build. No search was run, and no public value was found in the stale bytes.</p>
 <p>Reclassified from High to Low on 2026-11-23. Only the recipient of the previous encapsulation holds the reused key, so the result does not work for an outside attacker, and the attacker cannot cause the failure.</p>
 <h3 id="reproducing_2">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh kem-11/reproduce_stale_encaps_key.sh
+sh kem-11/reproduce_keygen_stale_seed.sh
 </code></pre>
 <p>The witness wraps <code>malloc</code> to fail the 66-byte allocation of <code>hash_g</code> in the second encapsulation and requires Mallory to predict the Alice–Bob key in that run only.</p>
+<p>The second script fails the in-place <code>hash_g</code> of key generation in 16 fresh processes per set, recomputes each secret from <code>K</code> and the stale bytes and counts the seed bytes that vary, with an unfaulted control; about 5 seconds.</p>
 <h2 class="issue-heading" id="kem-11-4-the-kem-api-ignores-declared-input-lengths-and-over-reads-short-buffers">kem-11-4: The KEM API ignores declared input lengths and over-reads short buffers</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

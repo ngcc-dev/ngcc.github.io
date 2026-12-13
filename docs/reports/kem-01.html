@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: Aigis-Enc+ (kem-01)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -118,47 +118,53 @@ when gcc or AVX2/BMI2 support is missing.</p>
 <pre><code class="language-sh">python3 kem-01/reproduce_mdkem_overflow.py
 </code></pre>
 <p>The wrapper builds the frozen level-I reference source with <code>-DUSE_SHA3</code>, the submitted speed-test configuration, in a temporary directory. It requires an ASan write failure and checks deterministic mismatch with a normal-path agreement control. The KAT build uses <code>-DUSE_NICCS_API</code>; the undersized allocation is independent of that hash backend. The other levels and the aarch64/avx2/neon allocations were source-inspected, not run.</p>
-<h2 class="issue-heading" id="kem-01-5-a-failed-hash-leaves-the-previous-session-key-in-encapsulation">kem-01-5: A failed hash leaves the previous session key in encapsulation</h2>
+<h2 class="issue-heading" id="kem-01-5-failed-hash-or-kdf-allocations-leave-the-previous-session-key-or-a-stale-stack-secret-key">kem-01-5: Failed hash or KDF allocations leave the previous session key or a stale-stack secret key</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>Aigis-Enc+ II and III, reference and AVX2 (NEON and AArch64 identical by source); set I is not affected</td></tr>
+<tr><th>Affected</th><td>Aigis-Enc+ I, II and III, reference and AVX2 (NEON and AArch64 identical by source); the encapsulation path affects II and III only; key generation run on the reference trees</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
-<tr><th>Exploitation</th><td>If one hash allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Exploitation</th><td>If one hash allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; if a noise-KDF allocation fails, key generation returns a working key pair whose secret is decoded from stale stack; no remote way to force the failure is shown</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; extension to key generation by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-11-16</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/L4BNXVJ4NEK5YNUHLRIRWTJEMUQJ5BPX/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/L4BNXVJ4NEK5YNUHLRIRWTJEMUQJ5BPX/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/211">GitHub issue #211</a></p>
 <p><code>mkem_enc</code> keeps the shared secret and the encryption coins in an uninitialised stack array <code>kr</code> and fills it with <code>Hash2(kr, buf, 2*SEED_BYTES)</code> (<code>kem.c:25,32,35</code>). At levels II and III <code>Hash2</code> reaches the contest's <code>pseudohash</code> through a <code>void</code> wrapper. When the helper's internal allocation fails it returns an error without writing <code>kr</code>, and <code>mkem_enc</code> encrypts under, and returns as the shared secret, whatever the stack held. At level I <code>Hash2</code> is SM3 directly and does not allocate.</p>
 <p>In the witness one process encapsulates to Mallory and then to Bob with that allocation failing. The stale <code>kr</code> is the previous call's, so the key returned for Bob equals the key Mallory decapsulated, at II and III in the reference and AVX2 builds. Without the fault, and when the stack is overwritten between the two calls, Mallory's key does not match. The reused value depends on the call sequence and on the compiler's stack layout.</p>
 <p>The failing allocation is a fixed-size buffer inside the contest helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.</p>
+<p>Extended on 2026-12-12: key generation drops the same kind of status. <code>kdf128</code>, <code>kdf256</code> and <code>kdf512</code> are <code>void</code> wrappers around the contest <code>pseudoXOF</code> at every level (<code>hashkdf.c:7–44</code>). <code>poly_ss_getnoise</code> and <code>poly_ee_getnoise</code> sample s and e from their uninitialised stack buffers whatever that call returned (<code>poly.c:38–62</code>), and <code>mkem_keygen</code> returns 0 (<code>kem.c:11–20</code>). With the first helper allocation of the s seed failing, 20 of 20 fresh processes per level returned a working key pair with a different s for each DRBG seed. The coefficients that were the same in every run, and so known to anyone running that binary, numbered 50 of 512, 265 of 1024 and 793 of 2048 (gcc -O2); with the harness or Makefile flags they numbered 41–49, 282–285 and 518–757. With them known, the lattice estimator's primal uSVP cost (MATZOV, error plus public-key rounding) at Aigis-Enc+-II falls from 2^297.1 to 2^219.0 for the gcc -O2 counts and to 2^213.1–2^214.0 for the harness or Makefile counts, and at -III is 2^356.3 and 2^367.0–2^438.2, below their 256- and 512-bit levels; at -I it stays at 2^142.5 to 2^145.0. The counts depend on the compiler and the caller, no recovery was run, and the faulted key cannot be computed from public data.</p>
 <p>Reclassified from High to Low on 2026-11-23. Only the recipient of the previous encapsulation holds the reused key, so the result does not work for an outside attacker, and the attacker cannot cause the failure.</p>
 <h3 id="reproducing_4">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh kem-01/reproduce_stale_encaps_key.sh
+sh kem-01/reproduce_keygen_noise_kdf.sh
 </code></pre>
 <p>The witness builds each affected tree with <code>malloc</code> wrapped so that the hash's allocation fails once, and requires Mallory to predict the Alice–Bob key in that run only.</p>
-<h2 class="issue-heading" id="kem-01-6-decapsulation-ignores-the-declared-ciphertext-length">kem-01-6: Decapsulation ignores the declared ciphertext length</h2>
+<p>The second script fails the s-seed allocation in 20 fresh processes per reference level (<code>NGCC_LONG=1</code>: 40) and counts the coefficients that never change, with an unfaulted control; about 10 seconds.</p>
+<h2 class="issue-heading" id="kem-01-6-encapsulation-and-decapsulation-ignore-the-declared-public-key-and-ciphertext-lengths">kem-01-6: Encapsulation and decapsulation ignore the declared public-key and ciphertext lengths</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>Aigis-Enc+ I, II and III reference implementation</td></tr>
+<tr><th>Affected</th><td>Aigis-Enc+ I, II and III: reference decapsulation; reference and AVX2 encapsulation (run), NEON and aarch64 encapsulation (same wrapper, by source)</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
-<tr><th>Exploitation</th><td>Out-of-bounds read from a caller-supplied short ciphertext; no disclosure shown</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
+<tr><th>Exploitation</th><td>Out-of-bounds read from a caller-supplied short ciphertext or public key; no disclosure shown</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; encapsulation extension by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-11-16</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/L4BNXVJ4NEK5YNUHLRIRWTJEMUQJ5BPX/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/L4BNXVJ4NEK5YNUHLRIRWTJEMUQJ5BPX/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/212">GitHub issue #212</a></p>
 <p><code>kem_dec</code> leaves <code>ct_len_bytes</code> unused (<code>kat_test/KEM_AlgorithmInstance.c:61–68</code>), and <code>mkem_dec</code> parses the ciphertext at its compile-time length (<code>kem.c:55</code>). A ciphertext one byte short, in a heap buffer of exactly the declared length, produces an AddressSanitizer heap-buffer-overflow read in <code>poly_decompress</code> at all three reference levels; the full-length control is clean. Callers that always pass the advertised ciphertext size are unaffected.</p>
+<p>Extended on 2026-12-12: encapsulation ignores <code>pk_len_bytes</code> the same way. <code>kem_enc</code> passes <code>pk</code> alone to <code>mkem_enc</code> (<code>kat_test/KEM_AlgorithmInstance.c:51–59</code>, the same in all twelve wrappers). That function hashes <code>PK_BYTES</code> of it (<code>kem.c:30</code>) and unpacks the full key (<code>owcpa.c:54</code>, <code>pack.c:12–17</code>). A public key one byte short, in a heap buffer of exactly the declared length, is read past its end from <code>kem_enc</code> at all three levels of the reference and AVX2 trees, first in the public-key hash; full-length controls are clean. Without a sanitizer <code>kem_enc</code> returns 0. The missing last byte belongs to the matrix seed, so the owner derives a different key unless the byte past the buffer happens to match.</p>
 <h3 id="reproducing_5">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">sh kem-01/reproduce_short_ct.sh
 </code></pre>
-<p>The same script also checks <code>kem-01-7</code>. It places the secret key inside its heap block so that the separately recorded pre-key read does not fire first.</p>
+<p>The same script also checks <code>kem-01-7</code> and the one-byte-short public key, in the reference and AVX2 trees. It places the secret key inside its heap block so that the separately recorded pre-key read does not fire first.</p>
 <h2 class="issue-heading" id="kem-01-7-avx2-decapsulation-reads-past-a-correctly-sized-ciphertext">kem-01-7: AVX2 decapsulation reads past a correctly sized ciphertext</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">

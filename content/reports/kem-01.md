@@ -114,17 +114,18 @@ python3 kem-01/reproduce_mdkem_overflow.py
 
 The wrapper builds the frozen level-I reference source with `-DUSE_SHA3`, the submitted speed-test configuration, in a temporary directory. It requires an ASan write failure and checks deterministic mismatch with a normal-path agreement control. The KAT build uses `-DUSE_NICCS_API`; the undersized allocation is independent of that hash backend. The other levels and the aarch64/avx2/neon allocations were source-inspected, not run.
 
-## kem-01-5: A failed hash leaves the previous session key in encapsulation
+## kem-01-5: Failed hash or KDF allocations leave the previous session key or a stale-stack secret key
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: Aigis-Enc+ II and III, reference and AVX2 (NEON and AArch64 identical by source); set I is not affected
+Affected: Aigis-Enc+ I, II and III, reference and AVX2 (NEON and AArch64 identical by source); the encapsulation path affects II and III only; key generation run on the reference trees
 Discovery: Moderate
-Exploitation: If one hash allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; no remote way to force the failure is shown
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: If one hash allocation fails, encapsulation returns success with the previous call's shared secret, which an earlier recipient already holds; if a noise-KDF allocation fails, key generation returns a working key pair whose secret is decoded from stale stack; no remote way to force the failure is shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; stale-key consequence and witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to key generation by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-16
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/L4BNXVJ4NEK5YNUHLRIRWTJEMUQJ5BPX/)
+Follow-up source: [GitHub issue #211](https://github.com/ngcc-dev/ngcc-harness/issues/211)
 
 `mkem_enc` keeps the shared secret and the encryption coins in an uninitialised stack array `kr` and fills it with `Hash2(kr, buf, 2*SEED_BYTES)` (`kem.c:25,32,35`). At levels II and III `Hash2` reaches the contest's `pseudohash` through a `void` wrapper. When the helper's internal allocation fails it returns an error without writing `kr`, and `mkem_enc` encrypts under, and returns as the shared secret, whatever the stack held. At level I `Hash2` is SM3 directly and does not allocate.
 
@@ -132,29 +133,37 @@ In the witness one process encapsulates to Mallory and then to Bob with that all
 
 The failing allocation is a fixed-size buffer inside the contest helper. KEM input sizes are fixed, so a caller cannot choose it, and no remote way to force the failure is shown; memory pressure or a resource limit is needed. The candidate's defect is discarding the helper's status and returning success.
 
+Extended on 2026-12-12: key generation drops the same kind of status. `kdf128`, `kdf256` and `kdf512` are `void` wrappers around the contest `pseudoXOF` at every level (`hashkdf.c:7–44`). `poly_ss_getnoise` and `poly_ee_getnoise` sample s and e from their uninitialised stack buffers whatever that call returned (`poly.c:38–62`), and `mkem_keygen` returns 0 (`kem.c:11–20`). With the first helper allocation of the s seed failing, 20 of 20 fresh processes per level returned a working key pair with a different s for each DRBG seed. The coefficients that were the same in every run, and so known to anyone running that binary, numbered 50 of 512, 265 of 1024 and 793 of 2048 (gcc -O2); with the harness or Makefile flags they numbered 41–49, 282–285 and 518–757. With them known, the lattice estimator's primal uSVP cost (MATZOV, error plus public-key rounding) at Aigis-Enc+-II falls from 2^297.1 to 2^219.0 for the gcc -O2 counts and to 2^213.1–2^214.0 for the harness or Makefile counts, and at -III is 2^356.3 and 2^367.0–2^438.2, below their 256- and 512-bit levels; at -I it stays at 2^142.5 to 2^145.0. The counts depend on the compiler and the caller, no recovery was run, and the faulted key cannot be computed from public data.
+
 Reclassified from High to Low on 2026-11-23. Only the recipient of the previous encapsulation holds the reused key, so the result does not work for an outside attacker, and the attacker cannot cause the failure.
 
 ### Reproducing
 
 ```sh
 sh kem-01/reproduce_stale_encaps_key.sh
+sh kem-01/reproduce_keygen_noise_kdf.sh
 ```
 
 The witness builds each affected tree with `malloc` wrapped so that the hash's allocation fails once, and requires Mallory to predict the Alice–Bob key in that run only.
 
-## kem-01-6: Decapsulation ignores the declared ciphertext length
+The second script fails the s-seed allocation in 20 fresh processes per reference level (`NGCC_LONG=1`: 40) and counts the coefficients that never change, with an unfaulted control; about 10 seconds.
+
+## kem-01-6: Encapsulation and decapsulation ignore the declared public-key and ciphertext lengths
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: Aigis-Enc+ I, II and III reference implementation
+Affected: Aigis-Enc+ I, II and III: reference decapsulation; reference and AVX2 encapsulation (run), NEON and aarch64 encapsulation (same wrapper, by source)
 Discovery: Trivial
-Exploitation: Out-of-bounds read from a caller-supplied short ciphertext; no disclosure shown
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: Out-of-bounds read from a caller-supplied short ciphertext or public key; no disclosure shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; encapsulation extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-16
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/L4BNXVJ4NEK5YNUHLRIRWTJEMUQJ5BPX/)
+Follow-up source: [GitHub issue #212](https://github.com/ngcc-dev/ngcc-harness/issues/212)
 
 `kem_dec` leaves `ct_len_bytes` unused (`kat_test/KEM_AlgorithmInstance.c:61–68`), and `mkem_dec` parses the ciphertext at its compile-time length (`kem.c:55`). A ciphertext one byte short, in a heap buffer of exactly the declared length, produces an AddressSanitizer heap-buffer-overflow read in `poly_decompress` at all three reference levels; the full-length control is clean. Callers that always pass the advertised ciphertext size are unaffected.
+
+Extended on 2026-12-12: encapsulation ignores `pk_len_bytes` the same way. `kem_enc` passes `pk` alone to `mkem_enc` (`kat_test/KEM_AlgorithmInstance.c:51–59`, the same in all twelve wrappers). That function hashes `PK_BYTES` of it (`kem.c:30`) and unpacks the full key (`owcpa.c:54`, `pack.c:12–17`). A public key one byte short, in a heap buffer of exactly the declared length, is read past its end from `kem_enc` at all three levels of the reference and AVX2 trees, first in the public-key hash; full-length controls are clean. Without a sanitizer `kem_enc` returns 0. The missing last byte belongs to the matrix seed, so the owner derives a different key unless the byte past the buffer happens to match.
 
 ### Reproducing
 
@@ -162,7 +171,7 @@ Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/arch
 sh kem-01/reproduce_short_ct.sh
 ```
 
-The same script also checks `kem-01-7`. It places the secret key inside its heap block so that the separately recorded pre-key read does not fire first.
+The same script also checks `kem-01-7` and the one-byte-short public key, in the reference and AVX2 trees. It places the secret key inside its heap block so that the separately recorded pre-key read does not fire first.
 
 ## kem-01-7: AVX2 decapsulation reads past a correctly sized ciphertext
 

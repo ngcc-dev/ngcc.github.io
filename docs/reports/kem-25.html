@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: NEV (kem-25)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -270,6 +270,29 @@ sh kem-25/reproduce_d3_wrap_recovery.sh
 NGCC_LONG=1 sh kem-25/reproduce_d3_wrap_recovery.sh
 </code></pre>
 <p>The first script checks the cited lines, builds both trees and exact-product copies outside the tree, and pins honest ciphertexts that are rejected (about 2 minutes; the long run repeats the 30-million-product counts). The second checks its wrap test against the unmodified <code>poly_mont_mul</code> on near-boundary products, then for one pinned key per tree simulates 150 rejections of one slot, confirms each with <code>poly_mont_mul</code>, and requires all 16 secret coefficients of the slot; the same recovery on uniform samples that do not wrap must fail. It takes about a minute on eight cores; the long run hides 1,000 rejections of a slot among 16,000 (about 6 minutes).</p>
+<h2 class="issue-heading" id="kem-25-9-pt2noise-puts-the-parity-block-first-so-a-peer-that-follows-fig-4-does-not-interoperate">kem-25-9: Pt2noise puts the parity block first, so a peer that follows Fig. 4 does not interoperate</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All twelve NEV parameter sets; reference implementation (one <code>sample.c</code>, identical in the twelve trees), run for all twelve; the AVX2, AArch64 and NEON <code>sample.c</code> keep the parity in block 0 (source)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>None; an encapsulator or decapsulator whose Pt2noise follows Section 3.1 agrees with the submitted code on no shared secret; the noise distribution is unchanged</td></tr>
+<tr><th>Credit</th><td>Yamin Liu and Tianyuan Xie; reproduction in the archived code by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance, while checking the NEV-AKE report of Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UZPNPPDYL5APZLO573LFHXX2ZLPVLZDE/">NEV team's PKC Forum response</a>, correction 6
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/231">GitHub issue #231</a></p>
+<p>Pt2noise parses the random string as <code>s_0, …, s_{2kη−2}</code>, sets <code>s_{2kη−1} = M ⊕ (⊕_i s_i)</code>, and uses column j of the 2η × n bit array as the coins of coefficient <code>i·n/k + j</code> (§3.1 and Fig. 4, physical p. 14). The submitted <code>get_noisem_cbd*</code> write the KDF output to blocks 1 … 2kη−1 and the parity to block 0 (<code>sample.c:232–239</code>, and likewise in the other nine samplers). Decapsulation re-encrypts the decrypted message with <code>poly_get_noisem</code> (<code>owpke.c:137</code>; <code>:57</code> in the three <code>-c</code> sets) and compares (<code>cca.c:45–47</code>, <code>:88–90</code>). Decoding reads only the XOR of each column, so decryption succeeds and the comparison fails.</p>
+<p>With the KDF replaced by a buffer copy, we traced every bit of every block to its coefficient. Read in the partial-NTT storage order (§5.1, physical p. 22), code block b lands where Fig. 4 puts <code>s_b</code>, with one fixed bit order inside a block for all blocks, so each coefficient still draws its 2η coins from one column and the parity position is the only difference in the placement of the blocks. A copy of <code>sample.c</code> with the KDF output first and the parity last agreed with itself in 100 of 100 round trips and with the submitted code in 0 of 100 in each direction, at all twelve sets. The NEV team's 2026-10-01 post thanks Yamin Liu and Tianyuan Xie for privately reporting inconsistencies between the specification and the implementation, and its list of corrections includes moving the Pt2noise parity block "to the final block, as specified"; the revised code was not evaluated, and this entry concerns the Round 1 archive. No security consequence follows.</p>
+<p>Fix: In all ten samplers of every <code>sample.c</code>, write the KDF output first and the parity to the last block, then regenerate the KATs.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-25/reproduce_pt2noise_parity.sh
+NGCC_LONG=1 sh kem-25/reproduce_pt2noise_parity.sh
+</code></pre>
+<p>The script checks the ten samplers in the twelve reference trees, runs the layout probe, and links the submitted code with a parity-last copy. By default it runs NEV-C1-c, -R1, -D1 and -C3 with 20 round trips per pairing in about 10 seconds; <code>NGCC_LONG=1</code> runs all twelve sets with 100.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

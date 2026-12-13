@@ -8,18 +8,20 @@ Archive: [Aigis-Sig+.zip](https://www.niccs.org.cn/niccs/Proposal/Public-Key%20C
 Severity: High
 Status: Confirmed
 Layer: Implementation
-Affected: Reference implementation, all three parameter sets
+Affected: Reference, AVX2, NEON and AArch64 implementations, all three parameter sets; AVX2 run, NEON and AArch64 by source
 Discovery: Trivial
 Exploitation: Trivial
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to the AVX2, NEON and AArch64 trees by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-09-21
-Follow-up source: [Aigis-Sig+ team's update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/2BWLA2SMHII22YXJM6EWHVGE26WKG2PG/)
+Follow-up source: [Aigis-Sig+ team's update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/2BWLA2SMHII22YXJM6EWHVGE26WKG2PG/); [GitHub issue #192](https://github.com/ngcc-dev/ngcc-harness/issues/192)
 
 The packed hint has a variable meaningful length inside a fixed-size signature buffer. Verification decodes the meaningful portion but does not require a unique, canonical encoding of the remaining bytes.
 
 Changing a sampled unused packed-hint bit in a valid signature produces a different byte string that still verifies for the same public key and message. No secret key or signing operation is needed to construct the second signature.
 
 This does not by itself forge a signature for a new message, so it is not an EUF-CMA break. It does directly violate the specification's strong-unforgeability claim, because an attacker transforms one valid signature into a distinct valid signature on the same message.
+
+Extended on 2026-12-12: the AVX2 decoder repeats the flaw in separate code. `unpack4bits_avx2` unpacks both nibbles of every count byte and keeps `max` of them, and `unpack6bits_avx2` masks each 6-bit position with `0x3f` and keeps `k` (`Optimized_Implementation/avx2/Aigis-Sig+-*/packing.c:366–451`). Neither `unpack_h` (`:491–529`) nor `msig_verf` (`sign.c:156`) checks the unused bits. Built with its Makefile flags, the AVX2 verifier accepted 18 of 1,608 hint-bit flips over four honest signatures at set I, 4 of 4,088 at II and 16 of 2,928 at III. Exactly the predicted bits were accepted: the high nibble of the last count byte when `max` is odd, and the bits above 6k in the last position byte. The reference build gave the same signatures and accepted bits, and no flipped signature verified for another message. The NEON tree compiles the same decoder text through `neon_compat.h`, and the AArch64 tree's `packing.c` and `sign.c` equal the reference files; neither was run.
 
 ### Proposed fixes
 
@@ -32,9 +34,10 @@ Build the candidate and the reproducer, then run:
 ```sh
 make -C api harness && make -C tools && make -C sign-01
 tools/ngcc_attack sig-malleable sign-01/lib/libAigis-sig1.so
+sh sign-01/reproduce_hint_trees.sh
 ```
 
-`tools/reproduce.sh` runs this together with the other supported runtime
+The shell script builds the AVX2 trees with their Makefile flags, flips every hint bit of four honest signatures per set and compares the accepted flips with the reference build (about one minute). `tools/reproduce.sh` runs this together with the other supported runtime
 witnesses and their controls. See `tools/README.md`.
 
 ## sign-01-2: Malformed hint counts cause an attacker-controlled stack write
@@ -42,16 +45,18 @@ witnesses and their controls. See `tools/README.md`.
 Severity: High
 Status: Confirmed
 Layer: Implementation
-Affected: Reference implementation, all three parameter sets
+Affected: Reference, AVX2, NEON and AArch64 implementations, all three parameter sets; AVX2 run, NEON and AArch64 by source
 Discovery: Trivial
 Exploitation: Unauthenticated denial of service; stronger memory-corruption impact is platform-dependent
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to the AVX2, NEON and AArch64 trees by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-09-21
-Follow-up source: [Aigis-Sig+ team's update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/2BWLA2SMHII22YXJM6EWHVGE26WKG2PG/)
+Follow-up source: [Aigis-Sig+ team's update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/2BWLA2SMHII22YXJM6EWHVGE26WKG2PG/); [GitHub issue #193](https://github.com/ngcc-dev/ngcc-harness/issues/193)
 
 `unpack_h` reads the first attacker-controlled hint byte into `max` and uses it without checking the fixed capacity of the stack array `t`. It then sums attacker-controlled decoded counts into `k`, calls `unpack6bits(pos, sm, k)` without checking the `OMEGA`-element stack array `pos`, and uses the decoded positions as coefficient indices.
 
 The exhaustive signature-bit reproducer reaches this field and triggers `*** stack smashing detected ***` during verification; for Aigis-sig1, signature bit 15617 is one confirmed crashing input. Because verification processes unauthenticated signatures, this is a remotely reachable stack-buffer overflow in the submitted API, distinct from the noncanonical-signature malleability in `sign-01-1`.
+
+Extended on 2026-12-12: in the AVX2 tree `unpack_h` passes `max` to `unpack4bits_avx2`, which copies `max` bytes from its 64-byte `tmp` into `unpack_h`'s 64-byte `t` (`memcpy(t,tmp,k)`, `packing.c:387`). The summed counts then set the number of `unpack6bits_avx2` vector stores into `pos[OMEGA]` (`:440`) and the rows of the coefficient writes (`:525`). With the count byte of an honest signature set to 255, the AVX2 verifier built with its Makefile flags aborted in glibc's fortified `memcpy` at all three sets, and AddressSanitizer reports the 255-byte stack write into `t` at set I. The NEON tree compiles the same decoder through `neon_compat.h` (`:349,402,487`), and the AArch64 `packing.c` equals the reference file; neither was run.
 
 ### Proposed fixes
 
@@ -62,9 +67,10 @@ The [Aigis-Sig+ team's update](https://list.niccs.org.cn/archives/list/pkcforum@
 ```sh
 make -C api harness && make -C tools && make -C sign-01
 tools/ngcc_attack sig-malleable sign-01/lib/libAigis-sig1.so
+sh sign-01/reproduce_hint_trees.sh
 ```
 
-The command reports both the accepted noncanonical flips for `sign-01-1` and the number of flips that crash the verifier. The source defect is shared by the three submitted parameter sets.
+The shell script also sets the count byte to 255 and requires the AVX2 verifier to abort at all three sets, with the AddressSanitizer stack-write report at set I. The first command reports both the accepted noncanonical flips for `sign-01-1` and the number of flips that crash the verifier. The source defect is shared by the three submitted parameter sets.
 
 ## sign-01-3: Signature API ignores declared key-buffer lengths
 
@@ -346,9 +352,10 @@ Layer: Implementation
 Affected: Aigis-Sig+ I, II and III AVX2 implementation; the NEON tree compiles the same unpacking code (not run); the reference and AArch64 trees are not affected
 Discovery: Moderate
 Exploitation: Every AVX2 signature reads 17 or 19 bytes past the secret key, and every AVX2 verification 1 or 23 bytes past the public key; a fault is possible when a key ends at a page boundary; no disclosure shown
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; public-key read by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; independently reported earlier in the NEON tree by Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with in-house model assistance; public-key read by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-11-19
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/FVZYRBA7CCZZPEPX5XK2NAIKKBQMXB64/)
+Follow-up source: [Yan et al.'s 2026-10-19 PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XKBM66O27ZR5D4NWZ7NGGIZQULUBB4KI/), posted before this entry was filed
 
 The AVX2 `polyt0_unpack` (`packing.c:255`) decodes each polynomial with 32-byte `_mm256_loadu_si256` loads while advancing by `PARAM_D` bytes (15 at sets I and II, 13 at set III). The `t0` polynomials end the secret key (`:334`), so the last loads run 17 or 19 bytes past it. Verification's `polyt1_unpack` (`:40`) ends the public key the same way and reads 1 byte past it at sets I and II and 23 at set III. The extra bytes do not change the output.
 
@@ -368,9 +375,10 @@ Layer: Implementation
 Affected: Aigis-Sig+ I, II and III AVX2 implementation; the NEON tree compiles the same packing code (not run); the reference and AArch64 trees are not affected
 Discovery: Trivial
 Exploitation: Every AVX2 key generation writes 4 zero bytes past the public key (I, II) and 2 or 6 past the secret key (I/II, III); some Clang builds crash in key generation; no attacker control or disclosure shown
-Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; independently reported earlier in the NEON tree by Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with in-house model assistance
 Date: 2026-12-03
 Original source: [GitHub issue #46](https://github.com/ngcc-dev/ngcc-harness/issues/46)
+Follow-up source: [Yan et al.'s 2026-10-19 PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XKBM66O27ZR5D4NWZ7NGGIZQULUBB4KI/), posted before this entry was filed
 
 The AVX2 `polyt1_pack` stores 32 bytes per step while advancing 28 bytes (`poly.c:1504`, sets I and II). `polyt0_pack` stores 32 bytes per step while advancing 30 bytes (`:1811`, I and II) or 26 (`:1724`, III). The `[POLT1_SIZE_PACKED + 7]` parameter declarations (`:1448`, `:1673`) reserve nothing at the call site. The last `t1` polynomial ends the public key (`packing.c:29`), and the last `t0` polynomial ends the secret key (`:82`), so `sig_keygen` writes past both. With the candidate's flags (GCC 15, `-O3 -march=native`) and 64 bytes of slack, key generation changed 4 bytes past `pk` and 2 past `sk` at sets I and II, and 6 past `sk` at set III. The bytes were zero, and signing and verification still succeeded. AddressSanitizer reports the 32-byte heap writes with exactly sized keys. With glibc's allocator the bytes fall into chunk padding; in a stack, static or packed buffer they overwrite the next object.
 
@@ -385,3 +393,58 @@ sh sign-01/reproduce_avx2_keygen_overflow.sh
 ```
 
 The script counts the bytes that key generation changes in 64 bytes of slack, with a sign-and-verify control. It requires AddressSanitizer writes with exactly sized keys. If an x86-64 Clang is present, it checks that a misaligned `zetas_avx` crashes while an aligned copy does not. It takes about 20 seconds.
+
+## sign-01-14: A failed seed-expansion allocation in key generation leaves the mask key as stack residue, which can give s1 from one signature
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: Aigis-Sig+ I, II and III in the ICCS build, all twelve trees by source; s1 recovered at Aigis-Sig+ III (reference, GCC and Clang builds)
+Discovery: Moderate
+Exploitation: If one fixed-size allocation inside the contest XOF fails during key generation, sig_keygen returns a working key pair whose public seed and mask key are stack residue; at Aigis-Sig+ III anyone rebuilt the mask key from the public key, directly or with a 2^18-step heap search, and solved s1 from one signature; after an earlier key generation the mask key repeats the earlier key's; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; key recovery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #232](https://github.com/ngcc-dev/ngcc-harness/issues/232)
+
+Algorithm 29 expands ξ into (rnd, ρ, K) (line 2, physical p. 32), and every signing mask is derived from K ‖ µ. `msig_keygen` does this in place, `KDF(buf, 3 * SEEDBYTES, buf, SEEDBYTES)`, over an uninitialised stack array (`sign.c:26,39`), through `void` wrappers that drop the `pseudoXOF` status (`hashkdf.c:8–45`). If the 36- or 68-byte input copy or the output buffer cannot be allocated, `pseudoXOF` returns before writing (`auxfunc.c:486–497`). s1 and s2 still come from the fresh ξ, but ρ, published in the key, and K are whatever the stack held, and `msig_keygen` returns 0 (`:65`). The key pair signs and verifies normally.
+
+The residue depends on the build and the caller. In fresh processes at III, the Clang build with the harness flags left ρ and K all zero in every run (40 of 40 in one driver), so ExpandMask(0 ‖ µ) gave the mask and c·s1 = z − y gave s1 from the public key and one signature. The GCC build at III published stack and code pointers in ρ, and K consisted of constants, those pointers at fixed offsets and one heap pointer; a search over the 2^18 pages of the kernel's brk range found it after 151,139 candidates, and the recovered K gave s1. At I and II the residue was zero only in some Clang runs and otherwise held values that ρ does not reveal. After an honest key generation in the same process, K equalled the earlier key's K, which only that key's owner can use. Unfaulted keys gave no solution.
+
+Every failing allocation is a fixed-size buffer inside the contest helper; memory pressure or a resource limit is needed. The candidate's defect is discarding the status and expanding in place, so that a failure publishes stack memory.
+
+Fix: Return the `pseudoXOF` status from the `kdf*` and `hash*` wrappers, clear `buf`, `pk` and `sk` and return an error when it fails in `msig_keygen`, and expand into a separate buffer.
+
+### Reproducing
+
+```sh
+sh sign-01/reproduce_keygen_kdf_fault.sh
+NGCC_LONG=1 sh sign-01/reproduce_keygen_kdf_fault.sh
+```
+
+The witness fails the expansion's input copy in fresh Aigis-Sig+ III processes. A Clang victim with K = 0, and a GCC victim whose K is rebuilt from ρ within 1,024 heap pages, must each yield s1, while unfaulted controls must not; about 5 seconds. `NGCC_LONG=1` searches the whole 2^18-page range and prints calibrations at I and II (about 3 minutes).
+
+## sign-01-15: AVX2 signing and verification write 4 bytes past the challenge buffer and read past internal stack buffers
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Aigis-Sig+ I and II AVX2 (write and reads) and III (reads); the NEON tree has the same code (not run); the reference and AArch64 trees are scalar and not affected
+Discovery: Moderate
+Exploitation: Every AVX2 signing and verification at sets I and II writes 4 zero bytes past a stack buffer, and signing also reads up to 17 bytes past two others; no attacker control, disclosure or wrong result shown
+Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with in-house model assistance; AVX2 call sites and the pack4bits read by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-12
+Original source: [Yan et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XKBM66O27ZR5D4NWZ7NGGIZQULUBB4KI/)
+
+At sets I and II, `polyw1_pack` stores 16 bytes per 12-byte step (`poly.c:2169`), so its last store ends 4 bytes past the 192-byte packed polynomial. `challenge()` packs `PARAM_K` polynomials after µ into `buf[CRHBYTES + PARAM_K * POLW1_SIZE_PACKED]` (`sample.c:931`, `:935`), so the last store writes 4 bytes past `buf`. Signing (`sign.c:115`) and verification (`:186`) both call it; the 4 bytes were zero for 1,000 random w1. `polyz_unpack` loads 32 bytes per step (`poly.c:2062`), and in `polyvecl_uniform_gamma1` it reads up to 17, 15 and 12 bytes past the KDF output `outbuf` at the three sets (`polyvec.c:372`, `:380`). At set I, `pack4bits_avx2` loads 32 bytes from the 16-byte hint-count array (`packing.c:347`, `:459`). The NEON tree's `polyw1_pack` (`poly.c:2009`) and challenge buffer (`sample.c:825`) are identical. The post reported these loops in the NEON tree of a later release.
+
+AddressSanitizer builds with 64 bytes of slack on keys and signatures report the 16-byte stack write in `polyw1_pack` at sets I and II, in signing and, in a separate process, in verification. They also report the `polyz_unpack` reads at all three sets and the `pack4bits_avx2` read at set I; the signatures verify.
+
+Fix: Store the last vector of `polyw1_pack` through a 16-byte temporary, and load the last `polyz_unpack` vector and the `pack4bits_avx2` input through zero-padded temporaries.
+
+### Reproducing
+
+```sh
+sh sign-01/reproduce_avx2_stack_tails.sh
+```
+
+The script builds the three AVX2 sets with recoverable AddressSanitizer (set III halts at its first report), signs and verifies in separate processes, and requires the reports above and a valid signature. It takes about 10 seconds.

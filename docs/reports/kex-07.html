@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: NEV-AKE (kex-07)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -59,25 +59,28 @@ unknown-key-share and requires equal keys. Its controls require an honest
 exchange to agree, and an independently generated key or a non-congruent
 re-encoding of the same coefficient to give different keys. It runs in about
 a second; pass a larger trial count as the first argument.</p>
-<h2 class="issue-heading" id="kex-07-2-short-responder-messages-reach-fixed-size-decryption-without-a-length-check">kex-07-2: Short responder messages reach fixed-size decryption without a length check</h2>
+<h2 class="issue-heading" id="kex-07-2-short-protocol-messages-and-peer-keys-reach-fixed-size-decoding-without-a-length-check">kex-07-2: Short protocol messages and peer keys reach fixed-size decoding without a length check</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
 <tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>All nine submitted NEV-AKE reference uniform-API wrappers</td></tr>
+<tr><th>Affected</th><td>All nine NEV-AKE parameter sets; reference (run) and AVX2 (same wrappers, by source) uniform-API wrappers</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
-<tr><th>Exploitation</th><td>A short peer-supplied responder message can cause an out-of-bounds read; no secret disclosure or protocol break demonstrated</td></tr>
-<tr><th>Credit</th><td>fa1c4 (University of Science and Technology of China)</td></tr>
+<tr><th>Exploitation</th><td>A short peer-supplied initiator or responder message, or a short caller-supplied peer public key, is read out of bounds; the responder reads the first protocol message before authenticating anything; no secret disclosure or protocol break demonstrated</td></tr>
+<tr><th>Credit</th><td>fa1c4 (University of Science and Technology of China); responder-side extension by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; peer public-key over-read by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-10-20</td></tr>
 </table></div>
-<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/33">NGCC harness issue 33</a></p>
-<p><code>kex_derive_ss_a</code> discards <code>mb_len_bytes</code> and passes <code>mb</code> to <code>ake_der_init</code> in all nine wrappers (<code>kat_test/KEX_AlgorithmInstance.c:158–173</code> in C1). The core splits that pointer into a fixed-size PKE ciphertext and KEM ciphertext before decrypting both (<code>ake.c:177–207</code>). A one-byte responder buffer therefore does not constrain either read. The reporter observed an AddressSanitizer error. Our source check confirms the unchecked path and scope, not the precise runtime crash or any disclosure.</p>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/33">NGCC harness issue 33</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/230">GitHub issue #230</a></p>
+<p><code>kex_derive_ss_a</code> discards <code>mb_len_bytes</code> and passes <code>mb</code> to <code>ake_der_init</code> in all nine wrappers (<code>kat_test/KEX_AlgorithmInstance.c:158–173</code> in C1). The core splits that pointer into a fixed-size PKE ciphertext and KEM ciphertext before decrypting both (<code>ake.c:177–207</code>). A one-byte responder buffer therefore does not constrain either read. The reporter observed an AddressSanitizer error. The second witness below reproduces the over-read; no disclosure is shown.</p>
+<p>Extended on 2026-12-12: the responder's <code>kex_generate_pass2_msg_b</code> casts <code>m1_len_bytes</code> and <code>pka_len_bytes</code> to <code>void</code> (<code>kat_test/KEX_AlgorithmInstance.c:109–110</code>) and passes both to <code>ake_der_response</code> (<code>:111</code>). That function splits M1 at a fixed offset into c_j and the ephemeral key pk~ (<code>ake.c:146–147</code>), encrypts to the initiator's key (<code>:164</code>) and encapsulates to pk~ (<code>:167</code>). All 18 reference and AVX2 wrappers are identical here. Under AddressSanitizer, at all nine reference levels, the following were read past their end, each in a heap buffer of exactly the declared length: an M1 one byte short or of a single byte, an initiator public key one byte short, and an M2 one byte short passed to <code>kex_derive_ss_a</code>. The honest session completed with equal keys and no report. M1 is the first protocol message, so any peer can send it.</p>
 <h3 id="reproducing_1">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 kex-07/reproduce_short_message.py
+sh kex-07/reproduce_short_messages.sh
 </code></pre>
-<p>The certificate traces the length discard and fixed-size decryption in all nine submitted trees. It does not execute a malformed exchange.</p>
+<p>The certificate traces the length discard and fixed-size decryption in all nine submitted trees. It does not execute a malformed exchange. The second builds the nine reference sets with AddressSanitizer and requires the four over-reads and a clean honest session; about 15 seconds.</p>
 <h2 class="issue-heading" id="kex-07-3-re-encryption-rejection-samples-from-coins-derived-from-the-decrypted-message">kex-07-3: Re-encryption rejection-samples from coins derived from the decrypted message</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
@@ -167,6 +170,28 @@ grep -n 'ow_pke_enc_interal(cmp, m, pk, rho)' &quot;$d/ake.c&quot;
 NGCC_LONG=1 sh kex-07/reproduce_owkem_overflow.sh
 </code></pre>
 <p>The script checks the cited lines and builds the AVX2 tree, an AVX2 copy with the guards, and the reference. Three pinned sessions, one per operand, must fail only in the unmodified AVX2 build. In 10,000 sessions every AVX2 failure must have a lane sum above 32,767, with none in the controls. It takes about 45 seconds; the long run adds 56,000 sessions.</p>
+<h2 class="issue-heading" id="kex-07-7-pt2noise-puts-the-parity-block-first-so-a-peer-that-follows-fig-6-never-completes-a-session-with-the-submitted-code">kex-07-7: Pt2noise puts the parity block first, so a peer that follows Fig. 6 never completes a session with the submitted code</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All nine NEV-AKE parameter sets; reference implementation (one <code>sample.c</code>, identical in the nine trees), run for all nine; the AVX2 <code>sample.c</code> keeps the parity in block 0 (source)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>None; a peer whose Pt2noise follows Section 4.1 fails every session with the submitted code in either role; the noise distribution is unchanged</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/231">GitHub issue #231</a></p>
+<p>Pt2noise parses the random string as <code>s_0, …, s_{2kη−2}</code>, sets <code>s_{2kη−1} = M ⊕ (⊕_i s_i)</code>, and uses column j of the resulting 2η × n bit array as the coins of coefficient <code>i·n/k + j</code> (§4.1 and Fig. 6, physical p. 22). The submitted <code>get_noisem_cbd*</code> write the KDF output to blocks 1 … 2kη−1 and the parity to block 0 (<code>sample.c:232–239</code> in <code>get_noisem_cbd1</code>, and likewise in the other nine samplers). <code>ake_pke_decrypt_verify</code> re-encrypts with <code>poly_get_noisem</code> (<code>owpke.c:137</code>; <code>:57</code> in the three <code>-c</code> sets) and compares (<code>ake.c:96–106</code>), on the responder side (<code>ake.c:169</code>) and on the initiator side (<code>ake.c:205</code>). Decoding reads only the XOR of each column, so decryption succeeds and the comparison fails.</p>
+<p>With the KDF replaced by a buffer copy, we traced every bit of every block to its coefficient. Read in the storage order of Section 6.1, where sub-polynomial l sits at offset NTT_DIM·l (physical p. 28), code block b lands where Fig. 6 puts <code>s_b</code> at all nine sets, with one fixed bit order inside a block for all blocks, so each coefficient still draws its 2η coins from one column and the parity position is the only difference in the placement of the blocks. A copy of <code>sample.c</code> with the KDF output in blocks 0 … 2kη−2 and the parity last completed 50 of 50 sessions with itself and 0 of 50 with the submitted code, with either party as initiator, at every set. No security consequence follows.</p>
+<p>Fix: In all ten samplers of the reference and AVX2 <code>sample.c</code>, write the KDF output first and the parity to the last block, then regenerate the KATs.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-07/reproduce_pt2noise_parity.sh
+NGCC_LONG=1 sh kex-07/reproduce_pt2noise_parity.sh
+</code></pre>
+<p>The script checks the ten samplers in the nine reference trees, runs the layout probe, and builds a session driver that links the submitted code and a parity-last copy. By default it runs NEV-AKE-C1-c, -R1 and -C3 with 20 sessions per pairing in about 9 seconds; <code>NGCC_LONG=1</code> runs all nine sets with 50 sessions.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

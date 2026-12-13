@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ngcc.dev: QuantaSylva Hash (QSH) (hash-24)</title>
 <link rel="icon" type="image/png" href="../assets/mag-glass.png">
-<link rel="stylesheet" href="../assets/style.css?v=34fb54b0">
+<link rel="stylesheet" href="../assets/style.css?v=5b6c3f23">
 </head>
 <body>
 <header class="site-header">
@@ -96,6 +96,28 @@ random-permutation probability: 2^-1536
 /tmp/qsh-free-start
 </code></pre>
 <p>The semi-free-start bounds are proof-level results and are not exhaustively searched by this witness.</p>
+<h2 class="issue-heading" id="hash-24-4-declared-lengths-within-two-blocks-of-264-give-a-first-block-digest-or-a-call-that-never-returns">hash-24-4: Declared lengths within two blocks of 2^64 give a first-block digest or a call that never returns</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>QSH-512, -768 and -1024; reference, optimized and additional implementations (all nine trees)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>For a declared length in the top m values below 2^64 the call returns 0 with a digest of the first m/8 message bytes only; for the m values below those it reads past a zero-byte allocation and never returns; such a message needs 2^61 bytes, so only a caller that declares a length it does not supply reaches this</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-12</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/208">GitHub issue #208</a></p>
+<p><code>CryptHash</code> computes the padded length as <code>tot_bits = L + 2m − (L mod m)</code> in <code>unsigned long long</code>, with m = 1,024 bits for QSH-512 and 2,048 bits for QSH-768 and -1024, and derives the block count N and chunk count Π from it (reference <code>CryptHash_AlgorithmInstance.c:260,262–263</code>; optimized and additional <code>:162,193</code> and <code>:163,204</code>). Nothing checks for overflow, and the specification allows messages shorter than 2^64 bits (physical p. 33). For L from 2^64 − m to 2^64 − 1, <code>tot_bits</code> wraps to m and one block is hashed as the root chunk; since <code>L &gt;&gt; 3</code> is huge, <code>padded_byte</code> (<code>:187</code>) returns message bytes for the whole block, so it carries no padding or length. The call returns 0 with one digest for all m lengths that depends only on the first m/8 bytes; every honest length gives N ≥ 2, so this is not the digest of any message. For L from 2^64 − 2m to 2^64 − m − 1, <code>tot_bits</code> wraps to 0, <code>malloc(0)</code> succeeds, <code>tree</code> copies a chaining value out of the zero-byte block (<code>:232</code>), and <code>largest_pow2_lt(2^64 − 1)</code> loops forever once <code>p * 2</code> wraps (<code>:221</code>).</p>
+<p>With the message placed just before an inaccessible page, three lengths in the first range returned 0 with one digest in each tree, identical across the three trees of each instance; flipping the first or last byte of the block changed it, and nothing beyond the block was read. At 2^64 − 2m AddressSanitizer reported a 64- or 128-byte read past a 1-byte region in every tree, and a plain <code>-O2</code> build was still running after 5 seconds. At 2^64 − 2m − 1 the chaining-value array <code>cvs</code> needs 2^56 bytes (2^57 in the QSH-512 reference), its allocation fails, and the call returns −2.</p>
+<p>Fix: Return an error when <code>msg_len_bits &gt; UINT64_MAX − 2m</code>, or compute N as <code>L / m + 2</code>, in all nine trees, and bound the loop in <code>largest_pow2_lt</code>.</p>
+<h3 id="reproducing_3">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-24/reproduce_length_wrap.sh
+NGCC_LONG=1 sh hash-24/reproduce_length_wrap.sh
+</code></pre>
+<p>The witness builds all nine trees at <code>-O2 -fwrapv</code> and with AddressSanitizer, and requires the shared first-block digest with rc 0 and its controls, the read past the zero-byte block, rc −2 just below both ranges, and that the QSH-512 reference is still running after 5 seconds at 2^64 − 2m; it takes about 15 seconds. <code>NGCC_LONG=1</code> checks the non-termination in all nine trees.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

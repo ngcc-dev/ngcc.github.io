@@ -190,22 +190,26 @@ python3 security/flextree_kudinov_validation.py
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: All parameter sets; reference implementation
+Affected: All parameter sets; reference and optimized implementations
 Discovery: Moderate
-Exploitation: Under memory pressure, signing returns success with a randomizer and digest that are not derived from the message; the result verifies for no message, and no forgery follows
+Exploitation: Under memory pressure, signing returns success with a randomizer, digest or few-time index set that is not derived from the message; the result verifies for no message, and no forgery follows
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-11-15
+
 `gen_message_random` and the message-digest helper allocate a buffer of the message length plus a few hash blocks. If `malloc` fails, each returns without writing its output and without an error (`hash_sm3.c:46–49,79–82`). Both are `void`, so signing continues with unwritten values: the randomizer `R` keeps whatever the output buffer held, and the digest that selects the few-time-signature leaves and the tree address is an uninitialised local.
 
 With allocation made to fail, `sig_sign` returned 0, left the first bytes of the signature buffer as it found them, and produced a signature that did not verify for the message. The signer has nevertheless released few-time secrets for a digest and address not bound to any message, and reports success for an invalid signature. A caller needs a message large enough, or memory scarce enough, for the allocation to fail.
+
+Extended on 2026-12-13: the digest and the PORS index hash also drop the status of the contest `pseudoXOF`, at every n. `hash_message_digest` calls it without a check (`hash_sm3.c:92`), as does `pors_hpors_mod` for each counter trial of the PORS+FP signer (`pors_fp.c:231–233`, called from the counter loop at `:681–700`); `pseudoXOF` returns before writing when its input copy or output block cannot be allocated (`auxfunc.c:486–497`). The same code is in all sixteen trees. In one Flextree-160f reference signature, failing each of its 1,972 `pseudoXOF` calls in turn never gave an error return. The failed digest returned success with a signature that does not verify. Of the 1,971 index-hash trials, the unwritten buffer held stale stack data: 1,970 of the resulting index sets were rejected by the authentication-node bound, and signing went on to a valid signature, and one was accepted, so the signer opened 27 few-time leaves at positions taken from the stack and returned success with a signature that does not verify. As with the failed digest, these are few-time secrets not bound to any message, and no forgery follows.
 
 ### Reproducing
 
 ```sh
 grep -n -A3 'malloc(total_bytes)' sign-11/Implementations/Reference_Implementation/Flextree-160f/hash_sm3.c
+sh sign-11/reproduce_digest_alloc.sh
 ```
 
-This is a source witness: the two allocations and their silent returns. The unwritten randomizer was observed by failing `malloc` under a driver and is not part of the witness.
+The first command is a source witness: the two allocations and their silent returns. The unwritten randomizer was observed by failing `malloc` under a driver and is not part of the witness. The second checks the two `pseudoXOF` call sites in all sixteen trees, then fails the input copy of each `pseudoXOF` call of one Flextree-160f reference signature in turn, with the DRBG re-seeded to the control's state. It requires every failure to fire, no error return, and a success return with an invalid signature for the failed digest; about 20 seconds on 28 cores.
 
 ## sign-11-10: The signature API ignores declared key lengths
 
@@ -231,3 +235,32 @@ NGCC_LONG=1 sh sign-11/reproduce_short_key.sh   # all 16 trees
 ```
 
 The witness builds the four f sets of both trees and Flextree-160s with AddressSanitizer, checks a full-length sign and verify, and requires both over-reads. It takes about 50 seconds, or about three minutes for all 16 trees.
+
+## sign-11-11: At n > 32 a failed hash allocation yields a valid signature that allows grafting forgeries
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: FlexTree-384s, -384f, -512s and -512f, reference and optimized implementations by source; run at FlexTree-384f and -512f (reference)
+Discovery: Moderate
+Exploitation: A signature made while one fixed-size allocation inside the contest XOF fails in a layer D−2 subtree verifies, but its top-layer one-time key has signed a non-canonical root; with ordinary signatures through that key anyone grafts signatures on new messages; 8 such signatures and 2^21.3 counter trials in our 384f run; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-12
+Original source: [GitHub issue #203](https://github.com/ngcc-dev/ngcc-harness/issues/203)
+
+At n = 48 and 64 the tweakable hash and the secret-seed PRF call the contest `pseudoXOF`, as the PORS index hash does at every n, and all discard its status (`thash_sm3_simple.c:24–30`, `hash_sm3.c:29–35`, `pors_fp.c:231`). `pseudoXOF` returns before writing when its input copy or output block cannot be allocated (`auxfunc.c:486–497`), the callers are `void` or return 0, and `sig_sign` returns 0 (`sign.c:174`). A failed node hash in `treehashx1` leaves the right child as the parent (`utilsx1.c:89–92`); a failed chain step leaves a chain one step short. Off the signing leaf's path the stale value enters both the authentication path and the subtree root, so the signature verifies, but the next layer's one-time key signs a root that differs from the canonical one.
+
+In the witness one failed WOTS-chain allocation at each of 8 leaves of the 384f layer-10 subtree gave 8 valid signatures, all signed by the same top-layer WOTS key over roots that differ from the unfaulted one; 512f gave 4 of 4. Ordinary signatures through that leaf carry the canonical one-time signature, so the attacker can extend each chain from its lowest disclosed value, as in the grafting fault attack on SPHINCS (Castelnovi, Martinelli and Prest, PQCrypto 2018). A fresh counter succeeds with probability 2^-90 to 2^-106 per trial with one faulted signature, and 2^-21.1 with eight. Building its own lower hypertree under the victim's PK.seed, the attacker needed 2^21.3 counter trials to sign a message the victim never signed, and the unmodified verifier accepted it. The grafted key keeps signing without further faults.
+
+Every failing allocation is a fixed-size buffer inside the contest helper; the attacker cannot cause the failure, and memory pressure or a resource limit is needed. The randomizer call at n > 32 and the digest call at every n (`hash_sm3.c:64,92`) drop the same status.
+
+Fix: Compute the n > 32 hashes with a non-allocating XOF over fixed stack buffers, or propagate the status through `thash`, `prf_addr`, `pors_hpors_mod` and their callers so that signing aborts.
+
+### Reproducing
+
+```sh
+sh sign-11/reproduce_thash_alloc_graft.sh
+NGCC_LONG=1 sh sign-11/reproduce_thash_alloc_graft.sh
+```
+
+The driver, adopted from the issue, re-signs one message with the DRBG reset and one WOTS-chain allocation failing at each of 4 leaves of the 384f layer-10 subtree (about 25 seconds). `NGCC_LONG=1` uses 8 leaves, runs the grafting forgery and checks 512f (about 5 minutes).
