@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-11</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-11</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification §4.4 (physical p.70 / printed p.66) and all 18 On-Ramp Round 3 CT and OT parameter sets across all 36 C directories (Reference_Implementation and Optimized_Implementation: byte-identical sign.c, sign_pre.c, sign_memopt.c, sample_challenge_sign.h, sample_challenge_verify.h, verify_stream_ct.c, verify_stream_ot.c) and Reference_Implementation_Python (mqom/mqom.py); runtime witnesses run on mqom3_cat1_gf16_fast_ct and mqom3_cat1_gf16_fast_ot</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Signer-side witness with no SHAKE collision: choosing a second valid grinding nonce on the same (sk, msg, salt, mseed) produces two byte-distinct valid signatures accepted by unmodified crypto_sign_verify, Verify_memopt, and StreamedVerify with identical sig_id and salt; honest signers never emit a second nonce, third parties cannot forge one, publishing both exposes the secret vector x via MQOM-2, and EUF-CMA and honest-signer SUF-CMA remain intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification across CT and OT modes and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-11</code><br><small>source: <code>nist/MQOM/reproduce_mqom_11.py</code> · SHA-256 <code class="digest">d6e02ee9<wbr>04c0c456<wbr>0934ba45<wbr>1b27019b<wbr>9fad8c63<wbr>45368819<wbr>38a7c0e1<wbr>5a2241a2</code></small><br><small>pinned MQOM-spec.pdf (§4.4 physical p.70 / printed p.66 and Algorithms 3, 4, 9, 10, 45) and 36-directory C source (including sample_challenge_sign.h) plus mqom.py check, and unmodified clean-checkout builds of mqom3_cat1_gf16_fast_ct and mqom3_cat1_gf16_fast_ot PASS-gating exact nonces (224/438 CT, 735/803 OT), zero valid counters below nonce1, exact byte differences, and all three verifier paths, with honest-determinism, 1-bit-flip, wrong-nonce, and distinct-message sig_id controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-11-informational-sig_id-omits-the-grinding-nonce-contradicting-44s-unique-signature-identifier-statement">MQOM-11 — Informational: sig_id omits the grinding nonce, contradicting §4.4's unique signature identifier statement</h1>
+<h2 id="defect">Defect</h2>
+<p>In MQOM v3 specification §4.4 (<em>"Signature streaming"</em>, physical pp.69–70 /
+printed pp.65–66; reported in
+<a href="https://github.com/ngcc-dev/ngcc-harness/issues/253">ngcc-harness#253</a> and
+<a href="https://github.com/mqom/mqom-v3/issues/8">mqom-v3#8</a>), the discussion of
+streamed verification states on physical p.70 (printed p.66):</p>
+<blockquote>
+<p><em>"Let us stress that the <code>2λ</code> first bits of the signature, denoted <code>sig_id</code>,
+can be used as a signature identifier. Knowing two signatures with the same
+<code>sig_id</code> would imply knowing a SHAKE hash collision."</em></p>
+</blockquote>
+<p>The second sentence does not hold for the key holder. Across both the
+specification (Algorithm 3 lines 8–14, physical p.26 / printed p.22;
+Algorithm 4 lines 2–4 and 8–11, physical p.27 / printed p.23; Algorithms 9–10,
+physical p.31 / printed p.27; Algorithm 45 lines 6–11, physical p.68 / printed
+p.64) and all submitted implementations (byte-identical across all 36
+<code>Reference_Implementation</code> and <code>Optimized_Implementation</code> C directories, plus
+<code>Reference_Implementation_Python</code>):</p>
+<ol>
+<li><strong><code>sig_id</code> omits <code>nonce</code> and <code>opening</code>:</strong> signing computes
+   <code>presig_id = Hash_2(pk, com_1, com_2)</code>, <code>msg_hash = Hash_3(msg)</code>, and
+   <code>sig_id = Hash_4(presig_id, msg_hash)</code>
+   (<code>sign.c:159-185</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L159-L185</code>),
+   <code>sign_pre.c:312-322</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L312-L322</code>),
+   <code>sign_memopt.c:332-356</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_memopt.c#L332-L356</code>),
+   <code>mqom.py:145-148</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L145-L148</code>))
+   <strong>before</strong> choosing the 32-bit proof-of-work grinding <code>nonce</code> via
+   <code>SampleChallenge(sig_id)</code>
+   (<code>sign.c:191</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L191</code>),
+   <code>sign_pre.c:327</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L327</code>),
+   <code>sign_memopt.c:361</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_memopt.c#L361</code>),
+   <code>mqom.py:149</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L149</code>)).</li>
+<li><strong>Verifiers accept any valid grinding <code>nonce</code>, not only the minimal one:</strong>
+   every verifier path (<code>Verify_default</code> via <code>crypto_sign_verify</code> /
+   <code>crypto_sign_open</code> at
+   <code>sign.c:283</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L283</code>),
+   <code>Verify_memopt</code> at
+   <code>sign_memopt.c:484</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_memopt.c#L484</code>),
+   <code>CT_StreamedVerify</code> at
+   <code>verify_stream_ct.c:40</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/verify_stream_ct.c#L40</code>),
+   <code>OT_StreamedVerify</code> at
+   <code>verify_stream_ot.c:42</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/verify_stream_ot.c#L42</code>),
+   and Python <code>MQOM3.verify</code> at
+   <code>mqom.py:169</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L169</code>))
+   invokes <code>DeriveChallenge(sig_id, nonce)</code>
+   (<code>sample_challenge_verify.h:85-99</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sample_challenge_verify.h#L85-L99</code>)),
+   which accepts any 32-bit <code>nonce</code> passing <code>Truncate_{w-1}(c_0 XOR c_1) = 0</code>
+   and <code>BLC_IsValidChallenge(i*)</code>. Checking that <code>nonce</code> is minimal would force
+   verifiers to repeat the signer's grinding search.</li>
+</ol>
+<p>Consequently, a signer holding <code>(sk, salt, mseed)</code> (or an unconsumed
+pre-signature) who deliberately scans past the first valid grinding counter
+<code>nonce_1</code> to a second valid <code>nonce_2 != nonce_1</code> derives a new challenge vector
+<code>i*_2 != i*_1</code> and opens the same commitment with <code>BLC_Open(key, i*_2, alpha_1)</code>.
+The resulting byte-distinct signatures <code>sig_1</code> and <code>sig_2</code> both verify under
+<code>(pk, msg)</code> while sharing byte-identical <code>sig_id</code> and <code>salt</code>, without finding
+any SHAKE hash collision.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>MQOM-spec.pdf</code>, seven shared C source files
+across all 36 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code>
+directories (<code>sign.c</code>, <code>sign_pre.c</code>, <code>sign_memopt.c</code>,
+<code>sample_challenge_sign.h</code>, <code>sample_challenge_verify.h</code>, <code>verify_stream_ct.c</code>,
+<code>verify_stream_ot.c</code>), and
+<code>Reference_Implementation_Python/mqom/mqom.py</code>; verifies the §4.4 quote and
+Algorithm 3/4/9/10/45 anchors in <code>MQOM-spec.pdf</code> via <code>pdftotext</code>; and compiles
+<strong>unmodified</strong> <code>Reference_Implementation/mqom3_cat1_gf16_fast_ct</code> and
+<code>Reference_Implementation/mqom3_cat1_gf16_fast_ot</code> in a temporary directory
+(zero patches to any submitted file), confirming:</p>
+<ul>
+<li><strong>Byte-distinct valid signatures sharing <code>sig_id</code> and <code>salt</code>:</strong></li>
+<li><code>mqom3_cat1_gf16_fast_ct</code>: honest <code>Sign_default</code> chooses minimal
+    <code>nonce_1 = 224</code> (<code>e0000000</code>, with all <code>224</code> lower counters <code>0..223</code>
+    explicitly checked and rejected by <code>DeriveChallenge</code>), and scanning upward
+    with unmodified <code>DeriveChallenge</code> finds <code>nonce_2 = 438</code> (<code>b6010000</code>);
+    <code>sig_1</code> and <code>sig_2</code> differ in <code>2,472 / 3,316</code> bytes (and all <code>17 / 17</code>
+    challenge entries <code>i*</code>), share byte-identical 32-byte <code>sig_id</code> and 16-byte
+    <code>salt</code>, and <strong>both</strong> pass unmodified <code>crypto_sign_verify</code> (<code>0</code>),
+    <code>Verify_memopt</code> (<code>0</code>), and <code>CT_StreamedVerify</code> (<code>0</code>).</li>
+<li><code>mqom3_cat1_gf16_fast_ot</code>: honest <code>Sign_default</code> chooses minimal
+    <code>nonce_1 = 735</code> (<code>df020000</code>, with all <code>735</code> lower counters <code>0..734</code>
+    explicitly checked and rejected by <code>DeriveChallenge</code>), and the next valid
+    grinding counter is <code>nonce_2 = 803</code> (<code>23030000</code>); <code>sig_1</code> and <code>sig_2</code> differ
+    in <code>2,377 / 3,316</code> bytes (<code>17 / 17</code> entries of <code>i*</code>), share byte-identical
+    32-byte <code>sig_id</code> and 16-byte <code>salt</code>, and <strong>both</strong> pass unmodified
+    <code>crypto_sign_verify</code> (<code>0</code>), <code>Verify_memopt</code> (<code>0</code>), and <code>OT_StreamedVerify</code>
+    (<code>0</code>).</li>
+<li><strong>Controls (both CT and OT):</strong></li>
+<li><em>Honest-signer determinism:</em> calling unmodified <code>Sign_default</code> twice on the
+    same <code>(sk, msg, salt, mseed)</code> outputs byte-identical signatures (<code>nonce_1</code>).</li>
+<li><em>1-bit mutation, wrong nonce, and wrong message:</em> flipping 1 bit in either
+    <code>sig_1</code> or <code>sig_2</code>, splicing <code>nonce_1</code> onto <code>sig_2</code>'s opening, or verifying
+    <code>sig_2</code> against another message all fail unmodified <code>crypto_sign_verify</code>
+    (<code>-1</code>).</li>
+<li><em>Distinct-message binding:</em> signing a different message with the exact same
+    <code>(sk, salt, mseed)</code> verifies on the new message (<code>0</code>), fails on the
+    original message (<code>-1</code>), keeps the same <code>salt</code>, and produces a distinct
+    <code>sig_id</code>.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Design. Under the project's
+<a href="../classification.html">methodology</a>, a property requiring inputs that an
+honest party never produces stays <code>Informational</code> until a security consequence
+is demonstrated (matching specification-statement precedents
+<a href="SDitH-6.html">SDitH-6</a> and <a href="QR-UOV-6.html">QR-UOV-6</a>):</p>
+<ul>
+<li><strong>Honest signers never trigger this:</strong> every submitted grinding path
+  (scalar, AES x2, and XOF x4/x8 in
+  <code>sample_challenge_sign.h</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sample_challenge_sign.h</code>)
+  and <code>_sample_challenge</code> in
+  <code>mqom.py:119-124</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L119-L124</code>))
+  deterministically returns the smallest valid <code>nonce</code> from <code>ctr = 0</code>, so an
+  honest signer never chooses a second nonce for the same <code>(salt, mseed)</code>.</li>
+<li><strong>Third parties cannot forge a second signature with the same <code>sig_id</code>:</strong>
+  producing a second valid opening under <code>i*_2 != i*_1</code> requires knowing the
+  secret commitment tree (<code>mseed</code> / <code>key</code> or <code>sk</code>); an external party doing so
+  from one signature would break EUF-CMA/SUF-CMA.</li>
+<li><strong>Self-destructive for a misbehaving signer:</strong> publishing two valid
+  signatures on the same <code>(salt, mseed)</code> with different challenges <code>i*_1 != i*_2</code>
+  exposes complementary GGM tree openings and reveals the signer's own secret
+  vector <code>x</code> via the <a href="MQOM-2.html">MQOM-2</a> mechanism (in both witnesses above,
+  all <code>17 / 17</code> repetitions have distinct hidden leaves).</li>
+<li><strong>Distinct from <a href="MQOM-6.html">MQOM-6</a>:</strong> <code>MQOM-6</code> (<code>Medium</code>) is a third-party
+  SUF-CMA suffix-malleability defect in the Python reference verifier alone
+  (rejected by all C verifiers), whereas here C and Python verifiers behave
+  identically and no third-party EUF-CMA or honest-signer SUF-CMA failure
+  follows.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p>Clarify the wording in specification §4.4 (physical p.70 / printed p.66) so it
+states accurately that <code>sig_id</code> identifies the <code>(presig_id, msg)</code> commitment
+pair (not unique signature bytes), that a key holder can produce distinct valid
+signatures with the same <code>sig_id</code> by selecting a different valid grinding
+<code>nonce</code> (exposing the secret key if both are published), and that protocols
+needing a unique signature identifier (such as replay/deduplication caches or
+streamed packet reassembly) should hash the full signature or include the full
+header <code>sig_id || salt || nonce</code>. No C or Python code change is required.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_11.py
+</code></pre>
+<p>Requires Python 3, a C compiler, and <code>make</code> (optional <code>pdftotext</code> verifies the
+specification anchors in <code>MQOM/MQOM-spec.pdf</code>). Builds strictly in a temporary
+directory and leaves <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-11
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

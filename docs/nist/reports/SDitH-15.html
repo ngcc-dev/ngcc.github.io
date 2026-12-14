@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-15</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-15</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All eight Category III and Category V parameter sets (cat3_fast, cat3_short, cat3_fast_cipherpow, cat3_short_cipherpow, cat5_fast, cat5_short, cat5_fast_cipherpow, cat5_short_cipherpow) on the portable reference arithmetic path (byte-identical src/gf192.c and src/gf256.c across all 24 Reference_Implementation and Optimized_Implementation directories); Category I (gf128_inverse_ref) and AVX2 PCLMUL backends (gf192_inverse_pclmul, gf256_inverse_pclmul) are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Negligible-probability verifier abort and Reference-vs-AVX2 divergence: gf192_inverse_ref(1) and gf256_inverse_ref(1) omit the log2a == 0 guard present in gf128_inverse_ref(1) and unconditionally abort via CREQUIRE even in Release (-O3 -DNDEBUG) builds, while AVX2 returns 1 cleanly; reaching delta1 = 1 requires &lt;= 2^-182 honest probability per passing counter and 2^194 (Cat III) or 2^258 (Cat V) adversarial grinding work</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification, Reference-vs-AVX2 verifier divergence witness, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-15</code><br><small>source: <code>nist/SDitH/reproduce_sdith_15.py</code> · SHA-256 <code class="digest">e0ce7e57<wbr>afdaeb30<wbr>ca805e07<wbr>b161ea2e<wbr>f0daa3c9<wbr>cb647093<wbr>93a9f375<wbr>89396c10</code></small><br><small>24-directory gf128/192/256 and 12-directory AVX2 source hash check, exact 8-set Category III/V reachability check, and clean-checkout Release (-O3 -DNDEBUG) forked-child tests via both delta2_from_delta1_ref and end-to-end sdith_verify on forced delta0 = 1 across Reference, AVX2 PCLMUL, non-1 schoolbook, and 2-line repaired Reference controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-15-informational-reference-gf2192-and-gf2256-inverses-abort-on-input-1-diverging-from-avx2-on-delta1-1">SDitH-15 — Informational: Reference GF(2^192) and GF(2^256) inverses abort on input 1, diverging from AVX2 on delta1 = 1</h1>
+<h2 id="defect">Defect</h2>
+<p>The portable reference field-inversion helpers <code>gf192_inverse_ref</code>
+(<code>src/gf192.c:223-265</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/gf192.c#L223</code>))
+and <code>gf256_inverse_ref</code>
+(<code>src/gf256.c:222-264</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat5_fast/src/gf256.c#L222</code>))
+— byte-identical across all 24 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories — run an extended Euclidean algorithm
+whose first step shifts <code>aa</code> left by <code>lambda - log2a</code>:</p>
+<pre><code class="language-c">/* src/gf192.c:228-235 (and identically src/gf256.c:227-234 with 255 / 256) */
+uint64_t log2a = 191;
+while (gf192p_bitof(&amp;aa, log2a) == 0) --log2a;
+gf192 bb;
+gf192p_lsh(&amp;bb, &amp;aa, 192 - log2a);
+</code></pre>
+<p>When the input is the multiplicative identity <code>a = 1</code>, <code>log2a == 0</code>, so the shift
+amount is <code>192</code> or <code>256</code>. Both shift helpers begin with an always-on <code>CREQUIRE</code>
+guard (<code>src/gf192.c:32</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/gf192.c#L32</code>)
+and <code>src/gf256.c:30</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat5_fast/src/gf256.c#L30</code>))
+that is <strong>not</strong> compiled out under <code>-DNDEBUG</code>:</p>
+<pre><code class="language-c">CREQUIRE(amount &lt; 192, &quot;bad left shift amount %&quot; PRIu64, amount);  /* calls abort() */
+</code></pre>
+<p>By contrast, <code>gf128_inverse_ref</code>
+(<code>src/gf128.c:143-146</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/gf128.c#L143</code>))
+explicitly carries the early return <code>if (log2a == 0) { res-&gt;v128 = 1; return; }</code>
+(<code>"a == 1: inverse is 1. Early-out also avoids the aa &lt;&lt; 128 UB below."</code>), which
+was never ported to <code>gf192.c</code> or <code>gf256.c</code>
+(<a href="https://github.com/ngcc-dev/ngcc-harness/issues/263">ngcc-harness#263</a>).
+Likewise, the AVX2/PCLMUL backends
+<code>gf192_inverse_pclmul</code> (<code>src/gf192_avx2.c:288-324</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat3_fast/src/gf192_avx2.c#L288</code>))
+and <code>gf256_inverse_pclmul</code> (<code>src/gf256_avx2.c:334-370</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat5_fast/src/gf256_avx2.c#L334</code>))
+compute <code>a^(2^lambda - 2)</code> via an addition chain and return <code>1</code> cleanly for
+<code>a = 1</code>.</p>
+<p>In <code>sdith_verify</code>, <code>delta1</code> is computed from <code>delta0</code> via
+<code>delta1_from_delta0_ref</code>
+(<code>src/vole_expansion.c:36-48</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/vole_expansion.c#L36</code>))
+and immediately inverted by <code>delta2_from_delta1_ref</code>
+(<code>src/sdith_signature.c:650-651</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/sdith_signature.c#L650</code>)
+-&gt; <code>src/vole_to_piop.c:206-208</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/vole_to_piop.c#L206</code>)),
+before <code>hash_piop</code> is checked at line <code>792</code>. Because <code>GrayCode(1) = 1</code> and
+<code>GrayCode(0) = 0</code>, <code>delta0 = 1</code> maps to <code>delta1 = 1</code> and passes all preceding
+verifier checks (<code>v_pow == 0</code>, <code>delta0 != 0</code>, minimal <code>topen &lt;= target_topen</code>,
+and clean zero tail). On any such challenge, the Reference verifier aborts with
+<code>SIGABRT</code> while the AVX2 verifier proceeds normally and returns a verdict.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_15.py</code> pins <code>src/gf128.c</code>, <code>src/gf192.c</code>, <code>src/gf256.c</code>,
+<code>src/vole_to_piop.c</code>, <code>src/vole_expansion.c</code>, <code>src/vole_parameters.c</code>,
+<code>src/sdith_signature.c</code>, and <code>src/sdith_signature_parameters.c</code> across all 24
+directories (plus <code>src/gf192_avx2.c</code>, <code>src/gf256_avx2.c</code>, and
+<code>src/vole_parameters_avx2.c</code> across all 12 <code>Optimized_Implementation</code>
+directories), checks all eight Category III and V parameter sets for exact
+reachability, and executes isolated forked-child tests on unmodified Release
+(<code>-O3 -DNDEBUG</code>) builds in a temporary directory:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Backend / Build (<code>-O3 -DNDEBUG</code>)</th>
+<th><code>delta0 = 1 -&gt; delta1 = 1</code> (<code>delta2_from_delta1_ref</code>)</th>
+<th>Non-1 inputs (<code>2</code>, <code>3</code>, 16 random, schoolbook <code>a*inv==1</code>)</th>
+<th>Forced <code>delta0 = 1</code> through <code>sdith_verify</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Reference</code> <code>cat1_fast</code> (<code>GF(2^128)</code>)</td>
+<td>Returns <code>1</code> (<code>EXIT:0</code>)</td>
+<td><code>18/18</code> exact (<code>EXIT:0</code>)</td>
+<td>No abort, returns verdict <code>0</code> (<code>EXIT:0</code>)</td>
+</tr>
+<tr>
+<td><code>Reference</code> <code>cat3_fast</code> (<code>GF(2^192)</code>)</td>
+<td><strong><code>SIGABRT</code></strong> (<code>ERROR!! :bad left shift amount 192</code>)</td>
+<td><code>18/18</code> exact (<code>EXIT:0</code>)</td>
+<td><strong><code>SIGABRT</code></strong> (<code>ERROR!! :bad left shift amount 192</code>)</td>
+</tr>
+<tr>
+<td><code>Reference</code> <code>cat5_fast</code> (<code>GF(2^256)</code>)</td>
+<td><strong><code>SIGABRT</code></strong> (<code>ERROR!! :bad left shift amount 256</code>)</td>
+<td><code>18/18</code> exact (<code>EXIT:0</code>)</td>
+<td><strong><code>SIGABRT</code></strong> (<code>ERROR!! :bad left shift amount 256</code>)</td>
+</tr>
+<tr>
+<td><code>Optimized</code> AVX2 (<code>GF(2^128/192/256)</code>)</td>
+<td>Returns <code>1</code> on all three (<code>EXIT:0</code>)</td>
+<td><code>18/18</code> exact on all three (<code>EXIT:0</code>)</td>
+<td>No abort, returns verdict <code>0</code> on all three (<code>EXIT:0</code>)</td>
+</tr>
+<tr>
+<td>Repaired <code>Reference</code> (<code>log2a == 0</code> guard)</td>
+<td>Returns <code>1</code> on all three (<code>EXIT:0</code>)</td>
+<td><code>18/18</code> exact on all three (<code>EXIT:0</code>)</td>
+<td>No abort, returns verdict <code>0</code> on all three (<code>EXIT:0</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Reachability verified from <code>src/sdith_signature_parameters.c</code> across all eight
+Category III and V parameter sets (<code>tau * kappa + w_pow = lambda + 2</code> in every
+set):</p>
+<ul>
+<li><strong>Honest probability per passing grinding counter (<code>2^-(tau * kappa)</code>):</strong>
+  at most <strong><code>2^-182</code></strong> (<code>cat3_fast_cipherpow</code>, <code>26 * 7 = 182</code>; <code>cat3_short</code> /
+  <code>cat3_short_cipherpow</code>: <code>2^-187</code>; <code>cat3_fast</code>: <code>2^-189</code>; <code>cat5_fast</code> /
+  <code>cat5_fast_cipherpow</code>: <code>2^-252</code>; <code>cat5_short</code> / <code>cat5_short_cipherpow</code>:
+  <code>2^-253</code>).</li>
+<li><strong>Adversarial grinding work (<code>2^(tau * kappa + w_pow) = 2^(lambda + 2)</code>):</strong>
+  <strong><code>2^194</code></strong> evaluations on Category III and <strong><code>2^258</code></strong> on Category V.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation under
+<a href="../classification.html"><code>../security/methodology.md</code></a>. Under the
+methodology's negligible-probability rule, a verifier crash reachable only with
+honest probability <code>&lt;= 2^-182</code> and adversarial grinding work <code>2^194</code>–<code>2^258</code>
+(beyond any evaluation budget, with no forgery or secret exposure) stays
+Informational, while still documenting a genuine always-on <code>CREQUIRE</code> defect and
+Reference-vs-AVX2 arithmetic divergence on input <code>1</code>.</p>
+<p><strong>Remediation:</strong> Port the 1-line <code>log2a == 0</code> early return from
+<code>src/gf128.c:143-146</code> to <code>gf192_inverse_ref</code> (<code>if (log2a == 0) { *res = GF192_ONE; return; }</code>)
+and <code>gf256_inverse_ref</code> (<code>if (log2a == 0) { *res = GF256_ONE; return; }</code>), or
+replace the Euclidean loop with an addition-chain exponentiation <code>a^(2^lambda - 2)</code>
+matching the PCLMUL backends, and add a unit test for input <code>1</code> across all three
+field sizes.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_15.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-15
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

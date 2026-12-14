@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-16</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-16</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All 12 parameter sets across all 24 Reference_Implementation and Optimized_Implementation directories (byte-identical src/sdith_signature.c:492 and inclusive-resume grinders in src/sdith_prng.c and src/sdith_prng_avx2.c); the verifier rejects delta0 == 0 consistently</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Negligible-probability signer hang: sdith_signature.c:492 executes continue without incrementing pow_ctr when delta0 == 0, and every hash/cipher grinder resumes inclusively at <code>*ctr_in_out</code>, causing an infinite loop on the same counter; honest probability per passing grinding counter is <code>2^-(tau * kappa)</code> ranging from <code>2^-119</code> (cat1_fast_cipherpow) to <code>2^-253</code> (cat5_short) and is unsteerable because h_piop binds fresh signer randomness</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification, exact 12-set trigger probability calculation, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-16</code><br><small>source: <code>nist/SDitH/reproduce_sdith_16.py</code> · SHA-256 <code class="digest">92e4a0e5<wbr>911c8e96<wbr>aa49743a<wbr>4fd8fd32<wbr>548d2e18<wbr>7d78b11b<wbr>5d6e0e65<wbr>91d8f5e3</code></small><br><small>pinned Algorithm 11 spec anchor and 24-directory source hash check, exact 12-set tau*kappa trigger probability verification (2^-119 to 2^-253), direct inclusive-resume grinder check, and clean-checkout Reference cat1_fast (-O3 -DNDEBUG) forced-zero-delta0 witness (2,000/2,000 repeats and 1.0 s hang timeout vs immediate advance and verify == 1 under repaired ++pow_ctr control)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-16-informational-signer-retries-all-zero-delta0-without-incrementing-pow_ctr-turning-algorithm-11s-retry-into-an-infinite-loop">SDitH-16 — Informational: Signer retries all-zero delta0 without incrementing pow_ctr, turning Algorithm 11's retry into an infinite loop</h1>
+<h2 id="defect">Defect</h2>
+<p>Specification Algorithm 11 (<code>BLC.OpenRandomEvaluation</code>, printed p.29 / PDF p.31,
+lines 6–8) specifies that when <code>Delta_inv = 0</code> (equivalently <code>delta0 == 0</code>), the
+signer must advance the grinding counter before retrying:</p>
+<pre><code class="language-text">if pi_BAVC = bot or v_pow != 0 or Delta_inv = 0 then
+    ctr &lt;- ctr + 1
+    goto retry
+</code></pre>
+<p>In the submitted C implementation
+(<code>src/sdith_signature.c:489-497</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L489</code>),
+byte-identical across all 24 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories), the <code>topen</code> rejection advances
+<code>pow_ctr</code> at line <code>496</code>, but the <code>delta0 == 0</code> branch at line <code>492</code> executes
+<code>continue;</code> without incrementing <code>pow_ctr</code>
+(<a href="https://github.com/ngcc-dev/ngcc-harness/issues/264">ngcc-harness#264</a>):</p>
+<pre><code class="language-c">while (1) {
+  int r = par.vole_params.proofow_grind_w(pow_ctx, delta0, &amp;pow_ctr);
+  if (!r) abort(); // SIGNATURE FAILED: impossible to do the proofow // TODO return code?
+  if (bitvec_is_zero_nonct(delta0, par.tau * par.kappa)) continue; // retry
+  hidden_leaves_indexes2(par.kappa, par.tau, hidden_leaves_idx, delta0);
+  topen = estimate_topen(par.tau, par.kappa, par.target_topen, hidden_leaves_idx, tmp_space);
+  if (topen &lt;= par.target_topen) break; // success!
+  ++pow_ctr;
+}
+</code></pre>
+<p>Every grinding function dispatched by <code>vole_parameters.c</code> and
+<code>vole_parameters_avx2.c</code> — all six scalar/reference grinders and the 4-way
+SHAKE macro in <code>src/sdith_prng.c</code> (<code>lines 354, 431, 510, 580, 638, 696, 745</code>)
+and all three AVX2 cipher grinders in <code>src/sdith_prng_avx2.c</code>
+(<code>lines 179, 247, 315</code>) — begins its loop inclusively at <code>uint64_t ctr = *ctr_in_out;</code>.
+Consequently, retrying with unchanged <code>pow_ctr</code> immediately evaluates and
+returns the exact same counter and the exact same all-zero <code>delta0</code>, locking
+<code>sdith_sign</code> (and <code>crypto_sign</code>) in an infinite loop. The verifier already
+rejects <code>delta0 == 0</code> at
+<code>src/sdith_signature.c:635</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L635</code>),
+so both sides agree on rejecting <code>delta0 == 0</code>; only the signer's retry path is
+defective.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_16.py</code> pins <code>SDitH-spec.pdf</code>, <code>src/sdith_signature.c</code>,
+<code>src/sdith_signature_parameters.c</code>, and <code>src/sdith_prng.c</code> across all 24
+directories (plus <code>src/sdith_prng_avx2.c</code> across all 12
+<code>Optimized_Implementation</code> directories), verifies the Algorithm 11 anchor via
+<code>pdftotext</code> and all 10 inclusive-resume grinder loops in source, computes the
+exact per-counter honest trigger probability <code>2^-(tau * kappa) = 2^-(lambda + 2 - w_pow)</code>
+across all 12 parameter sets, and runs a forced-event witness on
+<code>Reference_Implementation/cat1_fast</code> (<code>-O3 -DNDEBUG</code>) in a temporary directory:</p>
+<h3 id="exact-trigger-probabilities-across-all-12-parameter-sets">Exact trigger probabilities across all 12 parameter sets</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;"><code>lambda</code></th>
+<th style="text-align: right;"><code>tau</code></th>
+<th style="text-align: right;"><code>kappa</code></th>
+<th style="text-align: right;"><code>w_pow</code></th>
+<th style="text-align: right;"><code>tau * kappa</code></th>
+<th style="text-align: right;"><code>tau * kappa + w_pow</code></th>
+<th>Honest <code>Pr[delta0 = 0 \| v_pow = 0]</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cat1_fast_cipherpow</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;"><strong>119</strong></td>
+<td style="text-align: right;">130</td>
+<td><strong><code>2^-119</code></strong> (highest)</td>
+</tr>
+<tr>
+<td><code>cat1_short</code> / <code>cat1_short_cipherpow</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">9</td>
+<td style="text-align: right;">121</td>
+<td style="text-align: right;">130</td>
+<td><code>2^-121</code></td>
+</tr>
+<tr>
+<td><code>cat1_fast</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">18</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">126</td>
+<td style="text-align: right;">130</td>
+<td><code>2^-126</code></td>
+</tr>
+<tr>
+<td><code>cat3_fast_cipherpow</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">182</td>
+<td style="text-align: right;">194</td>
+<td><code>2^-182</code></td>
+</tr>
+<tr>
+<td><code>cat3_short</code> / <code>cat3_short_cipherpow</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">187</td>
+<td style="text-align: right;">194</td>
+<td><code>2^-187</code></td>
+</tr>
+<tr>
+<td><code>cat3_fast</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">27</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">189</td>
+<td style="text-align: right;">194</td>
+<td><code>2^-189</code></td>
+</tr>
+<tr>
+<td><code>cat5_fast</code> / <code>cat5_fast_cipherpow</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">36</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">252</td>
+<td style="text-align: right;">258</td>
+<td><code>2^-252</code></td>
+</tr>
+<tr>
+<td><code>cat5_short</code> / <code>cat5_short_cipherpow</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">23</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;"><strong>253</strong></td>
+<td style="text-align: right;">258</td>
+<td><strong><code>2^-253</code></strong> (lowest)</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="live-runtime-witness-reference_implementationcat1_fast-o3-dndebug">Live runtime witness (<code>Reference_Implementation/cat1_fast</code>, <code>-O3 -DNDEBUG</code>)</h3>
+<ul>
+<li><strong>Direct inclusive-resume check (no wrapper interference):</strong> calling
+  <code>proofow_grind_w_shake_cat1</code> twice starting from its first passing counter
+  <code>c1 = 23</code> returns <code>c2 = 23</code> with identical <code>delta0</code>, whereas starting from
+  <code>c1 + 1 = 24</code> advances to <code>c3 = 50</code>.</li>
+<li><strong>Unmodified <code>sdith_signature.c:492</code> with forced <code>delta0 = 0</code> at <code>ctr_0 = 1</code></strong>
+  (via <code>-Wl,--wrap=proofow_grind_w_shake_cat1</code>, leaving all other counters
+  untouched):</li>
+<li>Bounded run hits <code>ctr_0 = 1</code> <strong><code>2,000</code> consecutive times</strong> with <strong><code>0</code></strong>
+    other counters ever examined;</li>
+<li>Uncapped subprocess hangs and hits the <strong>1.0 s</strong> watchdog timeout.</li>
+<li><strong>Negative control (unmodified, no zero forced):</strong> signs at <code>ctr = 1</code> and
+  verifies cleanly (<code>sdith_verify == 1</code>).</li>
+<li><strong>Repaired control (<code>{ ++pow_ctr; continue; }</code> at <code>sdith_signature.c:492</code>
+  under the same forced <code>delta0 = 0</code> at <code>ctr_0 = 1</code>):</strong> sees <code>ctr_0 = 1</code>
+  <strong>once</strong>, advances past <code>ctr_0</code> (<code>final_ctr = 16</code>, <code>other_ctr_calls = 3</code>),
+  completes signing immediately, and passes unmodified <code>sdith_verify</code> (<code>== 1</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation under
+<a href="../classification.html"><code>../security/methodology.md</code></a>. For an honest
+signer, <code>delta0 == 0</code> conditioned on a passing grinding counter occurs with
+negligible probability <strong><code>2^-119</code> to <code>2^-253</code></strong> across the 12 parameter sets.
+Because <code>h_piop</code> binds fresh <code>lambda</code>-bit signer randomness (<code>salt</code> and
+<code>root_seed</code> through <code>hash_lines</code> and <code>cz_pub_full</code>), a chosen-message attacker
+cannot steer <code>delta0</code> toward zero. No weak or forged signature can be emitted,
+and the verifier already rejects <code>delta0 == 0</code>. Under the methodology's
+negligible-probability rule, this is rated Informational.</p>
+<p><strong>Remediation:</strong> Increment <code>pow_ctr</code> before continuing at
+<code>src/sdith_signature.c:492</code>, matching Algorithm 11 line 7:</p>
+<pre><code class="language-c">if (bitvec_is_zero_nonct(delta0, par.tau * par.kappa)) { ++pow_ctr; continue; }
+</code></pre>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_16.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-16
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

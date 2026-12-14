@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-14</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-14</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 specification Algorithms 3, 4, 7, 10, 12, and 19 and all 12 parameter sets across all 24 Reference_Implementation and Optimized_Implementation directories (byte-identical src/sdith_signature.c, src/sdith_prng.c, src/rsd.c, src/vole_expansion.c, and src/sdith_signature_parameters.c); fixed-key EUF-CMA and post-gamma Hash_piop key binding remain intact</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Adaptive-pk Proof-of-Possession weakness only: because gamma is derived from h_lines before pk enters Hash_piop, a prover can choose pk' = (seed_pk, y XOR e) with H'-independent e in ker(gamma) satisfying wt(e) &gt; 2w (304 / 400 / 544-bit kernel across Categories I / III / V) after gamma and produce accepted signatures on arbitrary fresh messages (3/3 confirmed live under unmodified sdith_verify with wt(e) = 194 &gt; 112) using the original x (which is not a witness for pk', H*x != y') without knowing or computing any witness for pk'; under the ideal/uniform matrix-PRG model for systematic H = [I | H'], the exact union bound ((n/w)^w / 2^codim &lt;= 0.123732%) shows &gt;= 99.876268% of such keys have no regular RSD witness at all (no exhaustive check over all (n/w)^w vectors was run), and no fixed-key EUF-CMA forgery or key substitution follows</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification, adaptive-pk Proof-of-Possession witness and union-bound check, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-14</code><br><small>source: <code>nist/SDitH/reproduce_sdith_14.py</code> · SHA-256 <code class="digest">35e23542<wbr>322770c8<wbr>343f8ddb<wbr>aee7aa43<wbr>dd22915b<wbr>6edfaf54<wbr>8ebb868f<wbr>78a772f2</code></small><br><small>pinned spec anchors (Algorithms 3, 4, 7, 10, 12, 19 and §5.3) and 24-directory source hash check (including sdith_signature_parameters.c), 12-set kernel-dimension (304/400/544 bits) and exact rational systematic-H union-bound (99.917461%/99.876268%/99.974679% when wt(e) &gt; 2w) PASS gates, plus clean-checkout Reference cat1_fast (-O3 -DNDEBUG) confirmation of pk-independent gamma across 4 keys and an adaptive-pk witness (gamma_0 != 0, wt(e) = 194 &gt; 2w = 112, H*x != y&#x27;) verifying 3/3 fresh messages under unmodified sdith_verify with original-pk, cross-message, and 1-bit outside-kernel rejection controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-14-informational-public-key-enters-the-fiat-shamir-transcript-only-after-the-piop-batching-challenge-gamma">SDitH-14 — Informational: Public key enters the Fiat-Shamir transcript only after the PIOP batching challenge gamma</h1>
+<h2 id="defect">Defect</h2>
+<p>In both the SDitH v3.0 specification and the submitted C implementations
+(byte-identical across all 24 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories), the public key <code>pk = (seed_pk, y)</code>
+enters the Fiat-Shamir transcript <strong>only</strong> at the final hash <code>Hash_piop</code>,
+<strong>after</strong> the PIOP batching challenge <code>gamma</code> (<code>chall_a</code>) has already been
+derived (<a href="https://github.com/ngcc-dev/ngcc-harness/issues/262">ngcc-harness#262</a>):</p>
+<ol>
+<li><code>h_com = Hash_bavc(salt, ...)</code> — Algorithm 7 line 9 (printed p.22 / PDF p.24),
+   <code>vole_expansion.c:236-238</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L236</code>); omits <code>pk</code>.</li>
+<li><code>h_aux = Hash_aux(h_com, aux)</code> — Algorithm 10 line 14 (printed p.28 / PDF p.30),
+   <code>sdith_signature.c:371-374</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L371</code>)
+   (verifier <code>lines 689-692</code>); omits <code>pk</code>.</li>
+<li><code>h_lines = Hash_lines(h_aux, alpha'_plain, alpha'_base, Delta_wit)</code> — Algorithm 10
+   line 24 (printed p.28 / PDF p.30),
+   <code>sdith_signature.c:412-417</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L412</code>)
+   (verifier <code>lines 700-705</code>); omits <code>pk</code>.</li>
+<li><code>(gamma, gamma') = ExpandBatchingChallenge(h_lines)</code> — Algorithm 19 line 2
+   (printed p.36 / PDF p.38),
+   <code>sdith_signature.c:425-427</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L425</code>)
+   (verifier <code>lines 735-738</code>); depends solely on <code>h_lines</code>, so <code>gamma</code> is
+   completely independent of <code>pk</code> and <code>msg</code>.</li>
+<li><code>h_piop = Hash_piop(pk, h_lines, alpha_1..alpha_d, msg)</code> — Algorithm 3 line 7
+   and Algorithm 4 line 10 (printed pp.13–14 / PDF pp.15–16),
+   <code>sdith_signature.c:471-477</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L471</code>)
+   (verifier <code>lines 785-791</code>); first and only absorption of <code>pk</code>.</li>
+</ol>
+<p>Because <code>rsd_public_key_times_challenge_ref</code>
+(<code>src/rsd.c:186-189</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L186</code>))
+compresses the <code>rsd_codim</code>-bit syndrome <code>y</code> (<code>432 / 592 / 800</code> bits for
+Categories I / III / V) to a single <code>GF(2^lambda)</code> element
+<code>chall_a_y = &lt;y, gamma&gt;</code> (<code>128 / 192 / 256</code> bits) over <code>4</code> field limbs, the
+<code>GF(2)</code>-linear map <code>y -&gt; &lt;y, gamma&gt;</code> has kernel dimension
+<strong><code>304 / 400 / 544</code> bits</strong>.</p>
+<p>This realizes a "weak" Fiat-Shamir ordering with respect to the statement <code>pk</code>.
+An adversary who commits a BLC prefix for any regular vector <code>x</code> (yielding
+<code>y = H*x</code> under any chosen <code>seed_pk</code>) learns <code>gamma</code> before committing to <code>pk</code>.
+Choosing any <code>e</code> in <code>ker(gamma)</code> with Hamming weight <code>wt(e) &gt; 2w</code> —
+concretely, whenever <code>gamma_0 != 0</code> (which fails only with probability
+<code>2^-lambda</code>, in which case one can invert any nonzero <code>gamma_j</code> or resample the
+commitment prefix), setting the <code>304</code> bits of limbs <code>(e_1, e_2, e_3)</code>
+independently of <code>seed_pk</code> and solving
+<code>e_0 = gamma_0^-1 * (e_1 * gamma_1 + e_2 * gamma_2 + e_3 * gamma_3)</code> in
+<code>GF(2^128)</code> (checking <code>wt(e) &gt; 2w</code>, resampling <code>(e_1, e_2, e_3)</code> if not) — and
+publishing the adaptive public key <code>pk' = (seed_pk, y' = y XOR e)</code> leaves
+<code>&lt;y', gamma&gt; = &lt;y, gamma&gt; XOR &lt;e, gamma&gt; = &lt;H*x, gamma&gt;</code>, so the PIOP
+check-zero constant term remains identically <code>0</code>. Because the entire commitment
+prefix before <code>Hash_piop</code> is also message-independent, the adversary can finish
+valid signatures under <code>pk'</code> for <strong>multiple arbitrary fresh messages</strong> accepted
+by unmodified <code>sdith_verify</code> without knowing or computing any RSD witness for
+<code>pk'</code>. Directly, <code>H*x XOR y' = e != 0</code>, so the original <code>x</code> is not a witness
+for <code>pk'</code>. Moreover, the submitted parity-check matrix is systematic,
+<code>H = [I_codim | H']</code>, where <code>H'</code> is expanded from <code>seed_pk</code>. For any regular
+weight-<code>w</code> vector <code>x'</code> agreeing with <code>x</code> on the <code>H'</code> columns
+(<code>(x XOR x')_{H'} = 0</code>), <code>H*(x XOR x') = (x XOR x')_I</code> has Hamming weight at
+most <code>2w</code>; enforcing <code>wt(e) &gt; 2w</code> (<code>112 / 146 / 208</code> for Categories I / III / V)
+algebraically excludes every such <code>x'</code>. Every remaining regular weight-<code>w</code>
+vector <code>x'</code> has <code>(x XOR x')_{H'} != 0</code>, so under the ideal/uniform matrix-PRG
+model for <code>H'</code> (independent of <code>gamma</code> and of an <code>H'</code>-independent choice of <code>e</code>),
+<code>H'*(x XOR x')_{H'}</code> is uniform over <code>{0,1}^codim</code>. By a union bound over all
+<code>(n/w)^w</code> regular weight-<code>w</code> vectors <code>x'</code>, the probability over <code>H'</code> that <em>any</em>
+regular RSD witness exists for <code>pk'</code> is at most <code>(n/w)^w / 2^codim</code>:</p>
+<ul>
+<li>Category I (<code>n = 10,360, w = 56, codim = 432, ker = 304</code> bits, <code>2w = 112</code>):
+  <code>185^56 / 2^432 = 2^(-10.2426) = 0.082539%</code> (<code>&gt;= 99.917461%</code> have no regular witness).</li>
+<li>Category III (<code>n = 18,396, w = 73, codim = 592, ker = 400</code> bits, <code>2w = 146</code>):
+  <code>252^73 / 2^592 = 2^(-9.6586) = 0.123732%</code> (<code>&gt;= 99.876268%</code> have no regular witness).</li>
+<li>Category V (<code>n = 19,864, w = 104, codim = 800, ker = 544</code> bits, <code>2w = 208</code>):
+  <code>191^104 / 2^800 = 2^(-11.9474) = 0.025321%</code> (<code>&gt;= 99.974679%</code> have no regular witness).</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_14.py</code> pins <code>SDitH-spec.pdf</code> and byte-identical
+<code>src/sdith_signature.c</code>, <code>src/sdith_prng.c</code>, <code>src/rsd.c</code>,
+<code>src/vole_expansion.c</code>, and <code>src/sdith_signature_parameters.c</code> across all 24
+directories, checks all seven specification anchors in Algorithms 3, 4, 7, 10,
+12, 19 and §5.3 via <code>pdftotext</code>, parses all 12 parameter sets from
+<code>src/sdith_signature_parameters.c</code> to verify and PASS-gate the Category I / III / V
+kernel dimensions (<code>304 / 400 / 544</code> bits) and exact rational union bounds
+(<code>0.082539% / 0.123732% / 0.025321%</code>, hence <code>&gt;= 99.917461% / 99.876268% /
+99.974679%</code> non-witness probability under the ideal/uniform <code>H'</code> model when
+<code>wt(e) &gt; 2w</code>), compiles unmodified <code>Reference_Implementation/cat1_fast</code>
+(<code>-O3 -DNDEBUG</code>) in a temporary directory (using only a read-only
+<code>--wrap=rsd_public_key_times_challenge_ref</code> observation hook to read <code>chall_a</code>
+without modifying execution), and demonstrates:</p>
+<ul>
+<li><strong><code>pk</code>-independence of <code>gamma</code>:</strong> for one signature verified under four public
+  keys, unmodified <code>sdith_verify</code> computes the byte-identical 64-byte <code>gamma</code>
+  under (1) genuine <code>pk</code> (<code>verdict = 1</code>), (2) <code>pk</code> with a bit of <code>seed_pk</code>
+  flipped (<code>verdict = 0</code>), (3) <code>pk</code> with a bit of <code>y</code> flipped (<code>verdict = 0</code>),
+  and (4) an unrelated key <code>pk2</code> (<code>verdict = 0</code>). Flipping one byte of <code>corr_u</code>
+  (bound before <code>gamma</code> in <code>Hash_aux</code>) changes <code>gamma</code> (<code>verdict = 0</code>).</li>
+<li><strong>Adaptive-<code>pk</code> Proof-of-Possession witness:</strong> verifying <code>gamma_0 != 0</code>,
+  fixing 304 nonzero bits in <code>(e_1, e_2, e_3)</code> independently of <code>seed_pk</code>, and
+  solving <code>e_0 = gamma_0^-1 * (e_1 * gamma_1 + e_2 * gamma_2 + e_3 * gamma_3)</code>
+  over <code>GF(2^128)</code> yields a 432-bit kernel vector <code>e</code> of Hamming weight
+  <code>wt(e) = 194 &gt; 2w = 112</code> with <code>&lt;e, gamma&gt; = 0</code> and
+  <code>pk' = (seed_pk, y XOR e) != pk</code> (so directly <code>H*x != y'</code>, confirming the
+  original <code>x</code> is not a witness for <code>pk'</code>, while the <code>&gt;= 99.917461%</code>
+  non-existence of any alternate regular witness follows from the systematic-<code>H</code>
+  union bound above under the ideal/uniform <code>H'</code> model rather than an exhaustive
+  search over <code>185^56</code> vectors). Completing <code>sdith_sign</code> with the fixed
+  pre-<code>gamma</code> commitment on <strong>3 distinct fresh messages</strong> produces <strong>3 distinct
+  signatures</strong>, all <strong><code>3/3</code></strong> accepted (<code>sdith_verify == 1</code>) by unmodified
+  <code>sdith_verify</code> under <code>pk'</code>.</li>
+<li><strong>Negative controls:</strong></li>
+<li>Key-substitution control: verifying the 3 <code>pk'</code> signatures under the
+    original <code>pk</code> rejects <strong><code>3/3</code></strong> (<code>verdict = 0</code>), confirming <code>Hash_piop</code>
+    still prevents post-signing key substitution.</li>
+<li>Cross-message control: verifying <code>sig_1</code> against <code>msg_2</code> under <code>pk'</code> rejects
+    (<code>verdict = 0</code>).</li>
+<li>Outside-kernel control: flipping 1 bit of <code>e</code> (moving <code>e</code> out of
+    <code>ker(gamma)</code> so <code>&lt;e_bad, gamma&gt; = gamma_0 != 0</code>) causes unmodified
+    <code>sdith_verify</code> to reject (<code>verdict = 0</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Design under
+<a href="../classification.html"><code>../security/methodology.md</code></a>:</p>
+<ul>
+<li><strong>Status is Confirmed (not Proof gap):</strong> specification §5.3 (printed p.44 /
+  PDF p.46) explicitly defers a formal EUF-CMA proof to future work and makes no
+  formal proof claim about <code>pk</code>-binding of <code>gamma</code> or adaptive-statement
+  soundness.</li>
+<li><strong>Severity is Informational:</strong> NIST's target security property is fixed-key
+  EUF-CMA (where the honest public key is fixed before the adversary acts), and
+  even multi-key EUF-CMA with honestly generated keys remains intact because the
+  adversary must choose <code>pk'</code> <em>after</em> observing <code>gamma</code>. Furthermore, <code>Hash_piop</code>
+  still binds <code>pk</code> against key-substitution attacks on existing signatures. The
+  weakness only affects protocols that repurpose an SDitH signature on an
+  adversarially chosen public key as a Proof of Possession (PoP) or
+  adaptive-statement ZK-PoK of an RSD witness — a property SDitH does not claim.</li>
+</ul>
+<p><strong>Remediation:</strong> Absorb <code>pk = (seed_pk, y)</code> into the first transcript hash
+(<code>h_com</code> in <code>Hash_bavc</code>, or via a FAEST-style upfront <code>mu = H(pk || msg)</code>
+digest) so <code>gamma</code> and all subsequent challenges depend on the statement <code>pk</code>
+(note that this changes KATs).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_14.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-14
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

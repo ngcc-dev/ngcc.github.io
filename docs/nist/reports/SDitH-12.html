@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-12</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-12</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Key generation, signing, and verification wrappers in generator/sign.c (byte-identical across all 24 Reference_Implementation and Optimized_Implementation directories covering all 12 parameter sets) when linked against a fallible external int randombytes provider or under allocation failure; bundled NIST KAT builds (generator/rng.c always returning RNG_SUCCESS) are unaffected</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>External-RNG fault hazard: when linked against a fallible int randombytes provider returning -1, unmodified crypto_sign_keypair and crypto_sign ignore the status and return 0 with all-zero sk_seed and root_seed (plus 8 bytes of heap/tcache residue in public salt or pk_seed on recycled glibc chunks under non-writing failure); all five unchecked malloc sites in generator/sign.c fail closed with SIGSEGV on NULL</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification of ignored randombytes status, heap-residue leakage, and unchecked malloc crashes with clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-12</code><br><small>source: <code>nist/SDitH/reproduce_sdith_12.py</code> · SHA-256 <code class="digest">764041f9<wbr>32d0f26e<wbr>67933394<wbr>8ee01fce<wbr>72113921<wbr>82ce10e1<wbr>3a8d5adc<wbr>0ecd3a5a</code></small><br><small>24-directory generator/sign.c, rng.h, and rng.c hash check and clean-checkout Reference cat1_fast (-O3 -DNDEBUG) runs under zero-filling, non-writing, and pre-poisoned failing int randombytes stubs plus 5-site --wrap=malloc NULL injection, with healthy RNG and status-checking patched controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-12-informational-nist-api-wrapper-discards-randombytes-return-status-and-leaves-malloc-calls-unchecked">SDitH-12 — Informational: NIST API wrapper discards randombytes return status and leaves malloc calls unchecked</h1>
+<h2 id="defect">Defect</h2>
+<p>The NIST API wrapper
+<code>generator/sign.c</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c</code>)
+— byte-identical across all 24 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories — discards the <code>int</code> return value of
+<code>randombytes</code> in both <code>crypto_sign_keypair</code> and <code>crypto_sign</code>, and omits <code>NULL</code>
+checks on all five <code>malloc</code> calls
+(<a href="https://github.com/ngcc-dev/ngcc-harness/issues/260">ngcc-harness#260</a>):</p>
+<pre><code class="language-c">/* generator/sign.c:22-33 (crypto_sign_keypair) */
+uint64_t entropy_bytes = sdith_keygen_entropy_bytes(&amp;SIGNATURE_PARAMS);
+uint64_t tmp_bytes = sdith_keygen_tmp_bytes(&amp;SIGNATURE_PARAMS);
+uint8_t* entropy = malloc(entropy_bytes);
+uint8_t* tmp_space = malloc(tmp_bytes);
+randombytes(entropy, entropy_bytes);
+sdith_keygen(&amp;SIGNATURE_PARAMS, sk, pk, entropy, tmp_space);
+secure_zeroize(tmp_space, tmp_bytes);
+secure_zeroize(entropy, entropy_bytes);
+free(tmp_space);
+free(entropy);
+return 0;
+</code></pre>
+<p>The identical pattern appears in <code>crypto_sign</code>
+(<code>generator/sign.c:38-51</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c#L38</code>)),
+and <code>crypto_sign_open</code> leaves its <code>malloc(tmp_bytes)</code> unchecked at
+<code>generator/sign.c:58</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c#L58</code>).
+Meanwhile,
+<code>generator/rng.h:28,55</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/rng.h#L28</code>)
+declares <code>#define RNG_SUCCESS 0</code> and
+<code>int randombytes(unsigned char* x, unsigned long long xlen);</code>.</p>
+<ol>
+<li><strong>Ignored <code>randombytes</code> failure (<code>crypto_sign_keypair</code> and <code>crypto_sign</code>):</strong>
+   SDitH partitions the <code>2 * lambda</code>-bit <code>entropy</code> buffer into
+   <code>(pk_seed || sk_seed)</code> for key generation
+   (<code>sdith_signature.c:273-274</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L273</code>))
+   and <code>(global_salt || root_seed)</code> for signing
+   (<code>sdith_signature.c:349-350</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L349</code>)).
+   If an integrator replaces the bundled KAT <code>rng.c</code> with a fallible
+   <code>int randombytes</code> provider (for example wrapping <code>getrandom</code>,
+   <code>BCryptGenRandom</code>, or an HSM/DRBG health check) and <code>randombytes</code> returns
+   <code>-1</code>:
+   - <strong>Zero-filling failure (<code>memset(x, 0, xlen); return -1;</code>):</strong>
+     <code>crypto_sign_keypair</code> returns <code>0</code> with <code>pk_seed = 0^lambda</code> and
+     <code>sk_seed = 0^lambda</code> (producing a fixed, public keypair), and <code>crypto_sign</code>
+     returns <code>0</code> with <code>salt = 0^lambda</code> and <code>root_seed = 0^lambda</code> (exposing
+     every GGM leaf of every repetition from a single signature; cf.
+     <a href="SDitH-3.html">SDitH-3</a>).
+   - <strong>Non-writing failure (<code>return -1;</code> leaving <code>x</code> untouched):</strong>
+     Because <code>generator/sign.c</code> explicitly zeroes <code>entropy</code> with
+     <code>secure_zeroize</code> before <code>free(entropy)</code> (<code>lines 30, 48</code>), subsequent
+     <code>malloc(entropy_bytes)</code> calls under glibc recycle that exact zeroed tcache
+     chunk. On <code>tcache_get</code>, glibc clears bytes <code>[8..15]</code> (<code>tcache_entry.key</code>)
+     and leaves bytes <code>[0..7]</code> holding its 8-byte safe-linking pointer and bytes
+     <code>[16..2*lambda/8 - 1]</code> holding <code>0</code> (or prior freed heap contents if an
+     unrelated <code>entropy_bytes</code>-sized chunk was freed most recently). Thus
+     <code>crypto_sign_keypair</code> and <code>crypto_sign</code> return <code>0</code> with <code>sk_seed = 0^lambda</code>
+     (making <code>sk = sdith_keygen(pk_seed || 0^lambda)</code> publicly computable from
+     <code>pk</code>) and <code>root_seed = 0^lambda</code> (making <code>sig = sdith_sign(salt || 0^lambda)</code>
+     with all GGM leaves publicly known), while leaking 8 bytes of glibc heap
+     pointer residue into the public <code>salt[0..7]</code> and <code>pk_seed[0..7]</code> fields (or
+     consuming unrelated freed heap residue directly as <code>sk_seed</code>).</li>
+<li><strong>Unchecked <code>malloc</code> calls (<code>5/5</code> sites):</strong>
+   None of the five <code>malloc</code> allocations (<code>sign.c:24, 25, 40, 41, 58</code>) checks
+   for <code>NULL</code>. Passing <code>NULL</code> into <code>randombytes</code>, <code>sdith_keygen</code>, <code>sdith_sign</code>,
+   or <code>sdith_verify</code> fails closed with <code>SIGSEGV</code> rather than returning <code>0</code> with
+   unwritten or predictable secrets.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_12.py</code> pins the SHA-256 digests of <code>generator/sign.c</code>,
+<code>generator/rng.h</code>, and <code>generator/rng.c</code> across all 24 <code>Reference_Implementation</code>
+and <code>Optimized_Implementation</code> directories, confirms all source anchors, and
+builds unmodified <code>Reference_Implementation/cat1_fast</code> (<code>-O3 -DNDEBUG</code>) in a
+temporary directory linked against a controllable <code>int randombytes</code> stub and
+<code>-Wl,--wrap=malloc</code>:</p>
+<ul>
+<li><strong>Zero-filling <code>-1</code> provider:</strong> <code>crypto_sign_keypair</code> returns <code>0</code>
+  (<code>fails = 1</code>) with <code>pk_seed = 0^16</code> and exact byte-for-byte match
+  <code>sk == sdith_keygen(0^16 || 0^16)</code>; <code>crypto_sign</code> returns <code>0</code> with
+  <code>salt = 0^16</code>, <code>sig == sdith_sign(0^16 || 0^16)</code> (<code>root_seed = 0^16</code>), and
+  <code>crypto_sign_open == 0</code>.</li>
+<li><strong>Non-writing <code>-1</code> provider:</strong></li>
+<li>First <code>crypto_sign_keypair</code> returns <code>0</code> with <code>pk_seed = 0^16</code> and
+    <code>sk == sdith_keygen(pk_seed || 0^16)</code>.</li>
+<li>Immediate <code>crypto_sign</code> recycles the zeroized 32-byte chunk, returns <code>0</code>
+    (<code>crypto_sign_open == 0</code>), emits an 8-byte nonzero glibc safe-linking heap
+    residue in <code>salt[0..7]</code> followed by 8 zero bytes in <code>salt[8..15]</code>, and signs
+    with <code>root_seed = 0^16</code> (<code>sig == sdith_sign(salt || 0^16)</code> exact match).</li>
+<li>Second <code>crypto_sign_keypair</code> returns <code>0</code> with the same 8-byte heap residue
+    in <code>pk_seed[0..7]</code>, zeros in <code>pk_seed[8..15]</code>, and
+    <code>sk2 == sdith_keygen(pk2_seed || 0^16)</code>.</li>
+<li>Pre-poisoning and freeing a 32-byte <code>0xA5</code> chunk immediately before
+    <code>crypto_sign_keypair</code> returns <code>0</code> with <code>sk == sdith_keygen(pk_seed || 0xA5^16)</code>
+    (consuming the prior heap residue directly as <code>sk_seed</code>).</li>
+<li><strong>Unchecked <code>malloc</code> (<code>-Wl,--wrap=malloc</code> in isolated forked children):</strong>
+  injecting <code>NULL</code> at each of the five sites (<code>keygen_entropy</code>, <code>keygen_tmp</code>,
+  <code>sign_entropy</code>, <code>sign_tmp</code>, <code>open_tmp</code>) terminates with <strong><code>SIGSEGV</code></strong> in
+  <strong><code>5/5</code></strong> cases (<code>0/5</code> return <code>0</code>).</li>
+<li><strong>Controls:</strong></li>
+<li>Under a healthy deterministic RNG (<code>return RNG_SUCCESS</code>), keygen, signing,
+    and verification return <code>0</code>, and neither <code>sk</code> nor <code>sig</code> matches an
+    all-zero-seed derivation.</li>
+<li>A temporary repaired <code>generator/sign.c</code> checking <code>malloc(...) != NULL</code> and
+    <code>randombytes(...) == RNG_SUCCESS</code> (zeroizing and freeing on failure) fails
+    closed with <code>-1</code> on both failing RNG modes and on <strong><code>5/5</code></strong> injected <code>malloc</code>
+    <code>NULL</code> sites without crashing, while passing healthy keygen/sign/open.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation under
+<a href="../classification.html"><code>../security/methodology.md</code></a>:</p>
+<ul>
+<li>This finding is the exact SDitH counterpart of
+  <a href="SNOVA-19.html">SNOVA-19</a> (and <a href="SQIsign-11.html">SQIsign-11</a>):
+  NIST's SUPERCOP-derived API notes write <code>void randombytes(...)</code>, and SDitH
+  bundles only NIST's infallible KAT DRBG
+  (<code>generator/rng.c:186</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/rng.c#L186</code>),
+  which unconditionally returns <code>RNG_SUCCESS</code>), not a fallible OS CSPRNG
+  (unlike <a href="FAEST-5.html">FAEST-5</a>). Reaching a non-zero <code>randombytes</code>
+  return requires an integrator to supply an external fallible <code>int randombytes</code>
+  provider.</li>
+<li>Under our fail-closed OOM rule in
+  <a href="../classification.html"><code>../security/methodology.md</code></a>, unchecked
+  fixed-size <code>malloc</code> calls that terminate immediately with <code>SIGSEGV</code> on
+  <code>NULL</code> — with no attacker-controlled allocation size, no silent success
+  (<code>ret == 0</code>), and no memory/context leak — remain Informational (unlike
+  fail-open ignored allocation errors in <a href="FAEST-7.html">FAEST-7</a> and
+  <a href="UOV-9.html">UOV-9</a>, or per-call context leaks in
+  <a href="SNOVA-10.html">SNOVA-10</a>). All five unchecked <code>malloc</code> sites in
+  <code>generator/sign.c</code> fail closed with <code>SIGSEGV</code>.</li>
+<li>Overlapping-<code>memcpy</code> defects in the same <code>generator/sign.c</code> file are tracked
+  separately in <a href="SDitH-7.html">SDitH-7</a>.</li>
+</ul>
+<p><strong>Remediation:</strong> Check <code>if (!entropy || !tmp_space)</code> on every <code>malloc</code> call and
+<code>if (randombytes(entropy, entropy_bytes) != RNG_SUCCESS)</code> in
+<code>crypto_sign_keypair</code> and <code>crypto_sign</code>, zeroizing and freeing allocated buffers
+and returning <code>-1</code> on error. Optionally hedge signing by deriving <code>root_seed</code>
+from both fresh randomness and <code>(sk, m)</code> as noted in <a href="SDitH-3.html">SDitH-3</a>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_12.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-12
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>
