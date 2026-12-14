@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-7</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-7</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All nine correlated-tree (-ct) parameter sets in Reference_Implementation and Optimized_Implementation (byte-identical ggm_tree/ggm_tree_small_incr_batch.c across all 36 C directories) when built with RIJNDAEL_EXTERNAL=1 and linked against a fallible external key-schedule backend, via crypto_sign_prepare/crypto_sign_finalize (any build) or crypto_sign/crypto_sign_signature under SIGN_MEMOPT=1, VERIFY_MEMOPT=1, or MEMORY_EFFICIENT_BLC=1; default crypto_sign, SMALL_GGM_TREE_NO_BATCHING=1, -ot sets, in-tree Rijndael backends, liboqs, and mupq are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Environment-fault witness under a custom fallible RIJNDAEL_EXTERNAL backend: SmallGGMTree_GetNextLeafs_batch returns 0 after a failed key schedule and signing emits a non-verifying signature; in 3.71% of fail-open cat1_gf16_fast_ct runs (58 / 1,564 fail-open; 58 / 4,518 = 1.28% of all single-fault runs), public-only reconstruction recovers all 16 bytes of x[16:] (half of x), while delta_preserved == 0 and duplicated hidden leaves in distinct slots prevent pre-solve sig_id filtering of the fault index K</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification, public-only x[16:] recovery witness, sig_id filter refutation, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-7</code><br><small>source: <code>nist/MQOM/reproduce_mqom_7.py</code> · SHA-256 <code class="digest">12d37ac8<wbr>b78e8048<wbr>8cef34cc<wbr>f7c2948b<wbr>bf9eb8c0<wbr>7884acdd<wbr>e5244fe5<wbr>bf228ef2</code></small><br><small>36-directory source check and clean-checkout mqom3_cat1_gf16_fast_ct RIJNDAEL_EXTERNAL=1 USE_ENC_CTX_CLEANSING=1 single-fault sweeps confirming 782/2259 per key (1,564/4,518 total in Sign_Prepare+Finalize) and 782/4012 (SIGN_MEMOPT and MEMORY_EFFICIENT_BLC) fail-open non-verifying signatures, 58/58 byte-exact public-only x[16:] recoveries (3.71% of fail-open runs; 1.28% of all single-fault runs) with delta_preserved=0 and hid=2, in-tree cross-verifier check, default-Sign 0/255 control, and 2-line ret=-1 repaired control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-7-low-incremental-batched-ggm-expansion-swallows-external-key-schedule-errors-and-signs-fail-open">MQOM-7 — Low: Incremental batched GGM expansion swallows external key-schedule errors and signs fail-open</h1>
+<h2 id="defect">Defect</h2>
+<p>In <code>ggm_tree/ggm_tree_small_incr_batch.c</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/ggm_tree/ggm_tree_small_incr_batch.c</code>)
+(SHA-256 <code>cdd6cbe5645b383fcc8a2d3c3cb446936e8c412029a4a98f922fa15b176c503e</code>,
+byte-identical across all 36 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories; reported in
+<a href="https://github.com/ngcc-dev/ngcc-harness/issues/250">ngcc-harness#250</a> and
+<a href="https://github.com/mqom/mqom-v3/issues/5">mqom-v3#5</a>),
+<code>SmallGGMTree_GetNextLeafs_batch()</code> retrieves a per-level cipher context via
+<code>recover_enc_ctx()</code> (lines 79–91), which returns <code>NULL</code> when
+<code>enc_key_sched_ecb()</code> fails. Both call sites check the pointer with
+<code>ERR_NULL(ctx_enc_ptr, err)</code> at
+<code>ggm_tree_small_incr_batch.c:161-162,175-176</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/ggm_tree/ggm_tree_small_incr_batch.c#L161-L176</code>):</p>
+<pre><code class="language-c">ctx_enc_ptr = recover_enc_ctx(ctx-&gt;salt, ctx-&gt;e, j, &amp;ctx_enc, ctx-&gt;ctx_enc);
+ERR_NULL(ctx_enc_ptr, err);
+</code></pre>
+<p><code>common.h:252</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/common.h#L252</code>)
+defines <code>#define ERR_NULL(r, e) if(r == NULL) { goto e; }</code> without updating
+<code>ret</code>. Whenever an earlier <code>SeedDerive_ecb()</code> or <code>SeedDerive_nb_ecb()</code> inside
+the same call has already set <code>ret = 0</code>, jumping to <code>err:</code> returns <code>0</code>
+(success) while leaving <code>lseeds</code> holding stale leaves from the previous batch
+(line 162) or a partially expanded subtree (line 176).</p>
+<p><code>CT_BLC_Commit_memopt_partial()</code>
+(<code>blc/blc_ct_memopt.c:92-114</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/blc/blc_ct_memopt.c#L92-L114</code>))
+then commits and folds those stale/partial <code>lseeds</code>, and signing completes with
+return code <code>0</code> while emitting a non-verifying signature (<code>crypto_sign_verify == -1</code>).</p>
+<p>The bug is reachable only on the nine correlated-tree (<code>-ct</code>) parameter sets
+when built with <code>RIJNDAEL_EXTERNAL=1</code> and linked against a custom external AES
+backend whose key schedule (<code>aes128_external_setkey_enc</code>, etc.) can return an
+error, through:</p>
+<ul>
+<li><code>crypto_sign_prepare()</code> + <code>crypto_sign_finalize()</code> in any build
+  (<code>sign_pre.h:31</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.h#L31</code>)
+  always routes pre-signatures to <code>CT_BLC_Commit_memopt</code>), or</li>
+<li><code>crypto_sign()</code> / <code>crypto_sign_signature()</code> in builds setting
+  <code>SIGN_MEMOPT=1</code>, <code>VERIFY_MEMOPT=1</code>, or <code>MEMORY_EFFICIENT_BLC=1</code>
+  (<code>blc/blc_ct.h:4-7</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/blc/blc_ct.h#L4-L7</code>),
+  <code>Makefile:361,418,421</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/Makefile#L360-L422</code>)).</li>
+</ul>
+<p>The non-batch twin
+(<code>ggm_tree/ggm_tree_small_incr.c:73-78</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/ggm_tree/ggm_tree_small_incr.c#L73-L78</code>),
+selected under <code>SMALL_GGM_TREE_NO_BATCHING=1</code>), default <code>crypto_sign()</code>
+(<code>CT_BLC_Commit_default</code>), all nine <code>-ot</code> parameter sets, every in-tree
+Rijndael backend, <code>liboqs 0.17.0</code>, and <code>mupq</code> are unaffected (none of the
+shipped or integrated backends returns a key-schedule error). The verifier
+twins at <code>ggm_tree_small_incr_batch.c:250,265</code> share the same <code>ERR_NULL</code> pattern
+but fail safe (mismatched commitment digest causes verification to reject).</p>
+<h2 id="witness-exposure-and-sig_id-filter-analysis">Witness exposure and <code>sig_id</code> filter analysis</h2>
+<p>During <code>CT_BLC_Open_memopt()</code>, MQOM recomputes the opening path from the honest
+GGM tree rather than the faulted <code>lseeds</code>, whereas <code>partial_delta_x[e]</code> in the
+signature equals <code>x[16:] XOR acc_x[16:]</code> computed over the faulted <code>lseeds</code>
+(<code>blc/blc_memopt_folding.h:599-606</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/blc/blc_memopt_folding.h#L599-L606</code>)).
+For any single-fault key-schedule index <code>K</code>, the resulting slot-to-tree-node
+layout in the faulted repetition <code>e</code> is a deterministic, key-independent
+function of <code>K</code>. Whenever that layout places no unopened ancestor or unknown
+value into any slot and places the hidden leaf <code>i*[e]</code> an even number of times,
+the hidden leaf's <code>SeedExpand</code> masks cancel in characteristic 2, leaving every
+remaining mask recomputable purely from the signature's public <code>path[e]</code> and
+<code>salt</code>. XORing that public accumulator with <code>partial_delta_x[e]</code> exposes all 16
+bytes of <code>x[16:]</code> (32 of 64 GF(16) witness coordinates for <code>cat1_gf16_fast_ct</code>;
+32 of 160 bits for <code>cat1_gf2_shorter_ct</code>).</p>
+<p>Two important nuances govern any key-recovery assessment:</p>
+<ol>
+<li><strong><code>sig_id</code> does not pre-filter <code>K</code> before solving:</strong> contrary to the
+   reporter's initial sketch, candidate values of <code>K</code> cannot be checked against
+   <code>sig_id</code> prior to solving for <code>x[0:16]</code>. First, <code>com1</code> is absent from v3
+   signatures (<code>sign.c:288</code>) and <code>ls_com[e]</code> commits only to the single honest
+   hidden leaf <code>i*[e]</code>. Second, on <strong>100%</strong> of exposed single-fault runs in our
+   sweep, <code>delta_preserved == 0</code> (<code>XOR_s lseed_used[s] != x[0:16]</code>) and
+   <code>hid == 2</code> with the hidden leaf landing in <strong>two distinct slots</strong> <code>s1 != s2</code>
+   (<code>hid0 == 0</code>). While those two copies cancel in <code>acc_x</code>, their polynomial
+   folding weights <code>phi(s1) != phi(s2)</code> do not cancel in <code>x0_faulted</code> and
+   <code>u0_faulted</code>, so <code>alpha0</code>, <code>com2</code>, and <code>sig_id</code> still depend on the unknown
+   secret leaf (and hence on <code>x[0:16]</code>) until the remaining system is solved.</li>
+<li><strong>Public <code>i*</code> still narrows candidate <code>K</code>:</strong> because the fault layout is
+   public, the public challenges <code>i*[0..tau-1]</code> restrict exposed candidates to
+   an average of <code>~33</code> (<code>~2^5</code>) values of <code>K</code> across all 17 repetitions (not
+   all 2,259). Per specification §5.3.1 (physical p.90), solving the residual
+   64-equation, 32-variable GF(16) system is estimated at <code>~2^60</code> (so <code>~2^65</code>
+   over candidate <code>K</code>), which was not executed.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins six shared source files across all 36 C
+directories, compiles unmodified <code>Reference_Implementation/mqom3_cat1_gf16_fast_ct</code>
+in a temporary directory with <code>RIJNDAEL_EXTERNAL=1 USE_WEAK_LOW_LEVEL_API=1
+USE_ENC_CTX_CLEANSING=1</code> (cleansing enabled to isolate this defect from
+<a href="MQOM-9.html">MQOM-9</a>) and a clean FIPS-197 AES-128 arena backend, and confirms:</p>
+<ul>
+<li><strong>Cross-verifier sanity:</strong> an unmodified in-tree Rijndael verifier accepts
+  fault-free signatures (<code>0</code>) and rejects fail-open signatures (<code>-1</code>).</li>
+<li><strong><code>Sign_Prepare</code> + <code>Sign_Finalize</code> full sweep (2 victim keys, <code>K = 1..2259</code>):</strong>
+  exact <strong><code>782 / 2259</code></strong> fail-open per key (<code>1564 / 4518</code> total; <code>100%</code> return
+  <code>SmallGGMTree_GetNextLeafs_batch == 0</code>, <code>Sign_Prepare == 0</code>, <code>Sign_Finalize == 0</code>,
+  and <code>crypto_sign_verify == -1</code>; <code>0</code> harmless), plus confirmed public
+  <code>crypto_sign_prepare</code> + <code>crypto_sign_finalize</code> fail-open witness.</li>
+<li><strong><code>SIGN_MEMOPT=1 USE_PIOP_CACHE=0</code> and <code>MEMORY_EFFICIENT_BLC=1</code> sweeps:</strong>
+  exact <strong><code>782 / 4012</code></strong> fail-open on both builds through <code>Sign</code>, with <code>100%</code>
+  rejected by <code>crypto_sign_verify == -1</code>.</li>
+<li><strong>Public-only <code>x[16:]</code> recovery and <code>sig_id</code> refutation:</strong> building the
+  key-independent layout table on an unrelated dummy key (<code>layout_key_independent
+  == true</code>), public-only reconstruction recovers all 16 bytes of <code>x[16:]</code>
+  <strong>byte-exact on <code>58 / 58</code> (<code>3.71%</code> of the <code>1,564</code> fail-open runs; <code>1.28%</code> of
+  all <code>4,518</code> injected single-fault runs)</strong> exposed fail-open runs; simultaneously,
+  <strong><code>delta_preserved == 0</code></strong>, <strong><code>hid0 == 0</code></strong>, and <strong><code>hid2 == 58</code></strong> in distinct
+  slots across all <code>58 / 58</code> exposed runs (<code>avg_exposed_K_all_reps_given_istar = 32.66</code>).</li>
+<li><strong>Default <code>crypto_sign_signature</code> control:</strong> <code>0 / 255</code> fail-open (<code>255 / 255</code>
+  fail closed).</li>
+<li><strong>Repaired 2-line control:</strong> replacing both signer <code>ERR_NULL(ctx_enc_ptr, err)</code>
+  sites at lines 162 and 176 with <code>if (ctx_enc_ptr == NULL) { ret = -1; goto err; }</code>
+  yields <strong><code>0 / 2259</code></strong> fail-open (<code>2259 / 2259</code> fail closed with <code>-1</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation. Under the project's
+<a href="../classification.html">methodology</a>, an ignored primitive failure in a
+non-default external backend that emits non-verifying signatures is <code>Low</code>,
+directly matching the <a href="FAEST-3.html">FAEST-3</a> precedent (where an ignored
+OpenSSL AES failure in a shipped OpenSSL path leaked the full 128-bit secret
+key in non-verifying signatures yet remained <code>Low</code>). No shipped or integrated
+backend (<code>RIJNDAEL_*</code>, <code>liboqs 0.17.0</code>, <code>mupq</code>) returns a key-schedule error,
+triggering requires a custom fallible <code>RIJNDAEL_EXTERNAL</code> backend failing
+mid-sign plus a caller releasing the non-verifying signature, and no residual
+MQ solve was executed.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Replace both signer checks at <code>ggm_tree/ggm_tree_small_incr_batch.c:162</code> and
+<code>:176</code> (and symmetrically the verifier checks at <code>:250</code> and <code>:265</code>) with:</p>
+<pre><code class="language-c">if (ctx_enc_ptr == NULL) { ret = -1; goto err; }
+</code></pre>
+<p>or define an error-setting macro <code>ERR_NULL_RET(r, err_val, e)</code> so <code>ret</code> cannot
+remain <code>0</code> across an early exit.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_7.py
+</code></pre>
+<p>Requires Python 3, a C compiler, and <code>make</code>. Builds strictly in a temporary
+directory and leaves <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-7
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

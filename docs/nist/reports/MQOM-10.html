@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-10</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-10</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-lead">Lead</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>All six GF(2) parameter sets (MQOM3-L1/L3/L5-gf2-shorter-ct and -ot, n = m = 160, 240, 320, across Reference_Implementation and Optimized_Implementation): all six sets are priced in Tables 24 and 25 (standard MQ), and the three -ct sets are additionally priced in Table 28 (PGOW-MQ); the twelve GF(16) sets are unaffected (Table 23 margins +18.7 to +30.1 bits)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Cost/model margin check of the specification's own memory-uncharged Boolean MQ and PGOW-MQ tables and closed-form Crossbred/Dinur formulas (Table 24 Category 1 Crossbred search phase +1.35 bits; Tables 25 and 28 at -2 to -4 bits across Categories 1, 3, and 5); no attack execution or external estimator run</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification of specification formulas and Table 24/25/28 margins by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-10</code><br><small>source: <code>nist/MQOM/reproduce_mqom_10.py</code> · SHA-256 <code class="digest">c42bd227<wbr>9326cbdd<wbr>c0efa33d<wbr>0063597e<wbr>e15f256d<wbr>3350bddb<wbr>c5371716<wbr>e4dd6e21</code></small><br><small>pinned specification PDF and 36-directory header check, pdftotext verification of Tables 7, 23-25, and 28, exact Crossbred search-phase (+1.35 bits at Cat 1) and Dinur 20*n vs 20 Moebius-cost balance recomputation with the twelve GF(16) sets as controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-10-low-gf2-parameter-sets-clear-category-1-by-135-bits-in-table-24-and-fall-24-bits-below-all-targets-in-the-specifications-d2n-tables">MQOM-10 — Low: GF(2) parameter sets clear Category 1 by 1.35 bits in Table 24 and fall 2–4 bits below all targets in the specification's d*2^n tables</h1>
+<h2 id="security-margin-calculation">Security-margin calculation</h2>
+<p>MQOM v3's six Boolean (<code>gf2-shorter</code>) parameter sets instantiate <code>n = m = 160</code>,
+<code>240</code>, and <code>320</code> over <code>GF(2)</code> for both correlated-tree (<code>-ct</code>) and one-tree
+(<code>-ot</code>) variants (Table 7, physical p.48 / printed p.44;
+<code>mqom3_parameters_cat{1,3,5}_gf2_shorter_{ct,ot}.h</code>, <code>MQOM3_PARAM_BASE_FIELD 1</code>).
+Sections 5.2.3 and 5.3.3 (physical pp.83–90, 93–94) price Boolean MQ and
+PGOW-MQ solvers against the submission's adopted NIST classical gate targets
+<code>2^143</code>, <code>2^207</code>, and <code>2^272</code>, explicitly leaving memory accesses uncharged
+(<code>"we make the conservative choice of not 'charging' memory accesses"</code>,
+physical p.87 / printed p.83). Reported in
+<a href="https://github.com/ngcc-dev/ngcc-harness/issues/255">ngcc-harness#255</a> and
+<a href="https://github.com/mqom/mqom-v3/issues/10">mqom-v3#10</a>.</p>
+<p>The specification's own tables give the following minimum costs and margins:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Specification table and cost model</th>
+<th>Scope</th>
+<th style="text-align: right;">Cat 1 (<code>2^143</code>)</th>
+<th style="text-align: right;">Cat 3 (<code>2^207</code>)</th>
+<th style="text-align: right;">Cat 5 (<code>2^272</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Table 24</strong> (physical p.89; Möbius at <code>20*n*d*2^n</code> gates)</td>
+<td>All 6 <code>gf2-shorter</code> sets</td>
+<td style="text-align: right;"><code>144</code> Crossbred (<code>+1</code> rounded; exact search phase <code>2^144.35</code>, <strong><code>+1.35</code> bits</strong>)</td>
+<td style="text-align: right;"><code>212</code> Dinur 1.9th (<code>+5</code>)</td>
+<td style="text-align: right;"><code>278</code> Dinur 1.9th (<code>+6</code>)</td>
+</tr>
+<tr>
+<td><strong>Table 25</strong> (physical p.90; Möbius at <code>d*2^n</code> gates)</td>
+<td>All 6 <code>gf2-shorter</code> sets</td>
+<td style="text-align: right;"><code>141</code> Dinur 1.9th (<strong><code>−2</code></strong>)</td>
+<td style="text-align: right;"><code>205</code> Dinur 1.9th (<strong><code>−2</code></strong>)</td>
+<td style="text-align: right;"><code>270</code> Dinur 1st / 1.9th (<strong><code>−2</code></strong>)</td>
+</tr>
+<tr>
+<td><strong>Table 28</strong> (physical p.94; [BS26] PGOW-MQ from one signature, <code>d*2^n</code> gates)</td>
+<td>3 <code>gf2-shorter-ct</code> sets</td>
+<td style="text-align: right;"><code>140.0</code> (<strong><code>−3.0</code></strong>)</td>
+<td style="text-align: right;"><code>203.0</code> (<strong><code>−4.0</code></strong>)</td>
+<td style="text-align: right;"><code>268.5</code> (<strong><code>−3.5</code></strong>)</td>
+</tr>
+<tr>
+<td><strong>Table 23</strong> control (physical p.84; GF(16) WXL/PXL)</td>
+<td>12 <code>gf16</code> sets</td>
+<td style="text-align: right;"><code>161.7</code> PXL (<code>+18.7</code>)</td>
+<td style="text-align: right;"><code>235.1</code> WXL (<code>+28.1</code>)</td>
+<td style="text-align: right;"><code>302.1</code> WXL (<code>+30.1</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Evaluating the specification's own Crossbred search-phase formula
+<code>2^(n - k) * (k^2*(D - 1) + k*D + k^3)</code> (physical p.85 / printed p.81) at
+Table 24's <code>(k, D)</code> tuples reproduces the printed table rows exactly:</p>
+<ul>
+<li>Category 1 (<code>n = 160, k = 31, D = 13</code>): <code>2^144.3487</code> (<strong><code>+1.35</code> bits</strong> above
+  <code>2^143</code>; Table 24 rounds total cost to <code>144</code>, Space <code>2^75</code>). Note that
+  preprocessing adds on top of the search phase, though Table 24 still rounds
+  the combined cost to <code>144</code>.</li>
+<li>Category 3 (<code>n = 240, k = 44, D = 20</code>): <code>2^212.9065</code> (<code>+5.91</code> bits; Table 24
+  <code>213</code>, exceeded by Dinur 1.9th at <code>212</code>).</li>
+<li>Category 5 (<code>n = 320, k = 56, D = 27</code>): <code>2^281.9807</code> (<code>+9.98</code> bits; Table 24
+  <code>282</code>, exceeded by Dinur 1.9th at <code>278</code>).</li>
+</ul>
+<h2 id="modeling-nuance-20-n-versus-the-constant-20">Modeling nuance: <code>20 * n</code> versus the constant <code>20</code></h2>
+<p>Physical p.88 (printed p.84) adopts <code>20 * n * d * 2^n</code> classical gates for the
+memory-efficient Möbius transform (combining <code>~20</code> observed CPU cycles per
+operation with <code>n</code> gates per <code>n</code>-bit word operation) and notes that lowering
+the constant <code>20</code> <em>"will not affect the outcome of our estimates"</em>, while
+simultaneously printing Table 25 under the straight-line <code>d * 2^n</code> model.</p>
+<p>Recomputing the specification's Dinur 2nd two-phase balance (physical p.86 /
+printed p.82, reproducing Table 24's exact <code>n1 = 34/49/64</code>, Space <code>112/164/215</code>
+and Table 25's exact <code>n1 = 30/45/60</code>, Space <code>108/159/210</code>) clarifies what
+actually drives the crossing:</p>
+<ul>
+<li>Table 25 drops the <strong>entire <code>20 * n</code> factor</strong> (<code>3,200x = 2^11.64</code> at <code>n = 160</code>,
+  <code>4,800x = 2^12.23</code> at <code>n = 240</code>, <code>6,400x = 2^12.64</code> at <code>n = 320</code>), lowering
+  balanced Dinur 2nd by <code>8.0</code>–<code>8.8</code> bits and Dinur 1.9th by <code>6</code>–<code>8</code> bits.</li>
+<li>Dropping <strong>only the constant <code>20</code></strong> (<code>2^4.32</code>) while retaining the <code>n</code>-bit
+  word factor lowers Dinur 2nd by <code>~2.9</code>–<code>3.0</code> bits (and proportionally lowers
+  Category 1 Dinur 1.9th from <code>147</code> to <code>~144</code>–<code>145</code>, still above <code>143</code>, and
+  Categories 3 and 5 to <code>~209</code> and <code>~275</code>).</li>
+</ul>
+<p>Thus, the unresolved modeling choice that erases the GF(2) security margins
+across all three categories is the straight-line <code>d * 2^n</code> versus
+word-costed <code>20 * n * d * 2^n</code> Möbius model (together with whether <code>2^106</code> to
+<code>2^213</code> bits of memory are charged), not the constant <code>20</code> alone. Even under
+the specification's own favored <code>20 * n * d * 2^n</code> Table 24 model, however,
+Category 1 Crossbred (which is not Möbius-dominated and needs <code>2^75</code> space)
+clears <code>2^143</code> by only <code>+1.35</code> bits.</p>
+<h2 id="relation-to-mqom-3-and-classification">Relation to <code>MQOM-3</code> and classification</h2>
+<p>Low / Lead / Design. This finding is distinct from <a href="MQOM-3.html">MQOM-3</a>
+(Low / Proof gap), which covers only the lossy Table 26 PGOW-to-standard-MQ
+reduction for the nine <code>-ct</code> sets (<code>-ot</code> sets are excluded from <code>MQOM-3</code>).
+Here, all six <code>gf2-shorter</code> sets — including the three <code>-ot</code> sets whose
+security rests directly on standard MQ — sit at <code>+1.35</code> bits in Table 24 at
+Category 1 and <code>-2</code> bits across all three categories in Table 25, while the
+three <code>-ct</code> sets sit <code>-3.0</code> to <code>-4.0</code> bits below target in Table 28's direct
+PGOW-MQ estimate.</p>
+<p>Under the project's <a href="../classification.html">methodology</a>, a reproducible,
+candidate-specific security-margin calculation from a primary model leaving
+less than two bits of margin (<code>+1.35</code> bits in Table 24) while a documented
+unresolved modeling choice erases the margin (<code>d * 2^n</code> and free-memory models
+in Tables 25 and 28) is rated <strong>Low / Lead</strong> (comparable to the memory-penalty
+margin issue in <a href="UOV-3.html">UOV-3</a>). Status is kept at <code>Lead</code> because
+Dinur's algorithms and [BS26] require <code>2^106</code> to <code>2^213</code> bits of memory and
+have never been executed, and this report reproduces strictly the
+specification's own tables and closed-form formulas without asserting any
+unverified external estimator run.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Increase <code>n = m</code> for the six <code>gf2-shorter</code> sets so that Table 24 clears
+Category 1 by at least two bits and the direct Boolean MQ / PGOW-MQ estimates
+remain above target without relying on a disputed Möbius-transform overhead or
+uncharged-memory dismissal; or state normatively in the parameter rationale
+the exact memory-access and word-operation cost model required to sustain the
+claimed categories.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_10.py
+</code></pre>
+<p>Python standard library only (uses <code>pdftotext</code> when installed to verify printed
+table entries and quotes in <code>MQOM/MQOM-spec.pdf</code>).</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-10
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-11</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-11</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Section 4.1 equation (10), Table 3, and Section 5.1 Theorem 5.1 parameter-justification argument for all 12 parameter sets (Categories I, III, and V); direct RSD cryptanalysis remains far above the 143 / 207 / 272 targets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Proof/model gap in the submitted SD-to-RSD reduction argument (omitted theta = 100 and sensitivity to the logarithmic vs constant memory-access cost model); no attack on the RSD instances or signature scheme follows</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent eq. (10), self-contained ISD memory-model, and direct-RSD verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-11</code><br><small>source: <code>nist/SDitH/reproduce_sdith_11.py</code> · SHA-256 <code class="digest">768cd44f<wbr>8820e6eb<wbr>8963a557<wbr>6ff86811<wbr>222c82b5<wbr>c49a55d0<wbr>05a36e53<wbr>73d0e19f</code></small><br><small>pinned spec anchor and 24-directory compute_rsd_codim check, self-contained pure-Python finite-size Esser-Bellini ISD evaluation under logarithmic and constant memory access with McEliece-3488 sanity and n - w boundary controls, direct algebraic and free-memory RSD controls via rsd_literature.py, and optional strict CryptographicEstimators 2.1.1 MayOzerov/Prange cross-check (--with-cryptographic-estimators)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-11-low-sd-to-rsd-reduction-leaves-theta-unstated-and-falls-below-category-targets-under-constant-memory-access">SDitH-11 — Low: SD-to-RSD reduction leaves theta unstated and falls below category targets under constant memory access</h1>
+<h2 id="proof-scope">Proof scope</h2>
+<p>The SDitH v3.0 specification justifies its Table 3 RSD parameters solely through
+a reduction from standard binary Syndrome Decoding (SD) to Regular Syndrome
+Decoding (RSD), rather than through direct RSD cryptanalysis
+(<a href="https://github.com/ngcc-dev/ngcc-harness/issues/259">ngcc-harness#259</a>).
+Specifically, §4.1 (printed p.38 / PDF p.40) defines for <code>theta in 1, inf)</code>:</p>
+<ul>
+<li><code>k_rsd^max := floor(n - w * log2(n / w) - log2(theta))</code>,</li>
+<li><code>k_sd := floor(n - log2(C(n, w)))</code>,</li>
+</ul>
+<p>and states that by Theorem 5.1 (§5.1, printed pp.42–43 / PDF pp.44–45, whose
+uniqueness step is itself heuristic: <code>"we heuristically have"</code>), solving
+<code>(n, k_rsd, w)</code>-RSD in complexity <code>lambda'</code> bits implies solving
+<code>(n, k_sd, w)</code>-SD in complexity:</p>
+<pre><code class="language-text">eq. (10):  lambda' + log2( C(n, w) / (n / w)^w ) + 1 / (theta * ln 2)
+</code></pre>
+<p>for <code>lambda' in {143, 207, 272}</code> (NIST Categories I, III, and V), selecting
+<code>"the smallest n that is a multiple of w"</code> meeting eq. (10). Section 5.2
+(printed pp.43–44 / PDF pp.45–46) evaluates binary SD hardness with the
+Crypto-TII Syndrome Decoding Estimator (Esser–Bellini, PKC 2022) assuming a
+logarithmic memory-access cost (<code>+ log2(log2(M_bits))</code>) and memory capped at
+<code>2^143</code> (Category I) and <code>2^160</code> (Categories III and V), while explicitly
+noting that <code>"there is no wide consensus on which cost is the most practically
+relevant"</code> among constant, logarithmic, cube-root, and square-root memory
+access.</p>
+<p>Two proof/model gaps arise in this argument:</p>
+<ol>
+<li><strong>Omitted <code>theta</code> parameter in the specification.</strong> Neither §4.1 nor §5.1
+   states the numerical value of <code>theta</code>. Inspecting
+   <code>compute_rsd_codim</code>
+   ([<code>sdith_signature.c:15-23</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L15</code>),
+   byte-identical across all 24 <code>Reference_Implementation</code> and
+   <code>Optimized_Implementation</code> directories) shows that the code hardcodes
+   <code>LOG2_INV_TARGET_DENSITY = 6.64385618977</code> (<code>log2(100)</code>, <code>"target density is
+   1/100"</code>), fixing <code>theta = 100</code> (<code>1 / (100 * ln 2) = 0.0144</code> bits) and
+   reproducing Table 3 codimensions <code>432 / 592 / 800</code>
+   (<code>k_rsd = 9,928 / 17,804 / 19,064</code>). A reader of the specification alone who
+   uses the boundary value <code>theta = 1</code> explicitly discussed in Remark 2
+   (printed p.42) adds <code>1/(ln 2) - 1/(100 * ln 2) = 1.4283</code> bits to eq. (10),
+   raising the targets from <code>219.36 / 307.70 / 416.99</code> to
+   <code>220.79 / 309.13 / 418.42</code>.</li>
+<li><strong>Reliance on the logarithmic memory-access penalty.</strong> Because the
+   parameter-selection rule chooses the smallest multiple of <code>w</code> clearing
+   eq. (10) under logarithmic memory access, the reduction retains less than
+   half a bit of headroom in the estimator family cited by §5.2. Removing the
+   logarithmic memory-access penalty (constant-cost memory, <code>memory_access = 0</code>,
+   while keeping the specification's <code>2^143</code> / <code>2^160</code> memory caps) reduces
+   memory-heavy BJMM / May–Ozerov ISD costs by <code>~7.15–7.32</code> bits — matching
+   <code>log2(143) = 7.16</code> and <code>log2(160) = 7.32</code> — compared with only <code>~4.48–4.59</code>
+   bits for memory-light Prange. That <code>~7.2</code>-bit shift erases the log-memory
+   margin and pushes the reduction-certified RSD security below <code>143 / 207 / 272</code>
+   across all three categories.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_11.py</code> pins <code>SDitH-spec.pdf</code>, <code>src/sdith_signature.c</code> (all 24
+directories), <code>src/sdith_signature_parameters.c</code> (all 24 directories), and
+<span class="citation-path"><code>analysis/rsd_literature.py</code></span>; verifies all eleven
+normative text anchors in §4.1, Table 3, §5.1, and §5.2 via <code>pdftotext</code> (and
+confirms <code>theta = 100</code> is absent from §4.1 and §5.1); checks that
+<code>compute_rsd_codim</code> reproduces Table 3 (<code>432 / 592 / 800</code>); and runs a
+self-contained pure-Python finite-size Esser–Bellini (PKC 2022) ISD evaluator
+(Prange with M4RI, Dumer/Stern, BJMM depth 2 &amp; 3 with exact half-split
+representation counts, and May–Ozerov depth 2 &amp; 3 with exact Indyk–Motwani and
+exact Hamming-ball <code>d</code>-block nearest-neighbor search) with no external package
+dependencies (and optionally invokes <code>cryptographic_estimators</code> when installed
+and requested via <code>--with-cryptographic-estimators</code>).</p>
+<p>Sanity benchmark on Classic McEliece <code>(3488, 2720, 64)</code> (self-contained,
+const/log memory): Prange <code>171.27 / 175.69</code> (<code>+4.42</code>), Dumer <code>151.39 / 156.89</code>,
+BJMM <code>139.68 / 146.25</code>, May–Ozerov <code>138.27 / 144.88</code> (<code>+6.61</code>).</p>
+<h3 id="eq-10-evaluation-and-memory-access-shift">Eq. (10) evaluation and memory-access shift</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Category <code>(n, k_sd, w)</code>, cap</th>
+<th style="text-align: right;"><code>lambda'</code></th>
+<th style="text-align: right;">Loss <code>log2(C(n,w)/(n/w)^w)</code></th>
+<th style="text-align: right;">Eq. (10) (<code>theta=100</code> / <code>theta=1</code>)</th>
+<th style="text-align: right;">Self-contained Prange (const / log, shift)</th>
+<th style="text-align: right;">Self-contained May–Ozerov (const / log, shift)</th>
+<th style="text-align: right;">Self-contained const margin (<code>theta=100</code>, certified)</th>
+<th style="text-align: right;">CE 2.1.1 May–Ozerov (const / log, shift)</th>
+<th style="text-align: right;">CE 2.1.1 const margin (<code>theta=100</code>, certified)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>I <code>(10360, 9861, 56)</code>, <code>2^143</code></td>
+<td style="text-align: right;">143</td>
+<td style="text-align: right;">76.34</td>
+<td style="text-align: right;"><code>219.36</code> / <code>220.79</code></td>
+<td style="text-align: right;"><code>278.16</code> / <code>282.64</code> (<code>+4.48</code>)</td>
+<td style="text-align: right;"><code>211.26</code> / <code>218.42</code> (<code>+7.15</code>)</td>
+<td style="text-align: right;"><code>-8.10</code> (<code>134.90</code>)</td>
+<td style="text-align: right;"><code>212.56</code> / <code>219.72</code> (<code>+7.16</code>)</td>
+<td style="text-align: right;"><code>-6.80</code> (<code>136.20</code>)</td>
+</tr>
+<tr>
+<td>III <code>(18396, 17712, 73)</code>, <code>2^160</code></td>
+<td style="text-align: right;">207</td>
+<td style="text-align: right;">100.69</td>
+<td style="text-align: right;"><code>307.70</code> / <code>309.13</code></td>
+<td style="text-align: right;"><code>382.39</code> / <code>386.95</code> (<code>+4.56</code>)</td>
+<td style="text-align: right;"><code>303.36</code> / <code>310.68</code> (<code>+7.32</code>)</td>
+<td style="text-align: right;"><code>-4.34</code> (<code>202.66</code>)</td>
+<td style="text-align: right;"><code>300.69</code> / <code>307.97</code> (<code>+7.27</code>)</td>
+<td style="text-align: right;"><code>-7.01</code> (<code>199.99</code>)</td>
+</tr>
+<tr>
+<td>V <code>(19864, 18930, 104)</code>, <code>2^160</code></td>
+<td style="text-align: right;">272</td>
+<td style="text-align: right;">144.97</td>
+<td style="text-align: right;"><code>416.99</code> / <code>418.42</code></td>
+<td style="text-align: right;"><code>498.27</code> / <code>502.87</code> (<code>+4.59</code>)</td>
+<td style="text-align: right;"><code>416.64</code> / <code>423.96</code> (<code>+7.32</code>)</td>
+<td style="text-align: right;"><code>-0.35</code> (<code>271.65</code>)</td>
+<td style="text-align: right;"><code>410.09</code> / <code>417.37</code> (<code>+7.28</code>)</td>
+<td style="text-align: right;"><code>-6.90</code> (<code>265.10</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Notes on the two columns:</p>
+<ul>
+<li>Our self-contained evaluator implements finite-size integer Hamming-ball
+  <code>d</code>-block nearest-neighbor filtering (which carries exact finite-block split
+  penalties at larger syndrome lengths <code>m</code> on Categories III and V), whereas
+  the <code>CryptographicEstimators 2.1.1</code> column (reported in
+  <a href="https://github.com/ngcc-dev/ngcc-harness/issues/259">ngcc-harness#259</a> and
+  independently reproduced locally via <code>--with-cryptographic-estimators</code>, which
+  also confirms CE 2.1.1 <code>Prange</code> shifts of <code>+4.54 / +4.62 / +4.65</code> bits) uses
+  that library's continuous May–Ozerov NN model, placing log-memory margins at
+  <code>+0.36 / +0.27 / +0.38</code> for <code>theta = 100</code> (turning negative at
+  <code>-1.07 / -1.16 / -1.05</code> for literal <code>theta = 1</code>) and constant-memory
+  shortfalls at <code>-6.80 / -7.01 / -6.90</code>.</li>
+<li>Both evaluators independently establish the exact mechanism: memory-capped
+  May–Ozerov / BJMM shifts by <strong><code>7.15–7.32</code> bits</strong> between logarithmic and
+  constant memory access (vs <strong><code>4.48–4.59</code> bits</strong> on memory-light Prange), and
+  every category falls below eq. (10) under constant memory access (and further
+  by <code>1.43</code> bits under literal <code>theta = 1</code>, to <code>-9.53 / -5.77 / -1.78</code> in our
+  self-contained model).</li>
+<li><strong>Boundary control (<code>n - w</code>):</strong> stepping down one block (<code>n - w = 10,304 /
+  18,323 / 19,760</code>) lowers log-memory May–Ozerov by only <code>0.27 / 0.08 / 0.60</code>
+  bits in our evaluator (<code>218.15 / 310.60 / 423.36</code>), reflecting the tight
+  step size of §4.1's <code>"smallest n that is a multiple of w"</code> rule.</li>
+</ul>
+<h3 id="direct-rsd-control-no-attack-on-the-rsd-instances">Direct-RSD control (no attack on the RSD instances)</h3>
+<p>Evaluating the actual Table 3 RSD instances <code>(n, k_rsd, w)</code> directly (invoking
+<span class="citation-path"><code>analysis/rsd_literature.py</code></span> plus free-memory
+direct ISD in <code>reproduce_sdith_11.py</code>) confirms large positive margins in every
+category:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Category <code>(n, k_rsd, w)</code></th>
+<th style="text-align: right;">Target</th>
+<th style="text-align: right;">Briaud–Øygarden (<a href="https://eprint.iacr.org/2023/176">ePrint 2023/176</a>)</th>
+<th style="text-align: right;">Wang et al. (<a href="https://eprint.iacr.org/2025/1284">ePrint 2025/1284</a>)</th>
+<th style="text-align: right;">Free-memory direct ISD on <code>(n, k_rsd, w)</code> (const / log)</th>
+<th style="text-align: right;">Minimum margin above target</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>I <code>(10360, 9928, 56)</code></td>
+<td style="text-align: right;">143</td>
+<td style="text-align: right;"><code>285.21</code></td>
+<td style="text-align: right;"><code>265.18</code></td>
+<td style="text-align: right;"><code>202.36</code> / <code>209.99</code></td>
+<td style="text-align: right;"><code>+59.36</code> bits</td>
+</tr>
+<tr>
+<td>III <code>(18396, 17804, 73)</code></td>
+<td style="text-align: right;">207</td>
+<td style="text-align: right;"><code>383.95</code></td>
+<td style="text-align: right;"><code>367.96</code></td>
+<td style="text-align: right;"><code>277.68</code> / <code>285.68</code></td>
+<td style="text-align: right;"><code>+70.68</code> bits</td>
+</tr>
+<tr>
+<td>V <code>(19864, 19064, 104)</code></td>
+<td style="text-align: right;">272</td>
+<td style="text-align: right;"><code>503.84</code></td>
+<td style="text-align: right;"><code>479.52</code></td>
+<td style="text-align: right;"><code>383.93</code> / <code>392.14</code></td>
+<td style="text-align: right;"><code>+111.93</code> bits</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Proof gap / Design under <a href="../classification.html"><code>../security/methodology.md</code></a>,
+matching the proof-gap and memory-penalty precedents <code>MQOM-3</code>, <code>FAEST-2</code>, and
+<code>UOV-3</code>. This finding does <strong>not</strong> weaken or contest the concrete hardness of
+the SDitH v3 RSD instances: every known direct RSD attack (both algebraic and
+free-memory ISD, as well as the reporter's <code>RegSDEstimator</code> runs at
+<code>209.5 / 282.9 / 400.3</code> bits) remains roughly <code>60</code>–<code>128</code> bits above the
+<code>143 / 207 / 272</code> NIST targets, and §5.1 itself notes that the SD-to-RSD
+reduction <code>"might be overly conservative"</code>. The gap is strictly in the
+submitted reduction argument — omitting <code>theta = 100</code> from the specification
+text and leaving the eq. (10) category justification dependent on a disputed
+logarithmic memory-access penalty.</p>
+<p><strong>Remediation:</strong> State <code>theta = 100</code> (matching <code>compute_rsd_codim</code>) and the
+exact estimator version, memory-access convention, and eq. (10) margins
+explicitly in §4.1 and §5.2; either increase <code>n</code> to restore eq. (10) margin
+under constant memory access, or base the primary category justification on
+direct RSD cryptanalysis while retaining Theorem 5.1 as supporting evidence.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_11.py
+</code></pre>
+<p>If <code>cryptographic_estimators</code> <code>2.1.1</code> is installed in the caller's environment,
+passing <code>--with-cryptographic-estimators</code> additionally verifies the package
+version (<code>2.1.1</code>), runs <code>MayOzerov</code> and <code>Prange</code> directly (~7 s), and checks
+every CE <code>2.1.1</code> figure against the tabulated values within <code>0.05</code> bits (exiting
+<code>77</code> / <code>SKIP</code> if <code>--with-cryptographic-estimators</code> is requested without the
+package installed).</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-11
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

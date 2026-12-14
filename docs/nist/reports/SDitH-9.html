@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-9</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-9</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All four Category I parameter sets (cat1_fast, cat1_short, cat1_fast_cipherpow, cat1_short_cipherpow) on the portable GF(2^128) path in all 24 Reference_Implementation and Optimized_Implementation directories (byte-identical vole_private.h, sdith_prng.c, gf128.c, and piop_circuit.c) when built with GCC -flto (strict-aliasing miscompilation) or GCC -Os on x86-64 (misaligned 128-bit load SIGSEGV); default Release builds, clang builds, AVX2 kernels, and Categories III/V are not affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Under non-default GCC -O3 -DNDEBUG -flto, strict-aliasing UB zeroes all 9,928 regular H' entries on Category I so 0% of emitted signatures verify and h_piop acts as an offline oracle leaking 2 to 3 of 56 secret chunk coordinates per key (leaving residual RSD &gt;= 2^196.6, more than 53 bits above Category I); under GCC -Os -DNDEBUG on x86-64, misaligned 128-bit SSE loads crash sdith_verify with SIGSEGV</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent root-cause C11 UB confirmation, GCC -flto and -Os witnesses, offline h_piop oracle verification, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-9</code><br><small>source: <code>nist/SDitH/reproduce_sdith_9.py</code> · SHA-256 <code class="digest">f72c38c0<wbr>1aa77f3a<wbr>d717d56d<wbr>98bea300<wbr>c3e3c400<wbr>a99f46f0<wbr>b72e67e6<wbr>9e8c7998</code></small><br><small>24-directory source hash check and clean-checkout GCC builds of Reference cat1_fast under -O3, -O3 -flto (with offline h_piop oracle over 8 signatures and 1,600 perturbed candidates), -Os (SIGSEGV and aligned SSE objdump check), -flto -fno-strict-aliasing, cat3_fast LTO, and 2-line repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-9-low-c11-strict-aliasing-and-misalignment-ub-in-reference-gf2128-causes-gcc-lto-signature-faults-and-os-crashes">SDitH-9 — Low: C11 strict-aliasing and misalignment UB in reference GF(2^128) causes GCC LTO signature faults and -Os crashes</h1>
+<h2 id="defect">Defect</h2>
+<p>The portable <code>GF(2^128)</code> backend shared across all 24 <code>Reference_Implementation</code>
+and <code>Optimized_Implementation</code> directories represents field elements with
+<code>union gf128_t</code>
+(<code>vole_private.h:59-62</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_private.h#L59</code>)):</p>
+<pre><code class="language-c">union gf128_t {
+  uint8_t v[16];
+  __uint128_t v128;
+};
+</code></pre>
+<p>Unlike <code>union gf192_t</code> (<code>vole_private.h:67-70</code>) and <code>union gf256_t</code>
+(<code>vole_private.h:71-74</code>), both of which include a <code>uint64_t v64[...]</code> member,
+<code>union gf128_t</code> exposes only <code>uint8_t[16]</code> and 16-byte-aligned <code>__uint128_t</code>.
+Two callers invoke <code>gf128_flambda_*_ref</code> with storage that violates C11 type
+aliasing or alignment requirements
+(<a href="https://github.com/ngcc-dev/ngcc-harness/issues/256">ngcc-harness#256</a>):</p>
+<ol>
+<li><strong>Strict-aliasing undefined behavior (C11 §6.5p7).</strong>
+   <code>rows_times_chall_ref_generic</code>
+   (<code>sdith_prng.c:898-922</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_prng.c#L898</code>))
+   allocates <code>flambda_max_t acc = {0, 0, 0, 0};</code>, <code>flambda_max_t h = {0, 0, 0, 0};</code>,
+   and <code>flambda_max_t term;</code> — where <code>flambda_max_t</code> is <code>uint64_t[4]</code>
+   (<code>commons.h:29</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/commons.h#L29</code>))
+   — and passes them through <code>flambda_t*</code> (<code>void*</code>) to
+   <code>gf128_flambda_product_ref</code> and <code>gf128_flambda_sum_ref</code>
+   (<code>gf128.c:62-81</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/gf128.c#L62</code>)),
+   which read and write via <code>union gf128_t::v128</code> (<code>__uint128_t</code>). Because
+   <code>union gf128_t</code> has no <code>uint64_t</code> member, accessing a <code>uint64_t[4]</code> object
+   through <code>gf128*</code> violates C11 §6.5p7. When whole-program optimization
+   (<code>-flto</code>, e.g., CMake <code>-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON</code>) allows GCC
+   to inline <code>gf128_flambda_product_ref</code> and <code>gf128_flambda_sum_ref</code> across
+   translation units, GCC treats the <code>__uint128_t</code> stores as non-aliasing with
+   <code>uint64_t acc[4]</code>, drops the accumulated writes, and copies all-zero <code>acc</code>
+   into all <code>n - codim = 9,928</code> regular-block entries of <code>chall_a_H</code> (while
+   leaving the <code>432</code> identity-block entries and <code>chall_a_y</code> intact).</li>
+</ol>
+<p>In signing
+   (<code>sdith_signature.c:429-477</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L429</code>)),
+   the zeroed <code>H'</code> block makes the PIOP check-zero constant term equal
+   <code>f0' = &lt;gamma, y + x_A&gt;</code> instead of <code>0</code>, where <code>x_A</code> is the subset of secret
+   error positions falling in the <code>432</code>-column identity block of <code>H = [I | H']</code>
+   (chunk 0 in <code>0, 185)</code>, chunk 1 in <code>[185, 370)</code>, and chunk 2 whenever it
+   falls in <code>[370, 432)</code>, probability <code>62/185</code>). Because <code>prover_cst_vole_check_zero_gate_ct_ref</code>
+   ([<code>piop_circuit.c:82-100</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/piop_circuit.c#L82</code>))
+   omits <code>f0'</code> and hashes the untransmitted first coefficient <code>alpha_1</code> into
+   <code>h_piop</code>, the verifier's reconstructed <code>alpha_1</code> (under the same zeroed <code>H'</code>)
+   satisfies <code>alpha_1_verif XOR alpha_1_signer = f0' * delta1</code>. Consequently,
+   every signature from an affected LTO build fails verification (<code>0%</code> accept),
+   and <code>h_piop</code> acts as an offline oracle (analogous to the physical-glitch
+   omitted-coefficient test of
+   <a href="https://eprint.iacr.org/2026/3064">ePrint 2026/3064</a>) over the <code>&lt;= 185 * 185 * 63 ~= 2^21</code>
+   candidates for <code>x_A</code>. Additional signatures re-identify the same fixed <code>2</code>–<code>3</code>
+   chunks of <code>x_A</code> and expose nothing about the remaining <code>53</code>–<code>54</code> chunks.</p>
+<ol start="2">
+<li><strong>Misaligned <code>__uint128_t*</code> cast undefined behavior.</strong>
+   <code>verifier_cst_vole_packed_secret_input_ref</code>
+   (<code>piop_circuit.c:62,75</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/piop_circuit.c#L62</code>))
+   declares <code>uint8_t buf[32] = {0};</code> (alignment 1, omitting the alignment
+   requirement checked for all other operands at lines 55–57) and passes <code>buf</code>
+   to <code>vole_params-&gt;flambda_sum</code>, which casts it to <code>const gf128*</code> (16-byte
+   alignment). Under GCC <code>-Os</code> (CMake <code>MinSizeRel</code>) on x86-64, GCC emits
+   aligned 128-bit SSE memory operands (<code>movaps</code>/<code>pxor (%rdx),%xmm0</code>) inside
+   <code>gf128_flambda_sum_ref</code>, causing <code>sdith_verify</code> to crash deterministically
+   with <code>SIGSEGV</code> when <code>buf</code> lands on an 8-mod-16 stack slot.</li>
+</ol>
+<p>Other sites pass <code>uint64_t</code>-typed storage to <code>gf128_*_ref</code> (such as
+<code>sdith_signature.c:766-778</code> and <code>rsd.c:158</code>); adding <code>uint64_t v64[2]</code> to
+<code>union gf128_t</code> resolves those aliasing sites as well. The reporter also noted
+that the same portable C code is integrated in <code>liboqs 0.17.0</code>
+(<code>SDitH3-L1-gf2-*</code> non-AVX2/AArch64 paths).</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_9.py</code> verifies the pinned SHA-256 digests of <code>vole_private.h</code>,
+<code>sdith_prng.c</code>, <code>gf128.c</code>, and <code>piop_circuit.c</code> across all 24 <code>Reference_Implementation</code>
+and <code>Optimized_Implementation</code> directories, confirms both UB sites in source,
+and builds clean-checkout copies of <code>Reference_Implementation/cat1_fast</code> (and
+<code>cat3_fast</code> as a Category III control) with GCC <code>15.2.0</code> on x86-64:</p>
+<ul>
+<li><strong>Default Release control (<code>-O3 -DNDEBUG</code>):</strong> <code>rsd_public_key_times_challenge_ref</code>
+  produces <code>432/432</code> nonzero identity entries and <code>0/9,928</code> zeroed regular
+  entries; <code>8/8</code> signatures across 4 keys self-verify (<code>sdith_verify == 1</code>).</li>
+<li><strong>GCC LTO (<code>-O3 -DNDEBUG -flto</code>):</strong> <code>rsd_public_key_times_challenge_ref</code>
+  produces <code>432/432</code> nonzero identity entries and <code>1</code> nonzero <code>chall_a_y</code>, but
+  zeroes <strong><code>9,928/9,928</code></strong> regular entries; <strong><code>0/8</code></strong> emitted signatures verify.</li>
+<li><strong>Offline <code>h_piop</code> oracle verification (pure Python <code>GF(2^128)</code> + <code>SHAKE128</code>):</strong>
+  using only the public <code>(pk, msg, sig)</code> and public verifier intermediates on
+  the 8 LTO signatures (<code>6</code> keys/sigs with <code>|x_A| = 2</code>, <code>2</code> with <code>|x_A| = 3</code>),
+  the offline <code>h_piop</code> check matches the true secret <code>x_A</code> in <strong><code>8/8</code></strong>
+  signatures and <strong><code>0/1,600</code></strong> perturbed candidates (<code>200</code> per signature); on
+  the 8 valid default-Release control signatures, the same oracle yields
+  <strong><code>0/8</code></strong> matches on <code>x_A</code>.</li>
+<li><strong>GCC MinSizeRel (<code>-Os -DNDEBUG</code>):</strong> verification terminates with
+  <strong><code>SIGSEGV</code></strong> (<code>returncode == -11</code>); <code>objdump -d</code> confirms aligned 128-bit
+  SSE instructions in <code>gf128_flambda_sum_ref</code>.</li>
+<li><strong>Controls:</strong></li>
+<li><code>-O3 -DNDEBUG -flto -fno-strict-aliasing</code> restores <code>0/9,928</code> zeroed regular
+    entries and <code>8/8</code> self-verifications.</li>
+<li><code>cat3_fast</code> under <code>-O3 -DNDEBUG -flto</code> produces <code>0/17,804</code> zeroed regular
+    entries and <code>2/2</code> self-verifications (<code>gf192_t</code> includes <code>uint64_t v64[3]</code>).</li>
+<li>A 2-line repaired temporary copy (<code>uint64_t v64[2];</code> in <code>union gf128_t</code> and
+    <code>flambda_max_t buf = {0};</code> with <code>((uint8_t*)buf)[0]</code> in <code>piop_circuit.c</code>)
+    passes <strong>both</strong> <code>-O3 -DNDEBUG -flto</code> (<code>0/9,928</code> zeroed, <code>8/8</code> verify) and
+    <code>-Os -DNDEBUG</code> (no crash, <code>0/9,928</code> zeroed, <code>8/8</code> verify).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under <a href="../classification.html"><code>../security/methodology.md</code></a>.
+Although the <code>-flto</code> miscompilation turns <code>h_piop</code> into an offline oracle for
+<code>x_A</code>, this finding is rated <strong>Low</strong> rather than Medium for three independent
+reasons:</p>
+<ol>
+<li><strong>Non-default compiler flags required:</strong> the submitted default Release
+   (<code>-O3 -DNDEBUG</code>) and KAT builds, clang builds (including clang LTO), AVX2
+   kernels, and Categories III and V are unaffected; triggering the bugs
+   requires opting into GCC <code>-flto</code> or <code>-Os</code> on the portable <code>GF(2^128)</code> path
+   (matching the compiler-dependent implementation precedents <code>SNOVA-8</code>,
+   <code>UOV-6</code>, and <code>FAEST-3</code>).</li>
+<li><strong>Fail-loud invalid signatures (<code>0%</code> verify):</strong> every signature emitted by
+   an affected <code>-flto</code> build is rejected by both conforming and LTO verifiers,
+   so any KAT run, self-test, or verify-before-release check catches the build
+   immediately.</li>
+<li><strong>Permanently capped partial leakage far above Category I:</strong> even if a
+   faulty signature is released unverified, exposure is strictly limited to the
+   <code>2</code>–<code>3</code> of <code>56</code> chunks in <code>x_A</code> (additional signatures reveal the same
+   chunks). Removing <code>2</code> or <code>3</code> chunks leaves an RSD instance <code>(9990, 9558, 54)</code>
+   or <code>(9805, 9373, 53)</code> whose best published free-memory SD/RSD cost remains
+   <code>&gt;= 2^196.6</code> (<code>&gt;= 2^204.7</code> under the specification's logarithmic memory
+   model, and <code>&gt;= 2^248.7</code> for algebraic RSD), more than <code>53</code> bits above the
+   Category I <code>2^143</code> target. No full key recovery or EUF-CMA forgery follows.</li>
+</ol>
+<p><strong>Remediation:</strong> Add <code>uint64_t v64[2];</code> to <code>union gf128_t</code> in
+<code>src/vole_private.h</code> (matching <code>gf192_t</code> and <code>gf256_t</code>) and declare <code>buf</code> as
+<code>flambda_max_t buf = {0};</code> in <code>verifier_cst_vole_packed_secret_input_ref</code>
+(<code>src/piop_circuit.c:62,74</code>), accessing byte 0 via <code>((uint8_t*)buf)[0]</code>. Test
+CI builds under GCC <code>-flto</code>, GCC <code>-Os</code>, and <code>-DPARANOIA_CHECK</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_9.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-9
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-8</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-8</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Pre-signature API (sign_pre.c and sign_pre.h, byte-identical across all 36 Reference_Implementation and Optimized_Implementation directories) for all 18 parameter sets: all 18 sets return 0 with an identical key-wide salt on consumed or all-zero buffers, and the 9 correlated-tree (-ct) sets expose the lambda-bit DeriveDelta(x) (128/192/256 bits across Categories 1, 3, and 5) from two independent-message consumed calls with probability 1 - 2^-tau (runtime witnesses run on Category 1 sets mqom3_cat1_gf16_fast_ct, mqom3_cat1_gf2_shorter_ct, and mqom3_cat1_gf16_fast_ot)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Caller-misuse API witness contradicting sign_pre.h's documented one-use wipe guard (no RNG failure needed): re-calling crypto_sign_finalize on a consumed (zeroed) or never-prepared zero pre-signature returns 0 with a non-verifying signature under one permanent key-wide commitment, and XORing top tree nodes from two independent-message consumed pre-signatures recovers the exact lambda-bit DeriveDelta(x) (128/192/256 bits across Categories 1, 3, and 5; live witness covers Category 1) on correlated-tree sets with probability 1 - 2^-tau</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification, live Category 1 128-bit DeriveDelta(x) recovery across consumed presignatures, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-8</code><br><small>source: <code>nist/MQOM/reproduce_mqom_8.py</code> · SHA-256 <code class="digest">4ff70933<wbr>5d6d3c27<wbr>4ec2a868<wbr>9afddc30<wbr>110fc2e9<wbr>73b712b9<wbr>d3eb20f7<wbr>6814063b</code></small><br><small>36-directory sign_pre.c/sign_pre.h check and clean-checkout Category 1 builds of mqom3_cat1_gf16_fast_ct, mqom3_cat1_gf2_shorter_ct, and mqom3_cat1_gf16_fast_ot confirming ret=0 with identical key-wide salt and verify=-1 on consumed and zero buffers, exact Category 1 128-bit DeriveDelta(x) recovery across every opposite-half repetition in CT mode (7/7 GF(16), 5/5 GF(2)), healthy one-use controls, and all-zero-guard repaired control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-8-low-crypto_sign_finalize-accepts-consumed-pre-signatures-and-reopens-a-fixed-key-wide-commitment">MQOM-8 — Low: crypto_sign_finalize accepts consumed pre-signatures and reopens a fixed key-wide commitment</h1>
+<h2 id="defect">Defect</h2>
+<p>In MQOM v3's pre-signature API (<code>sign_pre.h</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.h</code>),
+<code>sign_pre.c</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c</code>),
+byte-identical across all 36 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories; reported in
+<a href="https://github.com/ngcc-dev/ngcc-harness/issues/251">ngcc-harness#251</a> and
+<a href="https://github.com/mqom/mqom-v3/issues/6">mqom-v3#6</a>),
+<code>crypto_sign_finalize()</code> wipes <code>presig</code> to all zeros after use
+(<code>sign_pre.c:409,422</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L409-L422</code>)).
+The API documentation at
+<code>sign_pre.h:128-137</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.h#L128-L137</code>)
+and the inline comment at
+<code>sign_pre.c:421</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L421</code>)
+(<code>/* NOTE: cleanse the presig to enforce one-use only */</code>) describe this wipe as
+defense-in-depth against accidentally re-finalizing a consumed buffer so that a
+second call <code>"processes zeroed-out data instead of silently reopening the
+commitment"</code>.</p>
+<p>However, neither <code>crypto_sign_finalize()</code> nor <code>Sign_Finalize()</code> rejects an
+all-zero pre-signature buffer:</p>
+<ol>
+<li><code>Sign_Finalize()</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L260-L274</code>)
+   demasks the zero payload with <code>mask = XOF(sk || 0^256)</code>, deterministically
+   producing one permanent, key-wide <code>(presig_id, salt, alpha1, mseed, ckey)</code>
+   for every consumed buffer (and every never-prepared zero buffer, including
+   buffers zeroed on a failed <code>Sign_Prepare</code> at
+   <code>sign_pre.c:241-243</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L241-L243</code>)).</li>
+<li>For all nine correlated-tree (<code>-ct</code>) parameter sets, <code>parse_ckey()</code>
+   (<code>sign_pre.c:75-82</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L75-L82</code>))
+   recomputes the genuine secret offset <code>delta = DeriveDelta(x)</code> (the first
+   <code>lambda</code> bits of the witness <code>x</code>,
+   <code>blc_ct_common.h:17-25</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/blc/blc_ct_common.h#L17-L25</code>))
+   directly from <code>sk</code>.</li>
+<li><code>SmallGGMTree_ExpandPath()</code>
+   (<code>ggm_tree_small.c:60,222,240</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/ggm_tree/ggm_tree_small.c#L206-L245</code>))
+   expands the correlated tree for that fixed <code>(salt, mseed)</code> and genuine
+   <code>delta</code>, whose two level-0 children satisfy <code>node[3] = node[2] XOR delta</code>,
+   and places the level-0 sibling of <code>i*[e]</code> in <code>path[log2(N) - 1]</code>.</li>
+<li><code>crypto_sign_finalize()</code> returns <code>0</code> with <code>*siglen = MQOM3_SIG_SIZE</code>.
+   Because <code>presig_id</code> is XOF mask output rather than a matching commitment
+   hash, the emitted signature fails verification (<code>-1</code>).</li>
+</ol>
+<p>Across two independent-message consumed-buffer calls under the same key — even
+from two unrelated pre-signatures <code>A</code> and <code>B</code> finalized in separate incidents,
+or from a caller retrying <code>crypto_sign_finalize</code> after a verification failure —
+every repetition <code>e</code> whose challenges <code>i*[e]</code> fall in opposite halves
+(occurring in at least one repetition with probability <code>1 - 2^(-tau)</code> for
+independent challenges) publishes both <code>node[2]</code> and <code>node[3]</code>, so their XOR
+directly reveals <code>DeriveDelta(x)</code> (all <code>lambda</code> bits of <code>x[0..lambda/8 - 1]</code>,
+i.e., <code>128 / 192 / 256</code> bits across Categories 1 / 3 / 5). For
+<code>gf2_shorter_ct</code>, only <code>32 / 48 / 64</code> unknown witness bits remain at Categories
+1 / 3 / 5 (specification §5.3.1, physical p.90, notes that <code>hpXbred</code> solves the
+Category 1 32-bit Boolean residual in <code>0.1s</code> on one CPU core, <code>2^37</code>
+operations; <code>2^60</code> on Category 1 GF(16)). For the nine one-tree (<code>-ot</code>)
+parameter sets, <code>parse_ckey()</code>
+(<code>sign_pre.c:85-90</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L85-L90</code>))
+does not read <code>sk</code>, so no key material is exposed, though
+<code>crypto_sign_finalize()</code> still returns <code>0</code> with a fixed key-wide salt and an
+invalid signature.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>sign_pre.c</code>, <code>sign_pre.h</code>,
+<code>ggm_tree/ggm_tree_small.c</code>, and <code>blc/blc_ct_common.h</code> across all 36 C
+directories, builds unmodified <code>Reference_Implementation</code> binaries for
+<code>mqom3_cat1_gf16_fast_ct</code>, <code>mqom3_cat1_gf2_shorter_ct</code>, and
+<code>mqom3_cat1_gf16_fast_ot</code> in a temporary directory, and verifies:</p>
+<ul>
+<li><strong>Consumed and zero buffers fail open under one fixed key-wide commitment:</strong>
+  on all three parameter sets, re-calling <code>crypto_sign_finalize</code> on consumed
+  buffer <code>A</code>, consumed buffer <code>B</code>, or a never-prepared all-zero buffer returns
+  <code>0</code> with full <code>*siglen == MQOM3_SIG_SIZE</code>, identical key-wide <code>salt</code> across
+  all three calls (distinct under a second key), and <code>crypto_sign_verify == -1</code>.</li>
+<li><strong>Live 128-bit <code>DeriveDelta(x)</code> recovery across independent consumed
+  pre-signatures:</strong> in <code>-ct</code> mode, the level-0 sibling <code>path[log2(N) - 1]</code>
+  matches between consumed <code>A</code> and consumed <code>B</code> if and only if the top bit of
+  the public <code>i*[e]</code> matches, and XORing <code>TOP(s_A, e) ^ TOP(s_B, e)</code> across
+  every opposite-half repetition recovers all 16 bytes (128 bits) of
+  <code>DeriveDelta(x) = x[0..15]</code> byte-exact (<code>7/7</code> opposite-half repetitions on
+  <code>mqom3_cat1_gf16_fast_ct</code> and <code>5/5</code> on <code>mqom3_cat1_gf2_shorter_ct</code>).</li>
+<li><strong>Healthy one-use control:</strong> fresh first finalizations of buffers <code>A</code> and <code>B</code>
+  return <code>0</code>, verify (<code>0</code>), produce distinct salts, and yield <code>0 / tau</code>
+  top-node collisions and <code>0</code> <code>DeriveDelta(x)</code> matches.</li>
+<li><strong>Repaired all-zero guard control:</strong> adding a constant-time all-zero presig
+  check at entry to <code>crypto_sign_finalize()</code> rejects consumed <code>A</code>, consumed <code>B</code>,
+  and never-prepared zero buffers with <code>ret == -1</code> and <code>*siglen == 0</code> while
+  healthy one-use signing continues to verify (<code>0</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation. Under the project's
+<a href="../classification.html">methodology</a>, this finding is distinct from
+<a href="MQOM-2.html">MQOM-2</a> (Informational / Design): <code>MQOM-2</code> requires an external
+signing-RNG repeat outside EUF-CMA where MQOM makes no hedged-signing claim,
+whereas <code>MQOM-8</code> requires no RNG failure, lives in the exported pre-signature C
+API, and directly contradicts the implementation's explicit one-use wipe claim
+at <code>sign_pre.h:128-137</code> and <code>sign_pre.c:421</code> (parallel to <code>FAEST-1</code> at <code>Low</code>).
+It remains <code>Low</code> rather than <code>Medium</code> because callers obeying the single-use
+contract (specification §4.3, physical pp.67–68; <code>sign_pre.h:102-110</code>) never
+pass a consumed or zero buffer to <code>crypto_sign_finalize()</code>, and the emitted
+signatures fail verification.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Fail closed on consumed or zeroed pre-signatures: reject an all-zero <code>presig</code>
+buffer (or all-zero <code>mask_rnd</code> prefix, or an explicit <code>"consumed"</code> sentinel) in
+<code>crypto_sign_finalize()</code> and <code>Sign_Finalize()</code>, returning <code>-1</code> with
+<code>*siglen = 0</code> before calling <code>xof_init</code> or <code>parse_ckey</code>. Update the comment at
+<code>sign_pre.h:128-137</code> to describe the exact failure mode.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_8.py
+</code></pre>
+<p>Requires Python 3, a C compiler, and <code>make</code>. Builds strictly in a temporary
+directory and leaves <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-8
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

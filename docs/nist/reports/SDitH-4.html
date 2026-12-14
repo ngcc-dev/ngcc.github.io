@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-4</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>All 12 parameter sets; the reference tree, and the optimized tree whenever its run-time dispatch does not select AVX2</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Emulated ideal branch trace of honest key generation plus the public key recovers the witness for 9 of 9 keys; no measured channel</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-4</code><br><small>source: <code>nist/SDitH/reproduce_sdith_4.py</code> · SHA-256 <code class="digest">8560d83f<wbr>c2f955de<wbr>db040c98<wbr>006bd7c0<wbr>b29f3ecc<wbr>f9a6fcfd<wbr>2f1f3378<wbr>3013ec88</code></small><br><small>clean-checkout reference builds with an instrumented copy of the division helper, and a GF(2) solve in Python</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>All 12 parameter sets; the Reference_Implementation tree, and the Optimized_Implementation tree whenever its run-time dispatch falls back to the reference division helper (including x86-64 CPUs without AVX2 or without AES-NI/PCLMULQDQ, builds with -DUSE_REFERENCE_CODE_ONLY=ON, and non-x86 targets if ported)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Emulated ideal branch trace of honest key generation plus the public key recovers the witness for 9 of 9 keys; no measured channel</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; optimized-tree signing/verification AVX2 Keccak availability note by Bhabani Sankar Das (@007bsd)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-4</code><br><small>source: <code>nist/SDitH/reproduce_sdith_4.py</code> · SHA-256 <code class="digest">8560d83f<wbr>c2f955de<wbr>db040c98<wbr>006bd7c0<wbr>b29f3ecc<wbr>f9a6fcfd<wbr>2f1f3378<wbr>3013ec88</code></small><br><small>clean-checkout reference builds with an instrumented copy of the division helper, and a GF(2) solve in Python</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sdith-4-low-division-branch-on-witness-positions-determines-the-witness-under-an-ideal-branch-trace">SDitH-4 — Low: Division branch on witness positions determines the witness under an ideal branch trace</h1>
 <h2 id="defect">Defect</h2>
@@ -48,6 +48,27 @@ trace is emulated in software and no timing, cache or power channel was
 measured. The logging changes the compiled code, so the result says nothing
 about a particular compiler's output. The AVX2 helper uses masks and has no
 such branch (source check). Only the <code>*_fast</code> sets were run.</p>
+<p><strong>Optimized-tree signing/verification availability note:</strong> Although
+<code>README.txt:10-12</code> and
+<code>Optimized_Implementation/cat1_fast/CMakeLists.txt:21-27</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/CMakeLists.txt#L21</code>)
+state that <code>Optimized_Implementation</code> binaries run on x86-64 machines without
+AVX2 via <code>__builtin_cpu_supports</code>, only <code>vole_parameters_init_with_variant</code>
+(<code>vole_parameters.c:156-170</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/src/vole_parameters.c#L156</code>))
+performs run-time dispatch;
+<code>lib/sha3/CMakeLists.txt:46-49</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/lib/sha3/CMakeLists.txt#L46</code>)
+unconditionally links
+<code>lib/sha3/avx2/KeccakP-1600-AVX2.s</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/lib/sha3/avx2/KeccakP-1600-AVX2.s#L34</code>)
+(starting with <code>vpxor %ymm0,%ymm0,%ymm0</code> at <code>KeccakP1600_Initialize</code>, byte-identical
+across all 12 <code>Optimized_Implementation</code> directories) whenever <code>X86_LINUX</code> is
+set and <code>USE_REFERENCE_CODE_ONLY</code> is not enabled
+(<a href="https://github.com/ngcc-dev/ngcc-harness/issues/261">ngcc-harness#261</a>).
+Because <code>sdith_keygen</code> does not call SHAKE, key generation in default
+<code>Optimized_Implementation</code> builds on non-AVX2 x86-64 CPUs still falls back to
+and executes <code>div_rem_u32_ct_ref</code> (so those systems remain affected by this
+key-generation finding), while subsequent signing and verification fault with
+<code>SIGILL</code> upon entering AVX2 Keccak (unlike x86-64 CPUs with AVX2 lacking
+AES-NI/PCLMULQDQ, or <code>-DUSE_REFERENCE_CODE_ONLY=ON</code> builds, where the entire
+API runs).</p>
 <p>Use a constant-time division for the witness encoding, as the AVX2 helper
 does.</p>
 <h2 id="reproduction">Reproduction</h2>
