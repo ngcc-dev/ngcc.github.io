@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-17</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-17</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Three C11 alignment-UB sites across all 24 Reference_Implementation and Optimized_Implementation directories: (1) first-party <code>verif_delta0</code> mapping in <code>src/sdith_signature.c</code> (<code>src/ggm.c:124</code>) on all 8 of 12 odd-<code>tau</code> parameter sets; (2) upstream XKCP <code>lib/sha3/opt64/KeccakP-1600-opt64.c</code> (all 12 sets, Reference) and <code>lib/sha3/avx2/KeccakP-1600-times4-SIMD256.c</code> (all 12 sets, Optimized); and (3) first-party AVX2 <code>Optimized_Implementation/*/src/matrix_vector_products_f2_avx2.c</code> (all 12 sets, Optimized only; Reference <code>src/matrix_vector_products_f2.c</code> is unaffected)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Alignment undefined behavior under C11 §6.3.2.3p7 and §6.5.3.2p4 tripping <code>-fsanitize=alignment</code> on honest signing and verification across Categories I, III, and V: <code>verif_delta0</code> at <code>4 mod 8</code> (<code>src/ggm.c:124</code>), split BAVC Keccak absorption at <code>7 mod 8</code> (<code>KeccakP-1600-opt64.c:150,156,160,535</code> even under <code>-DNO_MISALIGNED_ACCESSES</code>, and <code>KeccakP-1600-times4-SIMD256.c:117</code>), and AVX2 consistency-check <code>B_ptr</code> casts at <code>2 mod 8</code> / <code>2 mod 4</code> from row 0 and <code>A_ptr</code> casts from row 1 (<code>matrix_vector_products_f2_avx2.c:145-146,159-160</code>); ordinary x86-64 Release builds (<code>-O3 -DNDEBUG</code> and non-SDitH-9 <code>-Os -DNDEBUG</code>) pass cleanly without faults or wrong output</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; 24-directory audit, B_ptr row-0 misalignment check, Release-build controls, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-17</code><br><small>source: <code>nist/SDitH/reproduce_sdith_17.py</code> · SHA-256 <code class="digest">fc12d2c5<wbr>9d8008b8<wbr>5315e97b<wbr>f854c4b1<wbr>0576cd8b<wbr>b14fcd61<wbr>59df5609<wbr>fa83dcf9</code></small><br><small>24-directory and 12-Optimized-directory source hash check, 12-set odd-tau (8/12) and cchk stride/offset (125/182/239 B, +18/26/34 B) audit, clean-checkout Reference and Optimized halting/recover -fsanitize=alignment checks across all 3 sites (including -DNO_MISALIGNED_ACCESSES and row-0 B_ptr), aligned/memcpy-repaired controls, and ordinary -O3/-Os Release controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-17-informational-misaligned-word-pointer-casts-in-ggm-verification-keccak-absorption-and-avx2-consistency-checks-trip-alignment-ubsan">SDitH-17 — Informational: Misaligned word-pointer casts in GGM verification, Keccak absorption, and AVX2 consistency checks trip alignment UBSan</h1>
+<h2 id="defect">Defect</h2>
+<p>Honest SDitH signing and verification trigger deterministic
+C11 pointer-alignment undefined behavior (C11 §6.3.2.3p7 and §6.5.3.2p4) at
+three distinct sites — two in first-party SDitH <code>src/</code> code and one in upstream
+XKCP <code>lib/sha3/</code> code — across all 24 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories (byte-identical first-party and <code>opt64</code>
+files across all 24 directories, and byte-identical AVX2 files across all 12
+<code>Optimized_Implementation</code> directories):</p>
+<ol>
+<li>
+<p><strong>Odd-<code>tau</code> <code>verif_delta0</code> misalignment (<code>src/sdith_signature.c:528-529, 585-586</code> -&gt; <code>src/ggm.c:124</code>, first-party):</strong>
+   In <code>sdith_verify_tmp_bytes</code> and <code>sdith_verify</code>
+   (<code>src/sdith_signature.c:528-529</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L528</code>)
+   and
+   <code>src/sdith_signature.c:585-586</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L585</code>)),
+   <code>verif_hidden_leaves_idx</code> (<code>4 * tau</code> bytes, aligned to 4 after 32-byte-aligned
+   <code>verif_hash_piop</code> of size <code>32 / 48 / 64</code> bytes) immediately precedes
+   unaligned <code>verif_delta0</code>:
+   <code>c
+   TMP_SPACE_MAP_ALIGNED(uint32_t*, verif_hidden_leaves_idx, 4, par.tau * sizeof(uint32_t));
+   TMP_SPACE_MAP(uint8_t*, verif_delta0, par.delta0_capacity);</code>
+   For all <strong>8 of 12</strong> odd-<code>tau</code> parameter sets (<code>cat1_short</code>, <code>cat3_short</code>,
+   <code>cat5_short</code>, <code>cat3_fast</code>, <code>cat1_short_cipherpow</code>, <code>cat3_short_cipherpow</code>,
+   <code>cat5_short_cipherpow</code>, and <code>cat1_fast_cipherpow</code>; the 4 even-<code>tau</code> sets
+   <code>cat1_fast</code>, <code>cat5_fast</code>, <code>cat3_fast_cipherpow</code>, and <code>cat5_fast_cipherpow</code>
+   are unaffected), <code>verif_delta0</code> lands at <strong><code>4 mod 8</code></strong>. Calling
+   <code>hidden_leaves_indexes2(..., verif_delta0)</code> (<code>src/sdith_signature.c:636</code>)
+   violates SDitH's own documented 8-byte alignment precondition in
+   <code>src/vole_private.h:155-156</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_private.h#L155</code>)
+   (<code>"data must be 8-byte aligned and its size must be a multiple of 8"</code>) and
+   dereferences <code>const uint64_t*</code> at
+   <code>src/ggm.c:124</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/ggm.c#L124</code>)
+   (<code>extract_kappabit_uint_inline</code>) in both Reference and Optimized builds.
+   (By contrast, <code>sdith_sign</code> places <code>delta0</code> after 32-byte-aligned
+   <code>cchk_res_v</code> and places <code>hidden_leaves_idx</code> afterward.)</p>
+</li>
+<li>
+<p><strong>Split BAVC commitment absorption in Keccak (<code>src/vole_expansion.c:434, 493, 512</code> [and prover <code>:176, 220, 238</code>] -&gt; <code>lib/sha3/opt64/KeccakP-1600-opt64.c:150, 156, 160, 535</code> and <code>lib/sha3/avx2/KeccakP-1600-times4-SIMD256.c:117</code>, upstream XKCP):</strong>
+   In BAVC leaf hashing and final commitment hashing
+   (<code>src/vole_expansion.c:434,493,512</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L434</code>)),
+   absorbing the 1-byte <code>HASH_BAVC_PREFIX</code> leaves the sponge queue at offset
+   <code>1 mod 8</code>. Subsequent <code>32 / 48 / 64</code>-byte leaf commitments (and the
+   <code>2 * tau * lambda_bytes</code> <code>subhashes</code> buffer following <code>global_salt</code>) split
+   across the <code>168</code>-byte (SHAKE128) or <code>136</code>-byte (SHAKE256) rate boundary,
+   advancing <code>curData</code> to <strong><code>7 mod 8</code></strong> before entering whole-lane XOR loops:
+   - In Reference (<code>opt64</code>), <code>KeccakP1600_AddLanes</code> casts <code>data</code> to <code>uint64_t*</code>
+     at
+     <code>lib/sha3/opt64/KeccakP-1600-opt64.c:150,156,160</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/lib/sha3/opt64/KeccakP-1600-opt64.c#L150</code>)
+     (<code>:156</code> on Category I, <code>:150</code> on Category V, and <code>:160</code> on Category III
+     once <code>verif_delta0</code> is aligned).
+   - Even compiling Reference with <strong><code>-DNO_MISALIGNED_ACCESSES</code></strong> — which guards
+     <code>KeccakP1600_AddLanes</code> — still trips
+     <code>lib/sha3/opt64/KeccakP-1600-opt64.c:535</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/lib/sha3/opt64/KeccakP-1600-opt64.c#L535</code>)
+     (<code>addInput(A, inDataAsLanes, laneCount)</code> in <code>KeccakF1600_FastLoop_Absorb</code>)
+     on <code>subhashes</code> because <code>KeccakF1600_FastLoop_Absorb</code> is enabled
+     unconditionally by
+     <code>lib/sha3/opt64/KeccakP-1600-SnP.h:30</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/lib/sha3/opt64/KeccakP-1600-SnP.h#L30</code>)
+     and omits any <code>NO_MISALIGNED_ACCESSES</code> guard.
+   - In Optimized (<code>avx2</code>), <code>KeccakP1600times4_AddBytes</code> copies the initial 7
+     bytes with <code>memcpy</code>, advances <code>curData</code> to <code>7 mod 8</code>, and loads
+     <code>*((const uint64_t*)curData)</code> at
+     <code>lib/sha3/avx2/KeccakP-1600-times4-SIMD256.c:117</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/lib/sha3/avx2/KeccakP-1600-times4-SIMD256.c#L117</code>).</p>
+</li>
+<li>
+<p><strong>Optimized consistency-matrix row and tail casts (<code>Optimized_Implementation/*/src/matrix_vector_products_f2_avx2.c:145-146, 159-160</code>, first-party AVX2 only):</strong>
+   <code>prover_vole_consistency_check</code>
+   (<code>src/vole_expansion.c:813</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L813</code>))
+   calls <code>matrix_vector_product_f2(cchk_nrows, cchk_ncols, chk_u, chk_matrix, uu + cchk_nrows_bytes)</code>
+   with <code>cchk</code> dimensions <code>144 x 1000</code> (Category I), <code>208 x 1456</code> (Category III),
+   and <code>272 x 1912</code> (Category V). In
+   <code>matrix_vector_products_f2_avx2.c:145-146,159-160</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/src/matrix_vector_products_f2_avx2.c#L145</code>),
+   the 256-bit and 128-bit loops use unaligned intrinsics (<code>_mm256_loadu_si256</code>,
+   <code>_mm_loadu_si128</code>), but the 64-bit and 32-bit tail loops dereference
+   <code>*(const uint64_t*)A_ptr</code>, <code>*(const uint64_t*)B_ptr</code>,
+   <code>*(const uint32_t*)A_ptr</code>, and <code>*(const uint32_t*)B_ptr</code> directly:
+   - Row strides are <code>125 / 182 / 239</code> bytes (<code>5 / 6 / 7 mod 8</code> and
+     <code>1 / 2 / 3 mod 4</code>), misaligning <code>A_ptr</code> from row <code>1</code> onward.
+   - Because <code>uu</code> is 32-byte aligned and <code>cchk_nrows_bytes = (lambda + 16) / 8</code>
+     is <code>18 / 26 / 34</code> bytes, <strong><code>B_ptr = uu + cchk_nrows_bytes + (used_bits &gt;&gt; 3)</code></strong>
+     is misaligned at <strong><code>2 mod 8</code> and <code>2 mod 4</code> on every row starting at row <code>0</code></strong>.
+   - Consequently, halting <code>-fsanitize=alignment</code> traps immediately on row <code>0</code>
+     at <code>:146</code> (<code>const uint64_t</code>, <code>2 mod 8</code>) on Categories I and V (<code>n_64 = 1</code>)
+     and at <code>:160</code> (<code>const uint32_t</code>, <code>2 mod 4</code>) on Category III (<code>n_64 = 0</code>),
+     while recover mode hits <code>:145, :146, :159, :160</code> on Categories I and V and
+     <code>:159, :160</code> on Category III. The portable Reference implementation
+     (<code>src/matrix_vector_products_f2.c</code>) reads byte-wise and is unaffected.</p>
+</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_17.py</code> pins the SHA-256 digests of all 7 shared files across
+all 24 directories and both AVX2 files across all 12 <code>Optimized_Implementation</code>
+directories, parses all 12 parameter sets from
+<code>src/sdith_signature_parameters.c</code> (confirming <code>8/12</code> odd-<code>tau</code>, <code>4/12</code>
+even-<code>tau</code>, <code>cchk</code> strides <code>125 / 182 / 239</code> bytes, <code>cchk_nrows_bytes</code>
+<code>18 / 26 / 34</code> bytes, and <code>n_64 = 1 / 0 / 1</code>), compiles clean-checkout Reference
+and Optimized builds in a temporary directory with <code>-fsanitize=alignment</code>
+(halting and recover modes) and Release flags (<code>-O3 -DNDEBUG</code>, <code>-Os -DNDEBUG</code>),
+and confirms:</p>
+<ul>
+<li><strong>Site 1 (<code>verif_delta0</code> -&gt; <code>src/ggm.c:124</code>):</strong></li>
+<li>Halting <code>sdith_verify</code> on honest <code>cat3_fast</code> signatures traps immediately at
+    <code>ggm.c:124</code> (<code>const uint64_t</code>, <code>4 mod 8</code>) in both Reference and Optimized.</li>
+<li>Even-<code>tau</code> control: <code>cat1_fast</code> (<code>tau = 18</code>) under recover-mode UBSan has
+    <strong>zero</strong> <code>ggm.c</code> diagnostics (<code>verify = 1</code>).</li>
+<li>Patched control: changing <code>verif_delta0</code> to 8-byte aligned
+    (<code>COMP_SPACE_MAP_ALIGNED</code> / <code>TMP_SPACE_MAP_ALIGNED(..., 8, ...)</code>) clears
+    <code>ggm.c:124</code> cleanly and advances verification to Site 2
+    (<code>KeccakP-1600-opt64.c:160</code> in Reference, <code>KeccakP-1600-times4-SIMD256.c:117</code>
+    in Optimized).</li>
+<li><strong>Site 2 (Keccak split BAVC absorption):</strong></li>
+<li>Reference halting <code>sdith_verify</code> traps at <code>KeccakP-1600-opt64.c:156</code>
+    (Category I), <code>:150</code> (Category V), and <code>:160</code> (Category III after aligning
+    <code>verif_delta0</code>), all at <code>7 mod 8</code>.</li>
+<li>Compiling Reference with <code>-DNO_MISALIGNED_ACCESSES</code> bypasses
+    <code>:150/:156/:160</code> yet still traps at <code>KeccakP-1600-opt64.c:535</code> (<code>7 mod 8</code>)
+    on both <code>cat1_fast</code> and <code>cat5_fast</code>.</li>
+<li>Optimized halting <code>sdith_verify</code> traps at
+    <code>KeccakP-1600-times4-SIMD256.c:117</code> (<code>7 mod 8</code>) on <code>cat1_fast</code> and
+    <code>cat5_fast</code> (and on <code>cat3_fast</code> after aligning <code>verif_delta0</code>).</li>
+<li><code>memcpy</code>-repaired Reference control (aligning <code>verif_delta0</code> and using
+    <code>NO_MISALIGNED_ACCESSES</code> plus a <code>memcpy</code> lane staging buffer in
+    <code>KeccakF1600_FastLoop_Absorb</code>) passes halting <code>-fsanitize=alignment</code> with
+    zero errors across signing (<code>cat1_fast</code>, <code>cat3_fast</code>, <code>cat5_fast</code>) and
+    verification (<code>cat3_fast</code>, <code>cat5_fast</code>, <code>verify = 1</code>), also confirming that
+    Reference <code>src/matrix_vector_products_f2.c</code> is clean.</li>
+<li><strong>Site 3 (<code>Optimized</code> <code>matrix_vector_products_f2_avx2.c</code>):</strong></li>
+<li>Halting <code>sdith_sign</code> (with <code>KeccakP-1600-times4-SIMD256.c:117</code> repaired via
+    <code>memcpy</code> so execution reaches the consistency check) traps on row <code>0</code> at
+    <code>matrix_vector_products_f2_avx2.c:146</code> (<code>2 mod 8</code>) on <code>cat1_fast</code> and
+    <code>cat5_fast</code>, and at <code>:160</code> (<code>2 mod 4</code>) on <code>cat3_fast</code>.</li>
+<li>Recover-mode <code>sdith_sign</code> on unmodified Optimized reports all four lines
+    <code>:145, :146, :159, :160</code> on <code>cat1_fast</code> and <code>cat5_fast</code>, and <code>:159, :160</code>
+    on <code>cat3_fast</code> (<code>n_64 == 0</code>).</li>
+<li>Patched Optimized control (aligning <code>verif_delta0</code> and replacing the cast
+    loads in <code>KeccakP-1600-times4-SIMD256.c</code> and
+    <code>matrix_vector_products_f2_avx2.c</code> with <code>memcpy</code>) passes full halting
+    <code>sdith_keygen</code> + <code>sdith_sign</code> + <code>sdith_verify</code> (<code>verify = 1</code>) with zero
+    alignment UBSan errors across <code>cat1_fast</code>, <code>cat3_fast</code>, and <code>cat5_fast</code>.</li>
+<li><strong>Ordinary Release-build controls (<code>-O3 -DNDEBUG</code>, <code>-Os -DNDEBUG</code>):</strong>
+  unmodified x86-64 builds pass full keygen/sign/verify (<code>verify = 1</code>) across
+  <code>Reference</code> <code>-O3</code> (<code>cat1_fast</code>, <code>cat3_fast</code>, <code>cat5_fast</code>), <code>Reference</code> <code>-Os</code>
+  (<code>cat3_fast</code>, <code>cat5_fast</code>), and <code>Optimized</code> <code>-O3</code> and <code>-Os</code> (<code>cat1_fast</code>,
+  <code>cat3_fast</code>, <code>cat5_fast</code>). (Under GCC <code>-Os -DNDEBUG</code>, <code>Reference</code> <code>cat1_fast</code>
+  crashes separately due to <a href="SDitH-9.html">SDitH-9</a>'s portable <code>GF(2^128)</code>
+  <code>__uint128_t</code> alignment bug in <code>src/piop_circuit.c</code>.)</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation (matching the precedent of
+<a href="SQIsign-10.html">SQIsign-10</a>):</p>
+<ul>
+<li>All three sites are deterministic C11 alignment UB on honest inputs, but
+  ordinary x86-64 Release builds (<code>-O3 -DNDEBUG</code>, and <code>-Os -DNDEBUG</code> outside the
+  separate Category-I <code>gf128</code>/<code>piop_circuit.c</code> defect tracked in
+  <a href="SDitH-9.html">SDitH-9</a>) pass cleanly without faults or wrong output.</li>
+<li>Site 3 (<code>matrix_vector_products_f2_avx2.c</code>) is compiled only for x86-64 AVX2,
+  where hardware permits unaligned scalar 32- and 64-bit loads. Sites 1 and 2
+  trap in our tests only under <code>-fsanitize=alignment</code>; a hardware <code>SIGBUS</code>
+  fault would require a strict-alignment target outside tested x86-64 builds.</li>
+</ul>
+<p><strong>Remediation:</strong></p>
+<ol>
+<li>Align <code>verif_delta0</code> to 8 bytes via <code>COMP_SPACE_MAP_ALIGNED</code> and
+   <code>TMP_SPACE_MAP_ALIGNED</code> at <code>src/sdith_signature.c:529, 586</code> (matching
+   <code>src/vole_private.h:155-156</code>).</li>
+<li>Replace the four scalar pointer-cast loads at
+   <code>src/matrix_vector_products_f2_avx2.c:145-146, 159-160</code> with <code>memcpy</code> into
+   local <code>uint64_t</code> / <code>uint32_t</code> variables (compilers lower fixed-size <code>memcpy</code>
+   to single x86-64 loads with zero overhead).</li>
+<li>In upstream XKCP <code>lib/sha3/opt64/KeccakP-1600-opt64.c</code> (both
+   <code>KeccakP1600_AddLanes</code> and <code>KeccakF1600_FastLoop_Absorb</code>) and
+   <code>lib/sha3/avx2/KeccakP-1600-times4-SIMD256.c:117,197</code>, load unaligned input
+   lanes via <code>memcpy</code> (or disable <code>KeccakF1600_FastLoop_supported</code> when
+   <code>NO_MISALIGNED_ACCESSES</code> is active).</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_17.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-17
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-12</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-12</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Streaming verification contexts (<code>OT_stream_verify_ctx_t</code> and <code>CT_stream_verify_ctx_t</code>) across all 18 parameter sets and all 36 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories (byte-identical per variant) under default AVX-512 builds (<code>KECCAK_PLATFORM=avx512</code>, <code>_Alignof == 64</code>); hardware <code>SIGSEGV</code> crashes trigger on <code>mqom3_cat5_gf16_short_ot</code> (default native AVX-512 on Intel AVX-512 and AMD Zen 4 GCC 15.2) and <code>mqom3_cat5_gf16_fast_ot</code> (<code>-mprefer-vector-width=256</code> / Intel AVX-512), while UBSan catches the 64-byte alignment UB on both OT and CT AVX-512 builds; non-AVX-512 builds (<code>avx2</code>, <code>opt64</code>, <code>aarch64</code>, <code>armv7m</code>, <code>arm32_neon</code>, <code>plain32</code>, all <code>_Alignof == 8</code>) and other <code>mqom_malloc</code> sites are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Unauthenticated denial-of-service crash on AVX-512 streaming verifiers: a 100-byte publicly crafted header (<code>sig_id</code>, zero <code>salt</code>, valid grinding <code>nonce</code>, zero <code>pk</code>, no secret key, no signature body) terminates unmodified <code>OT_StreamedVerify_Update</code> with <code>SIGSEGV</code> on <code>mqom3_cat5_gf16_short_ot</code> even under stock unhooked glibc <code>malloc</code> whenever the context lands at <code>16</code> or <code>48 mod 64</code> (and identically on <code>mqom3_cat5_gf16_fast_ot</code> under <code>-mprefer-vector-width=256</code>); no memory corruption or key disclosure was shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent AVX-512/AVX2/CT scope audit, natural-allocator and residue-matrix verification, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-12</code><br><small>source: <code>nist/MQOM/reproduce_mqom_12.py</code> · SHA-256 <code class="digest">45a0ca75<wbr>483f625f<wbr>55052201<wbr>c4d75ba7<wbr>bbcd2974<wbr>6750b97d<wbr>719d5cf1<wbr>aa22cbff</code></small><br><small>36-directory SHA-256 source and Makefile pin, complete mqom_malloc/mqom_calloc site audit, 18-set AVX-512 layout audit (including all 10 SeedExpand_cache* variants), mandatory objdump vmovdqa disassembly check, and clean-checkout builds of cat5_gf16_short_ot, cat5_gf16_fast_ot (-mprefer-vector-width=256), and cat5_gf16_fast_ct confirming natural glibc SIGSEGV and controlled mod-64 residue crashes (16/48) on a 100-byte public header, failing-nonce control, UBSan traps on OT (line 154) and CT (line 135), clean AVX2 controls (_Alignof == 8), and posix_memalign repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-12-low-avx-512-streaming-verifier-allocates-64-byte-aligned-context-via-malloc-and-crashes-on-a-public-header">MQOM-12 — Low: AVX-512 streaming verifier allocates 64-byte-aligned context via malloc and crashes on a public header</h1>
+<h2 id="defect">Defect</h2>
+<p>Across all 36 submitted C directories (18 <code>Reference_Implementation</code> and 18
+<code>Optimized_Implementation</code>, byte-identical per variant), the default <code>Makefile</code>
+enables <code>-march=native</code>
+(<code>Makefile:35-51</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/Makefile#L35-L51</code>))
+and auto-selects <code>KECCAK_PLATFORM=avx512</code> on any x86-64 host advertising
+AVX-512F and AVX-512VL
+(<code>Makefile:744-799</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/Makefile#L744-L799</code>)).
+In that backend, XKCP declares 64-byte state alignment at
+<code>sha3/avx512/KeccakP-1600-SnP.h:34</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/sha3/avx512/KeccakP-1600-SnP.h#L34</code>)
+(<code>#define KeccakP1600_stateAlignment 64</code>), which propagates upward through the
+struct hierarchy:</p>
+<ol>
+<li><code>sha3/KeccakSponge.h:27-33,65</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/sha3/KeccakSponge.h#L27-L33</code>)
+   applies <code>ALIGN(KeccakP1600_stateAlignment)</code> (<code>__attribute__((aligned(64)))</code>)
+   to <code>KeccakWidth1600_SpongeInstance</code>.</li>
+<li><code>sha3/KeccakHash.h:36-40</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/sha3/KeccakHash.h#L36-L40</code>)
+   and
+   <code>xof.h:437-440</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/xof.h#L437-L440</code>)
+   embed <code>KeccakWidth1600_SpongeInstance</code> inside <code>Keccak_HashInstance</code> and
+   <code>xof_context</code>.</li>
+<li><code>verify_stream_ot.h:55-88</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/verify_stream_ot.h#L55-L88</code>)
+   and
+   <code>verify_stream_ct.h:30-59</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_fast_ct/verify_stream_ct.h#L30-L59</code>)
+   embed <code>xof_context com2_ctx</code> and <code>xof_context presigid_ctx</code> directly inside
+   <code>OT_stream_verify_ctx_t</code> and <code>CT_stream_verify_ctx_t</code>, giving both structs
+   <code>_Alignof == 64</code> across all 18 AVX-512 parameter sets.</li>
+</ol>
+<p>Both streaming verifier initializers nevertheless allocate their over-aligned
+context using <code>mqom_malloc</code>, which wraps standard <code>malloc</code> (only 16-byte
+aligned on x86-64 glibc;
+<code>common.h:123-124,211,222</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/common.h#L123-L124</code>)),
+followed by <code>memset(ctx, 0, sizeof(*ctx))</code> (fused to <code>calloc</code> by GCC <code>-O3</code>):</p>
+<ul>
+<li><code>OT_StreamedVerify_Init</code> at
+  <code>verify_stream_ot.c:148-154</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/verify_stream_ot.c#L148-L154</code>):
+  <code>c
+  ctx = mqom_malloc(sizeof(OT_stream_verify_ctx_t));
+  if (ctx == NULL) {
+      return NULL;
+  }
+  memset(ctx, 0, sizeof(*ctx));</code></li>
+<li><code>CT_StreamedVerify_Init</code> at
+  <code>verify_stream_ct.c:129-135</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_fast_ct/verify_stream_ct.c#L129-L135</code>):
+  <code>c
+  ctx = mqom_malloc(sizeof(CT_stream_verify_ctx_t));
+  if (ctx == NULL) {
+      return NULL;
+  }
+  memset(ctx, 0, sizeof(*ctx));</code></li>
+</ul>
+<p>Whenever <code>malloc</code>/<code>calloc</code> returns a pointer with <code>(uintptr_t)ctx % 64</code> in
+<code>{16, 32, 48}</code> (three-quarters of possible 16-byte-aligned heap addresses),
+every typed dereference of <code>ctx</code> violates C11 over-aligned object alignment.</p>
+<p>In <code>mqom3_cat5_gf16_short_ot</code> (<code>TAU = 25</code>) and <code>mqom3_cat5_gf16_fast_ot</code>
+(<code>TAU = 36</code>), the field <code>i_star</code> lies at <code>offsetof(OT_stream_verify_ctx_t,
+i_star) == 0x160</code> (<code>352</code> bytes, which is <code>0 mod 32</code> and <code>32 mod 64</code>). When GCC
+auto-vectorizes the header post-processing loop in <code>process_header</code> at
+<code>verify_stream_ot.c:48-50</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/verify_stream_ot.c#L48-L50</code>):</p>
+<pre><code class="language-c">for (e = 0; e &lt; MQOM3_PARAM_TAU; e++) {
+    ctx-&gt;hidden_leaf_idxs[e] = (uint32_t)(MQOM3_PARAM_TAU * (uint32_t)ctx-&gt;i_star[e] + e);
+}
+</code></pre>
+<p>the compiler trusts <code>_Alignof(OT_stream_verify_ctx_t) == 64</code> and concludes that
+<code>&amp;ctx-&gt;i_star[0]</code> (<code>ctx + 0x160</code>) is 32-byte aligned, emitting an aligned
+256-bit vector load <code>vmovdqa 0x160(...), %ymm*</code>:</p>
+<ul>
+<li>On <code>mqom3_cat5_gf16_short_ot</code> (<code>TAU = 25</code>), default native AVX-512 (<code>make</code>)
+  emits aligned <code>vmovdqa 0x160(...), %ymm*</code> on both Intel AVX-512 and AMD Zen 4
+  (GCC 15.2). Because <code>0x160 % 32 == 0</code>, any heap placement with <code>ctx % 64</code> in
+  <code>{16, 48}</code> places <code>ctx + 0x160</code> at <code>16 mod 32</code> and triggers an immediate
+  hardware <code>#GP</code> / <code>SIGSEGV</code> as soon as a 100-byte header passes
+  <code>DeriveChallenge</code>.</li>
+<li>On <code>mqom3_cat5_gf16_fast_ot</code> (<code>TAU = 36</code>), <code>-mprefer-vector-width=256</code> (the
+  default on Intel AVX-512 targets such as <code>-march=skylake-avx512</code>) emits the
+  same aligned <code>vmovdqa 0x160(...), %ymm*</code> and crashes identically with
+  <code>SIGSEGV</code>. Under AMD Zen 4 <code>-march=native</code> (<code>-mprefer-vector-width=none</code>),
+  GCC 15.2 widens the load to a 512-bit <code>vmovdqu16 0x160(...), %zmm*</code> because
+  <code>0x160</code> is <code>32 mod 64</code> rather than <code>0 mod 64</code>; that build avoids the hardware
+  fault but still exhibits C11 alignment UB (trapped by UBSan).</li>
+</ul>
+<p>No other <code>mqom_malloc</code>-allocated MQOM struct exceeds 16-byte alignment, and all
+six non-AVX-512 Keccak backends
+(<code>sha3/avx2/KeccakP-1600-SnP.h:34</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/sha3/avx2/KeccakP-1600-SnP.h#L34</code>),
+<code>sha3/opt64/KeccakP-1600-SnP.h:77</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/sha3/opt64/KeccakP-1600-SnP.h#L77</code>),
+<code>aarch64</code>, <code>armv7m</code>, <code>arm32_neon</code>, and <code>plain32</code>) define
+<code>KeccakP1600_stateAlignment 8</code>, giving <code>_Alignof == 8</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins 12 shared source/header files by SHA-256 and
+pins all 36 <code>Makefile</code>s across all 36 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories (exact variant line 1 plus SHA-256 of
+the shared body from line 2 onward), pins all 12 allocation-bearing files by
+SHA-256 across all 36 directories and checks all 32 exact <code>mqom_malloc</code> and
+<code>mqom_calloc</code> call sites in every directory, probes all 18
+AVX-512 parameter-set struct layouts, compiles unmodified targets in a
+temporary directory via <code>make</code> with explicit <code>CC=gcc</code>, requires <code>objdump</code> and
+a 64-bit Linux glibc host, and PASS-gates every claim:</p>
+<ul>
+<li><strong>18-set layout and complete heap-allocation audit:</strong> all 18 AVX-512
+  parameter sets (9 OT and 9 CT) have <code>_Alignof(stream_verify_ctx_t) == 64</code>,
+  while every other non-byte-buffer type allocated via <code>mqom_malloc</code> or
+  <code>mqom_calloc</code> (<code>blc_key_t</code>, <code>piop_cache</code>, <code>field_ext_elt</code>, and all ten
+  <code>SeedExpand_cache*</code> variants across <code>seed_expand.h</code>) has alignment <code>&lt;= 16</code>.
+  Both <code>cat5_gf16_short_ot</code> (<code>TAU = 25</code>) and <code>cat5_gf16_fast_ot</code> (<code>TAU = 36</code>)
+  have <code>offsetof(OT_stream_verify_ctx_t, i_star) == 0x160</code> and a <code>100</code>-byte
+  header (<code>64</code>-byte <code>sig_id</code> + <code>32</code>-byte <code>salt</code> + <code>4</code>-byte <code>nonce</code>). Mandatory
+  <code>objdump</code> disassembly PASS-gates aligned <code>vmovdqa 0x160(...), %ymm*</code> in
+  <code>verify_stream_ot.o</code> for both default native <code>cat5_gf16_short_ot</code> and
+  <code>-mprefer-vector-width=256</code> <code>cat5_gf16_fast_ot</code>.</li>
+<li><strong>Natural unhooked glibc <code>malloc</code> crash (<code>cat5_gf16_short_ot</code>, default native
+  AVX-512):</strong> feeding a 100-byte publicly crafted header (<code>sig_id[i] = 0x40 + i</code>,
+  zero <code>salt</code>, zero <code>pk</code>, grinding <code>nonce = 2337</code> = <code>21 09 00 00</code>, no secret
+  key, no signature body) to unmodified <code>OT_StreamedVerify_Update</code> across
+  prealloc sizes <code>[0, 16, 32, 48, 64]</code> PASS-gates all four mod-64 residues
+  <code>{0, 16, 32, 48}</code> on 64-bit glibc: crashing with <code>SIGSEGV</code> (<code>rc = -11</code>) on
+  both <code>16</code> and <code>48 mod 64</code> (<code>pre = 0</code> at <code>16</code>, <code>pre = 16</code> at <code>48</code>, and
+  <code>pre = 48</code> at <code>16</code> on the test host) and returning <code>0</code> on both <code>0</code> and
+  <code>32 mod 64</code> (<code>pre = 32</code> at <code>0</code> and <code>pre = 64</code> at <code>32</code>).</li>
+<li><strong>Controlled <code>--wrap=malloc/calloc/free</code> residue matrix:</strong> on both unmodified
+  <code>cat5_gf16_short_ot</code> (native AVX-512, <code>nonce = 2337</code>) and unmodified
+  <code>cat5_gf16_fast_ot</code> (<code>-mprefer-vector-width=256</code>, <code>nonce = 1334</code> =
+  <code>36 05 00 00</code>), <code>aligned64 -&gt; 0</code>, <code>0 -&gt; 0</code>, <code>16 -&gt; SIGSEGV (-11)</code>, <code>32 -&gt; 0</code>,
+  and <code>48 -&gt; SIGSEGV (-11)</code>.</li>
+<li><strong>Failing-nonce control (<code>nonce = 0</code>):</strong> on <code>cat5_gf16_short_ot</code> at <code>res = 16</code>
+  and <code>res = 48</code>, <code>OT_StreamedVerify_Update</code> returns <code>-1</code> cleanly without
+  crashing because <code>DeriveChallenge</code> rejects before the vectorized loop.</li>
+<li><strong>UBSan confirmation on both OT and CT (<code>-fsanitize=alignment
+  -fno-sanitize-recover=alignment</code>):</strong> AVX-512 <code>cat5_gf16_short_ot</code> and
+  <code>cat5_gf16_fast_ct</code> pass cleanly at <code>aligned64</code> and <code>0</code> and trap at <code>16</code>,
+  <code>32</code>, and <code>48</code> with <code>requires 64 byte alignment</code> at
+  <code>verify_stream_ot.c:154</code> (OT) and <code>verify_stream_ct.c:135</code> (CT). CT emits no
+  aligned YMM/ZMM loads on <code>ctx</code>, so no hardware fault was observed on CT.</li>
+<li><strong>AVX2 control (<code>FORCE_PLATFORM_AVX2=1</code> on <code>cat5_gf16_short_ot</code>):</strong>
+  <code>_Alignof == 8</code>, passing both Release and UBSan cleanly (<code>ret = 0</code>) at all 5
+  placements (<code>aligned64</code>, <code>0</code>, <code>16</code>, <code>32</code>, <code>48</code>).</li>
+<li><strong>Repaired allocator control:</strong> replacing <code>mqom_malloc</code> for <code>ctx</code> with
+  <code>posix_memalign(&amp;raw_ctx, align, sizeof(*ctx))</code> in a temporary copy of
+  <code>OT_StreamedVerify_Init</code> and <code>CT_StreamedVerify_Init</code> produces <code>mod 64 = 0</code>
+  and passes both Release and UBSan cleanly (<code>ret = 0</code>) across all prealloc
+  sizes <code>[0, 16, 32, 48, 64]</code> on <code>cat5_gf16_short_ot</code> (<code>nonce = 2337</code>) and
+  <code>cat5_gf16_fast_ct</code> (<code>nonce = 611</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation. Under the public harness methodology, an
+unauthenticated memory-safety crash reachable through the submitted streaming
+verification API on default AVX-512 builds with a publicly crafted 100-byte
+header is rated <code>Low</code> (comparable to <a href="MQOM-9.html">MQOM-9</a> for <code>RIJNDAEL_EXTERNAL</code>
+memory-safety crashes). Only <code>StreamedVerify</code> (<code>OT_StreamedVerify_Init</code> and
+<code>CT_StreamedVerify_Init</code>) is affected; one-shot <code>crypto_sign_verify</code> /
+<code>crypto_sign_open</code> and <code>Verify_memopt</code> do not heap-allocate a <code>xof_context</code>-
+bearing struct via <code>mqom_malloc</code>. Non-AVX-512 builds (<code>avx2</code>, <code>opt64</code>, ARM) set
+<code>KeccakP1600_stateAlignment = 8</code> and are unaffected. No forgery, secret-key
+recovery, or heap memory disclosure follows from the misaligned load.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Allocate over-aligned streaming verifier contexts using an alignment-aware
+allocator helper (for example, <code>mqom_aligned_malloc(align, size)</code> /
+<code>mqom_aligned_free(ptr, size)</code> backed by <code>posix_memalign</code>, C11 <code>aligned_alloc</code>,
+<code>_aligned_malloc</code> on Windows, and <code>OQS_MEM_aligned_alloc</code> /
+<code>OQS_MEM_aligned_secure_free</code> for libOQS, while preserving <code>MQOM_ALLOC_PROBE_ACTIVE</code>
+bookkeeping when enabled):</p>
+<pre><code class="language-c">void *raw_ctx = NULL;
+size_t align = _Alignof(*ctx) &lt; sizeof(void *) ? sizeof(void *) : _Alignof(*ctx);
+if (posix_memalign(&amp;raw_ctx, align, sizeof(*ctx)) != 0) {
+    return NULL;
+}
+ctx = raw_ctx;
+memset(ctx, 0, sizeof(*ctx));
+</code></pre>
+<p>Apply the same aligned allocation in both <code>OT_StreamedVerify_Init</code>
+(<code>verify_stream_ot.c:148-152</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/verify_stream_ot.c#L148-L152</code>))
+and <code>CT_StreamedVerify_Init</code>
+(<code>verify_stream_ct.c:129-133</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_fast_ct/verify_stream_ct.c#L129-L133</code>)),
+and pair with a matching aligned free in <code>OT_StreamedVerify_Clean</code>
+(<code>verify_stream_ot.c:309</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_short_ot/verify_stream_ot.c#L309</code>))
+and <code>CT_StreamedVerify_Clean</code>
+(<code>verify_stream_ct.c:260</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat5_gf16_fast_ct/verify_stream_ct.c#L260</code>)).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_12.py
+</code></pre>
+<p>Requires Python 3, GCC, <code>make</code>, <code>objdump</code>, linker <code>--wrap</code>, alignment UBSan
+(<code>-fsanitize=alignment</code>), and a 64-bit Linux glibc host with AVX-512F and
+AVX-512VL (exits with status <code>77</code> / <code>SKIP</code> if any host or toolchain prerequisite
+is absent). Builds strictly in a temporary directory and leaves <code>submission/</code>
+untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-12
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

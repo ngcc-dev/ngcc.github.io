@@ -62,11 +62,10 @@ uninitialized stack memory.</p>
     return rc;
 }
 </code></pre>
-<p>When an integrator links a fallible <code>int randombytes</code> implementation (for
-example wrapping <code>getrandom</code>, <code>BCryptGenRandom</code>, or an HSM/DRBG health check, as
-needed because SNOVA ships no OS CSPRNG; see <a href="SNOVA-18.html">SNOVA-18</a>), two
-failure modes occur depending on how the failing provider handles its output
-buffer:</p>
+<p>When an integrator supplies a fallible <code>int randombytes</code> implementation for a
+non-KAT build (for example wrapping <code>getrandom</code>, <code>BCryptGenRandom</code>, or an
+HSM/DRBG health check), two failure modes occur depending on how the failing
+provider handles its output buffer:</p>
 <ul>
 <li><strong>Zero-filling failure (<code>memset(x, 0, xlen); return -1;</code>):</strong>
   <code>crypto_sign_keypair</code> returns <code>0</code> and derives the fixed all-zero-seed keypair;
