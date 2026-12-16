@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-10</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-10</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve Reference_Implementation parameter sets (faest_impl.c:381,456 and faest_aes_128.c / faest_aes_192.c / faest_aes_256.c:1203,1257, plus unwiped bavc_clear and vole.c heap buffers); AVX2 and AArch64 stack/heap residue is tracked in FAEST-8</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Heap-residue witness: after crypto_sign returns, reclaimed heap chunks retain the raw OWF key or w XOR owf_output in the freed AES prover buffer in (no signature required) and the freed VOLE mask u (XORed with public sig.d to recover the extended witness and invert the AES key schedule to the signing key); exploitation requires an in-process heap-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-10</code><br><small>source: <code>nist/FAEST/reproduce_faest_10.py</code> · SHA-256 <code class="digest">726f1369<wbr>a781fb58<wbr>aa08752d<wbr>7f8ab7d7<wbr>a31c0121<wbr>38ec880b<wbr>a3a7beb0<wbr>4668fb78</code></small><br><small>12-directory Reference source pin (faest_impl.c, faest_aes_128/192/256.c, bavc.c, vole.c) and live glibc heap-residue witnesses across faest_128s, faest_em_128s, faest_128f, and faest_256s recovering raw OWF key/w XOR owf_output from freed in and witness/AES-128 key from freed u XOR sig.d with fresh-message forgery and faest_explicit_bzero controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-10-low-reference-signing-leaves-the-vole-mask-and-aes-prover-key-buffer-unwiped-on-the-heap">FAEST-10 — Low: Reference signing leaves the VOLE mask and AES prover key buffer unwiped on the heap</h1>
+<h2 id="defect">Defect</h2>
+<p>Although <code>Reference_Implementation</code> explicitly wipes the stack-allocated
+<code>unpacked_sk</code> structure via <code>faest_*_clear_unpacked_private_key</code> -&gt;
+<code>faest_explicit_bzero</code>
+(<code>faest_128s.c:102,153-155</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/faest_128s.c#L102</code>)),
+signing allocates multiple heap buffers containing secret key material,
+extended-witness masks, and per-signature VOLE/BAVC seeds and releases every
+one of them with plain <code>free</code> without zeroization. Two independent heap paths
+directly expose the long-term signing key after <code>crypto_sign</code> returns:</p>
+<ol>
+<li>
+<p><strong>Direct secret-key path — AES prover buffer <code>in</code> (all 12 parameter sets, no
+   signature bytes required).</strong> Inside <code>aes_SSS_constraints_prover</code>
+   (<code>faest_aes_128.c:1203-1258</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/faest_aes_128.c#L1203</code>),
+   identical in <code>faest_aes_192.c:1203-1258</code> and <code>faest_aes_256.c:1203-1258</code>),
+   <code>in = malloc((beta + FAEST_SSS_R + 2) * blocksize / 8)</code> is laid out with
+   <code>out = &amp;in[blocksize / 8]</code> and <code>rkeys = &amp;in[(beta + 1) * blocksize / 8]</code>,
+   then freed at line 1257 without wiping:
+   - <strong>Standard AES parameter sets (<code>faest_{128,192,256}{s,f}</code>):</strong> <code>rkeys</code> at
+     offset <code>(beta + 1) * blocksize / 8</code> (<code>32</code> bytes for 128-bit, <code>48</code> bytes
+     for 192/256-bit — safely past the first 16 bytes overwritten by glibc
+     tcache metadata) holds the complete expanded AES round keys starting with
+     the raw <code>lambda</code>-bit OWF secret key <code>owf_key</code>.
+   - <strong>Even–Mansour parameter sets (<code>faest_em_{128,192,256}{s,f}</code>):</strong> line 1226
+     copies the secret witness key <code>w</code> into <code>in0..blocksize/8)</code> and line 1229
+     writes <code>out = w XOR owf_output</code> into <code>in[blocksize/8 .. 2*blocksize/8)</code>
+     (offset <code>16</code>, <code>24</code>, or <code>32</code> bytes — again past glibc's 16-byte tcache
+     metadata). XORing <code>out</code> with the public <code>owf_output</code> from <code>pk</code> recovers
+     the exact secret key <code>w</code> with no signature bytes at all.</p>
+</li>
+<li>
+<p><strong>Independent <code>d XOR u</code> witness path — VOLE mask buffer <code>u</code> (all 12
+   parameter sets).</strong> <code>faest_sign</code> allocates <code>uint8_t* u = malloc(ell_bytes)</code>
+   ([<code>faest_impl.c:381</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/faest_impl.c#L381</code>)),
+   masks the extended witness into the signature as <code>sig.d = witness XOR u</code>
+   (<code>faest_impl.c:443</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/faest_impl.c#L443</code>)),
+   and calls <code>free(u)</code> without wiping
+   (<code>faest_impl.c:456</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/faest_impl.c#L456</code>)).
+   Under glibc's tcache allocator, freeing <code>u</code> overwrites only bytes <code>0..15</code>,
+   leaving bytes <code>16..ell_bytes - 1</code> intact. XORing those surviving bytes with
+   public <code>sig.d[16..ell_bytes - 1]</code> recovers the entire extended witness tail
+   <code>witness[16..ell_bytes - 1]</code>. For AES-128 non-EM sets (<code>faest_128s</code>,
+   <code>faest_128f</code>), <code>witness[16..31]</code> consists of the four first words of round
+   keys 1–4 (<code>W[4], W[8], W[12], W[16]</code>), which invert algebraically in closed
+   form to the exact 128-bit OWF secret key <code>W[0..3]</code> via <code>W[7] = g_2^{-1}(W[8] ^ W[4])</code>,
+   <code>W[11] = g_3^{-1}(W[12] ^ W[8])</code>, <code>W[15] = g_4^{-1}(W[16] ^ W[12])</code>,
+   <code>W[6] = W[15] ^ W[12] ^ W[11]</code>, <code>W[5] = W[11] ^ W[8] ^ W[7] ^ W[6]</code>, and one
+   inverse AES-128 key-schedule round.</p>
+</li>
+<li>
+<p><strong>Auxiliary unwiped heap buffers:</strong> <code>bavc_clear</code>
+   (<code>bavc.c:654-659</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/bavc.c#L654</code>))
+   frees <code>com-&gt;sd</code>, <code>com-&gt;com</code>, <code>com-&gt;h</code>, and <code>com-&gt;k</code> without wiping, and
+   <code>vole_commit</code>
+   (<code>vole.c:291-295</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/vole.c#L291</code>))
+   frees <code>ui</code>, <code>u_hi_all</code>, <code>u_hi</code>, <code>u_low</code>, and <code>r_tilde</code> without wiping;
+   <code>faest_impl.c:398,425,455</code> likewise frees <code>V</code>, <code>uh</code>, and <code>V_row</code> without
+   wiping.</p>
+</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_faest_10.py</code> pins the SHA-256 hashes of <code>faest_impl.c</code>,
+<code>faest_aes_128.c</code>, <code>faest_aes_192.c</code>, <code>faest_aes_256.c</code>, <code>bavc.c</code>, and <code>vole.c</code>
+across all 12 <code>Reference_Implementation</code> directories (all byte-identical across
+the twelve sets), compiles unmodified <code>faest_128s</code>, <code>faest_em_128s</code>,
+<code>faest_128f</code>, and <code>faest_256s</code> in a temporary directory, calls <code>crypto_sign</code>,
+immediately wipes the caller's <code>sk</code> with <code>explicit_bzero</code>, and reclaims freed
+glibc heap chunks of size <code>in_bytes</code> and <code>ell_bytes</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;"><code>in</code> size</th>
+<th><code>in</code> key recovery (no sig) &amp; fresh forgery</th>
+<th style="text-align: right;"><code>u</code> size</th>
+<th style="text-align: right;">Surviving <code>u</code> tail (<code>d XOR u</code>)</th>
+<th><code>u</code> -&gt; AES-128 key inversion &amp; fresh forgery</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>faest_128s</code></td>
+<td style="text-align: right;">208 B</td>
+<td>chunk 0: exact 16 B key, <code>open == 0</code></td>
+<td style="text-align: right;">120 B</td>
+<td style="text-align: right;"><code>104 / 104</code> B (chunk 0)</td>
+<td>exact 16 B key, <code>open == 0</code></td>
+</tr>
+<tr>
+<td><code>faest_em_128s</code></td>
+<td style="text-align: right;">208 B</td>
+<td>chunk 0: exact 16 B <code>w</code> via <code>out XOR pk</code>, <code>open == 0</code></td>
+<td style="text-align: right;">80 B</td>
+<td style="text-align: right;"><code>64 / 64</code> B (chunk 0)</td>
+<td>n/a (EM witness has no key schedule)</td>
+</tr>
+<tr>
+<td><code>faest_128f</code></td>
+<td style="text-align: right;">208 B</td>
+<td>chunk 0: exact 16 B key, <code>open == 0</code></td>
+<td style="text-align: right;">120 B</td>
+<td style="text-align: right;"><code>104 / 104</code> B (chunk 0)</td>
+<td>exact 16 B key, <code>open == 0</code></td>
+</tr>
+<tr>
+<td><code>faest_256s</code></td>
+<td style="text-align: right;">288 B</td>
+<td>chunk 0: exact 32 B key, <code>open == 0</code></td>
+<td style="text-align: right;">276 B</td>
+<td style="text-align: right;"><code>260 / 260</code> B (chunk 0)</td>
+<td>tail witness recovered (<code>260 / 260</code> B)</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Repaired controls (<code>faest_128s</code>, <code>faest_em_128s</code>):</strong> adding
+  <code>faest_explicit_bzero(u, ell_bytes)</code> before <code>free(u)</code> and
+  <code>faest_explicit_bzero(in, (beta + FAEST_SSS_R + 2) * blocksize / 8)</code> before
+  <code>free(in)</code> produces byte-identical valid signatures (<code>sig_sha256</code> unchanged,
+  <code>open == 0</code>) while yielding <code>0</code> key matches, <code>0</code> recoveries, <code>0</code> exact tail
+  matches, and all-zero reclaimed bytes past the 16-byte glibc metadata header
+  for both <code>in</code> and <code>u</code>.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation: post-return heap residue of secret keys,
+extended-witness masks, and per-signature VOLE/BAVC buffers. Exploitation
+requires an in-process heap-disclosure or uninitialized-allocation read in the
+signer's address space (for example, a caller reusing reclaimed heap memory).
+Four parameter sets (<code>faest_128s</code>, <code>faest_em_128s</code>, <code>faest_128f</code>, <code>faest_256s</code>)
+were executed on 64-bit Linux glibc &gt;= 2.26 with tcache enabled; the remaining
+eight <code>Reference_Implementation</code> sets share byte-identical <code>faest_impl.c</code>,
+<code>faest_aes_{128,192,256}.c</code>, <code>bavc.c</code>, and <code>vole.c</code>. Stack and heap residue in
+<code>Additional_Implementations/{avx2,aarch64}</code> is tracked separately in
+<a href="FAEST-8.html">FAEST-8</a>.</p>
+<p>Wipe <code>in</code>, <code>in_tag</code>, <code>u</code>, <code>V</code>, <code>V_row</code>, <code>uh</code>, <code>bavc</code> (<code>sd</code>, <code>com</code>, <code>h</code>, <code>k</code>),
+and the <code>vole.c</code> secret buffers (<code>ui</code>, <code>u_hi_all</code>, <code>u_hi</code>, <code>u_low</code>, <code>r_tilde</code>,
+<code>V_columns</code>, <code>gate_inputs</code>) with <code>faest_explicit_bzero</code> before <code>free</code> /
+<code>faest_aligned_free</code>, and zero stack secrets <code>rootkey</code> and <code>rho</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<p>Requires <strong>64-bit Linux glibc &gt;= 2.26 with tcache enabled</strong> (plus <code>gcc</code> and
+OpenSSL <code>libcrypto</code> development headers); the script exits <code>77</code> (<code>SKIP</code>) if any
+prerequisite is absent (including when <code>GLIBC_TUNABLES</code> sets
+<code>glibc.malloc.tcache_count=0</code>).</p>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_10.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-10
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

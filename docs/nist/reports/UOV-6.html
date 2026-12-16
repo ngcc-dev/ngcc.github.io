@@ -16,9 +16,9 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-6</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Reference and amd64 trees, all parameter sets, when built with clang at -O2 or -O3 (clang 21 tested; Ip and Is run); gcc builds, clang -O1 and the AVX2 tree are not affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code and taint witness of branches on secret vinegar and elimination multipliers; no timing measurement or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-6</code><br><small>source: <code>nist/UOV/reproduce_uov_6.py</code> · SHA-256 <code class="digest">b624c732<wbr>68858615<wbr>2bf2325f<wbr>47eabcad<wbr>dec44456<wbr>89ba8610<wbr>d2c3ab6c<wbr>453d00e6</code></small><br><small>clean-checkout clang and gcc builds: object inspection with objdump and Valgrind memcheck taint runs of signing</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Reference and amd64 trees, all parameter sets, when built with clang at -O2 or -O3 (clang 21 tested; Ip and Is run for taint and signing timing); gcc builds, clang -O1, clang with pqov PR #70 value barriers, and the AVX2 tree are not affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code, Valgrind taint, and measured one-attempt signing timing channel (Ip and Is under clang -O3, excluding UOV-1 retries); key generation unconfirmed and no key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; measured signing timing channel by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-6</code><br><small>source: <code>nist/UOV/reproduce_uov_6.py</code> · SHA-256 <code class="digest">a4f1b8b3<wbr>2f4bf9cb<wbr>66535f6b<wbr>73905222<wbr>ded0029a<wbr>87b2f5eb<wbr>fb396319<wbr>1738cb16</code></small><br><small>clean-checkout clang and gcc builds: objdump branch audit, Valgrind Memcheck taint runs, and one-attempt crypto_sign_signature timing witness (Ip and Is) under clang -O3 against gcc -O3, value-barrier NC2, and positive controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="uov-6-low-clang-compiles-the-reference-field-multiplication-into-branches-on-secret-multiplier-bits">UOV-6 — Low: clang compiles the reference field multiplication into branches on secret multiplier bits</h1>
+<h1 id="uov-6-medium-clang-compiles-reference-field-multiplication-into-secret-branches-with-a-measured-signing-timing-channel">UOV-6 — Medium: clang compiles reference field multiplication into secret branches with a measured signing timing channel</h1>
 <h2 id="defect">Defect</h2>
 <p><code>gf256v_mul_u32</code> and <code>gf16v_mul_u32</code> are branch-free C of the form
 <code>r32 ^= a32 * ((b32 &gt;&gt; k) &amp; 1)</code>
@@ -28,29 +28,92 @@ tree's <code>gf16_u64.h</code> forms are the same). clang 21 at <code>-O2</code>
 them into conditional jumps on single bits of the multiplier <code>b</code>: bits 0 to 6
 of a GF(256) multiplier and 0 to 2 of a GF(16) one, the top bit going through
 a vector multiply. During signing <code>b</code> is a vinegar element or an elimination
-multiplier, both secret.</p>
-<h2 id="evidence">Evidence</h2>
-<ul>
-<li>Object code of <code>blas_matrix_ref.c</code> for Ip: clang <code>-O2</code>/<code>-O3</code> has 28
-  single-bit test-and-branch pairs in the multiplication; gcc <code>-O2</code>/<code>-O3</code> and
-  clang <code>-O1</code> have none.</li>
-<li>Taint run of one Ip signature, clang <code>-O3</code>: 84 contexts in the
-  multiplication, 63 of them with a secret multiplier (<code>ov.c:138,141,146</code>).
-  They remain when only the 32-byte secret seed is tainted. Is and the amd64
-  tree behave the same way.</li>
-<li>Controls: gcc <code>-O2</code>/<code>-O3</code>, clang <code>-O1</code> and the AVX2 tree under clang report
-  only the known retry branch (<a href="UOV-1.html">UOV-1</a>), with the same number of
-  attempts.</li>
-</ul>
+multiplier (<code>ov.c:138, 141, 146, 156</code>), both secret.</p>
 <p>The submitted Makefiles write <code>CC ?= clang</code>, which does not override GNU
 make's built-in <code>CC = cc</code>, so whether clang is used depends on the system's
-<code>cc</code>. The NEON Makefile sets <code>CC = clang</code> unconditionally.</p>
+<code>cc</code> (plain <code>make</code> on Linux uses <code>gcc</code>, whereas <code>make CC=clang</code> or systems
+whose <code>cc</code> is clang, such as macOS, select clang). The NEON Makefile sets
+<code>CC = clang</code> unconditionally.</p>
+<h2 id="evidence">Evidence</h2>
+<h3 id="disassembly-and-valgrind-taint-tracking">Disassembly and Valgrind taint tracking</h3>
+<ul>
+<li><strong>Object code (<code>blas_matrix_ref.c</code>, <code>Ip</code> and <code>Is</code>):</strong> clang <code>-O2</code>/<code>-O3</code> emits
+  28 single-bit <code>test</code>+<code>je</code>/<code>jne</code> pairs inside <code>gf256v_mul_u32</code> on <code>Ip</code> (12
+  inside <code>gf16v_mul_u32</code> on <code>Is</code>); gcc <code>-O2</code>/<code>-O3</code> and clang <code>-O1</code> emit none.</li>
+<li><strong>Valgrind Memcheck taint (one <code>Ip</code> signature, clang <code>-O3</code>):</strong> 84 contexts in
+  the multiplication, 63 of them with a secret multiplier (<code>ov.c:138, 141, 146</code>).
+  They remain when only the 32-byte secret seed is tainted. <code>Is</code> and the amd64
+  tree behave the same way.</li>
+<li><strong>Taint controls:</strong> gcc <code>-O2</code>/<code>-O3</code>, clang <code>-O1</code>, and the AVX2 tree under
+  clang report only the known retry branch (<a href="UOV-1.html">UOV-1</a>), with the same
+  number of attempts.</li>
+</ul>
+<h3 id="measured-one-attempt-signing-timing-channel">Measured one-attempt signing timing channel</h3>
+<p>A dudect-style fixed-vs-random timing measurement through the public
+<code>crypto_sign_signature</code> API (with a driver-owned RNG and a local SHAKE shim
+over the submission's <code>fips202.c</code> counting <code>EVP_MD_CTX_copy</code> / <code>hash_ctx_copy</code>
+so that <code>AUX1</code> compares <strong>one-attempt signatures only</strong>, excluding
+<a href="UOV-1.html">UOV-1</a> retries) confirms a replicated timing shift on Reference <code>Ip</code>
+and <code>Is</code> under <code>clang -O3</code>:</p>
+<ul>
+<li><strong>AMD EPYC-Milan (<code>clang 21.1.8 -O3</code>, <code>rdtsc</code>/<code>lfence</code>, strictly sequential
+  execution on one pinned CPU via <code>os.sched_setaffinity</code>, pooled top-5% crop):</strong></li>
+<li>Reproducer (<code>N = 5,000</code> calls on <code>Ip</code>, <code>N = 7,000</code> calls on <code>Is</code> × 2
+    independent seeds <code>0x55A6E001</code> / <code>0x55A6E002</code>, fresh key per run, all 16
+    runs serialized on one pinned core):<ul>
+<li><code>Ip</code> (<code>T</code>, <code>clang -O3</code>): <strong>-7.92% / -7.96%</strong> (<code>t_crop95 = -100.5 / -101.1</code>);
+  longer runs observed <strong>-7.9%</strong> (<code>t = -195.6 / -137.7</code>).</li>
+<li><code>Is</code> (<code>T</code>, <code>clang -O3</code>): <strong>-12.83% / -13.25%</strong> (<code>t_crop95 = -133.4 / -140.1</code>);
+  longer runs observed <strong>-13.0%</strong> (<code>t = -282.8 / -177.7</code>).</li>
+<li><code>NC1</code> (<code>gcc 15.2.0 -O3</code>): <code>Ip t = -0.28 / +0.78</code>, <code>Is t = -0.83 / +0.55</code>
+  (every <code>|t| &lt; 0.9</code>).</li>
+<li><code>NC2</code> (<code>clang 21.1.8 -O3</code> with <code>pqov</code> PR #70-style value barriers in
+  <code>gf16.h</code>/<code>blas_u32.h</code>, <code>0</code> single-bit jumps in <code>gf16.h</code>): <code>Ip t = -0.11 /
+  +0.28</code>, <code>Is t = +0.65 / +0.28</code> (every <code>|t| &lt; 0.7</code>).</li>
+<li><code>PC</code> (<code>NC1</code> + calibrated secret-bit spin work, <code>K = 5,000</code> on <code>Ip</code> and
+  <code>Is</code>, ~0.6% on <code>Ip</code> and ~1.2% on <code>Is</code>): <code>Ip t = -23.9 / -21.9</code>,
+  <code>Is t = -19.5 / -18.4</code>.</li>
+</ul>
+</li>
+<li><strong>Intel Xeon E3-1505M v6 (Kaby Lake, <code>clang 21.1.8 -O3</code>, <code>N = 100,000</code>):</strong></li>
+<li><code>Ip</code>: <strong>-0.7%</strong> (<code>-10.4k</code> cycles, <code>t = -46.0 / -62.6</code>; independent <code>-Wl,--wrap</code>
+    re-derivation on another core: <strong>-0.85% to -0.97%</strong>, <code>t = -20.5 / -18.5</code>).</li>
+<li><code>Is</code>: <strong>-1.1% to -1.2%</strong> (<code>-5.9k</code> to <code>-6.4k</code> cycles, <code>t = -25.4 / -42.9</code>;
+    independent re-derivation: <strong>-1.05% to -1.18%</strong>, <code>t = -19.4 / -17.4</code>).</li>
+<li><code>NC1</code> (<code>gcc -O3</code>), <code>NC2</code> (<code>clang -O3</code> + <code>pqov</code> PR #70 value barriers), and
+    an A/A test on the leaky clang binary all remained clean (<code>|t| &lt;= 1.3</code>
+    primary, <code>&lt;= 2.3</code> independent), while calibrated positive controls passed
+    (<code>|t| = 11.5–46.9</code>).</li>
+</ul>
+<p>Fixed-vinegar calls run measurably faster under <code>clang -O3</code> because the branch
+predictor learns the repeated secret multiplier-bit branch sequence across calls
+but cannot predict fresh vinegar vectors; removing the branches (<code>gcc -O3</code> or
+value barriers) eliminates the shift.</p>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Confirmed / Side-channel: a compiler-introduced secret-dependent branch
-with no measured channel and a local repair (a mask instead of the 0/1
-multiplication, checked per compiler). Key generation (where entries of O are
-multipliers), III, V, the compressed key formats, GFNI and NEON were not run,
-and only the host's clang 21 was tested.</p>
+<p>Medium / Confirmed / Side-channel (upgraded from <code>Low</code> on 2026-12-16 under the
+measured-channel row of the constant-time ladder: a replicated, strong
+measured signing timing channel on both <code>GF(256)</code> (<code>Ip</code>) and <code>GF(16)</code> (<code>Is</code>)
+with no key recovery and a local repair).</p>
+<p>Limits:</p>
+<ul>
+<li><strong>Key generation unconfirmed:</strong> fixed-vs-random <code>sk_seed</code> key generation
+  measurements on Kaby Lake did not meet the two-run replicate threshold (<code>Ip
+  |t| &lt;= 1.4</code>; <code>Is t = -3.5 / -8.1</code>, while controls passed).</li>
+<li><strong>Build-system scope:</strong> on Linux, plain <code>make</code> defaults to GNU make's
+  <code>CC = cc</code> (<code>gcc</code>, unaffected); affected builds are explicit <code>make CC=clang</code>
+  or hosts where <code>cc</code> is clang (such as macOS).</li>
+<li><strong>Fixed-vs-fixed contrast and recovery:</strong> on a second Intel host (i5-8265U,
+  clang 18), fixed-vs-random reproduced (<code>Ip t = -20.6</code>, <code>Is t = -20.2</code>;
+  <code>gcc -0.86</code>), whereas two fixed vinegars A vs B stayed below threshold
+  (<code>|t| = 2.8–2.9</code>). Only whole-call timing was measured, with no key or
+  vinegar recovery.</li>
+<li><code>III</code>, <code>V</code>, compressed key formats, GFNI, and NEON were not measured; only
+  Reference <code>Ip</code> and <code>Is</code> were timed (plus <code>amd64/Ip</code> and <code>avx2/Ip</code> for taint).</li>
+</ul>
+<p>Remediation: insert compiler value barriers in <code>gf16.h</code> and <code>blas_u32.h</code> (as in
+upstream <code>pqov</code> PR #70; note that replacing the 0/1 multiplication with a plain
+C bitmask without a value barrier still emits 28 branches under clang 21 <code>-O3</code>)
+and verify branch-free code generation per compiler.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 UOV/reproduce_uov_6.py
 </code></pre>

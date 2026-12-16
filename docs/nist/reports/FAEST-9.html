@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-9</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-9</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve Reference_Implementation parameter sets (identical hash_shake.h, sha3/KeccakHash.h, and Makefile across all 12 directories; FAEST-128s executed) when built for 32-bit size_t (ILP32) targets using the default bundled sha3/ backend; 64-bit LP64 builds wrap only at 2^61 bytes (above NIST's 2^63-bit requirement); Additional_Implementations/{avx2,aarch64} carry a latent <code>bytes * 8</code> shift in hash.hpp:40,55,76,109 without a supported ILP32 build</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Deterministic one-signature new-message EUF-CMA forgery on 32-bit size_t targets: appending 2^29 bytes (512 MiB) to a validly signed message M yields a distinct message M || X accepted by both <code>faest_*_verify</code> and crypto_sign_open</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>math14f (root cause reported in faest-sign/faest-ref#38); Freeman Slaughter (pinned end-to-end attack on the Round 3 submission); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-9</code><br><small>source: <code>nist/FAEST/reproduce_faest_9.py</code> · SHA-256 <code class="digest">2dd79b56<wbr>65868349<wbr>b34f3f8c<wbr>d73a4cb5<wbr>82ddd333<wbr>29638816<wbr>dca768e8<wbr>7d2bc5b1</code></small><br><small>12-directory Reference source/Makefile pin (plus 24-dir latent hash.hpp check), ILP32 shl $3 codegen check, and faest_128s 512 MiB suffix forgery witness through faest_128s_verify and crypto_sign_open with chunked-update rejection control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-9-critical-32-bit-shake-bit-length-shift-wraps-at-512-mib-and-enables-one-signature-euf-cma-forgery">FAEST-9 — Critical: 32-bit SHAKE bit-length shift wraps at 512 MiB and enables one-signature EUF-CMA forgery</h1>
+<h2 id="defect">Defect</h2>
+<p>In <code>Reference_Implementation</code>, the default per-set
+<code>Makefile</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/Makefile#L4</code>)
+sets <code>-DHAVE_OPENSSL</code> (for AES) without <code>-DWITH_SHAKE_OPENSSL</code>, selecting the
+bundled XKCP <code>sha3/</code> backend in
+<code>hash_shake.h:134-183</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/hash_shake.h#L134</code>).
+Both <code>hash_update</code> and <code>hash_squeeze</code> multiply byte lengths by 8 in <code>size_t</code>
+before passing them as <code>BitLength</code> to XKCP:</p>
+<ul>
+<li><code>hash_shake.h:167-169</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/hash_shake.h#L167</code>):
+  <code>Keccak_HashUpdate(ctx, data, size &lt;&lt; 3);</code></li>
+<li><code>hash_shake.h:175-177</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/hash_shake.h#L175</code>):
+  <code>Keccak_HashSqueeze(ctx, buffer, buflen &lt;&lt; 3);</code></li>
+<li><code>sha3/KeccakHash.h:31</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/sha3/KeccakHash.h#L31</code>):
+  <code>typedef size_t BitLength;</code></li>
+</ul>
+<p>During both signing and verification, <code>hash_mu</code>
+(<code>faest_impl.c:155-164</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/faest_impl.c#L155</code>))
+hashes the entire message in a single <code>H2_update(&amp;h1_ctx, msg, msglen)</code> call
+that routes directly to <code>hash_update</code>. On any target with 32-bit <code>size_t</code>
+(ILP32), <code>size &lt;&lt; 3</code> wraps modulo <code>2^32</code> bits = <code>2^29</code> bytes (512 MiB).
+Consequently, for any validly signed message <code>M</code> of length <code>L</code> and any
+attacker-chosen <code>2^29</code>-byte suffix <code>X</code>, <code>hash_mu</code> computes the bit length
+<code>(L + 2^29) &lt;&lt; 3 == (L &lt;&lt; 3) (mod 2^32)</code>, causing <code>Keccak_HashUpdate</code>
+(<code>sha3/KeccakHash.c:38-41</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/sha3/KeccakHash.c#L38</code>))
+to absorb only the first <code>L</code> bytes (<code>M</code>) and silently ignore all <code>2^29</code> bytes
+of <code>X</code>. The original signature on <code>M</code> therefore verifies identically on the
+distinct message <code>M || X</code>, yielding a deterministic one-signature EUF-CMA
+forgery in both <code>faest_*_verify</code> and <code>crypto_sign_open</code> (which copies the full
+<code>L + 2^29</code> bytes of <code>M || X</code> into the caller's output buffer).</p>
+<p>Compounding this on 32-bit <code>size_t</code> targets, all 12
+<code>Reference_Implementation/*/crypto_sign.c</code> files
+(<code>crypto_sign.c:23-45</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/crypto_sign.c#L23</code>))
+pass the NIST API's <code>unsigned long long</code> lengths (<code>mlen</code>, <code>m_length</code>) unchecked
+to <code>size_t</code> parameters of <code>faest_*_sign</code> and <code>faest_*_verify</code>, silently
+narrowing modulo <code>2^32</code> in addition to the <code>2^29</code>-byte shift wrap.</p>
+<p>As a <strong>latent</strong> pattern in the 64-bit optimized trees, all 24
+<code>Additional_Implementations/{avx2,aarch64}</code> directories share an identical
+<code>hash.hpp</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128s/hash.hpp#L38</code>)
+computing <code>bytes * 8</code> (<code>hash.hpp:40,55</code>), <code>size &lt;&lt; 3</code> (<code>hash.hpp:76</code>), and
+<code>buflen &lt;&lt; 3</code> (<code>hash.hpp:109</code>) into <code>typedef size_t BitLength</code>
+(<code>sha3/KeccakHash.h:31</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128s/sha3/KeccakHash.h#L31</code>)),
+and narrow <code>unsigned long long</code> to <code>size_t</code> in
+<code>api.hpp:52-74</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128s/api.hpp#L52</code>).
+Because those optimized implementations do not ship a supported ILP32 build
+configuration, they are not counted as affected here and are recorded only as a
+latent length-conversion hazard.</p>
+<p>NIST's minimum acceptability criteria require digital signature schemes to
+support messages up to <code>2^63</code> bits (<code>2^60</code> bytes). On 32-bit <code>size_t</code> targets,
+the <code>2^29</code>-byte (512 MiB) wrap occurs well below that bound. On 64-bit LP64
+targets, <code>size &lt;&lt; 3</code> wraps only at <code>2^61</code> bytes (<code>2^64</code> bits), above NIST's
+<code>2^60</code>-byte requirement. Upstream prior art in <code>faest-sign/faest-ref#38</code> (by
+<code>math14f</code>) previously reported the 32-bit <code>hash_shake.h</code> / <code>crypto_sign.c.in</code>
+length overflow.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_faest_9.py</code> verifies the defect at source, ILP32 code-generation,
+and runtime levels:</p>
+<ol>
+<li><strong>Source pins:</strong> verifies pinned SHA-256 hashes of <code>hash_shake.h</code>,
+   <code>sha3/KeccakHash.h</code>, and <code>Makefile</code> across all 12 <code>Reference_Implementation</code>
+   directories (plus the latent <code>hash.hpp</code> and <code>sha3/KeccakHash.h</code> pattern
+   across all 24 <code>Additional_Implementations/{avx2,aarch64}</code> directories);
+   confirms every reference <code>Makefile</code> sets <code>-DHAVE_OPENSSL</code> without
+   <code>-DWITH_SHAKE_OPENSSL</code>, confirms the <code>size &lt;&lt; 3</code> shifts, and confirms
+   unchecked <code>unsigned long long</code> to <code>size_t</code> narrowing in all 12
+   <code>crypto_sign.c</code> files (and latently in <code>api.hpp</code>).</li>
+<li><strong>Mandatory ILP32 codegen verification (<code>ilp32_codegen_verified</code>):</strong>
+   compiles a 32-bit <code>size &lt;&lt; 3</code> probe using compiler-defined
+   <code>typedef __SIZE_TYPE__ size_t</code> (with <code>_Static_assert(sizeof(size_t) == 4)</code>)
+   via <code>gcc -m32 -O2 -std=c11 -nostdinc</code> (or
+   <code>clang --target=i386-linux-gnu -O2 -std=c11 -nostdinc</code>) and verifies via
+   <code>objdump -d</code> that the resulting <code>elf32-i386</code> object emits a 32-bit
+   <code>shl $0x3,%eax</code> instruction wrapping modulo <code>2^32</code> bits (<code>2^29</code> bytes).
+   This check is PASS-gated (<code>ilp32_codegen_verified == True</code>); if <code>objdump</code> or
+   a compiler capable of emitting <code>elf32-i386</code> object code is unavailable, the
+   reproducer exits <code>77</code> (<code>SKIP</code>).</li>
+<li><strong>Runtime one-signature forgery witness (<code>FAEST-128s</code>):</strong> when the host can
+   link native <code>-m32</code> C binaries, <code>reproduce_faest_9.py</code> runs unmodified
+   <code>Reference_Implementation/faest_128s</code> compiled with <code>-m32</code>
+   (<code>witness_mode="native_ilp32"</code>). On LP64-only hosts without 32-bit libc
+   multilib, it transparently runs an <code>ilp32_bitlength_model</code> build in a
+   temporary copy of <code>Reference_Implementation/faest_128s</code> changing only
+   <code>sha3/KeccakHash.h:31</code> to <code>typedef uint32_t BitLength;</code> (preserving exact
+   32-bit <code>BitLength</code> truncation at the <code>Keccak_HashUpdate</code> boundary while
+   keeping <code>hash_shake.h</code>, <code>faest_impl.c</code>, <code>faest_128s.c</code>, <code>crypto_sign.c</code>, and
+   <code>sha3/*.c</code> untouched):
+   - Signs 5-byte <code>M = "HELLO"</code> (<code>sign_rc == 0</code>, <code>orig_verify == 0</code>,
+     <code>orig_crypto_sign_open == 0</code>).
+   - Constructs <code>M || X</code> in an <code>mmap</code> buffer by appending <code>2^29 = 536,870,912</code>
+     bytes of distinct suffix <code>X</code> with non-zero markers at the start (<code>0xA5</code>),
+     midpoint (<code>0x5A</code>), and tail (<code>"FAEST9_512MIB_X!"</code>), total length
+     <code>536,870,917</code> bytes.
+   - Confirms <code>faest_128s_verify(pk, M || X, 536870917, sig, CRYPTO_BYTES) == 0</code>
+     and <code>crypto_sign_open(out, &amp;out_mlen, M || X || sig, ..., pk) == 0</code> with
+     <code>out_mlen == 536,870,917</code> and all prefix and non-zero suffix markers intact
+     (<code>tail_match == 1</code>).</li>
+<li><strong>Repaired chunked-update control:</strong> patching <code>hash_update</code> and
+   <code>hash_squeeze</code> in a temporary copy of <code>hash_shake.h</code> to loop in chunks of at
+   most <code>(~(BitLength)0) &gt;&gt; 3</code> (<code>0x1fffffff</code>) bytes keeps <code>M</code> valid
+   (<code>orig_verify == 0</code>, <code>orig_crypto_sign_open == 0</code>) while rejecting <code>M || X</code>
+   in both <code>faest_128s_verify</code> (<code>-1</code>) and <code>crypto_sign_open</code> (<code>-1</code>).</li>
+</ol>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Critical / Confirmed / Implementation:</p>
+<ul>
+<li><strong>Severity rationale:</strong> this is a demonstrated, deterministic, one-signature
+  new-message EUF-CMA forgery on a recommended parameter set (<code>FAEST-128s</code>,
+  extending by byte-identical source to all twelve <code>Reference_Implementation</code>
+  sets) well within NIST's <code>2^63</code>-bit message-size requirement. The 32-bit
+  <code>size_t</code> (ILP32) target, the default bundled <code>sha3/</code> backend, and the
+  512 MiB (<code>2^29</code>-byte) message length are scope conditions rather than reasons
+  to lower severity.</li>
+<li><strong>Scope limits:</strong> only <code>Reference_Implementation/faest_128s</code> was executed;
+  the remaining eleven <code>Reference_Implementation</code> sets are covered by identical
+  <code>hash_shake.h</code>, <code>sha3/KeccakHash.h</code>, and <code>Makefile</code> hashes and identical
+  <code>crypto_sign.c</code> structure. Standard 64-bit LP64 builds wrap only at <code>2^61</code>
+  bytes (above NIST's <code>2^60</code>-byte requirement), and builds compiling with
+  <code>-DWITH_SHAKE_OPENSSL</code> use byte-length <code>EVP_DigestUpdate</code> and are unaffected.
+  <code>Additional_Implementations/{avx2,aarch64}</code> have the same <code>bytes * 8</code> shift
+  latently in <code>hash.hpp</code>, without a supported ILP32 build.</li>
+<li><strong>Host caveat:</strong> on LP64-only hosts without 32-bit libc multilib, the
+  reproducer combines native <code>elf32-i386</code> codegen verification with a 32-bit
+  <code>BitLength</code> model build (<code>witness_mode="ilp32_bitlength_model"</code>); on systems
+  with 32-bit multilib installed, the same script automatically runs the
+  unmodified <code>-m32</code> binary (<code>witness_mode="native_ilp32"</code>).</li>
+</ul>
+<p>Remediation is local: chunk <code>Keccak_HashUpdate</code> and <code>Keccak_HashSqueeze</code> in
+<code>hash_shake.h</code> (and defensively in <code>hash.hpp</code>) to <code>&lt;= (~(BitLength)0) &gt;&gt; 3</code>
+bytes per call — or invoke the byte-oriented <code>KeccakWidth1600_SpongeAbsorb</code> /
+<code>KeccakWidth1600_SpongeSqueeze</code> API directly, or build with
+<code>-DWITH_SHAKE_OPENSSL</code> — and reject <code>mlen</code> / <code>m_length</code> values exceeding
+<code>SIZE_MAX</code> in <code>crypto_sign.c</code> and <code>api.hpp</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<p>Requires <code>gcc</code>, <code>objdump</code>, and a compiler capable of emitting 32-bit x86 object
+code (<code>gcc -m32</code> or <code>clang --target=i386-linux-gnu</code>); the script exits <code>77</code>
+(<code>SKIP</code>) if <code>objdump</code> or an <code>elf32-i386</code>-capable object compiler is absent.</p>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_9.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-9
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

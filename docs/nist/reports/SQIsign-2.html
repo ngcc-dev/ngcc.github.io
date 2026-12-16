@@ -16,9 +16,13 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-2</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Reference p324_3, p500_27, and p664_17 signing</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Source-confirmed repeated secret-dependent control flow; plausible local/shared-host observation, but no measured channel, secret recovery, or forgery</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-2</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_2.py</code> · SHA-256 <code class="digest">ff9a1bd1<wbr>d85f94bd<wbr>34f0a57c<wbr>c1185a23<wbr>08d533ed<wbr>f75cd178<wbr>7528bf44<wbr>bbcc1318</code></small><br><small>pinned-source secret-to-inverse trace and abstract controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Reference p324_3, p500_27, and p664_17 signing (measured on shipped ref Release GCC -O2 LTO build of p324_3)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Source-confirmed variable-time multiprecision arithmetic (ibz_invmod retains 211 conditional jumps after LTO) and measured per-signature secret-state timing variance in shipped Release signing (hundreds-fold variance ratio vs A/A); whole-call timing mixes ibz_invmod with rejection sampling and does not isolate the long-term key</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; measured signing timing channel by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-2</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_2.py</code> · SHA-256 <code class="digest">a5ad5c6f<wbr>a146e574<wbr>9c68ff16<wbr>02683284<wbr>8b7d7180<wbr>a70485db<wbr>8f7c982d<wbr>4a57d909</code></small><br><small>pinned-source secret-to-inverse trace, shipped ref Release p324_3 objdump check (211 conditional jumps in sqisign_gen_ibz_invmod), and fixed-vs-random per-signature randomness signing timing witness with A/A and positive controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sqisign-2-low-a-secret-response-norm-reaches-variable-time-multiprecision-arithmetic">SQIsign-2 — Low: a secret response norm reaches variable-time multiprecision arithmetic</h1>
+<h1 id="sqisign-2-medium-variable-time-secret-response-arithmetic-produces-a-measured-per-signature-signing-timing-channel">SQIsign-2 — Medium: variable-time secret response arithmetic produces a measured per-signature signing timing channel</h1>
+<p>Upgraded from <code>Low</code> to <code>Medium</code> on 2026-12-16 under the measured-channel row of
+the constant-time ladder after replicating a strong per-signature signing timing
+channel on the shipped <code>Release</code> build.</p>
+<h2 id="source-level-path">Source-level path</h2>
 <p>The reference signer passes a secret response norm directly to a multiprecision
 modular inverse whose loop counts, branches, division shapes, and copy lengths
 depend on those values. This is a concrete path from per-signature secret state
@@ -30,8 +34,9 @@ The signer passes <code>ideal_skchall.norm</code> to <code>ibz_invmod</code> at
 <code>sign.c:331</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L331</code>).
 It also branches on GCD/sampling results at lines 276–313. A second inverse at
 line 359 uses <code>deg_odd</code>; that value is the response degree <code>q_rsp</code> disclosed by
-the signature representation (specification physical pp.8 and 105), so it does
-not support this secret-dependent trace. The finding rests on the first inverse.</p>
+the signature representation (specification physical pp. 8 and 105), so it does
+not support this secret-dependent trace. The source path rests on the first
+inverse and the surrounding variable-time signing helpers.</p>
 <p><code>ibz_invmod</code> labels itself variable time and uses the secret operand to choose
 initial ordering, trim limb lengths, control the outer Lehmer loop, select
 Lehmer versus division steps, size temporary arrays/copies, and terminate at
@@ -49,28 +54,107 @@ deliberately exclude the multiprecision, quaternion, and <code>id2iso</code> lay
 the general ctgrind result. Those disclosures correctly limit the implementation
 claim; they do not remove the secret-dependent execution behavior from the
 submitted signer.</p>
-<p>Run the deterministic source certificate with:</p>
+<h2 id="measured-signing-timing-channel">Measured signing timing channel</h2>
+<p>Building the unmodified submission with its shipped CMake <code>Release</code> flags
+(<code>SQISIGN_BUILD_TYPE=ref</code>, <code>CMAKE_BUILD_TYPE=Release</code>, GCC 15.2 <code>-O2</code> with LTO)
+for <code>p324_3</code> confirms both the surviving object-code branches and a large
+execution-time dependence on per-signature secret randomness:</p>
+<ul>
+<li><strong>Surviving LTO branches:</strong> <code>objdump -d</code> on the linked <code>p324_3</code> signing binary
+  confirms that <code>sqisign_gen_ibz_invmod</code> survives LTO as a local function
+  retaining <strong>211 conditional jumps</strong>.</li>
+<li><strong>Fixed-vs-random signing timing (fixed key and fixed 32-byte message):</strong>
+  Interleaving class 0 (fixed per-signature DRBG seed, so all class-0
+  signatures are byte-identical) against class 1 (fresh per-signature DRBG seed,
+  producing all distinct signatures) with fenced <code>rdtsc</code>/<code>lfence</code> on a pinned
+  core and Welch's t-test after pooled top-5% cropping shows strong, repeatable
+  timing dependence across hosts:</li>
+<li><strong>AMD EPYC-Milan (GCC 15.2 <code>-O2</code> LTO):</strong> full runs showed
+    <code>t_crop95 = -18.17</code> (<code>t_raw = -14.54</code>) with <strong>235x–355x</strong> cropped
+    (<code>~1000x</code> raw) class-1-to-class-0 variance ratios. The fast repository
+    reproducer executes all four measurements strictly sequentially on one
+    pinned CPU (<code>N = 150</code> × 2 seeds <code>0xA101</code> and <code>0x5E1F0002</code>, plus <code>N = 100</code>
+    each for A/A and positive controls; ~27 s timing / ~32 s total): across two
+    consecutive runs on pinned CPU 1, <code>0xA101</code> reproduced <code>t_crop95 = -10.23</code>
+    and <code>-10.39</code> (<code>t_raw = -9.68, -9.94</code>, <code>104.09M</code>–<code>104.19M</code> vs
+    <code>113.54M</code>–<code>113.68M</code> cycles, cropped variance ratio <code>171x</code> / <code>1595x</code>,
+    95%-trimmed <code>1417x</code> / <code>5947x</code>) and <code>0x5E1F0002</code> reproduced
+    <code>t_crop95 = +11.32</code> and <code>+13.58</code> (<code>t_raw = +6.18, +6.68</code>,
+    <code>123.72M</code>–<code>123.94M</code> vs <code>113.37M</code>–<code>114.28M</code> cycles, cropped variance ratio
+    <code>304x</code> / <code>230x</code>, 95%-trimmed <code>647x</code> / <code>7215x</code>), while the A/A negative
+    control (<code>N = 100</code>, <code>0xC303</code>) stayed null (<code>t_crop95 = -2.02, +0.01</code>,
+    symmetric cropped variance ratio <code>1.52x, 1.27x</code>, 95%-trimmed <code>1.40x, 1.14x</code>)
+    and the calibrated ~2%-shift positive control (<code>N = 100</code>, <code>0xD505</code>) fired
+    (<code>t_crop95 = -7.02, -5.84</code>).</li>
+<li><strong>Intel Xeon E3-1505M v6 (Kaby Lake, <code>N = 2,000</code> per run, GCC 15.2):</strong>
+    two independent re-derived runs gave <code>t_crop95 = -17.68</code> (<code>0x5E1F0001</code>,
+    <code>sd0 = 2.90M</code> vs <code>sd1 = 9.26M</code> cycles) and <code>t_crop95 = +55.32</code>
+    (<code>0x5E1F0002</code>, <code>sd0 = 2.51M</code> vs <code>sd1 = 10.41M</code> cycles), alongside initial
+    runs at <code>t_crop95 = -36.30</code> and <code>-6.89</code>, with a <strong>10–17x</strong> variance ratio
+    in every fixed-vs-random run, while A/A controls stayed null
+    (<code>|t_crop95| = 0.11, 0.76</code>) and positive controls fired
+    (<code>t_crop95 = -14.79, -11.12</code>). A second Intel check (Core i5-8265U)
+    reproduced the fixed-vs-random contrast at <code>t = -30.5</code>.</li>
+<li><strong>Sign-independent spread and public-feature control:</strong> Because class 0 fixes
+  one secret signing path, the sign of the mean difference depends on whether
+  that single path falls below or above the random-class mean (e.g., <code>-10.39</code>
+  on <code>0xA101</code> vs <code>+13.58</code> on <code>0x5E1F0002</code>); the sign-independent signature of
+  the channel is the large variance ratio (<code>var1 / var0</code>) versus ~1.0–1.1x in
+  A/A. Public signature features (both hints, bit lengths of the four
+  basis-change matrix entries and challenge coefficient, and weight of
+  <code>E_aux_A</code>) explain <strong><code>&lt; 2%</code></strong> of class-1 timing variance (<code>R^2 = 0.009 / 0.013</code>,
+  5-fold CV <code>R^2 &lt; 0</code>, every single-feature <code>|corr| &lt;= 0.07</code>), and the
+  fixed-vs-random contrast survives regressing them out (<code>residual t = -22.2</code>
+  and <code>+46.7</code>).</li>
+</ul>
+<h2 id="scope-and-limits">Scope and limits</h2>
+<ul>
+<li><strong>Disclosed non-constant-time status:</strong> The specification (§8.5) and
+  <code>README.md</code> explicitly disclose that the reference signer is not constant
+  time overall and exclude <code>mp</code>, <code>quaternion</code>, and <code>id2iso</code> from ctgrind.</li>
+<li><strong>No single-site isolation:</strong> Whole-call timing of <code>crypto_sign</code> does not
+  separate <code>ibz_invmod</code> from secret-dependent rejection-sampling candidate
+  counts in <code>commit</code>, <code>quat_response_element</code>, and
+  <code>quat_random_ideal_O0_given_arbitrary_odd_norm</code>, or from other variable-time
+  multiprecision and <code>id2iso</code> routines.</li>
+<li><strong>No long-term key channel or recovery shown:</strong> A key-A-versus-key-B contrast
+  with fresh signing randomness on Intel Core i5-8265U was null (<code>t = 0.88</code> and
+  <code>0.80</code>). The measured timing channel is demonstrated on per-signature secret
+  state rather than directly on the long-term secret key, and no key or secret
+  recovery is attempted or claimed.</li>
+<li><strong>Parameter coverage:</strong> Timing was measured on <code>p324_3</code>; <code>p500_27</code> and
+  <code>p664_17</code> share the identical <code>sign.c</code> and <code>mp.c</code> sources.</li>
+</ul>
+<h2 id="reproduction">Reproduction</h2>
+<p>Run the combined source certificate, LTO disassembly check, and fast pinned-core
+timing witness on x86-64 Linux with:</p>
 <pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_2.py --output SQIsign/results/SQIsign-2.json
 </code></pre>
-<p>It verifies the all-parameter harness inventory, the secret-to-inverse call
-sites, the value-dependent inverse implementation, and the submission's stated
-ctgrind exclusions. A small integer control illustrates differing inverse
-traces. It is not a timing test and does not claim to recover any part of a
-secret key.</p>
-<p>The rating is Low because this is a source-level secret-dependent trace with no
-measured channel, candidate-specific extraction, or key recovery. The specific
-trace can be closed by replacing the inverse of <code>ideal_skchall.norm</code> with a
-fixed-bound constant-time inverse. The modulus <code>remain</code> is a power of two, and
-the same submitted <code>mp.c</code> already contains the fixed-iteration Newton–Hensel
-helper <code>ibz_invmod_2e</code>, used by <code>ibz_invmat</code>. Exposing or adapting that helper
-for this call is a concrete starting point, although its complete operand-level
-constant-time behavior and bounds still require validation. Integrating and
-validating the repair across all parameter sets is a material implementation
-change, so remediation is Moderate rather than Architectural. That repair would
-address this finding; certifying the full signer would separately require
-reviewing every secret path through the exempted multiprecision, quaternion,
-and ideal-to-isogeny components, followed by unsuppressed taint and controlled
-timing tests on all three parameter sets.</p>
+<p>The script verifies the all-parameter harness inventory, the secret-to-inverse
+call sites, the variable-time inverse implementation, the stated ctgrind
+exclusions, and the Euclid trace control; it then builds <code>p324_3</code> with the
+shipped CMake <code>ref</code> <code>Release</code> flags in a temporary directory, confirms via
+<code>objdump -d</code> that <code>sqisign_gen_ibz_invmod</code> retains <code>&gt;= 100</code> conditional jumps
+(<code>211</code> under GCC 15.2), and executes strictly sequentially on one pinned CPU
+(exiting <code>77</code>/<code>SKIP</code> if <code>os.sched_setaffinity</code> pinning cannot be established)
+two fixed-vs-random signing runs (<code>N = 150</code> each) followed by A/A (<code>N = 100</code>)
+and calibrated positive (<code>N = 100</code>) controls.</p>
+<h2 id="severity-and-remediation">Severity and remediation</h2>
+<p>The rating is <strong>Medium</strong> under the constant-time ladder because a replicated,
+controlled timing channel on per-signature secret state is measured in the
+shipped <code>Release</code> signing binary, without secret recovery.</p>
+<p>The specific <code>ideal_skchall.norm</code> inverse can be closed by replacing
+<code>ibz_invmod</code> with a fixed-bound constant-time inverse. The modulus <code>remain</code> is
+a power of two, and the same submitted <code>mp.c</code> already contains the
+fixed-iteration Newton–Hensel helper <code>ibz_invmod_2e</code>, used by <code>ibz_invmat</code>.
+Exposing or adapting that helper for this call is a concrete starting point,
+although its complete operand-level constant-time behavior and bounds still
+require validation. Closing the full measured whole-call signing timing
+variance additionally requires addressing the remaining variable-time secret
+paths across the exempted multiprecision, quaternion, and <code>id2iso</code> layers
+(including rejection-sampling visibility), followed by unsuppressed taint and
+controlled timing tests on all three parameter sets; remediation remains
+<strong>Moderate</strong>.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py SQIsign-2

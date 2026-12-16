@@ -16,9 +16,9 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-1</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 portable reference key generation and signing; all 12 parameter sets, including repository KAT builds</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>source/object-only; no measured channel or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-1</code><br><small>source: <code>nist/SDitH/reproduce_sdith_1.py</code> · SHA-256 <code class="digest">fbd2e8c8<wbr>a67fa8f6<wbr>3840d6ce<wbr>bf03fa10<wbr>2ca36b72<wbr>fb392f3a<wbr>c24afff0<wbr>efc47800</code></small><br><small>pinned-source and compiled-object control-flow witness</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 portable reference key generation and signing; all 12 parameter sets, including repository KAT builds</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Measured fixed-vs-random timing channel at rsd.c:63 (sampling quotient bits) in shipped CMake Release key generation; AES T-table path unmeasured at this resolution; no witness map or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; measured rsd.c:63 timing channel by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-1</code><br><small>source: <code>nist/SDitH/reproduce_sdith_1.py</code> · SHA-256 <code class="digest">e1780857<wbr>f7782657<wbr>9caccb7d<wbr>ccc8cb32<wbr>9514d224<wbr>9a33d35c<wbr>1452b2b2<wbr>a7263ccf</code></small><br><small>12-directory pinned-source check, shipped CMake Release objdump verification of div_rem_u32_ct_ref, and clean-checkout cat1_fast fixed-vs-random rsd.c:63 (S63) key-generation timing witness with branch-free NC and positive controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sdith-1-low-portable-reference-backend-has-secret-dependent-tables-and-branches">SDitH-1 — Low: portable reference backend has secret-dependent tables and branches</h1>
+<h1 id="sdith-1-medium-portable-reference-backend-has-secret-dependent-tables-and-a-measured-division-branch-timing-channel">SDitH-1 — Medium: portable reference backend has secret-dependent tables and a measured division-branch timing channel</h1>
 <h2 id="affected-operations">Affected operations</h2>
 <p>The public harness deliberately builds the portable submitted reference backend
 with <code>ONLY_REF_IMPLEMENTATION</code> for all 12 libraries. Secret-dependent traces
@@ -34,15 +34,16 @@ bytes in the key schedule at <code>lib/aes/rijndael256.c:140-145</code>. Those m
 addresses therefore depend on the secret seed on a cacheful machine.</p>
 <p>Witness positions are derived from the same secret PRG in
 <code>rsd.c:46-64</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L46</code>).
-The accepted 32-bit draw is passed to
+The accepted 32-bit draw is passed at <code>rsd.c:63</code> to
 <code>div_rem_u32_ct_ref</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/ct_utils.c#L27</code>),
 whose fixed 32-round loop branches on the secret partial remainder at lines
-33–36. In the current GCC-built <code>cat1_fast.so</code>, <code>objdump</code> confirms a conditional
-<code>jb</code> at the corresponding comparison. This object check shows that the source
-branch survived compilation; it is not a timing measurement. A second call site
-in <code>rsd_encode_solution_ref</code> at <code>rsd.c:264</code> passes the witness positions
-themselves to <code>div_rem_u32_ct_ref</code>; its emulated branch-trace witness recovery
-is recorded separately as <a href="SDitH-4.html">SDitH-4</a>.</p>
+33–36. In shipped CMake <code>Release</code> builds (<code>-O3 -g3 -Wall -Werror -DNDEBUG</code>,
+<code>-DONLY_REF_IMPLEMENTATION</code>), <code>objdump</code> confirms a secret <code>cmp</code> + conditional
+<code>jb</code> under both GCC 15.2 (one <code>cmp</code>/<code>jb</code> in the loop) and Clang 21.1 (two
+<code>cmp</code>/<code>jb</code> pairs in the 2x-unrolled loop). A second call site in
+<code>rsd_encode_solution_ref</code> at <code>rsd.c:264</code> passes the witness positions
+themselves to <code>div_rem_u32_ct_ref</code>; its isolated timing channel and emulated
+branch-trace witness recovery are recorded separately as <a href="SDitH-4.html">SDitH-4</a>.</p>
 <p>Signing reaches the same reference table cipher with ephemeral secret state.
 <code>sdith_signature.c:348-358</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L348</code>)
 copies fresh entropy into the secret GGM root seed and invokes the prover tree
@@ -59,26 +60,92 @@ demonstrate that cache-key recovery step.</p>
 submitted optimized directories contain AES-instruction and AVX2 helper paths;
 <code>ct_utils.c:7-14</code> itself warns that the readable C helpers are not hardened and
 directs constant-time builds to the AVX function table.</p>
+<h2 id="measured-timing-channel-rsdc63">Measured timing channel (<code>rsd.c:63</code>)</h2>
+<p>Revised on 2026-12-16 following shipped-build fixed-vs-random timing
+measurements isolating the <code>rsd.c:63</code> call site
+(<a href="https://github.com/ngcc-dev/ngcc-harness/issues/268">ngcc-harness#268</a>,
+companion to <a href="https://github.com/ngcc-dev/ngcc-harness/issues/266">ngcc-harness#266</a>):</p>
+<ul>
+<li><strong>Setup (<code>Reference_Implementation/cat1_fast</code>, shipped CMake <code>Release</code> with <code>-DBUILD_KATS=OFF</code>):</strong>
+  <code>crypto_sign_keypair(pk, sk)</code> is timed with <code>rdtsc</code>/<code>lfence</code> on a pinned
+  x86-64 core using a driver-owned <code>randombytes</code> (<code>pk_seed</code> identical in both
+  classes; class 0 = fixed <code>sk_seed</code>, class 1 = fresh random <code>sk_seed</code>,
+  interleaved in random order; pooled 95th-percentile crop; Welch <code>t</code>-test,
+  threshold <code>|t| &gt; 4.5</code> in both replicate runs). Build <code>S63</code> switches
+  <code>rsd.c:264</code> to a branch-free value-barrier helper so that only the <code>rsd.c:63</code>
+  sampling reduction branches; <code>NC</code> makes <code>div_rem_u32_ct_ref</code> branch-free
+  everywhere; <code>PC</code> adds an injected secret branch (<code>inj_work</code>) to <code>NC</code>.</li>
+<li><strong>Local reproduction on AMD EPYC-Milan (<code>gcc 15.2</code>, <code>N = 40,000</code> calls/run, seeds <code>0x4D31A001</code> / <code>0x4D31A002</code>):</strong></li>
+<li><code>S63</code> (only <code>rsd.c:63</code> branches): <strong><code>-9,468</code> / <code>-9,476</code> cycles</strong>
+    (<code>~10.7%</code>, <code>t_crop95 = -430.4</code> / <code>-452.8</code>).</li>
+<li><code>NC</code> (branch-free division helper, still running AES T-tables on <code>sk_seed</code>):
+    <code>+6.6</code> / <code>+22.9</code> cycles (<code>t_crop95 = +0.32</code> / <code>+1.16</code>).</li>
+<li><code>PC</code> (<code>NC</code> + <code>inj_work(300)</code>): <code>-405.0</code> / <code>+370.6</code> cycles
+    (<code>t_crop95 = -20.11</code> / <code>+18.51</code>).</li>
+<li><strong>External Kaby Lake measurements (<a href="https://github.com/ngcc-dev/ngcc-harness/issues/268">ngcc-harness#268</a>, Intel Xeon E3-1505M v6, <code>gcc 15.2</code> and <code>clang 21.1</code>, <code>N = 300,000</code> calls/run, 3 seeds):</strong></li>
+<li><code>S63</code> (only <code>rsd.c:63</code> branches): <strong><code>-9,570</code> to <code>-9,920</code> cycles</strong>
+    (<code>~9%</code>, <code>t_crop95 = -1,197.4 / -435.6 / -1,313.0</code>).</li>
+<li>Shipped <code>T-gcc</code> / <code>T-clang</code> (both <code>rsd.c:63</code> and <code>rsd.c:264</code>): <code>-8,078</code> to
+    <code>-11,138</code> cycles (<code>|t| = 79..1,256</code>).</li>
+<li><code>NC</code> (branch-free helper, still running AES T-tables on <code>sk_seed</code>):
+    <code>-4</code> to <code>-8</code> cycles (<code>|t| &lt;= 1.3</code>).</li>
+<li><code>PC</code> (<code>NC</code> + <code>inj_work(100)</code>): <code>|t| = 63.5..71.2</code>.</li>
+<li><strong>AES T-table path remains unmeasured at this resolution:</strong> because <code>NC</code>
+  continues to execute the reference AES-128 T-table key schedule and
+  encryption on <code>sk_seed</code> yet shows no fixed-vs-random timing shift
+  (<code>|t| &lt;= 1.3</code> on Kaby Lake, <code>&lt;= 1.16</code> on EPYC-Milan), the measured channel
+  comes exclusively from the <code>div_rem_u32_ct_ref</code> branch at <code>rsd.c:63</code>; the
+  cipher-table leakage remains source-level.</li>
+</ul>
 <h2 id="impact-and-limits">Impact and limits</h2>
-<p>A local observer of cache addresses or sufficiently detailed branch behavior
-can observe functions of secret key-generation and signing state. No trace was
-collected, and this report does not reconstruct witness positions or GGM seeds,
-recover a key, or forge a signature. Switching to the submitted native
-optimized backend on supported x86 systems removes these particular
-portable-reference operations. The source-only evidence and supplied
-replacement support Low severity.</p>
-<p>The rejection loop at <code>rsd.c:57-63</code> also has a secret-derived iteration count,
-but each rejected PRG draw is discarded and independent of the accepted draw.
-No candidate-specific consequence from that rare count was identified; it is
-not the basis for a higher rating.</p>
+<p><strong>Medium / Confirmed / Side-channel</strong> (upgraded from <code>Low</code> on 2026-12-16 under
+the measured-channel row of the constant-time ladder, "repeated secret leakage,
+measured channel, or material rewrite; no recovery"):</p>
+<ul>
+<li>The measured timing channel at <code>rsd.c:63</code> leaks branch behavior on the
+  <strong>quotient bits</strong> of each accepted 32-bit key-generation PRG draw (secret
+  PRG output derived from <code>sk_seed</code>). The witness position itself is the
+  remainder, which is essentially independent of the quotient on the accepted
+  range. Accordingly, <strong>no witness-recovery map or key recovery</strong> follows from
+  the <code>rsd.c:63</code> measurement alone (unlike the witness-determining call site
+  <code>rsd.c:264</code> of the same helper, separately rated <strong>Medium</strong> in
+  <a href="SDitH-4.html">SDitH-4</a>).</li>
+<li>The fixed-vs-random contrast measures repeated key generation on <code>cat1_fast</code>
+  (all 12 parameter directories share byte-identical <code>ct_utils.c</code> and <code>rsd.c</code>).
+  No cache trace was collected for the AES/Rijndael tables, and this report
+  does not reconstruct witness positions or GGM seeds, recover a key, or forge
+  a signature.</li>
+<li>The rejection loop at <code>rsd.c:57-63</code> also has a secret-derived iteration
+  count, but each rejected PRG draw is discarded and independent of the
+  accepted draw. No candidate-specific consequence from that rare count was
+  identified; it is not the basis for a higher rating.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p>Local: replace the conditional branch in <code>div_rem_u32_ct_ref</code>
+(<code>src/ct_utils.c:33-36</code>) with branch-free masking behind a compiler value
+barrier (the verified <code>NC</code> control, shared with <a href="SDitH-4.html">SDitH-4</a>):</p>
+<pre><code class="language-c">uint64_t mask = -((((rem - (uint64_t)public_d) &gt;&gt; 63) ^ 1));  /* ~0 iff rem &gt;= d */
+__asm__(&quot;&quot; : &quot;+r&quot;(mask));
+rem -= (uint64_t)public_d &amp; mask;
+quo |= (uint32_t)(mask &amp; 1) &lt;&lt; i;
+</code></pre>
+<p>Switching to the submitted native AES-NI/AVX2 backend on supported x86-64
+systems (or replacing the portable table ciphers with a bitsliced
+implementation) additionally removes the secret-indexed AES/Rijndael table
+lookups.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SDitH/reproduce_sdith_1.py
-objdump -d --disassemble=div_rem_u32_ct_ref SDitH/lib/cat1_fast.so
 </code></pre>
-<p>The Python witness checks all 12 exact source copies, long-term and ephemeral
-secret flow into the table cipher, key-generation division, harness backend
-selection, and the supplied hardened helper alternative. The optional
-<code>objdump</code> command requires a local build and shows generated control flow only.</p>
+<p>The Python witness checks all 12 exact reference source copies, long-term and
+ephemeral secret flow into the table cipher, key-generation division at
+<code>rsd.c:63</code>, harness backend selection, the supplied AVX2 helper alternative,
+the shipped CMake <code>Release</code> disassembly of <code>div_rem_u32_ct_ref</code>, and the
+two-seed fixed-vs-random timing measurement isolating <code>S63</code> against <code>NC</code> and
+<code>PC</code> on x86-64 Linux. Default timing mode requires Linux single-CPU affinity
+pinning (<code>os.sched_getaffinity</code>/<code>os.sched_setaffinity</code>) and exits <code>77</code> (<code>SKIP</code>)
+if pinning is unavailable or fails rather than running unpinned. Pass
+<code>--skip-timing</code> to run only the source checks on non-x86-64 hosts or
+environments without CPU pinning.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py SDitH-1

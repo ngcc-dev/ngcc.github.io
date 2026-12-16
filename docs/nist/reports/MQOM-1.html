@@ -16,9 +16,12 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-1</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 portable <code>RIJNDAEL_TABLE</code> backend; all 18 parameter sets on non-constant-time table hardware</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>source-only; no measured channel or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-1</code><br><small>source: <code>nist/MQOM/reproduce_mqom_1.py</code> · SHA-256 <code class="digest">ecda3328<wbr>0303c7ad<wbr>38d6f3e4<wbr>c930b90e<wbr>c85526c1<wbr>eaaefcb3<wbr>f1e49073<wbr>8f5d62dd</code></small><br><small>pinned-source data-flow witness</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 portable <code>RIJNDAEL_TABLE</code> backend; all 18 parameter sets on non-constant-time table hardware (microbenchmark measured on <code>mqom3_cat1_gf16_fast_ct</code>)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Measured sub-cycle primitive microbenchmark timing shift in RIJNDAEL_TABLE enc_encrypt_x2_x2 vs RIJNDAEL_BITSLICE (significant after 5% outlier crop); end-to-end signing unmeasured and no key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; measured RIJNDAEL_TABLE microbenchmark timing channel by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-1</code><br><small>source: <code>nist/MQOM/reproduce_mqom_1.py</code> · SHA-256 <code class="digest">b90070b5<wbr>c97560d3<wbr>a0e27f65<wbr>472f54d8<wbr>a08c234e<wbr>d8712e37<wbr>6cf0f00d<wbr>04a3a6f6</code></small><br><small>18-directory pinned-source check plus clean-checkout mqom3_cat1_gf16_fast_ct enc_encrypt_x2_x2 rdtsc microbenchmark comparing RIJNDAEL_TABLE against RIJNDAEL_BITSLICE, A/A, and positive controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="mqom-1-low-portable-table-rijndael-leaks-secret-dependent-cache-addresses">MQOM-1 — Low: portable table Rijndael leaks secret-dependent cache addresses</h1>
+<h1 id="mqom-1-medium-portable-table-rijndael-exposes-secret-dependent-cache-addresses-with-a-measured-primitive-timing-channel">MQOM-1 — Medium: portable table Rijndael exposes secret-dependent cache addresses with a measured primitive timing channel</h1>
+<p>Upgraded from <code>Low</code> to <code>Medium</code> on 2026-12-16 under the measured-channel row of
+the constant-time ladder after replicating a controlled primitive timing
+channel on <code>RIJNDAEL_TABLE</code> that disappears under <code>RIJNDAEL_BITSLICE</code>.</p>
 <h2 id="affected-code-and-observation-model">Affected code and observation model</h2>
 <p>The finding covers the submitted <code>RIJNDAEL_TABLE</code> backend for all 18 MQOM
 parameter directories when it runs on a machine whose table lookups are not
@@ -37,28 +40,80 @@ same files are byte-identical across all 18 submitted reference directories.</p>
 <p>The specification explicitly characterizes the table implementation as
 constant time only on platforms with constant-time table lookup, giving a
 cacheless Cortex-M4 with tables in SRAM as an example (specification §3.4.3,
-physical p.55). It also supplies a constant-time bitsliced backend. Accordingly,
+physical p. 55). It also supplies a constant-time bitsliced backend. Accordingly,
 this is a documented limitation of one implementation choice, rather than an
 MQOM design break or a contradiction of a general constant-time claim.</p>
+<h2 id="measured-primitive-timing-channel">Measured primitive timing channel</h2>
+<p>On cacheful x86-64 hardware, the secret-indexed table lookups produce a
+replicated timing difference in a pinned-core <code>rdtsc</code>/<code>lfence</code> microbenchmark
+calling <code>enc_encrypt_x2_x2(&amp;ctx, seed, seed, out0, out1)</code> on
+<code>mqom3_cat1_gf16_fast_ct</code> (matching the <code>SeedCommit_F</code> call shape with a
+fixed public key schedule, branch-free class selection, and Welch's t-test
+after a pooled top-5% outlier crop):</p>
+<ul>
+<li><strong>Intel Xeon E3-1505M v6 (Kaby Lake, GCC 15.2 <code>-O2</code>, <code>N = 2,000,000</code>):</strong>
+  With a 64 KiB L1 eviction sweep before each call (<code>evict=1</code>), <code>RIJNDAEL_TABLE</code>
+  fixed-vs-random secret seeds showed replicated sub-cycle shifts of <code>0.1–0.6</code>
+  cycles on a <code>~342</code>-cycle call (<code>t_crop95 = -124.91</code> on <code>0x1A01</code> and <code>-37.28</code>
+  on <code>0x1A02</code>; uncropped <code>|t_raw| &lt;= 1.48</code>). Hot-loop runs (<code>evict=0</code>) also
+  fired (<code>t_crop95 = -96.40</code> and <code>-62.30</code>, <code>~0.4</code>-cycle shift; <code>|t_raw| &lt;= 1.12</code>).
+  In the same harness, the submitted bitsliced backend <code>RIJNDAEL_BITSLICE</code>
+  (<code>t_crop95 = -0.65</code>) and the <code>RIJNDAEL_TABLE</code> A/A control (<code>t_crop95 = -0.53</code>)
+  stayed null (<code>|t| &lt;= 1.3</code>), while the positive control (<code>K = 8</code>) fired at
+  <code>t_crop95 = -871.83</code>.</li>
+<li><strong>AMD EPYC-Milan (GCC 15.2 <code>-O2</code>, <code>N = 1,000,000</code>, <code>evict=1</code>):</strong> The fast
+  repository reproducer replicates <code>|t_crop95| &gt; 9</code> on both <code>RIJNDAEL_TABLE</code>
+  fixed-vs-random runs (e.g., <code>t_crop95 = +13.58</code> / <code>-52.18</code> on <code>0x1A01</code> and
+  <code>-16.30</code> / <code>-41.05</code> on <code>0x1A02</code>; sub-cycle to ~1-cycle shifts on
+  <code>~322–360</code>-cycle calls; uncropped <code>|t_raw| &lt;= 0.96</code>), while
+  <code>RIJNDAEL_BITSLICE</code> (<code>|t_crop95| &lt;= 1.54</code>) and <code>RIJNDAEL_TABLE</code> A/A
+  (<code>|t_crop95| &lt;= 1.62</code>) stay null and the positive control (<code>K = 8</code>) fires
+  (<code>t_crop95 ≈ -300</code>). Both backends produce identical ciphertexts on the
+  built-in KAT vector.</li>
+</ul>
 <h2 id="impact-and-classification">Impact and classification</h2>
-<p>Source review proves secret-dependent memory addresses on ordinary cacheful
-systems. It does not show that an observer can recover a GGM seed or signing
-key, distinguish transcripts, or forge a signature. The existing bitsliced
-<code>rijndael_ct64.c</code> and native-instruction backends give a local replacement.
-Under the project classification, source-only dependence with a supplied local
-repair is Low.</p>
+<p>Source review and dynamic taint analysis prove secret-dependent memory
+addresses on ordinary cacheful systems, and the primitive microbenchmark
+confirms a replicated execution-time channel in <code>RIJNDAEL_TABLE</code> that
+disappears under <code>RIJNDAEL_BITSLICE</code>. Under the constant-time severity ladder,
+a replicated, controlled measured timing channel without recovery places
+<strong>MQOM-1 at Medium</strong>.</p>
+<p>This is the <strong>narrowest Medium case</strong> in the study, and its limits are
+explicitly recorded:</p>
+<ol>
+<li><strong>Sub-cycle, trimmed-only effect:</strong> The mean shift is sub-cycle to ~1 cycle
+   (<code>~0.1–0.3%</code> of a <code>~322–342</code>-cycle two-block call) and reaches statistical
+   significance only after pooled top-5% outlier trimming (<code>|t_raw| &lt;= 2.1</code> on
+   all <code>evict=1</code> runs).</li>
+<li><strong>Primitive microbenchmark only:</strong> End-to-end <code>crypto_sign</code> was not timed
+   (public grinding-loop iteration variance confounds raw full-signing timing),
+   and no cache-state trace (Prime+Probe / Flush+Reload), GGM seed inference,
+   or signing-key recovery is shown.</li>
+<li><strong>Documented optional backend with local replacement:</strong> Specification
+   §3.4.3 (physical p. 55) already discloses that <code>RIJNDAEL_TABLE</code> is constant
+   time only on platforms with constant-time table lookups (such as a cacheless
+   Cortex-M4), while supplying the constant-time bitsliced <code>rijndael_ct64.c</code>
+   (<code>RIJNDAEL_BITSLICE</code>, measuring <code>|t| &lt;= 1.3</code> on Kaby Lake and <code>&lt; 1.6</code> on
+   EPYC-Milan) and native hardware-AES backends as a local replacement.</li>
+</ol>
 <p>This finding is independent of KAT correctness. The <code>ct</code> suffix in MQOM
 parameter names identifies the correlated-tree protocol variant; it is not a
 constant-time implementation claim.</p>
 <h2 id="reproduction">Reproduction</h2>
 <p>From the public harness root:</p>
-<pre><code class="language-sh">python3 MQOM/reproduce_mqom_1.py
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_1.py --output MQOM/results/MQOM-1.json
 </code></pre>
-<p>The deterministic witness checks the pinned table-source hash in all 18
-copies, the secret-seed call path, the secret-indexed round expressions, the
-harness backend selection, and the presence of the submitted bitsliced
-alternative. It is a root-cause source check, not a cache trace. No candidate
-source is modified.</p>
+<p>The witness first checks the pinned <code>rijndael_table.c</code> hash across all 18
+reference parameter directories, the secret-seed call path, the secret-indexed
+round expressions, the harness backend selection, and the presence of the
+submitted bitsliced <code>rijndael_ct64.c</code> alternative. On x86-64 Linux with <code>gcc</code>,
+it then builds <code>RIJNDAEL_TABLE</code> and <code>RIJNDAEL_BITSLICE</code> microbenchmark drivers
+for <code>mqom3_cat1_gf16_fast_ct</code> in a temporary directory, checks functional
+output equivalence, and runs <code>N = 1,000,000</code> pinned-core <code>evict=1</code> trials for
+two <code>RIJNDAEL_TABLE</code> fixed-vs-random seeds (<code>0x1A01</code>, <code>0x1A02</code>), a
+<code>RIJNDAEL_BITSLICE</code> negative control (<code>0x1A03</code>), a <code>RIJNDAEL_TABLE</code> A/A
+control (<code>0x1A04</code>), and a <code>RIJNDAEL_TABLE</code> positive control (<code>0x1A05</code>,
+<code>K = 8</code>). No candidate source is modified.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py MQOM-1

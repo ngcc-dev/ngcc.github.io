@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-11</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-11</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Additional_Implementations/avx2 (local clang++ 21 objdump and Valgrind Memcheck witness across all 12 parameter sets) and Additional_Implementations/aarch64 (verified locally by pinned source/Makefile byte-identity across all 12 dirs; AArch64 tbz static object-code census reported upstream in faest-sign/faest-arch-opt#1, not cross-compiled locally) across all 24 directories sharing byte-identical crt_vole_helpers.inc:215 when compiled with clang (Linux Makefile default g++ across all 24 dirs and Reference_Implementation are unaffected)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Local AVX2 witness under clang++: objdump branch census (19 bt+jae branches covering all 12 sets) and Valgrind Memcheck taint (10 secret-dependent branch contexts in faest_128f signing), plus 24-directory AVX2/AArch64 pinned source/Makefile verification (AArch64 tbz static object-code census is from upstream faest-sign/faest-arch-opt#1, not disassembled locally); no robustly replicated end-to-end timing channel or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream faest-sign/faest-arch-opt#1); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-11</code><br><small>source: <code>nist/FAEST/reproduce_faest_11.py</code> · SHA-256 <code class="digest">810b8f41<wbr>7d5aab93<wbr>85629521<wbr>48ed5081<wbr>00f35349<wbr>5818babe<wbr>2118fa11<wbr>fd6ab088</code></small><br><small>24-directory AVX2/AArch64 crt_vole_helpers.inc, vole_commit.inc, and Makefile pin, local AVX2 DWARF-attributed objdump branch census of vole_commit.cpp (clang++ 19 bt+jae vs g++ 0 vs value-barrier 0), and local AVX2 Valgrind Memcheck taint witness on faest_128f (clang++ 10 contexts vs g++ 0 vs value-barrier 0); AArch64 tbz static object-code census attributed to upstream faest-sign/faest-arch-opt#1</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-11-low-clang-compiles-avx2-and-aarch64-vole-mask-multiplication-into-conditional-branches-on-secret-masks">FAEST-11 — Low: Clang compiles AVX2 and AArch64 VOLE mask multiplication into conditional branches on secret masks</h1>
+<h2 id="defect">Defect</h2>
+<p>In <code>Additional_Implementations/avx2</code> and <code>Additional_Implementations/aarch64</code>,
+<code>matrix_multiply_row_xor</code>
+(<code>crt_vole_helpers.inc:202-222</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/crt_vole_helpers.inc#L202</code>))
+is written in masked constant-time C++ style to XOR a row of a constant table
+<code>W[j]</code> into <code>row_xor_out</code> whenever bit <code>j</code> of <code>row_in</code> is set:</p>
+<pre><code class="language-cpp">const uint8_t mask = ((row_words[word_idx] &gt;&gt; (j &amp; 0x3f)) &amp; 1) * 0xff;
+const auto* W_j_bytes = reinterpret_cast&lt;const uint8_t*&gt;(&amp;W[j]);
+for (size_t i = 0; i &lt; (COLUMNS + 7) / 8; ++i)
+    row_xor_out[i] ^= (mask &amp; W_j_bytes[i]);
+</code></pre>
+<p>During signing, <code>compute_v_gate</code> calls <code>F_lift_row_xor&lt;P&gt;(..., u_mask[m])</code> for
+<code>m = 0 .. N_MASK - 1</code> (<code>N_MASK = 10</code>,
+<code>vole_commit.inc:470-476</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/vole_commit.inc#L470</code>)),
+which forwards directly to <code>matrix_multiply_row_xor</code>
+(<code>crt_vole_helpers.inc:248-253</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/crt_vole_helpers.inc#L248</code>))
+with the secret VOLE mask <code>u_mask[m]</code> (<code>10 * lambda</code> secret bits per signature:
+<code>1280</code>, <code>1920</code>, or <code>2560</code> bits).</p>
+<p>Because LLVM's optimizer recognizes that <code>mask</code> takes only the two values
+<code>0x00</code> and <code>0xff</code> and that the inner loop is a no-op when <code>mask == 0</code>,
+<code>clang++</code> (<code>-O3</code>, tested locally on AVX2 with <code>clang++</code> 21.1.8) collapses the
+masked XOR loop into a bit-test and conditional branch (<code>bt</code> + <code>jae</code>) skipping
+the entire inner XOR loop whenever bit <code>j</code> of <code>u_mask[m]</code> is <code>0</code>. All 12
+<code>Additional_Implementations/aarch64</code> directories carry the byte-identical
+<code>crt_vole_helpers.inc</code>, <code>vole_commit.inc</code>, and <code>Makefile</code>; the corresponding
+AArch64 <code>tbz</code> static object-code census is reported upstream in
+<code>faest-sign/faest-arch-opt#1</code> and was not cross-compiled or disassembled
+locally.</p>
+<p><code>Reference_Implementation</code> is unaffected: it implements the corresponding
+matrix multiplication via branchless <code>bf2_matrix_mul_tbl</code> / <code>parity64</code>
+(<code>fields.c:1181-1192</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/fields.c#L1181</code>)),
+and compiling <code>Reference_Implementation/faest_128f</code> with <code>clang -O3
+-DWITH_VALGRIND</code> produces <code>0</code> Valgrind Memcheck contexts (the separate upstream
+report <code>faest-sign/faest-ref#36</code> does not reproduce on the pinned Round 3
+reference code). Every Linux
+<code>Makefile</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/Makefile#L1</code>)
+across all 24 <code>Additional_Implementations/{avx2,aarch64}</code> directories is
+byte-identical and defaults to <code>CC?=gcc</code> / <code>CXX?=g++</code>, which keeps
+<code>matrix_multiply_row_xor</code> branch-free.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_faest_11.py</code> verifies the defect across 24-directory pinned source
+and Makefile checks plus local AVX2 compiled-object disassembly and dynamic
+Valgrind Memcheck taint analysis:</p>
+<ol>
+<li><strong>Pinned source and Makefile verification across all 24 AVX2 and AArch64
+   directories:</strong> verifies byte-identical SHA-256 hashes of
+   <code>crt_vole_helpers.inc</code>, <code>vole_commit.inc</code>, and <code>Makefile</code> across all 12
+   <code>avx2</code> and 12 <code>aarch64</code> parameter-set directories, confirms the masked
+   multiplication at <code>crt_vole_helpers.inc:215</code> and its secret caller
+   <code>F_lift_row_xor(..., u_mask[m])</code> at <code>vole_commit.inc:473</code>, and verifies
+   <code>CC?=gcc</code> and <code>CXX?=g++</code> across all 24 <code>Makefile</code> files.</li>
+<li><strong>Local AVX2 compiled-object branch census (<code>vole_commit.cpp</code>, all 12 v3
+   sets):</strong> compiles <code>Additional_Implementations/avx2/faest_128f/vole_commit.cpp</code>
+   (<code>-g -O3 -std=c++23 -march=haswell -maes -mpclmul -DNDEBUG -DHAVE_OPENSSL</code>)
+   with <code>clang++</code>, <code>g++</code>, and <code>clang++</code> + an inline-assembly value barrier
+   <code>__asm__("" : "+r"(mask));</code> on line 215, and runs a DWARF-attributed
+   <code>objdump -d -l -C</code> branch census at <code>crt_vole_helpers.inc:215</code>:
+   - <code>clang++</code> (21.1.8): <strong><code>19</code></strong> <code>bt</code> + <code>jae</code> conditional branches (<code>9</code>
+     signer-reachable — 1 out-of-line <code>matrix_multiply_row_xor&lt;128, 128, 312&gt;</code>
+     shared by all four 128-bit signers plus 8 inlined <code>compute_v_gate</code>
+     instances covering all four 192-bit and all four 256-bit sets — and <code>10</code>
+     verifier instances in <code>compute_q_gate</code> / <code>G_lift_row_xor</code>).
+   - <code>g++</code> (15.2.0): <strong><code>0</code></strong> conditional branches.
+   - <code>clang++</code> + value barrier: <strong><code>0</code></strong> conditional branches.</li>
+<li><strong>Local AVX2 Valgrind Memcheck taint witness (<code>avx2/faest_128f</code>):</strong> compiles
+   full AVX2 <code>faest_128f</code> binaries (all translation units cleanly built for
+   each variant) marking <code>sk</code> undefined via <code>VALGRIND_MAKE_MEM_UNDEFINED</code>
+   before <code>crypto_sign</code>:
+   - <code>clang++</code>: <strong><code>10</code></strong> secret-dependent branch contexts inside
+     <code>matrix_multiply_row_xor</code> (one per unrolled <code>F_lift_row_xor</code> call for
+     <code>m = 0..9</code> in <code>compute_v_gate</code>, <code>vole_commit.inc:473</code>), while <code>sign_rc ==
+     0</code> and <code>open_rc == 0</code>.
+   - <code>g++</code>: <strong><code>0</code></strong> contexts in <code>matrix_multiply_row_xor</code> (<code>sig_sha256</code>
+     identical).
+   - <code>clang++</code> + value barrier (all TUs recompiled): <strong><code>0</code></strong> contexts in
+     <code>matrix_multiply_row_xor</code> (<code>sig_sha256</code> byte-identical, <code>open_rc == 0</code>).
+   - Positive control: an intentional secret-dependent branch fires Memcheck
+     (<code>1</code> context).</li>
+<li><strong>Upstream AArch64 attribution (<code>faest-sign/faest-arch-opt#1</code>):</strong>
+   <code>Additional_Implementations/aarch64</code> was not cross-compiled or disassembled
+   locally; local verification covers pinned byte-identity of
+   <code>crt_vole_helpers.inc</code>, <code>vole_commit.inc</code>, and <code>Makefile</code> across all 12
+   AArch64 directories, while the AArch64 <code>tbz</code> static object-code branch
+   census comes from the upstream report (<code>faest-sign/faest-arch-opt#1</code>).</li>
+</ol>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Side-channel: compiler-introduced secret-dependent branches
+in an optional compiler configuration (<code>clang++</code>, whereas all 24 submitted
+Linux <code>Makefile</code> files default to <code>CC?=gcc</code> / <code>CXX?=g++</code>, which compiles
+branch-free). Pre-registered end-to-end signing timing runs remained below
+detection threshold in 3/3 trials and no key recovery has been demonstrated;
+this matches the Low classification used for verified constant-time / taint
+violations without a robustly replicated end-to-end timing channel. Local
+binary verification (both <code>objdump</code> branch census and Valgrind Memcheck taint)
+covers <code>Additional_Implementations/avx2</code> only; <code>Additional_Implementations/aarch64</code>
+is verified locally by pinned byte-identity of <code>crt_vole_helpers.inc</code>,
+<code>vole_commit.inc</code>, and <code>Makefile</code> across all 12 directories, while AArch64
+<code>tbz</code> static object-code disassembly is from upstream
+<code>faest-sign/faest-arch-opt#1</code> rather than local cross-compilation.</p>
+<p>Remediation is local: place an optimizer value barrier (such as
+<code>__asm__("" : "+r"(mask))</code> or a dedicated constant-time barrier helper) on
+<code>mask</code> in <code>crt_vole_helpers.inc:215</code> (and audit the sibling <code>matrix_multiply_row</code>
+helpers at lines 172 and 191 for similar LLVM branch folding across target
+architectures).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_11.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-11
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

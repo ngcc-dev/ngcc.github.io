@@ -16,38 +16,124 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-4</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>All 12 parameter sets; the Reference_Implementation tree, and the Optimized_Implementation tree whenever its run-time dispatch falls back to the reference division helper (including x86-64 CPUs without AVX2 or without AES-NI/PCLMULQDQ, builds with -DUSE_REFERENCE_CODE_ONLY=ON, and non-x86 targets if ported)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Emulated ideal branch trace of honest key generation plus the public key recovers the witness for 9 of 9 keys; no measured channel</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; optimized-tree signing/verification AVX2 Keccak availability note by Bhabani Sankar Das (@007bsd)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-4</code><br><small>source: <code>nist/SDitH/reproduce_sdith_4.py</code> · SHA-256 <code class="digest">8560d83f<wbr>c2f955de<wbr>db040c98<wbr>006bd7c0<wbr>b29f3ecc<wbr>f9a6fcfd<wbr>2f1f3378<wbr>3013ec88</code></small><br><small>clean-checkout reference builds with an instrumented copy of the division helper, and a GF(2) solve in Python</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>All 12 parameter sets; the Reference_Implementation tree, and the Optimized_Implementation tree whenever its run-time dispatch falls back to the reference division helper (including x86-64 CPUs without AVX2 or without AES-NI/PCLMULQDQ, builds with -DUSE_REFERENCE_CODE_ONLY=ON, and non-x86 targets if ported)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Measured fixed-vs-random timing channel in shipped CMake Release key generation isolating rsd.c:264 (and emulated ideal branch trace plus public key recovers the witness for 9 of 9 keys); no key recovery from timings alone</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; measured timing channel and shipped-build verification by Bhabani Sankar Das (@007bsd), with AI assistance (upstream sdith/sdith#20)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-4</code><br><small>source: <code>nist/SDitH/reproduce_sdith_4.py</code> · SHA-256 <code class="digest">dfa29f8b<wbr>c25ec980<wbr>5e5f4ae4<wbr>e4923fb3<wbr>a0f4cd98<wbr>83338154<wbr>2ccb8705<wbr>d2e769bc</code></small><br><small>24-directory source pin, 9/9 ideal branch-trace GF(2) witness recoveries (cat1/3/5_fast), shipped CMake Release objdump check of div_rem_u32_ct_ref, and clean-checkout cat1_fast fixed-vs-random timing witness isolating rsd.c:264 (S264) with branch-free NC and positive controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sdith-4-low-division-branch-on-witness-positions-determines-the-witness-under-an-ideal-branch-trace">SDitH-4 — Low: Division branch on witness positions determines the witness under an ideal branch trace</h1>
+<h1 id="sdith-4-medium-measured-division-branch-timing-channel-on-witness-positions-and-ideal-trace-witness-recovery">SDitH-4 — Medium: Measured division-branch timing channel on witness positions and ideal-trace witness recovery</h1>
 <h2 id="defect">Defect</h2>
 <p><a href="SDitH-1.html">SDitH-1</a> records that the reference helper
 <code>div_rem_u32_ct_ref</code> branches on <code>rem &gt;= public_d</code>
 (<code>ct_utils.c:33</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/ct_utils.c#L33</code>)) and cites its use while sampling
-witness positions (<code>rsd.c:46-64</code>). There the branch outcomes are the quotient
-of a random draw. Key generation also calls the helper on the secret witness
-positions themselves while encoding the solution
+witness positions (<code>rsd.c:46-64</code>), where the branch outcomes are the quotient
+of a random 32-bit draw. Key generation also calls the same helper on the
+secret witness positions themselves while encoding the solution
 (<code>rsd.c:264</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L264</code>)). At that call site the first-level outcomes
 equal <code>pos // mu_1</code> for each secret position.</p>
+<p>Both call sites reach <code>div_rem_u32_ct_ref</code> through the <code>vole_params-&gt;ct</code>
+function table, and the package's default CMake <code>Release</code> build
+(<code>-O3 -g3 -Wall -Werror -DNDEBUG</code>, <code>-DONLY_REF_IMPLEMENTATION</code>) retains the
+secret-dependent conditional jump under both GCC and Clang.</p>
 <h2 id="evidence">Evidence</h2>
-<p>The reproducer builds cat1_fast, cat3_fast and cat5_fast from the reference
-sources, with a temporary copy of <code>ct_utils.c</code> whose helper logs its branch
-outcomes, and runs honest key generation for three seeds per category.</p>
+<h3 id="1-emulated-ideal-branch-trace-witness-recovery">1. Emulated ideal branch-trace witness recovery</h3>
+<p><code>reproduce_sdith_4.py</code> builds <code>cat1_fast</code>, <code>cat3_fast</code>, and <code>cat5_fast</code> from
+the reference sources with a temporary instrumented copy of <code>ct_utils.c</code> whose
+helper logs its branch outcomes, and runs honest key generation for three seeds
+per category:</p>
 <ul>
 <li>At <code>rsd.c:264</code> the logged outcomes are exactly <code>pos // mu_1</code> and match an
   emulation of the helper; at <code>rsd.c:63</code> they are the draw quotient.</li>
-<li>From those outcomes, the public matrix and <code>y = Hx</code>, a GF(2) linear solve
-  recovers the secret witness for 9 of 9 keys (224 to 416 unknowns, 488 to 904
-  equations, kernel dimension 0).</li>
+<li>From those outcomes, the public matrix, and <code>y = Hx</code>, a GF(2) linear solve
+  recovers the secret witness for <strong>9 of 9 keys</strong> (224 to 416 unknowns, 488 to
+  904 equations, kernel dimension 0).</li>
 <li>Control: without the trace the same system has kernel dimension 9,872 to
   18,960.</li>
 </ul>
+<h3 id="2-measured-timing-channel-in-shipped-cmake-release-builds">2. Measured timing channel in shipped CMake <code>Release</code> builds</h3>
+<p>Revised on 2026-12-16 following shipped-build verification and timing
+measurements (<a href="https://github.com/ngcc-dev/ngcc-harness/issues/266">ngcc-harness#266</a>,
+upstream <code>sdith/sdith#20</code>):</p>
+<ul>
+<li><strong>Shipped object code (<code>libsdith.a</code>, CMake <code>Release</code> with <code>-DBUILD_KATS=OFF</code>):</strong>
+  <code>objdump -d --disassemble=div_rem_u32_ct_ref</code> confirms that both compilers
+  retain the secret <code>rem &lt; public_d</code> conditional jump:</li>
+<li>GCC 15.2 emits <code>cmp %rsi,%rax</code> followed by <code>jb</code> (<code>4e</code>/<code>51</code>, 1 secret
+    conditional jump inside the 32-round loop).</li>
+<li>Clang 21.1 unrolls the loop by 2 and emits two <code>cmp %r8,%r10</code> + <code>jb</code> pairs
+    (<code>74</code>/<code>77</code> and <code>a4</code>/<code>a7</code>).</li>
+<li>Replacing the branch with a mask behind an empty-asm value barrier (<code>NC</code>)
+    eliminates every secret <code>cmp</code> + conditional jump, leaving only the public
+    <code>public_d == 0</code> guard and loop back-edge.</li>
+<li><strong>Fixed-vs-random timing of <code>crypto_sign_keypair</code> (<code>Reference_Implementation/cat1_fast</code>):</strong>
+  With <code>pk_seed</code> held identical across both classes and <code>randombytes</code> owned by
+  the timing driver (class 0 = fixed <code>sk_seed</code> / fixed witness, class 1 = fresh
+  random <code>sk_seed</code>, interleaved in random order, <code>rdtsc</code>/<code>lfence</code>, pooled
+  95th-percentile crop, Welch <code>t</code>-test, threshold <code>|t| &gt; 4.5</code> in both replicate
+  runs):</li>
+<li><strong>Local reproduction on AMD EPYC-Milan (<code>gcc 15.2</code>, <code>N = 40,000</code> calls/run,
+    pinned CPU, seeds <code>0x4D31A001</code> / <code>0x4D31A002</code>):</strong><ul>
+<li>Shipped <code>T-gcc</code> (both call sites): <code>-13,105</code> / <code>-13,050</code> cycles
+  (<code>t_crop95 = -947.6</code> / <code>-921.5</code>).</li>
+<li>Isolated <code>S264</code> (only <code>rsd.c:264</code> keeps the branchy helper; <code>rsd.c:63</code>
+  switched to the branch-free helper): <strong><code>-3,413</code> / <code>-3,315</code> cycles</strong>
+  (<code>~5.3%</code>–<code>5.4%</code>, <code>t_crop95 = -343.0</code> / <code>-341.4</code>; repeated runs on this
+  host span <code>~5.2%</code>–<code>5.5%</code>, <code>-3.3k</code> to <code>-3.5k</code> cycles, <code>|t| = 267..444</code>).</li>
+<li>Negative control <code>NC</code> (both sites branch-free via value barrier):
+  <code>-30.8</code> / <code>+2.3</code> cycles (<code>t_crop95 = -1.56</code> / <code>+0.12</code>).</li>
+<li>Positive control <code>PC</code> (<code>NC</code> + injected <code>inj_work(300)</code> secret branch):
+  <code>-398.8</code> / <code>+372.5</code> cycles (<code>t_crop95 = -19.66</code> / <code>+18.52</code>, sign tracking
+  bit 0 of <code>sk_fixed</code>).</li>
+</ul>
+</li>
+<li><strong>External Kaby Lake and Whiskey Lake measurements (<a href="https://github.com/ngcc-dev/ngcc-harness/issues/266">ngcc-harness#266</a>, <code>N = 300,000</code> calls/run):</strong><ul>
+<li>Intel Xeon E3-1505M v6 (Kaby Lake, <code>gcc 15.2</code> and <code>clang 21.1</code>): shipped
+  <code>T-gcc</code> gives <code>-8,078</code> to <code>-8,769</code> cycles (<code>|t| = 79..887</code>), shipped
+  <code>T-clang</code> gives <code>-10,612</code> to <code>-13,110</code> cycles (<code>|t| = 350..1,256</code>),
+  isolated <code>S264</code> gives <strong><code>-644</code> to <code>-884</code> cycles</strong> on core 3
+  (<code>|t| = 151..189</code>) and <strong><code>-1,053</code> to <code>-1,059</code> cycles</strong> on core 2
+  (<code>|t| = 36.9..188.2</code>), <code>NC</code> stays at <code>|t| &lt;= 1.3</code> (core 3) / <code>&lt;= 1.6</code>
+  (core 2), and <code>PC</code> (<code>inj_work(100)</code>) fires cleanly (<code>|t| = 63.5..71.2</code> on
+  core 3).</li>
+<li>Intel Core i5-8265U (Whiskey Lake, <code>gcc 13.3</code>): shipped <code>gcc</code> gives
+  <code>-1,783</code> cycles (<code>t = -94.1</code>), <code>S264</code> gives <code>-346</code> cycles (<code>t = -22.3</code>),
+  <code>NC</code> gives <code>t = -1.07</code>, and a <strong>two-fixed-witnesses contrast (A vs B)</strong>
+  where both classes have equal branch-predictor training still differs by
+  <code>-162</code> cycles (<code>t = -9.7</code>), confirming that timing depends on witness
+  values and not solely on predictor training.</li>
+</ul>
+</li>
+<li>Across all hosts, <code>NC</code> still executes the portable AES T-table PRG on
+    <code>sk_seed</code> (<a href="SDitH-1.html">SDitH-1</a>), which produces no measurable
+    fixed-vs-random timing shift at this resolution.</li>
+</ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Confirmed / Side-channel. This strengthens SDitH-1 with a second call
-site and a candidate-specific map from an ideal trace to the key, but the
-trace is emulated in software and no timing, cache or power channel was
-measured. The logging changes the compiled code, so the result says nothing
-about a particular compiler's output. The AVX2 helper uses masks and has no
-such branch (source check). Only the <code>*_fast</code> sets were run.</p>
+<p><strong>Medium / Confirmed / Side-channel</strong> (upgraded from <code>Low</code> on 2026-12-16 under
+the measured-channel row of the constant-time ladder, "repeated secret leakage,
+measured channel, or material rewrite; no recovery"):</p>
+<ul>
+<li><strong>Whole-call aggregation and repeated-witness requirement:</strong> whole-call
+  timing aggregates all <code>224</code> encoding divisions at Category I (<code>56</code> witness
+  positions × <code>4</code> mux levels) and does not yield per-division branch outcomes.
+  In a pre-registered one-shot test on Kaby Lake (<code>300,000</code> fresh witnesses per
+  run × 2 runs), correlation between cropped <code>crypto_sign_keypair</code> cycles and
+  the taken-branch count at <code>rsd.c:264</code> did not pass the <code>|t| &gt; 4.5</code>
+  in-both-runs threshold (<code>|t| &lt;= 2.9</code> for isolated <code>S264</code> covering <code>rsd.c:264</code>
+  only; <code>t = 2.5</code> and <code>5.3</code> for shipped <code>T-gcc</code>, which also includes <code>rsd.c:63</code>,
+  failing the pre-registered two-run <code>|t| &gt; 4.5</code> criterion). The measured timing
+  channel therefore requires repeated
+  regeneration of the same witness (for example, deterministic key
+  re-derivation from a stored seed); normal once-per-key generation is not
+  shown to leak through whole-call timing alone.</li>
+<li><strong>No key recovery from timings alone:</strong> the 9/9 witness recovery still relies
+  on an emulated ideal branch trace rather than physical timings. Because two
+  gaps remain between the measured whole-call distinguisher and recovery
+  (repeated regeneration and whole-call aggregation rather than per-division
+  outcomes), this finding is rated <strong>Medium</strong> rather than <strong>High</strong> (which
+  requires at most one gap between oracle and recovery).</li>
+<li><strong>Coverage:</strong> ideal-trace recovery exercises <code>cat1_fast</code>, <code>cat3_fast</code>, and
+  <code>cat5_fast</code>; timing is measured on <code>cat1_fast</code> (<code>ct_utils.c</code> and <code>rsd.c</code> are
+  byte-identical across all 12 parameter directories). The AVX2 helper
+  <code>div_rem_u32_ct_avx</code> uses <code>cmp</code>/<code>sbbq</code> masks and has no secret branch (source
+  check).</li>
+</ul>
 <p><strong>Optimized-tree signing/verification availability note:</strong> Although
 <code>README.txt:10-12</code> and
 <code>Optimized_Implementation/cat1_fast/CMakeLists.txt:21-27</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/CMakeLists.txt#L21</code>)
@@ -69,11 +155,31 @@ key-generation finding), while subsequent signing and verification fault with
 <code>SIGILL</code> upon entering AVX2 Keccak (unlike x86-64 CPUs with AVX2 lacking
 AES-NI/PCLMULQDQ, or <code>-DUSE_REFERENCE_CODE_ONLY=ON</code> builds, where the entire
 API runs).</p>
-<p>Use a constant-time division for the witness encoding, as the AVX2 helper
-does.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Local: replace the conditional branch in <code>div_rem_u32_ct_ref</code>
+(<code>src/ct_utils.c:33-36</code>) with branch-free masking behind a compiler value
+barrier so neither GCC nor Clang can reintroduce a conditional jump (matching
+the verified <code>NC</code> control and the AVX2 helper's masked design):</p>
+<pre><code class="language-c">uint64_t mask = -((((rem - (uint64_t)public_d) &gt;&gt; 63) ^ 1));  /* ~0 iff rem &gt;= d */
+__asm__(&quot;&quot; : &quot;+r&quot;(mask));
+rem -= (uint64_t)public_d &amp; mask;
+quo |= (uint32_t)(mask &amp; 1) &lt;&lt; i;
+</code></pre>
+<p>This single local change fixes both <code>rsd.c:264</code> (this report) and <code>rsd.c:63</code>
+(<a href="SDitH-1.html">SDitH-1</a>).</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SDitH/reproduce_sdith_4.py
 </code></pre>
+<p>On x86-64 Linux with <code>gcc</code>, <code>cmake</code>, <code>make</code>, <code>objdump</code> (and <code>clang</code> if
+present), and working Linux CPU affinity pinning
+(<code>os.sched_getaffinity</code>/<code>os.sched_setaffinity</code>), the script runs all
+source-pinning checks, the 9-key ideal branch-trace witness recovery with
+underdetermined control, the shipped CMake <code>Release</code> disassembly check on
+<code>div_rem_u32_ct_ref</code>, and the two-seed fixed-vs-random timing witness (<code>T-gcc</code>,
+<code>S264</code>, <code>NC</code>, and <code>PC</code>) pinned to a single CPU; if pinning is unavailable or
+fails in default timing mode, it exits <code>77</code> (<code>SKIP</code>) rather than running
+unpinned. Pass <code>--skip-timing</code> to run only the source and ideal-trace checks on
+non-x86-64 hosts or environments without CPU pinning.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py SDitH-4

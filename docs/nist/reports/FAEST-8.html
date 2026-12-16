@@ -16,23 +16,24 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-8</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve parameter sets of the AVX2 tree (run) and the AArch64 tree (identical faest.inc and api.hpp, checked in source); the reference tree wipes unpacked_sk with faest_explicit_bzero</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Residue witness: after crypto_sign returns, the dead stack holds the unpacked secret_key struct (including the OWF secret key, AES round keys, and extended witness) and per-signature seeds, allowing full signing-key recovery; reading the residue requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-8</code><br><small>source: <code>nist/FAEST/reproduce_faest_8.py</code> · SHA-256 <code class="digest">1aa068c3<wbr>c5af0a05<wbr>53ec11e3<wbr>7cfe9b93<wbr>8f3c5863<wbr>a623bbb9<wbr>38dc1e9e<wbr>87edafc8</code></small><br><small>24-directory source check and clean-checkout AVX2 faest_128f build with a driver-owned pthread stack scan, full signing-key recovery and fresh-message verification, plus prefill, reference, and explicit_bzero controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve parameter sets of the AVX2 tree (faest_128f executed for stack and heap; identical source across all 12 dirs) and the AArch64 tree (identical api.hpp, faest.inc, faest_keys.hpp, faest_keys.inc, vole_commit.hpp, vole_commit.inc, and vector_com.inc across all 12 dirs, checked in source); Reference_Implementation wipes stack unpacked_sk with faest_explicit_bzero (Reference heap residue is tracked in FAEST-10)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Stack and heap residue witness: after crypto_sign returns, both the dead stack (holding secret_key&lt;P&gt; with the OWF secret key, AES round keys, and extended witness, plus per-signature seeds) and reclaimed heap chunks freed by ~vole_commit_data() (holding the VOLE mask u_, XORed with public sig.d to recover the extended witness and invert AES-128 to the signing key) enable full signing-key recovery and fresh-message forgery; exploitation requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-8</code><br><small>source: <code>nist/FAEST/reproduce_faest_8.py</code> · SHA-256 <code class="digest">22c68c8f<wbr>613e91f2<wbr>044836b2<wbr>2540bba2<wbr>329a1e61<wbr>0a5a2e94<wbr>c320ee4c<wbr>0ed874cc</code></small><br><small>24-directory source check (api.hpp, faest.inc, faest_keys.hpp, faest_keys.inc, vole_commit.hpp, vole_commit.inc, vector_com.inc) and clean-checkout AVX2 faest_128f build with dead pthread stack scan and glibc heap u_ reclamation, full signing-key recovery and fresh-message verification, plus prefill, reference, and explicit_bzero stack/heap controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="faest-8-low-avx2-and-aarch64-signing-leaves-the-unpacked-secret-key-and-witness-on-the-stack">FAEST-8 — Low: AVX2 and AArch64 signing leaves the unpacked secret key and witness on the stack</h1>
+<h1 id="faest-8-low-avx2-and-aarch64-signing-leaves-secret-keys-witness-and-vole-heap-buffers-unwiped">FAEST-8 — Low: AVX2 and AArch64 signing leaves secret keys, witness, and VOLE heap buffers unwiped</h1>
 <h2 id="defect">Defect</h2>
 <p>In <code>Reference_Implementation</code>, <code>faest_*_sign_with_randomness</code> unpacks the caller's
 secret key into a local <code>unpacked_sk</code> structure and wipes it before returning on
 both error and success paths via <code>faest_*_clear_unpacked_private_key</code> -&gt;
 <code>faest_explicit_bzero</code>
 (<code>faest_128f.c:94-103,153-155</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_128f.c#L94</code>);
-note that <code>faest_impl.c:376</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L376</code>)
+reference heap buffers remain unwiped and are tracked in <a href="FAEST-10.html">FAEST-10</a>,
+and <code>faest_impl.c:376</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L376</code>)
 and <code>faest_128f.c:111</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_128f.c#L111</code>)
-still leave the per-signature <code>rootkey</code> and <code>rho</code> arrays unwiped).</p>
+still leave the stack <code>rootkey</code> and <code>rho</code> arrays unwiped).</p>
 <p>By contrast, <code>Additional_Implementations/avx2</code> and
 <code>Additional_Implementations/aarch64</code> contain <strong>zero</strong> zeroization calls
-anywhere in their source trees:</p>
+anywhere in their source trees, leaving both stack and heap secrets unwiped:</p>
 <ul>
-<li><code>faest_sign</code>
+<li><strong>Stack secrets:</strong> <code>faest_sign</code>
   (<code>faest.inc:33-35</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest.inc#L33</code>))
   allocates <code>secret_key&lt;P&gt; sk;</code>
   (<code>faest_keys.hpp:230-243</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest_keys.hpp#L230</code>),
@@ -40,55 +41,83 @@ anywhere in their source trees:</p>
   <code>round_keys</code>, and the <code>WITNESS_BLOCKS</code> extended <code>witness</code>) and the
   per-signature VOLE root seed <code>seed</code> / <code>seed_iv_pre</code>
   (<code>faest.inc:54-57</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest.inc#L54</code>))
-  on the stack without clearing them before return.</li>
-<li><code>crypto_sign</code>
+  on the stack without clearing them before return; <code>crypto_sign</code>
   (<code>api.hpp:58-61</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/api.hpp#L58</code>))
-  leaves <code>random_seed</code> (<code>rho</code>) on the stack, <code>faest_pubkey</code>
+  leaves <code>random_seed</code> (<code>rho</code>) on the stack, and <code>faest_pubkey</code>
   (<code>faest_keys.inc:418-435</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest_keys.inc#L418</code>))
-  leaves <code>aes_key</code>/<code>em_key</code> and <code>round_keys</code> on the stack, and
+  leaves <code>aes_key</code>/<code>em_key</code> and <code>round_keys</code> on the stack.</li>
+<li><strong>Heap secrets:</strong> <code>vole_commit_data&lt;P, VERIFIER&gt;::alloc()</code> and
   <code>~vole_commit_data()</code>
-  (<code>vole_commit.hpp:157-166</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/vole_commit.hpp#L157</code>))
-  frees heap-allocated GGM tree and VOLE buffers via <code>std::free</code> without wiping
-  secret seeds.</li>
+  (<code>vole_commit.hpp:117-166</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/vole_commit.hpp#L117</code>),
+  plus move-assignment at lines 183–189) allocate and <code>std::free</code> seven
+  <code>aligned_alloc</code> buffers — <code>forest_</code>, <code>hashed_leaves_</code>, <code>u_</code> (the VOLE mask
+  XORed with <code>sk.witness</code> to form public <code>sig.d</code> at <code>faest.inc:148</code>),
+  <code>vq_columns_</code>, <code>vq_</code>, <code>u_mask_</code>, and <code>vq_mask_</code> — without wiping. Separate
+  <code>aligned_alloc</code>/<code>free</code> pairs in <code>vole_commit.inc:95,134,146-154,189-190</code>
+  (<code>leaves</code>, <code>hashed_leaves</code>) and <code>vector_com.inc:434,539,868,908,923,977</code>
+  (<code>verifier_subtrees</code>, <code>tree</code>) likewise free secret-bearing buffers without
+  wiping.</li>
 </ul>
 <h2 id="evidence">Evidence</h2>
 <p><code>reproduce_faest_8.py</code> verifies the pinned SHA-256 hashes and absence of
-zeroization primitives across all 24 AVX2 and AArch64 directories (<code>faest.inc</code>,
-<code>api.hpp</code>, <code>faest_keys.inc</code>, and <code>vole_commit.hpp</code>), compiles unmodified
+zeroization primitives across all 24 AVX2 and AArch64 directories (<code>api.hpp</code>,
+<code>faest.inc</code>, <code>faest_keys.hpp</code>, <code>faest_keys.inc</code>, <code>vole_commit.hpp</code>,
+<code>vole_commit.inc</code>, and <code>vector_com.inc</code>), compiles unmodified
 <code>Additional_Implementations/avx2/faest_128f</code> and
 <code>Reference_Implementation/faest_128f</code> in a temporary directory, and executes
-signing on a dedicated <code>pthread</code> stack (<code>pthread_attr_setstack</code>, prefilled with
-<code>0x5A</code>):</p>
+both dead-stack and heap-residue witnesses:</p>
 <ul>
-<li><strong>AVX2 dead-stack recovery:</strong> after <code>crypto_sign</code> finishes, <code>pthread_join</code>
-  returns, and the caller's <code>sk</code> buffer is explicitly zeroed, scanning the dead
-  thread stack locates the intact <code>secret_key&lt;P&gt;</code> residue (the 16-byte OWF
-  secret key, all 11 AES-128 round keys = 176 bytes, and the 120-byte extended
-  witness, plus <code>random_seed</code>), reconstructs a working 32-byte secret key
-  <code>sk_recovered = pk[0..16) || recovered_key</code>, signs a fresh message, and
-  verifies it with unmodified <code>crypto_sign_open</code> (<code>rc == 0</code>).</li>
+<li><strong>AVX2 dead-stack recovery:</strong> signing on a dedicated <code>pthread</code> stack
+  (<code>pthread_attr_setstack</code>, prefilled with <code>0x5A</code>), after <code>crypto_sign</code>
+  finishes, <code>pthread_join</code> returns, and the caller's <code>sk</code> buffer is explicitly
+  zeroed, scanning the dead thread stack locates the intact <code>secret_key&lt;P&gt;</code>
+  residue (the 16-byte OWF secret key, all 11 AES-128 round keys = 176 bytes,
+  and the 120-byte extended witness, plus <code>random_seed</code>), reconstructs a
+  working 32-byte secret key <code>sk_recovered = pk[0..16) || recovered_key</code>, signs
+  a fresh message, and verifies it with unmodified <code>crypto_sign_open</code>
+  (<code>rc == 0</code>).</li>
+<li><strong>AVX2 heap <code>u_</code> recovery (64-bit Linux glibc &gt;= 2.26 with tcache enabled):</strong>
+  after <code>crypto_sign</code> returns on the main thread and the caller zeroes <code>sk</code>,
+  reclaiming 160-byte heap chunks from the glibc tcache bin freed by
+  <code>~vole_commit_data()</code> (<code>vq_mask_</code>, <code>u_mask_</code>, and <code>u_</code> are all
+  <code>aligned_alloc(16, 160)</code>) recovers <code>u_</code> at chunk index <code>2</code>.
+  XORing bytes <code>16..119</code> (past the 16-byte glibc tcache header) with public
+  <code>sig.d</code> recovers <code>witness[16..55]</code> (all ten AES-128 key-schedule witness
+  words), algebraically inverts <code>witness[16..31]</code> (<code>W[4], W[8], W[12], W[16]</code>)
+  to the exact 16-byte OWF secret key, signs a fresh message, and verifies it
+  with unmodified <code>crypto_sign_open</code> (<code>rc == 0</code>).</li>
 <li><strong>Controls:</strong>
   1. Scanning the <code>0x5A</code>-prefilled stack before <code>crypto_sign</code> finds <code>0</code> matches.
   2. Running <code>Reference_Implementation/faest_128f</code>'s
      <code>faest_128f_sign_with_randomness</code> on a <code>0x5A</code>-prefilled <code>pthread</code> stack
      leaves <code>0</code> matches for <code>unpacked_sk.witness</code> on the dead stack (wiped by
      <code>faest_explicit_bzero</code>).
-  3. A repaired temporary AVX2 copy that wipes <code>sk</code>, <code>seed</code>, <code>seed_iv_pre</code>, and
-     <code>random_seed</code> with <code>explicit_bzero</code> before returning leaves <code>0</code> matches on
-     the dead stack while producing byte-identical valid signatures.</li>
+  3. A repaired temporary AVX2 copy that wipes <code>sk</code>, <code>seed</code>, <code>seed_iv_pre</code>,
+     <code>random_seed</code>, and all seven <code>vole_commit_data</code> heap buffers in
+     <code>~vole_commit_data()</code> with <code>explicit_bzero</code> leaves <code>0</code> dead-stack matches,
+     <code>0</code> heap <code>u_</code> witness matches, and <code>0</code> key recoveries while producing
+     byte-identical valid signatures.</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Confirmed / Implementation: secret-key and witness stack residue after
-signing, requiring a separate in-process memory-disclosure bug or post-return
-stack read in the caller's address space to exploit. Only <code>faest_128f</code> on AVX2
-and Reference was run; AArch64 and the remaining 11 parameter sets share
-identical <code>faest.inc</code>, <code>api.hpp</code>, <code>faest_keys.inc</code>, and <code>vole_commit.hpp</code>
-templates.</p>
+<p>Low / Confirmed / Implementation: secret-key, witness, and VOLE heap-buffer
+residue after signing, requiring a separate in-process memory-disclosure bug or
+post-return stack/heap read in the caller's address space to exploit. Only
+<code>faest_128f</code> on AVX2 and Reference was executed; AArch64 and the remaining 11
+parameter sets share byte-identical <code>api.hpp</code>, <code>faest.inc</code>, <code>faest_keys.hpp</code>,
+<code>faest_keys.inc</code>, <code>vole_commit.hpp</code>, <code>vole_commit.inc</code>, and <code>vector_com.inc</code>.
+Heap residue in <code>Reference_Implementation</code> is tracked separately in
+<a href="FAEST-10.html">FAEST-10</a>.</p>
 <p>Wipe <code>secret_key&lt;P&gt;</code>, <code>seed</code>, <code>seed_iv_pre</code>, <code>random_seed</code>, key-generation
-locals, and secret <code>vole_commit_data</code> buffers with <code>explicit_bzero</code> (or an
-equivalent non-elidable wipe) on every exit path, and zero <code>rootkey</code> and <code>rho</code>
-in the reference tree as well.</p>
+locals, all seven <code>vole_commit_data</code> heap buffers (in both destructor and
+move-assignment), and temporary heap buffers in <code>vole_commit.inc</code> and
+<code>vector_com.inc</code> with <code>explicit_bzero</code> (or an equivalent non-elidable wipe) on
+every exit path.</p>
 <h2 id="reproduction">Reproduction</h2>
+<p>Requires <strong>64-bit Linux glibc &gt;= 2.26 with tcache enabled</strong> (plus an x86-64 CPU
+with AVX2/AES-NI/PCLMULQDQ, <code>gcc</code>, <code>g++</code> with <code>-std=c++23</code>, and OpenSSL
+<code>libcrypto</code> development headers); the script exits <code>77</code> (<code>SKIP</code>) if any
+prerequisite is absent (including when <code>GLIBC_TUNABLES</code> sets
+<code>glibc.malloc.tcache_count=0</code>).</p>
 <pre><code class="language-sh">python3 FAEST/reproduce_faest_8.py
 </code></pre>
 <h2 id="harness-reproduction">Harness reproduction</h2>
