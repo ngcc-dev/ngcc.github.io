@@ -172,6 +172,29 @@ Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/81">G
 grep -n 'pseudohash(' kem-23/Implementations/Reference_Implementation/Mito-1-128/symmetric.c
 </code></pre>
 <p>This is a source witness.</p>
+<h2 class="issue-heading" id="kem-23-7-counted-for-every-message-mito-1s-failure-bound-no-longer-certifies-2-512-for-mito-1-512">kem-23-7: Counted for every message, Mito-1&#x27;s failure bound no longer certifies 2^-512 for Mito-1-512</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>Mito-1-512 specification (Table 4.1, §4.3.2); Mito-1-128 and -256 keep their targets</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>With ties counted as lost, Proposition 4.2.2 and Theorem 4.2.1 give 2^-499.0 for every message instead of 2^-516.22; one fixed message lies between 2^-516.25 and 2^-507.20 (Monte Carlo 2^-514.0); no message is shown above 2^-512 and no attack is shown</td></tr>
+<tr><th>Credit</th><td>Daniel Kirtchakov, with Anthropic Claude assistance (the tie rule of the inner decoder, for NIST HQC); Mito analysis by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-16</td></tr>
+</table></div>
+<p>Original source: <a href="https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/mLL_N8fnOZQ/m/FnrT9l2LEgAJ">Kirtchakov's pqc-forum post</a></p>
+<p>Algorithm 1 (physical p. 13) takes arg max |b̂_L(u)| and states no tie rule. The submitted <code>find_peaks</code> (<code>reed_muller.c:139–164</code>, one file in all 18 trees) keeps the first maximum (<code>:147</code>, <code>:149</code>), and Mito-1 returns it (<code>:230–231</code>), so an exact tie goes to the lower index. In one error block with an exact tie, the submitted decoder got exactly the 128 of 256 bytes whose low seven bits a satisfy a ⊕ v &lt; a wrong, where v is the index of the other tied codeword: 0x00 never loses, 0x7f always does.</p>
+<p>Proposition 4.2.2 (p. 48) counts a two-way tie at ½, which is its average over a uniformly random byte. Section 4.3.2 (p. 52) uses Table 4.1 as the δ of Definition 4.3.1, which takes the maximum over messages, because "eeq is completely independent of the encrypted message m". The error does not depend on m, but whether the decoder recovers it does.</p>
+<p>In the specification's binary symmetric channel at Table 3.5's p*, a block whose byte has low bits 127 fails with probability at least 2^-12.567, against Table 4.1's 2^-12.71 at Mito-1-512. Counting every tie as a failure gives 2^-499.0 for every message; Mito-1-128 and -256 (2^-167.8 and 2^-261.6) keep their targets. Fixed messages exceed Table 4.1 by about 2 to 3 bits (2.42 bits certified for Mito-1-128). The bound counts more than δ wrong symbols, and the Reed–Solomon decoder may still return m. Honest encapsulation uses uniform messages, for which Table 4.1 stands.</p>
+<p>Fix: Make each block's outcome depend on the error alone (ties as erasures, or a tie rule that goes through the syndrome), or bound δ for every message and choose Mito-1-512 parameters that meet 2^-512.</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-23/reproduce_mito_tie_dfr.sh
+NGCC_LONG=1 NGCC_JOBS=6 sh kem-23/reproduce_mito_tie_dfr.sh
+</code></pre>
+<p>The witness checks the cited lines and pages, builds the submitted <code>reed_muller.c</code> of the three Mito-1 sets in a temporary directory, and runs exact ties through <code>reed_muller_decode</code>. It then recomputes Table 4.1, the every-message bounds and one message's bracket per set in exact integer arithmetic; about 10 seconds on two jobs. NGCC_LONG=1 adds a per-weight Monte Carlo of the submitted tie rule, about 4 minutes on six jobs.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

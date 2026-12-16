@@ -303,3 +303,32 @@ NGCC_LONG=1 sh kem-33/reproduce_opt_tail_leak.sh
 ```
 
 The script checks the source lines, builds qube-1/3/4/5 with the CMake flags and seeds the optimized PRNG through `prng_init`, which the API never calls. For 100 encapsulations per set (1,000 with `NGCC_LONG=1`) it reads the tail from the ciphertext alone, compares it with the true message, and confirms the key derivation and the re-encryption test. QUBE-128 and the first masked symbol are the controls. It takes about 45 seconds, or a minute with `NGCC_LONG=1`.
+
+## kem-33-11: With exact ties counted as failures, Propositions 4 and 5 no longer certify a failure rate below 2^-λ for QUBE-256, -384 and -512
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: QUBE-256, -384 and -512 specification (Section 2.3, Proposition 4, Table 7) and reference decoder; the optimized `qube-3/4/5` trees use other code parameters and were not evaluated; QUBE-128 and -192 keep their targets
+Discovery: Moderate
+Exploitation: Counting every exact tie as a failure, Propositions 4 and 5 give 2^-251.79, 2^-379.78 and 2^-507.75 against 2^-256, 2^-384 and 2^-512; the worst messages found are estimated at 2^-264.8, 2^-391.0 and 2^-517.5; no failure-based attack is shown
+Credit: Daniel Kirtchakov, with Anthropic Claude assistance (the tie rule of the inner decoder, for NIST HQC); QUBE analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-16
+Original source: [Kirtchakov's pqc-forum post](https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/mLL_N8fnOZQ/m/FnrT9l2LEgAJ)
+
+Section 2.3 requires a PKE failure rate below 2^-λ for the Fujisaki–Okamoto transform (physical p. 14). It derives Table 7 from Propositions 2–5 (pp. 15–16), and Theorems 2 and 3 use that rate as δ (p. 19). Proposition 4 bounds the inner [n2, 8, n2/2] Reed–Muller decoder on a binary symmetric channel and counts an error equally near the sent codeword and one other codeword with weight 1/2, as if the decoder chose between them at random.
+
+The reference decoder instead keeps the lowest Hadamard index among equal peaks (`src/ref/reed_muller.c:156–161`, all five sets). A tied block whose byte has low seven bits a therefore decodes wrongly against a of its 127 possible partners: never for byte 0x00, always for 0x7f. The 1/2 is only the average over a uniform byte, while δ takes the worst message. The Reed–Solomon encoder is systematic (`reed_solomon.c:100`) and the coins are G(m, salt, H(pk)) (`src/common/kem.c:42`), so a chosen-ciphertext adversary can fix the message bytes and vary the salt.
+
+Counting every tie as a failure, by a union bound over the 254 codewords of weight n2/2 that holds for every message, the same chain gives 2^-251.79, 2^-379.78 and 2^-507.75 for QUBE-256, -384 and -512, about 4.2 bits above 2^-λ. The worst messages found set the low seven bits to 127 in 34, 57 and 72 of the 108, 128 and 150 symbols; a Monte Carlo of the decoder puts them at about 2^-264.8, 2^-391.0 and 2^-517.5. No message is shown to cross 2^-λ; what fails is the certificate. Honest encapsulation draws m uniformly, and for it Table 7 stands. QUBE-128 and -192 stay below their targets even with every tie counted (2^-133.20 and 2^-192.09).
+
+Fix: Bound the failure rate for every message, by a per-message analysis of the lowest-index rule or by passing exact ties to the Reed–Solomon decoder as erasures, and republish Table 7.
+
+### Reproducing
+
+```sh
+sh kem-33/reproduce_tie_dfr.sh
+NGCC_LONG=1 sh kem-33/reproduce_tie_dfr.sh
+```
+
+The witness checks the cited decoder, encoder and KEM lines and the specification text. It builds the submitted reference `reed_muller.c` and `reed_solomon.c` of QUBE-256, -384 and -512 with a driver, decodes 127 exactly tied error words for every byte (16,256 of 32,512 ties are lost, by the index rule alone), and encodes the worst messages through the submitted encoder. It then recomputes Table 7 and the count-every-tie bound in directed-rounding arithmetic, with QUBE-128 and -192 as controls; about 15 seconds on one job. NGCC_LONG=1 adds the Monte Carlo estimates, checked sample by sample against the submitted decoder (about 7 minutes on two jobs).

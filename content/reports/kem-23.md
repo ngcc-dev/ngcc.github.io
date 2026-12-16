@@ -185,3 +185,32 @@ grep -n 'pseudohash(' kem-23/Implementations/Reference_Implementation/Mito-1-128
 ```
 
 This is a source witness.
+
+## kem-23-7: Counted for every message, Mito-1's failure bound no longer certifies 2^-512 for Mito-1-512
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: Mito-1-512 specification (Table 4.1, §4.3.2); Mito-1-128 and -256 keep their targets
+Discovery: Moderate
+Exploitation: With ties counted as lost, Proposition 4.2.2 and Theorem 4.2.1 give 2^-499.0 for every message instead of 2^-516.22; one fixed message lies between 2^-516.25 and 2^-507.20 (Monte Carlo 2^-514.0); no message is shown above 2^-512 and no attack is shown
+Credit: Daniel Kirtchakov, with Anthropic Claude assistance (the tie rule of the inner decoder, for NIST HQC); Mito analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-16
+Original source: [Kirtchakov's pqc-forum post](https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/mLL_N8fnOZQ/m/FnrT9l2LEgAJ)
+
+Algorithm 1 (physical p. 13) takes arg max |b̂_L(u)| and states no tie rule. The submitted `find_peaks` (`reed_muller.c:139–164`, one file in all 18 trees) keeps the first maximum (`:147`, `:149`), and Mito-1 returns it (`:230–231`), so an exact tie goes to the lower index. In one error block with an exact tie, the submitted decoder got exactly the 128 of 256 bytes whose low seven bits a satisfy a ⊕ v < a wrong, where v is the index of the other tied codeword: 0x00 never loses, 0x7f always does.
+
+Proposition 4.2.2 (p. 48) counts a two-way tie at ½, which is its average over a uniformly random byte. Section 4.3.2 (p. 52) uses Table 4.1 as the δ of Definition 4.3.1, which takes the maximum over messages, because "eeq is completely independent of the encrypted message m". The error does not depend on m, but whether the decoder recovers it does.
+
+In the specification's binary symmetric channel at Table 3.5's p*, a block whose byte has low bits 127 fails with probability at least 2^-12.567, against Table 4.1's 2^-12.71 at Mito-1-512. Counting every tie as a failure gives 2^-499.0 for every message; Mito-1-128 and -256 (2^-167.8 and 2^-261.6) keep their targets. Fixed messages exceed Table 4.1 by about 2 to 3 bits (2.42 bits certified for Mito-1-128). The bound counts more than δ wrong symbols, and the Reed–Solomon decoder may still return m. Honest encapsulation uses uniform messages, for which Table 4.1 stands.
+
+Fix: Make each block's outcome depend on the error alone (ties as erasures, or a tie rule that goes through the syndrome), or bound δ for every message and choose Mito-1-512 parameters that meet 2^-512.
+
+### Reproducing
+
+```sh
+sh kem-23/reproduce_mito_tie_dfr.sh
+NGCC_LONG=1 NGCC_JOBS=6 sh kem-23/reproduce_mito_tie_dfr.sh
+```
+
+The witness checks the cited lines and pages, builds the submitted `reed_muller.c` of the three Mito-1 sets in a temporary directory, and runs exact ties through `reed_muller_decode`. It then recomputes Table 4.1, the every-message bounds and one message's bracket per set in exact integer arithmetic; about 10 seconds on two jobs. NGCC_LONG=1 adds a per-weight Monte Carlo of the submitted tie rule, about 4 minutes on six jobs.

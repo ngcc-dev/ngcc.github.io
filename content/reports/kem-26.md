@@ -232,9 +232,10 @@ Layer: Design
 Affected: All four NSS-HQC parameter sets; Theorem 9 and the failure term of Theorem 18
 Discovery: Moderate
 Exploitation: A three-block counterexample shows the stated bound is not an upper bound in general; no excess failure rate at the submitted parameters demonstrated
-Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance
+Credit: Hao Yan, Yuhang Cao, Yao Tong and Qiaosheng Zhang, Shanghai AI Laboratory, with GLM 5.3, Kimi 3.1 Pro and in-house model assistance; inner-decoder tie rule: Daniel Kirtchakov, with Anthropic Claude assistance (for NIST HQC), applied to NSS-HQC by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-11-15
 Original source: [Cao et al.'s PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/ZDQP4TGG6SWXRTLSSUIQBGPSGSFXO7J5/)
+Follow-up source: [Kirtchakov's pqc-forum post](https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/mLL_N8fnOZQ/m/FnrT9l2LEgAJ)
 
 Decryption erases the least reliable inner blocks, but at most `ε_max = ⌊(δ1 − 1)/2⌋` of them: when more blocks fall below the reliability threshold, only the `ε_max` least reliable are erased. Theorem 9 then bounds the failure rate by a multinomial over the `n1` blocks, with per-block probabilities `P_err` and `P_era` taken after the cap (Eq. 67). A multinomial treats the blocks as independent. The cap selects blocks jointly, so they are not.
 
@@ -244,13 +245,19 @@ Theorem 18 inherits the gap. Its Game 2 charges `Q_D · DFR_NSS` for decapsulati
 
 No excess failure rate is shown for NSS-HQC itself; the stated bound is unsupported.
 
+Extended on 2026-12-16: Eq. (84) also needs one failure rate for every message, which §2.7.3 (physical p. 15) attributes to the dither. Eq. (11) (p. 10) is an arg max with no tie rule, and all eight `code_layer.c` keep the first symbol of largest correlation (`:225–243`). A tie that contains the sent symbol has reliability at most 1/2, at or above every τ of Table 4 (p. 26), so it stays a hard decision unless the cap erases it. The quantiser round trip is a five-bit majority (`nss_hqc_core.c:626,644`), which commutes with complementing a group, so the dither never changes the decoder's input and its error does not depend on m. Symbol 0xFF loses every tie, and m = (0xFF, 0, …, 0) has it in every block, so that message fails whenever any message does. With independent blocks and no erasures, Eq. (67) in the model of Eq. (63) gives it 2^-63.8, 2^-8.3, 2^-9.8 and 2^-10.6 at the four levels (Monte Carlo block statistics), against 2^-67.9, 2^-10.2, 2^-12.3 and 2^-13.5 for a uniform message. Every message is already far above 2^-128 in this model, so the tie rule adds 1 to 4 bits rather than deciding the bound. Treating a block whose maximum is attained twice as an erasure candidate of reliability 0, or as wrong in Eq. (67), and stating δ for every message, would remove this dependence.
+
 ### Reproducing
 
 ```sh
 python3 kem-26/reproduce_rs_spec_claims.py --report-id kem-26-8
+sh kem-26/reproduce_tie_rule.sh
+NGCC_LONG=1 sh kem-26/reproduce_tie_rule.sh
 ```
 
 The witness checks the specification's wording for the cap, Theorem 9 and Eq. (84), then enumerates the three-block example exactly and requires 3/4 for the capped decoder and 17/27 for Eq. (67) with the same per-block marginals.
+
+The second witness checks the decoder, erasure and quantiser lines in all eight trees and the cited specification text, decodes one error word with one exactly tied block for m = 0, m = (0xFF, 0, …, 0) and 64 random messages through the submitted `code_layer.c` of the four reference sets, and evaluates Eq. (67) for the best, uniform and worst message from Monte Carlo block statistics; about 10 seconds for NSS-HQC-128, and about 70 seconds for all four sets with NGCC_LONG=1.
 
 ## kem-26-9: The specified Reed–Solomon syndromes do not vanish on codewords
 

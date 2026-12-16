@@ -306,6 +306,29 @@ NGCC_LONG=1 sh kem-33/reproduce_concurrent_state.sh
 NGCC_LONG=1 sh kem-33/reproduce_opt_tail_leak.sh
 </code></pre>
 <p>The script checks the source lines, builds qube-1/3/4/5 with the CMake flags and seeds the optimized PRNG through <code>prng_init</code>, which the API never calls. For 100 encapsulations per set (1,000 with <code>NGCC_LONG=1</code>) it reads the tail from the ciphertext alone, compares it with the true message, and confirms the key derivation and the re-encryption test. QUBE-128 and the first masked symbol are the controls. It takes about 45 seconds, or a minute with <code>NGCC_LONG=1</code>.</p>
+<h2 class="issue-heading" id="kem-33-11-with-exact-ties-counted-as-failures-propositions-4-and-5-no-longer-certify-a-failure-rate-below-2-for-qube-256-384-and-512">kem-33-11: With exact ties counted as failures, Propositions 4 and 5 no longer certify a failure rate below 2^-λ for QUBE-256, -384 and -512</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>QUBE-256, -384 and -512 specification (Section 2.3, Proposition 4, Table 7) and reference decoder; the optimized <code>qube-3/4/5</code> trees use other code parameters and were not evaluated; QUBE-128 and -192 keep their targets</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Counting every exact tie as a failure, Propositions 4 and 5 give 2^-251.79, 2^-379.78 and 2^-507.75 against 2^-256, 2^-384 and 2^-512; the worst messages found are estimated at 2^-264.8, 2^-391.0 and 2^-517.5; no failure-based attack is shown</td></tr>
+<tr><th>Credit</th><td>Daniel Kirtchakov, with Anthropic Claude assistance (the tie rule of the inner decoder, for NIST HQC); QUBE analysis by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-16</td></tr>
+</table></div>
+<p>Original source: <a href="https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/mLL_N8fnOZQ/m/FnrT9l2LEgAJ">Kirtchakov's pqc-forum post</a></p>
+<p>Section 2.3 requires a PKE failure rate below 2^-λ for the Fujisaki–Okamoto transform (physical p. 14). It derives Table 7 from Propositions 2–5 (pp. 15–16), and Theorems 2 and 3 use that rate as δ (p. 19). Proposition 4 bounds the inner [n2, 8, n2/2] Reed–Muller decoder on a binary symmetric channel and counts an error equally near the sent codeword and one other codeword with weight 1/2, as if the decoder chose between them at random.</p>
+<p>The reference decoder instead keeps the lowest Hadamard index among equal peaks (<code>src/ref/reed_muller.c:156–161</code>, all five sets). A tied block whose byte has low seven bits a therefore decodes wrongly against a of its 127 possible partners: never for byte 0x00, always for 0x7f. The 1/2 is only the average over a uniform byte, while δ takes the worst message. The Reed–Solomon encoder is systematic (<code>reed_solomon.c:100</code>) and the coins are G(m, salt, H(pk)) (<code>src/common/kem.c:42</code>), so a chosen-ciphertext adversary can fix the message bytes and vary the salt.</p>
+<p>Counting every tie as a failure, by a union bound over the 254 codewords of weight n2/2 that holds for every message, the same chain gives 2^-251.79, 2^-379.78 and 2^-507.75 for QUBE-256, -384 and -512, about 4.2 bits above 2^-λ. The worst messages found set the low seven bits to 127 in 34, 57 and 72 of the 108, 128 and 150 symbols; a Monte Carlo of the decoder puts them at about 2^-264.8, 2^-391.0 and 2^-517.5. No message is shown to cross 2^-λ; what fails is the certificate. Honest encapsulation draws m uniformly, and for it Table 7 stands. QUBE-128 and -192 stay below their targets even with every tie counted (2^-133.20 and 2^-192.09).</p>
+<p>Fix: Bound the failure rate for every message, by a per-message analysis of the lowest-index rule or by passing exact ties to the Reed–Solomon decoder as erasures, and republish Table 7.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-33/reproduce_tie_dfr.sh
+NGCC_LONG=1 sh kem-33/reproduce_tie_dfr.sh
+</code></pre>
+<p>The witness checks the cited decoder, encoder and KEM lines and the specification text. It builds the submitted reference <code>reed_muller.c</code> and <code>reed_solomon.c</code> of QUBE-256, -384 and -512 with a driver, decodes 127 exactly tied error words for every byte (16,256 of 32,512 ties are lost, by the index rule alone), and encodes the worst messages through the submitted encoder. It then recomputes Table 7 and the count-every-tie bound in directed-rounding arithmetic, with QUBE-128 and -192 as controls; about 15 seconds on one job. NGCC_LONG=1 adds the Monte Carlo estimates, checked sample by sample against the submitted decoder (about 7 minutes on two jobs).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

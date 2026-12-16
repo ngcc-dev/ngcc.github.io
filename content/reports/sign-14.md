@@ -209,13 +209,15 @@ Exploitation: While another thread of the process signs or verifies, signatures 
 Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; signing failures by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-07
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/ZDOIGLXDENYBAJ7W6KOP7SND3YY4U3HL/)
-Follow-up source: [GitHub issue #144](https://github.com/ngcc-dev/ngcc-harness/issues/144)
+Follow-up source: [GitHub issue #144](https://github.com/ngcc-dev/ngcc-harness/issues/144); [Lynxer team's 2026-12-15 reply](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/4T2KDJVEJJVRVZXP7GOTF2EGRMZLP2WG/)
 
 `enc()` keeps the last expanded AES-192, AES-256 or Rijndael-256 key schedule and its key in four function-static variables and expands a new schedule only when the key differs (`enc.c:559–583`). The PRG and TCCR calls of the BAVC tree, the leaf commitments and the VOLE expansion all go through it (`prg.c:42,47`, `tccr.c:43`), in signing and in verification. Nothing locks the cache, so between one call's check or expansion and its encryption another thread can install a different schedule. The 512-bit sets return through SHACAL-2 first (`enc.c:554–557`).
 
 With the Makefile flags (GCC 15.2, `-O3 -march=native`, pseudo-XOF) and the ICCS DRBG serialised, one thread signing while another verified an honest signature under a different key gave invalid Lynxer-160f signatures in 6/6 to 20/20 runs and rejected 7/8 to 18/18 verifications; Lynxer-384f gave 4/4 and 6/7. In an instrumented copy, about a quarter of the signer's block encryptions used another call's schedule. While three threads verified honest signatures, a fourth rejected all 360 forged inputs under pk_A (one-bit-altered message, one-bit-altered signature, another key's signature). One thread, a thread-local cache and Lynxer-512f gave no failures.
 
 The ICCS API does not promise thread safety, and the single-threaded security game is unaffected.
+
+In a [2026-12-15 reply](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/4T2KDJVEJJVRVZXP7GOTF2EGRMZLP2WG/), the Lynxer team confirms that the cache is not thread-safe and affects the Lynxer-160, -256 and -384 reference implementations, and says that its next revision of the reference implementation removes the shared state, keeps the key-schedule reuse and adds concurrent verification to its regression tests, with no change to the specification or the signature format.
 
 Fix: Keep the expanded key schedule in per-call storage and clear it after use.
 

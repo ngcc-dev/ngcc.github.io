@@ -179,3 +179,34 @@ NGCC_LONG=1 sh kem-37/reproduce_concurrent_state.sh
 ```
 
 The script checks the declarations in all eight trees, builds both TriQ-KEM-128 trees with the Makefile flags and the DRBG serialised, and counts shared key pairs, other-recipient keys (Clang 21) and cross-recipient encapsulations against serial controls. Counts vary with scheduling; it takes about 40 seconds, `NGCC_LONG=1` about 80.
+
+## kem-37-7: With exact ties counted as failures, the Table 8 chain no longer certifies a CDFR below 2^-32 for TriQ-KEM-128
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: TriQ-KEM-128 specification (Sections V-A and V-B, Theorem V.4, Table 8) with the submitted decoders; TriQ-KEM-256, -384 and -512 keep their targets
+Discovery: Moderate
+Exploitation: Counting every exact tie as a failure raises the (13, 7) attack-DFR bound by 4.81 bits, so the specification's chain bounds the CDFR only by 2^-31.20 in our reproduction (2^-29.51 if the shift is applied to Table 8's 2^-34.32, an extrapolation) against ε = 2^-32; the worst message found is estimated at +1.27 bits (about 2^-33.05 on Table 8); no failure-based attack is shown
+Credit: Daniel Kirtchakov, with Anthropic Claude assistance (the tie rule of the inner decoder, for NIST HQC); TriQ-KEM analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-16
+Original source: [Kirtchakov's pqc-forum post](https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/mLL_N8fnOZQ/m/FnrT9l2LEgAJ)
+
+The IND-CCA2 statement rests on the post-rejection cumulative failure probability (physical p. 13), which must satisfy CDFR < ε with ε = 2^-32 for TriQ-KEM-128 (pp. 11, 15). Table 8 gives 2^-34.32 from a per-ciphertext failure rate of 2^-114.32 at (l1, l0) = (13, 7) and 2^80 queries (p. 19). Its inner-block bound, Theorem V.4 (p. 17), gives an error equally near the sent codeword and another codeword a failure weight of 1/2: the proof selects "randomly" among the nearest codewords (p. 30), and p. 18 says the Reed–Muller failure "depends only on the error weight".
+
+The specification names FHT decoding without a tie rule (p. 7). The submitted decoders keep the lowest index among equal peaks (`src/ref/reed_muller.c:156–161` in all four sets; `src/opt/reed_muller.c:186,220`), so a tied block whose byte has low seven bits a fails against a of its 127 possible partners. The density-interval adversary chooses the message: the Reed–Solomon encoder is systematic (`reed_solomon.c:110`) and the coins are G(H(ek), m, salt) with a free salt (`src/common/kem.c:122`).
+
+Table 8 is not reproduced exactly from Section V-B.3: reading the non-dense noise with x·r2′ of weight wr − l0 and the rounded Poisson occupancy profile (8, 14, 11, 6, 2, 1), the chain gives 2^-116.01, not 2^-114.32, while Table 6's natural failure rate is reproduced exactly. The tie effect is therefore computed inside this reproduction and applied as a shift. Counting every tie as a failure, by a union bound over the 254 codewords of weight 192 that holds for every message, raises the (13, 7) attack-DFR bound by 4.81 bits. The chain then bounds the CDFR only by 2^-31.20 in the reproduction, above 2^-32, so it no longer certifies the criterion; applying the same shift to Table 8 gives 2^-29.51, an extrapolation, since Table 8 itself is not reproduced.
+
+The worst message found sets the low seven bits to 127 in 17 of the 42 symbols; a Monte Carlo of the decoder puts it at +1.27 bits (about 2^-33.05 on Table 8). No message is shown to cross 2^-32; what fails is the certificate. Honest encapsulation draws m uniformly, and for it Table 6's natural failure rate stands. Over every pair of the post-rejection domain (l0 ≤ γ, l0 ≤ l1 < 2·l0, p. 19), with q = 2^80 for each, Table 8's pairs stay the maximisers with every tie counted, and the tie-safe bounds for TriQ-KEM-256, -384 and -512 are 2^-81.83, 2^-118.21 and 2^-139.35, below 2^-64, 2^-96 and 2^-128.
+
+Fix: Bound the attack failure rate for every message, by a per-message analysis of the lowest-index rule or by passing exact ties to the Reed–Solomon decoder as erasures, and republish Table 8.
+
+### Reproducing
+
+```sh
+sh kem-37/reproduce_tie_dfr.sh
+NGCC_LONG=1 sh kem-37/reproduce_tie_dfr.sh
+```
+
+The witness checks the cited decoder, encoder and KEM lines and the specification text. It builds the submitted reference `reed_muller.c` and `reed_solomon.c` of TriQ-KEM-128 with a driver, decodes 127 exactly tied error words for every byte (16,256 of 32,512 ties are lost, by the index rule alone), and encodes the worst message through the submitted encoder. It then reproduces Table 6 as a control and evaluates the Table 8 chain with and without the tie step for all four sets in directed-rounding arithmetic, at Table 8's pairs and over every pair of the post-rejection domain; about 45 seconds on two jobs. NGCC_LONG=1 adds the Monte Carlo estimate, checked sample by sample against the submitted decoder (about 80 seconds on two jobs).

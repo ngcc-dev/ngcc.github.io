@@ -246,3 +246,32 @@ sh kem-17/reproduce_helper_status_dropped.sh
 ```
 
 The witness checks the cited lines, builds the four reference sets with the Makefile's flags, and fails the first allocation inside one chosen helper call. It does not seed the global PRNG; successive key generations must differ without the fault. It takes about 110 seconds, mostly HEP-QC-7 key generation.
+
+## kem-17-10: Propositions 6.2.4 and 6.2.5 do not certify the failure rates claimed for HEP-QC-1, -3 and -5
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: HEP-QC-1, -3 and -5 specification (Section 6.2, Table 4.1); HEP-QC-7 meets its claim
+Discovery: Moderate
+Exploitation: The specification's bound evaluates to 2^-122.3 to 2^-126.0, 2^-185.9 to 2^-188.5 and 2^-243.8 to 2^-245.2 against 2^-128, 2^-192 and 2^-256; a Monte Carlo of the same model puts the worst message found below the claims or within 0.2 bits of them; no failure-based attack is shown
+Credit: Daniel Kirtchakov, with Anthropic Claude assistance (the tie rule of the inner decoder, for NIST HQC); evaluation of the HEP-QC bound by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-16
+Original source: [Kirtchakov's pqc-forum post](https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/mLL_N8fnOZQ/m/FnrT9l2LEgAJ)
+
+Section 6.2 (physical pp. 20–22) treats the decoder input as a binary symmetric channel with crossover p. Proposition 6.2.4 bounds the failure of one duplicated Reed–Muller block by 255·Σ_{j ≥ d_i/2} C(d_i, j) p^j (1 − p)^(d_i − j), counting exact ties as failures, and Proposition 6.2.5 takes the Reed–Solomon tail beyond δ wrong blocks. Table 4.1 (p. 18) claims a failure rate below 2^-λ, and Eqs. (6.4)–(6.6) (p. 27) use this probability as the δ of Theorem 6.3.4 (p. 28), on the grounds that the failure condition "does not depend on the message m".
+
+Evaluated in directed-rounding arithmetic at the submitted parameters, with p = p* (Eq. 6.1) or with the mean density p*·n/n′ of Proposition 6.2.3 (the specification does not say which), the bound is 2^-122.3 or 2^-126.0 for HEP-QC-1, 2^-185.9 or 2^-188.5 for HEP-QC-3, and 2^-243.8 or 2^-245.2 for HEP-QC-5: 2.0 to 12.2 bits above the claims. HEP-QC-7 gives 2^-526.9.
+
+Halving the tie term would bring HEP-QC-1 and -3 below their claims, but it holds only on average over the message. The decoder resolves an exact tie to the codeword with the smaller low seven bits (p. 13; `common/reed_muller.c:156–157`, shared by both trees), so one error pattern of weight 96 is decoded wrongly when the block carries byte 0x7f and correctly when it carries 0x00, and Definition 6.3.2 takes the maximum over messages. A Monte Carlo of the same channel model puts the worst message found at about 2^-131.8, 2^-191.8 and 2^-259.8, so the claims hold or are missed by a fraction of a bit; what fails is the certificate. The Reed–Solomon decoder may still recover some of the counted outcomes.
+
+Fix: Evaluate the block failure exactly or with a tighter bound that holds for every message, state which p is meant, and publish the values behind Table 4.1.
+
+### Reproducing
+
+```sh
+python3 -B kem-17/reproduce_dfr_union_bound.py
+NGCC_LONG=1 python3 -B kem-17/reproduce_dfr_union_bound.py
+```
+
+The witness checks the parameter files of both trees and the cited specification text, evaluates Propositions 6.2.1–6.2.5 in directed-rounding decimal arithmetic under both readings of p, and requires the bound to exceed the claim for HEP-QC-1, -3 and -5, with HEP-QC-7 as the control. It then builds the submitted `reed_muller.c` in a temporary directory, decodes one exactly tied error pattern for bytes 0x7f and 0x00, checks the decoder against nearest-codeword decoding with the lowest-index rule, and runs a small Monte Carlo of one HEP-QC-1 block; about 3 seconds. NGCC_LONG=1 runs the Monte Carlo for all four sets (a few minutes).
