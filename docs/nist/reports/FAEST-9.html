@@ -151,6 +151,16 @@ bytes per call — or invoke the byte-oriented <code>KeccakWidth1600_SpongeAbsor
 <code>KeccakWidth1600_SpongeSqueeze</code> API directly, or build with
 <code>-DWITH_SHAKE_OPENSSL</code> — and reject <code>mlen</code> / <code>m_length</code> values exceeding
 <code>SIZE_MAX</code> in <code>crypto_sign.c</code> and <code>api.hpp</code>.</p>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>The upstream <a href="https://github.com/faest-sign/faest-ref/issues/38"><code>faest-sign/faest-ref#38</code></a>
+report by math14f was addressed upstream by chunking message absorption at
+<code>SIZE_MAX &gt;&gt; 3</code> in
+<a href="https://github.com/faest-sign/faest-ref/commit/e81c11f9a28ea16357c0bc2b125f200d841d23e0"><code>e81c11f9a28ea16357c0bc2b125f200d841d23e0</code></a>
+and adding wrapper checks in
+<a href="https://github.com/faest-sign/faest-ref/commit/df593753b1e7a56e68e705d74822f630cc1dee31"><code>df593753b1e7a56e68e705d74822f630cc1dee31</code></a>.
+The chunking matches the reproducer's repaired control and appears to block the
+demonstrated 512 MiB extension. The revised tree has not been evaluated as a
+candidate; the pinned submission and its Critical classification are unchanged.</p>
 <h2 id="reproduction">Reproduction</h2>
 <p>Requires <code>gcc</code>, <code>objdump</code>, and a compiler capable of emitting 32-bit x86 object
 code (<code>gcc -m32</code> or <code>clang --target=i386-linux-gnu</code>); the script exits <code>77</code>
