@@ -16,40 +16,236 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-2</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 specification Algorithm 12 for every submitted parameter set; submitted implementation and KATs are internally consistent</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Literal-spec interoperability failure; honest signatures are rejected; forgery impact was not analyzed</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-2</code><br><small>source: <code>nist/SDitH/reproduce_sdith_2.py</code> · SHA-256 <code class="digest">2197f48e<wbr>448142f9<wbr>b2978eaa<wbr>69226ea5<wbr>6dfe5701<wbr>5d9ffd6e<wbr>58fd6310<wbr>9321cd66</code></small><br><small>pinned-spec and source certificate; temporary literal-spec runtime control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 specification Algorithm 12 line 26 for all 12 submitted parameter sets across Categories I, III, and V (while Section 5.3 defers the EUF-CMA proof); submitted C implementation (all 24 byte-identical Reference and Optimized copies of <code>src/sdith_signature.c</code>) and published KATs are internally consistent and unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Confirmed interoperability rejection plus weak Fiat-Shamir binding defect in the normative verifier: a literal Algorithm 12 verifier rejects all honest submitted KATs (<code>crypto_sign_open returned &lt;1&gt;</code>) and leaves <code>h_lines</code> and <code>(gamma, gamma')</code> invariant across all <code>616 / 616</code> single-bit flips of <code>Delta_wit</code>, reducing keyless fresh-message forgery against a literal Algorithm 12 verifier to a single <code>lambda</code>-bit <code>k</code>-sum (estimated <code>~2^35</code> / <code>~2^51</code> / <code>~2^67</code> via balanced Wagner <code>k = 8</code> for Categories I / III / V; full-scale solver not executed, and no submitted C build is affected)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (initial interoperability report and independent algebraic/root-cause verification); Bhabani Sankar Das (@007bsd), with AI assistance (weak Fiat-Shamir and Wagner k-sum soundness analysis, upstream sdith/sdith#21)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-2</code><br><small>source: <code>nist/SDitH/reproduce_sdith_2.py</code> · SHA-256 <code class="digest">14b5eee3<wbr>cf5e0897<wbr>579d7c56<wbr>1c0ad49b<wbr>005ecdbf<wbr>007fb512<wbr>00441f5d<wbr>95d2d521</code></small><br><small>pinned SDitH-spec.pdf Algorithms 3/4/10/12/19/20 and 24-directory source check, KAT record 0 and literal Algorithm 12 rejection control, live 616/616 Delta_wit h_lines/(gamma, gamma&#x27;) invariance and post-gamma PIOP zero-sum acceptance witness on cat1_fast, plus balanced Wagner k=8 cost calculations across Categories I/III/V</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sdith-2-low-normative-verifier-omits-the-witness-correction">SDitH-2 — Low: normative verifier omits the witness correction</h1>
-<p>The normative signing and verification pseudocode compute different
-<code>hlines</code> values. Algorithm 10, line 24 (displayed p.28 / PDF p.30) hashes
-<code>Delta_wit</code> along with <code>haux</code>, <code>alpha_plain</code>, and <code>alpha_base</code>. Algorithm 12,
-line 26 (displayed p.30 / PDF p.32) hashes
-only the first three values even though it parses <code>Delta_wit</code> at line 2. A
-verifier implemented literally from Algorithm 12 therefore rejects honest
-signatures.</p>
-<p>The submitted implementation behaves consistently and includes the serialized
-witness correction, named <code>circuit_in_pub</code>, in both computations. The signer
-does so at
+<h1 id="sdith-2-medium-normative-verifier-omits-the-witness-correction-from-hash_lines-breaking-both-interoperability-and-batching-soundness">SDitH-2 — Medium: normative verifier omits the witness correction from Hash_lines, breaking both interoperability and batching soundness</h1>
+<h2 id="defect">Defect</h2>
+<p>The normative signing and verification pseudocode in <code>SDitH-spec.pdf</code> compute
+different <code>h_lines</code> digests:</p>
+<ol>
+<li><strong>Algorithm 10 (<code>BLC.Commit</code>), line 24</strong> (displayed p.28 / PDF p.30) hashes
+   the witness correction <code>Delta_wit = wit - r_wit</code> along with <code>h_aux</code>,
+   <code>alpha'_plain</code>, and <code>alpha'_base</code>:
+   <code>h_lines = Hash_lines(h_aux, alpha'_plain, alpha'_base, Delta_wit)</code>.</li>
+<li><strong>Algorithm 12 (<code>BLC.RecomputeEvaluation</code>), line 26</strong> (displayed p.30 / PDF
+   p.32) hashes only the first three values —
+   <code>h_lines = Hash_lines(h_aux, alpha'_plain, alpha'_base)</code> — even though
+   line 2 parses <code>(aux || alpha'_plain || Delta_wit) &lt;- aux'</code>.</li>
+<li><strong>Algorithms 3 and 4 (<code>Signing</code> line 7, <code>Verification</code> line 10; displayed
+   pp.13–14 / PDF pp.15–16)</strong> compute
+   <code>h_piop = Hash_piop(pk, h_lines, alpha_1, ..., alpha_d, msg)</code>, which does
+   not include <code>Delta_wit</code> either.</li>
+<li><strong>Algorithms 19 and 20 (<code>PIOP.Prover.Run</code> and <code>PIOP.Verifier.Run</code>, line 2;
+   displayed pp.36–37 / PDF pp.38–39)</strong> derive the PIOP batching challenges
+   strictly from <code>h_lines</code>: <code>(gamma, gamma') &lt;- ExpandBatchingChallenge(h_lines)</code>.</li>
+</ol>
+<p>This omission causes two distinct failures in the normative specification:</p>
+<ul>
+<li><strong>Interoperability failure (original 2026-10-18 report):</strong> a verifier
+  implemented literally from Algorithm 12 computes a different <code>h_lines</code> from
+  Algorithm 10 and therefore rejects every honest signature produced by
+  Algorithm 10 or the submitted implementation.</li>
+<li><strong>Soundness-critical weak Fiat-Shamir binding defect (extended 2026-12-19 via
+  <a href="https://github.com/ngcc-dev/ngcc-harness/issues/294">ngcc-harness#294</a> and
+  <a href="https://github.com/sdith/sdith/issues/21">sdith/sdith#21</a>):</strong> under the
+  transcript defined by Algorithm 12 (or any spec-only implementation that
+  reconciles Algorithms 10 and 12 by omitting <code>Delta_wit</code> from <code>Hash_lines</code> on
+  both sides), <code>h_lines</code> depends only on <code>(h_com, aux, alpha'_plain, alpha'_base)</code>.
+  Nothing hashed before <code>(gamma, gamma')</code> commits to the effective witness
+  <code>wit* = r_wit XOR Delta_wit</code> (whereas <code>h_piop</code> occurs only after <code>(gamma, gamma')</code>
+  is chosen). Because §5.3 (displayed p.44 / PDF p.46) defers a formal EUF-CMA
+  proof to a future version of the specification, Algorithms 3, 4, 10, 12, 19,
+  and 20 are the sole normative security artifact. Zhao, Cheng, Zhang, and Sun
+  (<a href="https://eprint.iacr.org/2026/3185">ePrint 2026/3185</a>, repair E1 and fn. 2)
+  similarly note at the proof level that dropping <code>Delta_wit</code> from both sides
+  would leave the witness correction unbound when batching weights are chosen.</li>
+</ul>
+<p>The submitted C implementation behaves consistently and hashes the serialized
+witness correction (<code>sign.circuit_in_pub</code>) on both sides: the signer at
 <code>sdith_signature.c:416</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L416</code>)
 and the verifier at
 <code>sdith_signature.c:704</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L704</code>).
-All 24 reference and optimized copies are byte-identical, and all repository
-KATs exercise this consistent code behavior.</p>
-<p>Run the specification/source certificate and literal-pseudocode runtime control
-with:</p>
+All 24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> copies of
+<code>src/sdith_signature.c</code> and <code>src/sdith_signature_parameters.c</code> are
+byte-identical, and all repository KATs exercise this consistent code behavior.</p>
+<h2 id="weak-fiat-shamir-reduction-and-wagner-k-sum-cost-estimate">Weak Fiat-Shamir reduction and Wagner k-sum cost estimate</h2>
+<p>Against a verifier built literally to Algorithm 12 (or a consistent
+omitted-<code>Delta_wit</code> implementation), a keyless forger targeting a fixed public
+key <code>pk = (seed_pk, y)</code> and arbitrary message <code>msg</code> proceeds as follows:</p>
+<ol>
+<li><strong>Fix <code>(gamma, gamma')</code> before choosing any witness:</strong> run BLC commitment
+   Phase 1 with fresh <code>(salt, rseed)</code> (fixing <code>r_wit</code>, <code>h_aux</code>, <code>alpha'_plain</code>,
+   <code>alpha'_base</code>), compute <code>h_lines = Hash_lines(h_aux, alpha'_plain, alpha'_base)</code>
+   per Algorithm 12 line 26, expand <code>(gamma, gamma') = ExpandBatchingChallenge(h_lines)</code>
+   (<code>chall_a</code>, <code>chall_unitary</code>), and compute the <code>n</code> batched columns
+   <code>h_j^{[gamma]} = gamma^T Phi(h_j) in F_{2^lambda}</code> and batched syndrome
+   <code>y^{[gamma]} = gamma^T Phi(y) in F_{2^lambda}</code> (Algorithm 21).</li>
+<li><strong>Collapse the PIOP check to a single <code>lambda</code>-bit <code>k</code>-sum:</strong> choose one
+   valid in-range position <code>p_i in {0, ..., b - 1}</code> (<code>b = n / w</code>) per regular
+   block <code>i in {0, ..., w - 1}</code> and encode <code>(p_0, ..., p_{w-1})</code> via the
+   standard one-hot mux encoding <code>wit*</code>. Every <code>UnitaryCheck</code> evaluates to <code>0</code>
+   at <code>X = 0</code> identically (independent of <code>gamma'</code>), so the constant term
+   <code>P_alpha(0)</code> of Algorithm 19's degree-<code>d</code> polynomial reduces exactly to the
+   single <code>lambda</code>-bit XOR-sum
+   <code>P_alpha(0) = y^{[gamma]} XOR XOR_{i=0}^{w-1} h_{i*b + p_i}^{[gamma]} in F_2^lambda</code>,
+   where the <code>F_2</code>-linear batching map <code>Gamma: F_2^r -&gt; F_{2^lambda}</code> has rank
+   at most <code>min(r, lambda) = lambda</code> (collapsing <code>r = 432 / 592 / 800</code> syndrome
+   equations to <code>128 / 192 / 256</code> bits).</li>
+<li><strong>Solve with Wagner's <code>k</code>-tree (<code>k = 8</code>) and finish signing:</strong> partition the
+   <code>w</code> regular blocks into <code>k = 8</code> (<code>a = 3</code>) sub-lists of <code>floor(w / 8)</code> blocks
+   each (every sub-list has <code>b^{floor(w/8)}</code> valid candidates, strictly
+   exceeding the required <code>2^{lambda / 4}</code> list size across all three
+   categories), find <code>(p_0, ..., p_{w-1})</code> with
+   <code>XOR_{i=0}^{w-1} h_{i*b + p_i}^{[gamma]} = y^{[gamma]}</code>, set
+   <code>Delta_wit = wit* XOR r_wit</code>, and complete the honest prover (<code>h_piop</code>, PoW
+   grinding, <code>BAVC.Open</code>) for <code>msg</code>. Because <code>P_alpha(0) = 0</code>, Algorithm 4's
+   reconstructed <code>alpha_1</code> matches <code>h_piop</code> and Algorithm 12 accepts.</li>
+</ol>
+<p>All 12 submitted parameter sets (fast/short and SHAKE/cipher PoW) share the
+three per-category <code>(n, w, r)</code> triples in <code>src/sdith_signature_parameters.c</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Category</th>
+<th style="text-align: right;"><code>lambda</code></th>
+<th style="text-align: right;"><code>n</code></th>
+<th style="text-align: right;"><code>w</code></th>
+<th style="text-align: right;"><code>b = n/w</code></th>
+<th style="text-align: right;"><code>r</code> (<code>codim</code>)</th>
+<th style="text-align: right;">Blocks/list (<code>k = 8</code>)</th>
+<th style="text-align: right;">Avail/list (<code>b^{floor(w/8)}</code>)</th>
+<th style="text-align: right;">List / mem (<code>2^{lambda/4}</code>)</th>
+<th style="text-align: right;">Est. cost (<code>k * 2^{lambda/4}</code>)</th>
+<th style="text-align: right;">Claimed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>I (4 sets)</td>
+<td style="text-align: right;"><code>128</code></td>
+<td style="text-align: right;"><code>10,360</code></td>
+<td style="text-align: right;"><code>56</code></td>
+<td style="text-align: right;"><code>185</code></td>
+<td style="text-align: right;"><code>432</code></td>
+<td style="text-align: right;"><code>7</code></td>
+<td style="text-align: right;"><code>2^52.72</code></td>
+<td style="text-align: right;"><code>~2^32.0</code></td>
+<td style="text-align: right;"><strong><code>~2^35.0</code></strong></td>
+<td style="text-align: right;"><code>2^128</code></td>
+</tr>
+<tr>
+<td>III (4 sets)</td>
+<td style="text-align: right;"><code>192</code></td>
+<td style="text-align: right;"><code>18,396</code></td>
+<td style="text-align: right;"><code>73</code></td>
+<td style="text-align: right;"><code>252</code></td>
+<td style="text-align: right;"><code>592</code></td>
+<td style="text-align: right;"><code>9</code> (+1)</td>
+<td style="text-align: right;"><code>2^71.80</code></td>
+<td style="text-align: right;"><code>~2^48.0</code></td>
+<td style="text-align: right;"><strong><code>~2^51.0</code></strong></td>
+<td style="text-align: right;"><code>2^192</code></td>
+</tr>
+<tr>
+<td>V (4 sets)</td>
+<td style="text-align: right;"><code>256</code></td>
+<td style="text-align: right;"><code>19,864</code></td>
+<td style="text-align: right;"><code>104</code></td>
+<td style="text-align: right;"><code>191</code></td>
+<td style="text-align: right;"><code>800</code></td>
+<td style="text-align: right;"><code>13</code></td>
+<td style="text-align: right;"><code>2^98.51</code></td>
+<td style="text-align: right;"><code>~2^64.0</code></td>
+<td style="text-align: right;"><strong><code>~2^67.0</code></strong></td>
+<td style="text-align: right;"><code>2^256</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>These figures are heuristic analytical cost estimates under standard Wagner
+<code>k</code>-tree independence assumptions (no full-scale keyless <code>k</code>-sum solver was
+executed; the reproducer checks the cost arithmetic and validates the
+post-challenge algebraic reduction on <code>cat1_fast</code> using <code>8 / 8</code> arbitrary
+keyless regular vectors plus an honest-secret-key zero-sum acceptance
+control).</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>SDitH/reproduce_sdith_2.py</code> pins <code>SDitH-spec.pdf</code> and all 24 copies of
+<code>src/sdith_signature.c</code> and <code>src/sdith_signature_parameters.c</code>, extracts
+Algorithms 3, 4, 10, 12, 19, 20, and §5.3 via <code>pdftotext</code>, builds
+<code>Reference_Implementation/cat1_fast</code> strictly inside a temporary directory in
+three signature-unit variants (<code>code</code> unmodified, <code>alg12</code> deleting only
+verifier <code>:704</code>, and <code>alg12_consistent</code> deleting both signer <code>:416</code> and
+verifier <code>:704</code>), and PASS-gates every claim:</p>
+<ul>
+<li><strong>Unmodified <code>code</code> control:</strong> verifies KAT record 0 byte-exact against
+  <code>SDitH/kat/cat1_fast.tsv</code> (<code>smlen = 4947</code>, <code>open_rc = 0</code>), verifies its own
+  honest signature (<code>sig_bytes = 4914</code>, <code>Delta_wit</code> = <code>77</code> bytes / <code>616</code> bits
+  at offset <code>4753</code>, <code>h_lines0 = 65fc9f62c8567370...</code>), rejects
+  <code>alg12_consistent</code>'s signature (<code>0</code>), and changes <code>h_lines</code> and
+  <code>(chall_a, chall_unitary)</code> on <strong><code>616 / 616</code></strong> single-bit flips of <code>Delta_wit</code>
+  (<code>0 / 616</code> unchanged, <code>0 / 616</code> accepted) and on <strong><code>144 / 144</code></strong> single-bit
+  flips of <code>cchk_u</code> (<code>0 / 144</code> unchanged).</li>
+<li><strong>Literal Algorithm 12 (<code>alg12</code>) control and root-cause witness:</strong>
+  <code>PQCgenKAT_cat1_fast</code> rejects its first honest KAT signature
+  (<code>crypto_sign_open returned &lt;1&gt;</code>, <code>rc = 252</code>); the own-key <code>code</code> signature
+  is rejected (<code>0</code>); <code>alg12_consistent</code>'s signature is accepted (<code>1</code>); and
+  <strong><code>616 / 616</code></strong> single-bit flips of <code>Delta_wit</code> leave both <code>h_lines</code>
+  (<code>0128f97dd2fa128d...</code>) and <code>(chall_a, chall_unitary)</code> bit-for-bit identical,
+  while <strong><code>0 / 144</code></strong> single-bit flips of <code>cchk_u</code> leave <code>h_lines</code> unchanged
+  (confirming live capture).</li>
+<li><strong>Spec-consistent omitted-<code>Delta_wit</code> (<code>alg12_consistent</code>) and live algebraic
+  PIOP reduction witness:</strong> verifies its own signature (<code>1</code>), rejects <code>code</code>'s
+  signature (<code>0</code>), leaves <code>h_lines</code> and <code>(chall_a, chall_unitary)</code> unchanged on
+  <code>616 / 616</code> <code>Delta_wit</code> flips (<code>0 / 144</code> on <code>cchk_u</code>), and confirms directly
+  inside <code>cat1_fast</code>'s PIOP circuit (<code>prover_cst_mux_circuit_ct_ref</code> +
+  <code>rsd_encode_solution_ref</code>):</li>
+<li>Across <code>8 / 8</code> arbitrary keyless regular vectors <code>e* = (p_0, ..., p_55)</code>
+    chosen strictly after observing <code>(chall_a, chall_unitary)</code> from a
+    zero-witness commitment, <code>h_lines</code> and <code>(chall_a, chall_unitary)</code> remain
+    bit-for-bit identical (<code>8 / 8</code>), the degree-4 polynomial constant term
+    <code>res_f[0..15]</code> equals <code>chall_a_y XOR XOR_{i=0}^{55} chall_a_H[i*185 + p_i]</code>
+    bit-for-bit (<code>8 / 8</code>), and all <code>8 / 8</code> nonzero-sum signatures are rejected
+    (<code>0 / 8</code>).</li>
+<li>Supplying a known zero-sum witness (here the honest secret key, which
+    satisfies the <code>128</code>-bit XOR-sum trivially) strictly after <code>h_lines</code> and
+    <code>(chall_a, chall_unitary)</code> are fixed leaves <code>(h_lines, chall_a,
+    chall_unitary)</code> identical, produces <code>res_f[0..15] == 0</code>, and verifies
+    cleanly (<code>1</code>) under literal Algorithm 12.</li>
+<li><strong>Cost check:</strong> verifies exact <code>compute_rsd_codim</code> values (<code>432 / 592 / 800</code>)
+  and balanced Wagner <code>k = 8</code> list/memory/time heuristic estimates across
+  Categories I, III, and V.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Revised from <code>Low</code> to <strong>Medium / Confirmed / Design</strong> on 2026-12-19 under
+<a href="../classification.html"><code>../security/methodology.md</code></a>:</p>
+<ul>
+<li><strong>Why Medium:</strong> Algorithm 12 is the normative verifier specification (and
+  §5.3 defers the formal EUF-CMA proof), and the missing <code>Delta_wit</code> hash input
+  is now established as a confirmed, soundness-critical weak Fiat-Shamir
+  binding defect rather than merely an editorial interoperability typo. Unlike
+  <a href="SDitH-14.html">SDitH-14</a> (<code>Informational</code>, where <code>pk</code> enters only at
+  <code>Hash_piop</code> after <code>gamma</code> and fixed-key EUF-CMA remains intact), <code>Delta_wit</code>
+  is a prover message, so omitting it breaks fixed-key EUF-CMA soundness of the
+  specified verifier.</li>
+<li><strong>Why not High or Critical:</strong> no submitted C implementation or published KAT
+  is affected (all 24 copies of <code>src/sdith_signature.c</code> already hash
+  <code>circuit_in_pub</code> on both sides), any literal Algorithm 12 verifier
+  immediately fails interoperability on the first published KAT, and the
+  <code>~2^35</code>–<code>~2^67</code> Wagner <code>k</code>-sum forgery cost is an analytical estimate rather
+  than an executed full-scale attack.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p>Add <code>Delta_wit</code> as the fourth <code>Hash_lines</code> input in Algorithm 12, line 26
+(displayed p.30 / PDF p.32), matching Algorithm 10 line 24, the submitted C
+implementation (<code>sdith_signature.c:416,704</code>), and all published KATs. Add an
+explicit normative note stating that <code>Delta_wit</code> must be bound into <code>h_lines</code>
+before expanding <code>(gamma, gamma')</code> because the soundness of the PIOP batching
+check depends on it. No change to the submitted C code or KATs is needed.</p>
+<h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SDitH/reproduce_sdith_2.py --output SDitH/results/SDitH-2.json
 </code></pre>
-<p>The script extracts Algorithms 10 and 12 from the pinned specification, checks
-the two submitted source calls, copies <code>cat1_fast</code> into a temporary directory,
-removes only the verifier's <code>circuit_in_pub</code> hash input to model Algorithm 12,
-and builds the submitted KAT generator. The unmodified repository KAT is the
-control; the literal Algorithm 12 build rejects its first honest KAT signature.
-No submitted source file is changed.</p>
-<p>Add <code>Delta_wit</code> as the fourth <code>Hashlines</code> input in Algorithm 12, line 26.
-This is an editorial repair to the normative specification that aligns it with
-Algorithm 10, the submitted implementation, and the KATs. The literal-spec
-interoperability failure is rated Low because it is confirmed but locally
-repairable. The reproducer tests honest-signature rejection only; it does not
-analyze whether the transcript mismatch creates any forgery path.</p>
+<p>Requires Python 3, <code>cmake</code>, a C compiler, OpenSSL development headers/library
+(<code>-lcrypto</code>, used by <code>generator/rng.c</code>), and <code>pdftotext</code>. Builds strictly in a
+temporary directory and leaves <code>submission/</code> untouched.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py SDitH-2

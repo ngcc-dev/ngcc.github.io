@@ -16,44 +16,117 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-8</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Optimized tree when built with clang: observed with clang 21 at -O3 and -Os on SNOVA_I_K and at -O3 on SNOVA_V_S, the two source files shared by all 18 optimized sets; gcc 15.2 -O3 and -Os builds showed no such branch, and the submitted Makefile uses gcc</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code taint witness of a branch on the secret Gaussian-elimination pivot; no timing measurement or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-8</code><br><small>source: <code>nist/SNOVA/reproduce_snova_8.py</code> · SHA-256 <code class="digest">89ce83a8<wbr>c3424a4c<wbr>a941c9a0<wbr>5dd4e65f<wbr>33597d23<wbr>514add94<wbr>6f42b5ec<wbr>730d76d5</code></small><br><small>clean-checkout clang and gcc builds of the optimized signer under Valgrind memcheck taint tracking</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Both constant-time Round 3 signing cores when built with clang: all 18 <code>Optimized_Implementation</code> directories (<code>snova_opt_16.c:1184-1189</code> and <code>snova_opt_16_5.c:1206-1211</code>, observed at <code>-O3</code> and <code>-Os</code> on <code>SNOVA_I_K</code> and <code>-O3</code> on <code>SNOVA_V_S</code>) and all 36 <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> directories under the documented portable backends <code>ARCH=ref</code> and <code>ARCH=portable_opt</code> (<code>src/platforms/x86_avx2/rct_sign_gfni.h:87-90</code>, <code>src/snova_core/snova_rect.h:124</code>, plus the shipped <code>wasm</code>/<code>build_wasmapi</code> targets which lack <code>__AVX2__</code> and build with LLVM-based <code>emcc</code>); <code>gcc 15.2</code> builds of the same sources and <code>ARCH=x86_avx2</code> SIMD builds showed no such branch, and native submitted Makefiles default to <code>gcc</code>; upstream <code>SNOVA</code> <code>main</code> (<code>bad3360841</code>) removed the AVX2/GFNI <code>rct</code> core while the frozen Round 3 submission remains affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code taint and disassembly witness of a conditional jump on the secret Gaussian-elimination pivot in <code>Optimized_Implementation</code> and in <code>Additional_Implementations/{AVX2,GFNI}</code>'s portable backends (failing the authors' own zero-suppression <code>test/ct_test.c</code> Valgrind gate); no timing measurement or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; <code>Additional_Implementations/{AVX2,GFNI}</code> portable-backend extension (<code>ARCH=ref</code>, <code>ARCH=portable_opt</code>, and <code>wasm32</code>/<code>aarch64</code>/<code>ppc64le</code> observations) by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-8</code><br><small>source: <code>nist/SNOVA/reproduce_snova_8.py</code> · SHA-256 <code class="digest">0bf7da94<wbr>04b4a437<wbr>e52e719d<wbr>6f515644<wbr>c510ac11<wbr>c4eed9e9<wbr>af5e5514<wbr>415786cd</code></small><br><small>pinned Optimized_Implementation (18 dirs) and Additional_Implementations/{AVX2,GFNI} (36 dirs) source checks plus host clang vs gcc and value-barrier objdump/Valgrind Memcheck witnesses (including shipped test/ct_test.c ARCH=ref/portable_opt failures vs ARCH=x86_avx2 clean control)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="snova-8-low-clang-compiles-the-optimized-signers-pivot-mask-into-a-branch-on-secret-data">SNOVA-8 — Low: clang compiles the optimized signer's pivot mask into a branch on secret data</h1>
+<h1 id="snova-8-low-clang-compiles-constant-time-pivot-masks-into-branches-on-secret-data">SNOVA-8 — Low: clang compiles constant-time pivot masks into branches on secret data</h1>
+<p>Extended on 19 December 2026 following Bhabani Sankar Das's report confirming
+that the same clang pivot-mask code-generation defect also breaks the portable
+backends (<code>ARCH=ref</code> and <code>ARCH=portable_opt</code>) of all 36
+<code>Additional_Implementations/AVX2</code> and <code>GFNI</code> directories — even though those
+backends use the textbook <code>(0u - v) &gt;&gt; 31</code> bit-mask idiom — and fails the
+tree's own zero-suppression Valgrind constant-time gate <code>test/ct_test.c</code>.</p>
 <h2 id="defect">Defect</h2>
-<p>The optimized signer builds its pivot mask from <code>ct_is_not_zero</code>, which is
-<code>return val != 0;</code>
-(<code>snova_opt_16.c:69-72</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/snova_opt_16.c#L69</code>),
-used at
-<code>snova_opt_16.c:1184-1189</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/snova_opt_16.c#L1184</code>);
-<code>snova_opt_16_5.c</code> for l=5). clang 21 turns the mask into a conditional jump
-that skips the row addition (<code>test %r15b,%r15b; jne</code>). The gcc 15.2 builds
-tested emit a mask.
-Specification §5.4 (p.53) says the optimized implementation is constant time
-apart from rejection sampling. <a href="SNOVA-5.html">SNOVA-5</a> covers the reference
-signer.</p>
+<p>Specification §5.4 (p. 53) states that the optimized implementation is constant
+time apart from rejection sampling, and <a href="SNOVA-5.html">SNOVA-5</a> covers the
+reference signer. Both submitted constant-time signing cores, however, emit a
+secret-dependent conditional jump in Gaussian elimination when compiled with
+clang:</p>
+<ol>
+<li><strong><code>Optimized_Implementation</code> (18 directories):</strong>
+   The optimized signer builds its pivot mask from <code>ct_is_not_zero</code>, which is
+   <code>return val != 0;</code>
+   (<code>snova_opt_16.c:69-72</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/snova_opt_16.c#L69</code>),
+   used at
+   <code>snova_opt_16.c:1184-1189</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/snova_opt_16.c#L1184</code>);
+   <code>snova_opt_16_5.c:1206-1211</code> for <code>l = 5</code>). clang 21 turns the mask into a
+   conditional jump that skips the row addition (<code>test %r15b,%r15b; jne</code>).
+   The gcc 15.2 builds tested emit a branch-free mask.</li>
+<li><strong><code>Additional_Implementations/AVX2</code> and <code>GFNI</code> portable backends (36 directories):</strong>
+   <code>README.md:3-6</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/README.md#L3</code>)
+   documents <em>"C11 compiler (gcc/clang)"</em> and instructs users on every
+   non-AVX2 platform to build with <code>ARCH=ref</code> (or <code>ARCH=portable_opt</code>). Because
+   <code>RCT_USE_SIMD</code> and <code>RCT_SIGN_JOG</code> are enabled only when <code>__AVX2__</code> is
+   defined
+   (<code>snova_rect.h:146-170</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L146</code>)),
+   <code>ARCH=ref</code>, <code>ARCH=portable_opt</code>, and the shipped LLVM/<code>emcc</code> <code>wasm</code> and
+   <code>build_wasmapi</code> targets
+   (<code>makefile:410-490</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/makefile#L410</code>),
+   exporting <code>signWithSkx</code> in
+   <code>wasmapi.c:39</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/wasmapi.c#L39</code>))
+   all compile the scalar elimination loop in <code>rct_sign_gauss_q16</code>
+   (<code>rct_sign_gfni.h:87-91</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_sign_gfni.h#L87</code>)):
+   <code>c
+   for (int j = i + 1; j &lt; RCT_OLR; ++j) {
+       uint32_t need = (1u - ct_gf_nz((uint32_t)gauss[i][i])) &amp; ct_gf_nz((uint32_t)gauss[j][i]);
+       gf_t m = (gf_t)(0u - need);
+       for (int k = i; k &lt; RCT_W; ++k) gauss[i][k] = gf_add(gauss[i][k], (gf_t)(gauss[j][k] &amp; m));
+   }</code>
+   where <code>ct_gf_nz(v)</code> is <code>(0u - v) &gt;&gt; 31</code>
+   (<code>snova_rect.h:124</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L124</code>)).
+   Despite this bit-mask construction and the tree's own zero-suppression
+   constant-time gate
+   (<code>test/ct_test.c</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/test/ct_test.c</code>)
+   and intentionally empty
+   <code>test/ct/ct.supp</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/test/ct/ct.supp</code>)),
+   clang 21 optimizes <code>need</code> into a conditional jump (<code>setne; and; cmp $1; jne</code>)
+   that skips the row addition whenever <code>need == 0</code>. (The odd-<code>q</code> elimination
+   helpers in
+   <code>rct_sign_oddq.h:57,134</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_sign_oddq.h#L57</code>)
+   use the identical <code>ct_gf_nz</code> expression.)</li>
+</ol>
 <h2 id="evidence">Evidence</h2>
-<p>The reproducer builds the optimized signer for SNOVA_I_K and SNOVA_V_S and
-runs signing under Valgrind memcheck with the secret key and randomness
-marked undefined.</p>
+<p>The reproducer pins all 18 <code>Optimized_Implementation</code> directories and all 36
+<code>Additional_Implementations/{AVX2,GFNI}</code> directories, builds unmodified sources
+with host clang 21 and gcc 15.2, disassembles the reported instruction with
+<code>objdump</code>, and runs Valgrind Memcheck taint tracking:</p>
 <ul>
-<li>clang 21 <code>-O3</code>, I_K: a conditional jump on undefined data at
-  <code>snova_opt_16.c:1185</code>, exactly 4,560 times per signing attempt (one per row
-  pair), unchanged when only the 32-byte private seed is tainted. clang <code>-Os</code>
-  branches at line 1187, inside the row loop; V_S branches at
-  <code>snova_opt_16_5.c:1207</code>.</li>
-<li>Control: gcc <code>-O3</code> builds of the same sources report nothing at the pivot,
-  only the retry outcome, with the same number of attempts; a clang build with
-  nothing tainted reports nothing.</li>
-<li>Recorded: the commented-out bitwise body of <code>ct_is_not_zero</code> gives the same
-  branch under clang, so the cause is the compiler's treatment of the mask,
-  not the <code>!=</code> comparison alone.</li>
+<li><strong><code>Optimized_Implementation</code> (<code>SNOVA_I_K</code> and <code>SNOVA_V_S</code>):</strong></li>
+<li>clang 21 <code>-O3</code>, <code>SNOVA_I_K</code>: a conditional jump on undefined data at
+    <code>snova_opt_16.c:1185</code> (<code>test %r15b,%r15b; jne</code>), exactly <code>4,560</code> times per
+    signing attempt (one per row pair), unchanged when only the 32-byte private
+    seed is tainted (<code>22,810</code> total reports across 5 attempts / 4 signatures).
+    clang <code>-Os</code> branches at line 1187 inside the row loop; <code>SNOVA_V_S</code> branches
+    at <code>snova_opt_16_5.c:1207</code> (<code>11,175</code> per attempt).</li>
+<li>Controls: gcc <code>-O3</code> builds of the same sources report nothing at the pivot
+    (only the intended retry outcome, with the same attempt counts); an
+    untainted clang run reports <code>0</code> errors. Enabling the commented-out bitwise
+    body of <code>ct_is_not_zero</code> yields the same branch under clang.</li>
+<li><strong><code>Additional_Implementations/AVX2</code> (<code>SNOVA_I_K</code>, authors' <code>test/ct_test.c</code> with 2 iterations = 4 signatures):</strong></li>
+<li>clang 21 <code>-O3</code> with <code>ARCH=ref</code> and <code>ARCH=portable_opt</code>: both fail
+    <code>test/ct_test.c</code> with exactly <code>18,240</code> <code>UninitCondition</code> reports = <code>4,560</code>
+    per signature (<code>9,120</code> in the 2 NIST API <code>snova_crypto_sign</code> calls plus
+    <code>9,120</code> in the 2 public-salt <code>snova_sign_digest_skx</code> calls, confirming the
+    branch depends on the secret key alone), all in <code>rct_sign_gauss_q16</code>
+    inlined into <code>rct_sign_expanded</code> (<code>snova_rect_sign.h:420</code>), where <code>objdump</code>
+    confirms <code>setne %r11b; and %al,%r11b; cmp $0x1,%r11b; jne</code>.</li>
+<li>Controls: gcc 15.2 <code>-O3</code> on <code>ARCH=ref</code> and <code>ARCH=portable_opt</code> reports <code>0</code>
+    errors; clang 21 <code>-O3</code> on <code>ARCH=x86_avx2</code> (<code>GFNI=0</code>, SIMD vector masks)
+    reports <code>0</code> errors; and adding a value barrier <code>__asm__("" : "+r"(need));</code>
+    before <code>gf_t m = (gf_t)(0u - need);</code> in <code>rct_sign_gfni.h</code> reduces clang 21
+    <code>ARCH=ref</code> from <code>18,240</code> errors to <code>0</code> (<code>functional bad=0</code>).</li>
+<li><strong>Additional architectures reported by Bhabani Sankar Das (not executed by this x86-64 reproducer):</strong>
+  the same clang 21 scalar pivot branch was also observed on <code>SNOVA_V_S</code>
+  (<code>44,700</code> = <code>4 * 11,175</code> Memcheck reports), on <code>aarch64</code> (<code>b.eq</code>) and
+  <code>ppc64le</code> (<code>bne cr5</code>) via <code>qemu</code> trace differentials, and in <code>wasm32</code>
+  assembly (<code>br_if 0</code>) under clang 21 <code>--target=wasm32 -O3 -msimd128</code>
+  (<code>emcc</code> was not run).</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
 <p>Low / Confirmed / Side-channel: a secret-dependent branch in compiled code with
-no measured channel and a local repair. The repair (for example a value
-barrier on the mask) has to be checked in the compiled code. Other clang
-versions, architectures and the additional tree's <code>ARCH=ref</code> backend were not
-tested.</p>
+no measured timing channel and a local repair.</p>
+<ul>
+<li>Native submitted Makefiles default to <code>CC = gcc</code> (<code>CC ?= gcc</code> in the
+  <code>AVX2</code>/<code>GFNI</code> tree), and x86-64 <code>ARCH=x86_avx2</code> SIMD builds are unaffected
+  under both gcc and clang.</li>
+<li><strong>Upstream status:</strong> upstream <code>SNOVA</code> <code>main</code> (<code>bad3360841</code>) removed the
+  Round 3 AVX2/GFNI <code>rct</code> core (archived at <code>9b3455c58f</code>), while the frozen
+  NIST On-Ramp Round 3 submission remains affected in both
+  <code>Optimized_Implementation</code> and <code>Additional_Implementations/{AVX2,GFNI}</code>.</li>
+</ul>
+<p>Place a compiler value barrier (such as <code>__asm__("" : "+r"(mask))</code> or
+<code>__asm__("" : "+r"(need))</code> / inside <code>ct_gf_nz</code>) before computing the row mask,
+verify the compiled assembly, and include clang <code>ARCH=ref</code>, <code>ARCH=portable_opt</code>,
+and WebAssembly builds in the <code>ct_test</code> matrix.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SNOVA/reproduce_snova_8.py
 </code></pre>

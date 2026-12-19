@@ -16,38 +16,82 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>QR-UOV-5</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Optimized_Implementation/opt key generation, all 30 instances by shared source (1q127L3 SHAKE run); the ref and avx2 trees wipe the corresponding arrays</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Residue witness: after key generation the dead stack holds S^T*P1 of the last equation, from which all of S was recomputed; reading it needs an in-process memory-disclosure primitive, and the residue was located using the known key</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py QR-UOV-5</code><br><small>source: <code>nist/QR-UOV/reproduce_qruov_5.py</code> · SHA-256 <code class="digest">d1102495<wbr>7a530918<wbr>e6af081c<wbr>58c8307b<wbr>cc81ae2e<wbr>2210cb33<wbr>5904b4ef<wbr>d357b7a0</code></small><br><small>clean-checkout opt and ref builds with a driver-owned stack scan, recovery of S in Python, and scrub, ref and wipes-added controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/qruov_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/QR_UOV%20-%20Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>(1) <code>Optimized_Implementation/opt</code> key generation across all 30 instances by shared source (<code>1q127L3</code> SHAKE run; <code>ref</code> and <code>avx2</code> wipe the corresponding arrays); (2) signing (<code>qruov_common_sig_s</code> -&gt; <code>fql_dot</code> in <code>qruov_common.c</code> and <code>fql.h</code>, byte-identical across <code>ref</code>, <code>opt</code>, and <code>avx2</code>) when built with <code>gcc -O2</code> (tested on <code>1q127L3</code> and <code>1q127L10</code>; shipped <code>gcc -O3</code> and <code>clang -O2</code> are clean)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Residue witnesses: after <code>opt</code> key generation (<code>-O2</code> and <code>-O3</code>), the dead stack holds <code>S^T * P1</code> of the last equation, from which all of <code>S</code> was recomputed; after <code>gcc -O2</code> signing (<code>ref</code>, <code>opt</code>, <code>avx2</code>), the dead stack holds the folded, unreduced <code>fql_dot</code> accumulator of the single last vinegar row <code>V - 1</code> of <code>sd * oil</code> (<code>20</code> B for <code>L = 3</code>, <code>76</code> B for <code>L = 10</code>, bounded to one block row of <code>sd</code> rather than the whole key). Reading either residue needs an in-process memory-disclosure primitive, and both residues were located using the known secret key</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (keygen residue); sign-path extension by Bhabani Sankar Das (@007bsd), with AI assistance, independently verified by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py QR-UOV-5</code><br><small>source: <code>nist/QR-UOV/reproduce_qruov_5.py</code> · SHA-256 <code class="digest">73cd8a15<wbr>c49556f0<wbr>cccd6415<wbr>d114d734<wbr>f608e897<wbr>29f5ce11<wbr>0adccdb7<wbr>0dd9b8bc</code></small><br><small>clean-checkout opt/ref/avx2 builds with driver-owned dead-stack scans confirming opt keygen S^T*P1 recovery of S and gcc -O2 signing last-row fql_dot accumulator residue across ref/opt/avx2 (1q127L3, 1q127L10), with gcc -O3, clang -O2, scrub, and explicit-wipe controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/qruov_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/QR_UOV%20-%20Round3.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="qr-uov-5-low-optimized-key-generation-leaves-a-matrix-that-determines-s-on-the-stack">QR-UOV-5 — Low: Optimized key generation leaves a matrix that determines S on the stack</h1>
+<h1 id="qr-uov-5-low-optimized-key-generation-leaves-st-p1-on-the-stack-and-gcc-o2-signing-leaves-the-last-row-sd-oil-accumulator">QR-UOV-5 — Low: Optimized key generation leaves <code>S^T * P1</code> on the stack, and <code>gcc -O2</code> signing leaves the last-row <code>sd * oil</code> accumulator</h1>
 <h2 id="defect">Defect</h2>
-<p>Optimized key generation declares four secret-derived arrays
-(<code>qruov.c:149-152</code> (<code>QR-UOV/submission/QR_UOV - Round3/Optimized_Implementation/opt/qruov.c#L149</code>)) but
-wipes only <code>sdt</code> and <code>sdt_eval</code>
-(<code>qruov.c:184-185</code> (<code>QR-UOV/submission/QR_UOV - Round3/Optimized_Implementation/opt/qruov.c#L184</code>)). The
-reference tree wipes <code>sdt</code>, <code>sdt_pi1</code> and <code>sdt_pi2</code>
-(<code>qruov.c:74-76</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/qruov.c#L74</code>)) and the
-AVX2 tree its corresponding arrays (<code>qruov.c:212-218</code>).</p>
+<ol>
+<li><strong>Optimized key generation (<code>opt</code> tree, <code>-O2</code> and <code>-O3</code>).</strong>
+   Optimized key generation declares four secret-derived arrays
+   (<code>opt/qruov.c:149-152</code> (<code>QR-UOV/submission/QR_UOV - Round3/Optimized_Implementation/opt/qruov.c#L149</code>))
+   but wipes only <code>sdt</code> and <code>sdt_eval</code>
+   (<code>opt/qruov.c:184-185</code> (<code>QR-UOV/submission/QR_UOV - Round3/Optimized_Implementation/opt/qruov.c#L184</code>)).
+   The reference tree wipes <code>sdt</code>, <code>sdt_pi1</code>, and <code>sdt_pi2</code>
+   (<code>ref/qruov.c:74-76</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/qruov.c#L74</code>))
+   and the AVX2 tree wipes its corresponding arrays
+   (<code>avx2/qruov.c:212-218</code> (<code>QR-UOV/submission/QR_UOV - Round3/Optimized_Implementation/avx2/qruov.c#L212</code>)).</li>
+<li><strong>Sign-path extension (<code>ref</code>, <code>opt</code>, and <code>avx2</code> trees, <code>gcc -O2</code> only).</strong>
+   Extended on 2026-12-19 to include the sign-path accumulator residue:
+   <code>qruov_common_sig_s</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/qruov_common.c#L75</code>)
+   computes <code>sd_o = sd * oil</code> via <code>fql_mul_VxM_M</code> -&gt; inline
+   <code>fql_dot</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/fql.h#L74</code>)
+   and calls <code>secure_zero(sd_o, sizeof(sd_o))</code> at line 85, but <code>fql_dot</code> keeps
+   the polynomial coefficients in a local <code>uint32_t acc[2 * QRUOV_L - 1]</code>
+   (<code>fql.h:76</code>) that is never wiped. Both <code>qruov_common.c</code> and <code>fql.h</code> are
+   byte-identical across <code>ref</code>, <code>opt</code>, and <code>avx2</code>, and all three trees call
+   <code>qruov_common_sig_s</code> (<code>qruov_common.c:154</code>, <code>avx2/qruov.c:234</code>).</li>
+</ol>
 <h2 id="evidence">Evidence</h2>
-<p>The reproducer runs <code>crypto_sign_keypair</code> for 1q127L3 (SHAKE) on a stack the
-driver owns, then scans that stack after the call returns, at gcc <code>-O2</code> and
-<code>-O3</code>.</p>
+<p>The reproducer runs both key generation and signing on dedicated
+<code>makecontext</code> stacks that the driver owns, then scans each dead stack after
+the call returns:</p>
 <ul>
-<li><code>sdt_pi1_eval</code> of the last equation (S^T·P1, 4,680 bytes) is fully present,
-  as are the three other unwiped arrays; the two wiped arrays are absent.</li>
+<li><strong>Key generation (<code>opt</code>, <code>1q127L3</code> SHAKE, <code>gcc -O2</code> and <code>-O3</code>):</strong></li>
+<li><code>sdt_pi1_eval</code> of the last equation (<code>S^T * P1</code>, <code>4,680</code> bytes) is fully
+    present, as are the three other unwiped arrays; the two wiped arrays
+    (<code>sdt</code>, <code>sdt_eval</code>) are absent.</li>
 <li>From those bytes and the public seed, interpolation and solving
-  <code>P1 S = X^T</code> over F_(127^3) give all 936 entries of the secret matrix S.</li>
+    <code>P1 * S = X^T</code> over <code>F_(127^3)</code> give all <code>936</code> entries of the secret
+    matrix <code>S</code>.</li>
 <li>Controls: overwriting the stack first removes every match; the reference
-  build shows no match for its corresponding arrays while its scan still
-  finds a public array; a temporary copy of <code>opt/qruov.c</code> with the four
-  missing wipes added shows no match.</li>
+    build shows no match for its corresponding arrays while its scan still
+    finds a public array; a temporary copy of <code>opt/qruov.c</code> with the four
+    missing wipes added shows no match.</li>
+<li><strong>Signing extension (<code>ref</code>, <code>opt</code>, and <code>avx2</code>; <code>1q127L3</code> and <code>1q127L10</code>; <code>3</code> DRBG seeds each):</strong></li>
+<li>At <code>gcc -O2</code>, the folded, unreduced <code>uint32_t acc[2 * L - 1]</code> of the last
+    vinegar row <code>V - 1</code> (<code>row 51</code>, <code>20</code> bytes for <code>1q127L3</code>; <code>row 53</code>, <code>76</code>
+    bytes for <code>1q127L10</code>) is present in <code>3/3</code> runs in every tree (<code>18/18</code>
+    total), while earlier rows <code>0 .. V - 2</code>, <code>16</code>-byte chunks of <code>sd</code>,
+    <code>seed_sk</code>, and wrong-key (<code>sk[0] ^ 1</code>) controls are absent (<code>0/V</code>).</li>
+<li>Controls: the shipped <code>GNUmakefile</code> <code>gcc -O3</code> build is clean across all
+    three trees (<code>0/18</code>), <code>clang -O2</code> (<code>ref</code>) is clean (<code>0/6</code>), and adding
+    <code>secure_zero(acc, sizeof(acc))</code> at the end of <code>fql_dot</code> in a temporary
+    copy of <code>fql.h</code> removes the residue at <code>gcc -O2</code> (<code>0/6</code>).</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Confirmed / Implementation: a zeroization gap whose residue determines
-the key. Reading it needs a separate in-process memory-disclosure primitive,
-which is not shown. The scan locates the residue by recomputing it from the
-known secret key; finding it in a memory dump from public data alone was not
-shown. Only 1q127L3 SHAKE was built; the AVX2 tree was checked in source only.</p>
-<p>Wipe all four arrays before returning, as the other two trees do.</p>
+<p>Low / Confirmed / Implementation: the Low rating rests on the <code>opt</code> keygen
+zeroization gap, whose residue determines all of <code>S</code> at both shipped <code>-O3</code> and
+<code>-O2</code>. Reading either residue requires a separate in-process memory-disclosure
+primitive (not shown), and both scans locate residues by recomputing them from
+the known secret key rather than from public data alone.</p>
+<p>The sign-path extension has strictly narrower scope than the keygen finding:
+it triggers only at <code>gcc -O2</code> (the shipped <code>-O3</code> build and <code>clang -O2</code> are
+clean), and because earlier rows' accumulators are overwritten, every
+signature exposes only the <strong>single fixed block row <code>V - 1</code></strong> of <code>sd</code>
+(<code>L = 3</code> of <code>v = 156</code> rows for <code>1q127L3</code>, or <code>10</code> of <code>540</code> for <code>1q127L10</code>,
+giving <code>2L - 1</code> integer linear equations per signature on that row and <code>L</code>
+vinegar coordinates <code>y[V - 1] = s[V - 1] + reduce(acc)</code>), not the whole secret
+key <code>S</code>. Published key-recovery transfers (Pébereau, PQCrypto 2024,
+<a href="https://eprint.iacr.org/2023/1131">ePrint 2023/1131</a>; Aulbach, Campos, and
+Krämer, <a href="https://eprint.iacr.org/2024/1818">ePrint 2024/1818</a>) require a full
+oil or vinegar vector or row-by-row leakage across all rows; no row solver was
+built.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Wipe all four arrays (<code>sdt_pi1_eval</code>, <code>sdt_pi1_reval</code>, <code>sdt_pi2_eval</code>,
+<code>pi2t_sd_eval</code>) before returning from <code>opt/qruov.c:qruov_keygen</code> as <code>ref</code> and
+<code>avx2</code> do, and wipe the secret-data <code>fql_dot</code> accumulator (either via
+<code>secure_zero(acc, sizeof(acc))</code> in a dedicated <code>sd * oil</code> helper called by
+<code>qruov_common_sig_s</code> or by scrubbing the stack frame at the end of signing).</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 QR-UOV/reproduce_qruov_5.py
 </code></pre>

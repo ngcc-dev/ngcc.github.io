@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-13</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-13</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td><code>Verify_default</code> (<code>sign.c</code>) and <code>Verify_memopt</code> (<code>sign_memopt.c</code>), byte-identical across all 36 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories covering all 18 On-Ramp Round 3 CT and OT parameter sets, reached via <code>crypto_sign_verify</code> and <code>crypto_sign_open</code> (<code>crypto_sign.c</code>); <code>CT_StreamedVerify</code> and <code>OT_StreamedVerify</code> copy the header into context once and are unaffected; runtime witnesses run on <code>mqom3_cat1_gf16_fast_ct</code> and <code>mqom3_cat1_gf16_fast_ot</code></td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Deterministic mid-call buffer-mutation witness under a <code>--wrap</code> hook: flipping <code>sig_id[0]</code> in the caller signature buffer after <code>DeriveChallenge</code> and before final <code>memcmp</code> causes unmodified <code>Verify_default</code> and <code>Verify_memopt</code> to fail closed (<code>-1</code>), confirming a live second fetch; requires a hostile concurrent writer on caller-owned memory outside the NIST C API contract, and no forgery, crash, or leak was demonstrated</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream mqom/mqom-v3#12); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-13</code><br><small>source: <code>nist/MQOM/reproduce_mqom_13.py</code> · SHA-256 <code class="digest">5f92d9b6<wbr>64a8c5a4<wbr>e5e1e6e6<wbr>c9246038<wbr>f729ade1<wbr>37254bad<wbr>8b27af91<wbr>6db5a8c2</code></small><br><small>pinned MQOM-spec.pdf Algorithm 4 and 36-directory C source check plus clean-checkout mqom3_cat1_gf16_fast_ct and _ot --wrap mid-call sig_id mutation witnesses across Verify_default, Verify_memopt, read-once StreamedVerify, and stack-copy repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-13-informational-verify_default-and-verify_memopt-double-fetch-sig_id-from-the-caller-signature-buffer">MQOM-13 — Informational: Verify_default and Verify_memopt double-fetch sig_id from the caller signature buffer</h1>
+<h2 id="defect">Defect</h2>
+<p>Both one-shot C verification routines in the submitted MQOM v3 package keep raw
+pointers into the caller-owned <code>sig</code> buffer rather than copying the fixed-size
+signature header (<code>sig_id || salt || nonce</code>) into local storage on entry
+(<a href="https://github.com/ngcc-dev/ngcc-harness/issues/285">ngcc-harness#285</a>,
+<a href="https://github.com/mqom/mqom-v3/issues/12">mqom-v3#12</a>):</p>
+<ul>
+<li><strong><code>Verify_default</code></strong> (byte-identical across all 36 <code>Reference_Implementation</code>
+  and <code>Optimized_Implementation</code> directories):
+  1. Sets <code>const uint8_t *sig_id = &amp;sig[pos];</code> at
+     <code>sign.c:255</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L255</code>).
+  2. First read: passes <code>sig_id</code> into <code>DeriveChallenge(sig_id, nonce, i_star, ...)</code>
+     at <code>sign.c:283</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L283</code>),
+     which verifies the grinding proof-of-work and derives the challenge vector
+     <code>i*</code>.
+  3. Evaluates the entire BLC opening (<code>BLC_Eval</code> at
+     <code>sign.c:289</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L289</code>)),
+     recomputes the PIOP polynomials, and hashes <code>com2'</code>, <code>presig_id'</code>, and
+     <code>sig_id' = Hash_4(presig_id', msg_hash)</code>.
+  4. Second read: compares the recomputed <code>sig_id'</code> directly against the live
+     caller pointer via <code>memcmp(sig_id, sig_id_, MQOM3_PARAM_DIGEST_SIZE)</code> at
+     <code>sign.c:343</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L343</code>).</li>
+<li><strong><code>Verify_memopt</code></strong> (selected when <code>VERIFY_MEMOPT=1</code>,
+  <code>sign.h:26-29</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.h#L26-L29</code>),
+  also byte-identical across all 36 directories): aliases <code>sig_id = &amp;sig[pos]</code>
+  at <code>sign_memopt.c:456</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_memopt.c#L456</code>),
+  calls <code>DeriveChallenge(sig_id, nonce, i_star, ...)</code> at
+  <code>sign_memopt.c:484</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_memopt.c#L484</code>),
+  and performs <code>memcmp(sig_id, sig_id_, MQOM3_PARAM_DIGEST_SIZE) != 0</code> at
+  <code>sign_memopt.c:665</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_memopt.c#L665</code>).</li>
+</ul>
+<p>Both paths are reached through <code>crypto_sign_verify</code>
+(<code>crypto_sign.c:147</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/crypto_sign.c#L147</code>))
+and <code>crypto_sign_open</code>
+(<code>crypto_sign.c:179</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/crypto_sign.c#L179</code>)).
+By contrast, the specification's Algorithm 4 (<code>Verif</code>, physical p.27 / printed
+p.23) parses <code>(sig_id, salt, nonce, opening) = Parse(sig)</code> once at line 2 and
+uses that value at lines 3 and 11, and the package's own streaming verifiers
+copy <code>sig_id</code> and <code>salt</code> into their internal context before calling
+<code>DeriveChallenge</code>
+(<code>verify_stream_ct.c:34-35</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/verify_stream_ct.c#L34-L35</code>),
+<code>verify_stream_ot.c:36-37</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/verify_stream_ot.c#L36-L37</code>)).</p>
+<p>If an untrusted actor can concurrently modify the caller-owned signature buffer
+between <code>DeriveChallenge</code> and the final <code>memcmp</code> (for example, a TEE,
+hypervisor, or kernel verifier reading directly from shared or user-mapped
+memory without copying first), the verifier derives <code>i*</code> from a first value
+<code>v1</code> and checks <code>sig_id'</code> against a second value <code>v2</code>. In principle, decoupling
+<code>v1</code> from <code>v2</code> breaks the Fiat-Shamir binding between the challenge <code>i*</code> and
+the checked transcript hash <code>sig_id'</code>, which could allow a concurrent writer to
+pre-fix <code>i*</code> via <code>v1</code>, run an honest-verifier MPCitH opening simulator for that
+fixed challenge, and overwrite <code>sig_id</code> with the resulting <code>sig_id'</code> before
+<code>memcmp</code> (this forgery direction is noted conceptually, not constructed or
+demonstrated). Note separately that for attached <code>crypto_sign_open</code>, a
+concurrent writer on <code>sm</code> already wins generically without any cryptographic
+work because <code>crypto_sign_open</code> verifies <code>sm</code> at line 179 and then copies the
+message out of <code>sm</code> at line 188 (<code>memmove(m, message, *mlen)</code>), a pattern shared
+by standard NIST-API wrappers; detached <code>crypto_sign_verify</code> hashes <code>msg</code> once
+up front before <code>DeriveChallenge</code>, so <code>sig_id</code> is the double-fetched input on
+the detached API.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_mqom_13.py</code> pins <code>MQOM-spec.pdf</code> (verifying Algorithm 4 lines 2, 3,
+and 11 on physical p.27 / printed p.23 via <code>pdftotext</code>) and six shared source
+files (<code>sign.c</code>, <code>sign_memopt.c</code>, <code>sign.h</code>, <code>crypto_sign.c</code>,
+<code>verify_stream_ct.c</code>, <code>verify_stream_ot.c</code>) across all 36 C directories;
+verifies every cited line number; and builds unmodified
+<code>Reference_Implementation/mqom3_cat1_gf16_fast_ct</code> and
+<code>Reference_Implementation/mqom3_cat1_gf16_fast_ot</code> in a temporary directory
+with a single-threaded <code>--wrap</code> hook on <code>CT_BLC_Eval_default</code> /
+<code>CT_BLC_Eval_memopt_partial</code> (CT) and <code>OT_BLC_Eval_default</code> /
+<code>OT_BLC_Eval_memopt_partial</code> (OT) that flips 1 bit in the caller's buffer once
+after <code>DeriveChallenge</code> and before final <code>memcmp</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Verifier (CT and OT identical)</th>
+<th style="text-align: right;">No flip</th>
+<th style="text-align: right;">Pre-call <code>sig_id[0]</code> flip</th>
+<th style="text-align: right;">Mid-call <code>sig_id[0]</code> flip</th>
+<th style="text-align: right;">Mid-call <code>nonce[0]</code> flip</th>
+<th style="text-align: right;">Mid-call <code>msg[0]</code> flip</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unmodified <code>Verify_default</code></td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>-1</code></td>
+<td style="text-align: right;"><strong><code>-1</code></strong> (double-fetch)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code></td>
+</tr>
+<tr>
+<td>Unmodified <code>Verify_memopt</code></td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>-1</code></td>
+<td style="text-align: right;"><strong><code>-1</code></strong> (double-fetch)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code></td>
+</tr>
+<tr>
+<td>Unmodified <code>StreamedVerify</code></td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>-1</code></td>
+<td style="text-align: right;"><strong><code>0</code></strong> (read-once)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>-1</code> (read in <code>Finalize</code>)</td>
+</tr>
+<tr>
+<td>Patched <code>Verify_default</code> (stack copy)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>-1</code></td>
+<td style="text-align: right;"><strong><code>0</code></strong> (read-once)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code></td>
+</tr>
+<tr>
+<td>Patched <code>Verify_memopt</code> (stack copy)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>-1</code></td>
+<td style="text-align: right;"><strong><code>0</code></strong> (read-once)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Unmodified <code>Verify_default</code> and <code>Verify_memopt</code>:</strong> on both CT and OT, a
+  mid-call 1-bit flip to <code>sig_id[0]</code> turns the verdict of an honest signature
+  from <code>0</code> to <code>-1</code> (hook fired <code>1</code> time), proving the second live fetch at
+  <code>memcmp</code>, whereas mid-call flips to <code>nonce[0]</code> and <code>msg[0]</code> leave both
+  returning <code>0</code> (read once).</li>
+<li><strong>Unmodified <code>StreamedVerify</code> control:</strong> returns <code>0</code> under mid-call
+  <code>sig_id[0]</code> and <code>nonce[0]</code> flips (already copied into <code>ctx-&gt;sig_id</code>), and
+  <code>-1</code> under mid-call <code>msg[0]</code> flip because <code>StreamedVerify_Finalize</code> performs
+  its single message read after <code>StreamedVerify_Update</code>.</li>
+<li><strong>Patched read-once control (temporary copy only):</strong> copying <code>sig_id</code>,
+  <code>salt</code>, and <code>nonce</code> into stack-local arrays at the entry of <code>Verify_default</code>
+  and <code>Verify_memopt</code> eliminates the double-fetch completely (mid-call
+  <code>sig_id[0]</code> flip now returns <code>0</code> on both CT and OT, while pre-call
+  <code>sig_id[0]</code> flip still returns <code>-1</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation under
+<a href="../classification.html"><code>../security/methodology.md</code></a>. The reporter
+proposed <code>Low</code> (citing the candidate-specific Fiat-Shamir double-fetch on
+detached <code>crypto_sign_verify</code> and read-once discrepancy with <code>StreamedVerify</code>),
+while also articulating the case for <code>Informational</code>. This project rates it
+<code>Informational</code>:</p>
+<ul>
+<li><strong>Outside the NIST C API and EUF-CMA model:</strong> the NIST C signature API does
+  not promise concurrency safety against a caller (or hostile peer) mutating
+  the input <code>sig</code> buffer during verification; unlike single-threaded buffer
+  overlap defects (<a href="SDitH-7.html">SDitH-7</a>, <a href="UOV-10.html">UOV-10</a>)
+  or library-internal global-state races (<a href="SNOVA-13.html">SNOVA-13</a>,
+  <a href="SQIsign-7.html">SQIsign-7</a>), triggering this behavior requires an
+  external concurrent writer racing caller-owned memory.</li>
+<li><strong>Fail-closed witness only:</strong> the live deterministic witness fails closed by
+  rejecting an honest signature without producing a forgery, crash, or leak.
+  Unless a fail-open or forgery consequence is demonstrated under a claimed
+  shared-memory model, the observation stays <code>Informational</code> while documenting
+  the double-fetch for TEE, hypervisor, and kernel integrators.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p>At the top of <code>Verify_default</code>
+(<code>sign.c:253-261</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L253-L261</code>))
+and <code>Verify_memopt</code>
+(<code>sign_memopt.c:454-462</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_memopt.c#L454-L462</code>)),
+copy <code>sig_id</code>, <code>salt</code>, and <code>nonce</code> into fixed-size stack arrays (<code>uint8_t
+sig_id[MQOM3_PARAM_DIGEST_SIZE]</code>, etc.) and use those copies for
+<code>DeriveChallenge</code>, <code>BLC_Eval</code>, and the final <code>memcmp</code>, matching
+<code>StreamedVerify</code>. Integrators running verifiers over untrusted shared or
+user-mapped memory should copy both <code>msg</code> and <code>sig</code> into private memory before
+calling any NIST-API verifier.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_13.py
+</code></pre>
+<p>Requires Python 3, GCC (or compatible C compiler with GNU/LLD <code>--wrap</code> linker
+support), and <code>make</code> (optional <code>pdftotext</code> verifies Algorithm 4 in
+<code>MQOM/MQOM-spec.pdf</code>). Builds strictly in a temporary directory and leaves
+<code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-13
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-14</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-14</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification §2.5.6 (physical p.43 / printed p.39) and §4.3 Algorithms 44–45 (physical p.68 / printed p.64), together with <code>sign_pre.c</code>, <code>sign_pre.h</code>, <code>keygen.c</code>, <code>sign.c</code>, and <code>domain_separation.h</code> (byte-identical across all 36 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories covering all 18 On-Ramp Round 3 CT and OT parameter sets); live witness run on <code>mqom3_cat1_gf16_fast_ct</code></td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Domain-overlap witness with no security break: for an honest keypair whose public byte <code>sk[0] == pk[0] == 0x03</code> (<code>1/256</code> of keys), the untagged pre-signature mask <code>XOF(sk || rnd)</code> equals <code>XOF_3(sk[1:] || rnd)</code> (prefix <code>Hash_3(sk[1:] || rnd)</code>) byte-for-byte; exploiting the overlap requires knowing <code>sk</code> or getting an honest signer to sign <code>sk[1:] || rnd</code>, and the mask never enters a signature</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream mqom/mqom-v3#13); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-14</code><br><small>source: <code>nist/MQOM/reproduce_mqom_14.py</code> · SHA-256 <code class="digest">0f1caf62<wbr>88ef51e8<wbr>455cee4f<wbr>e35e5c68<wbr>1dd94cd9<wbr>22e385d5<wbr>351b9af1<wbr>bd96bbf1</code></small><br><small>pinned MQOM-spec.pdf §2.5.6/Algorithms 44-45, 36-directory 51-site xof_init audit across all 18 parameter sets, and live unmodified mqom3_cat1_gf16_fast_ct witness proving byte-identical 608-byte XOF(sk || rnd) and XOF_3(sk[1:] || rnd) for honest sk[0]==0x03 with sk[0]!=0x03 and tagged-XOF controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-14-informational-pre-signature-mask-xof-omits-domain-separation-tag-and-overlaps-hash_3-for-1256-of-keys">MQOM-14 — Informational: Pre-signature mask XOF omits domain-separation tag and overlaps Hash_3 for 1/256 of keys</h1>
+<h2 id="defect">Defect</h2>
+<p>MQOM v3 specification §2.5.6 (<em>"Symmetric primitives — Domain separation"</em>,
+physical p.43 / printed p.39) defines per-call domain separation by prepending
+a 1-byte call index <code>i</code> to every XOF or Hash invocation:</p>
+<blockquote>
+<p><code>XOF_i(in, len) := XOF(Bits_8(i) || in, len)</code> and <code>Hash_i(in) = Hash(Bits_8(i) || in)</code></p>
+</blockquote>
+<p>and lists nine call indices <code>0</code> through <code>8</code> (<code>XOF_0</code>, <code>Hash_1</code>, <code>Hash_2</code>,
+<code>Hash_3</code>, <code>Hash_4</code>, <code>XOF_5</code>, <code>XOF_6</code>, <code>Hash_7</code>, <code>XOF_8</code>). In §4.3
+(<em>"Precomputation"</em>, physical p.68 / printed p.64), however, both Algorithm 44
+(<code>PreSign</code>, line 12) and Algorithm 45 (<code>FinalizeSign</code>, line 2) compute the
+pre-signature storage mask with an <strong>untagged</strong> call
+(<a href="https://github.com/ngcc-dev/ngcc-harness/issues/286">ngcc-harness#286</a>,
+<a href="https://github.com/mqom/mqom-v3/issues/13">mqom-v3#13</a>):</p>
+<pre><code class="language-text">mask &lt;- XOF(sk || rnd, 3*lambda + |alpha_1| + |ckey|)
+</code></pre>
+<p>The submitted C codebase implements Algorithms 44 and 45 literally and notes
+the omission as deliberate:</p>
+<ul>
+<li><code>sign_pre.c:207-222</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L207-L222</code>)
+  (<code>Sign_Prepare</code>) and
+  <code>sign_pre.c:258-272</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L258-L272</code>)
+  (<code>Sign_Finalize</code>) call <code>xof_init</code> followed immediately by
+  <code>xof_update(..., sk, MQOM3_SK_SIZE)</code> and <code>xof_update(..., mask_rnd, 32)</code> with
+  no leading domain-separation byte (<code>sign_pre.c:207-208</code> and
+  <code>sign_pre.h:84-86</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.h#L84-L86</code>)
+  comment that the specification explicitly uses <code>XOF</code>, not <code>Hash_i/XOF_i</code>).
+  Across all <code>51</code> <code>xof_init</code> / <code>xof_init_x4</code> / <code>xof_init_x8</code> sites in the C
+  source tree, <code>sign_pre.c:210</code> and <code>sign_pre.c:262</code> are the <strong>only two</strong>
+  untagged invocations (<code>49 / 51</code> absorb a 1-byte <code>DOMAIN_SEP_*</code> tag first).</li>
+<li><code>keygen.c:67-72</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/keygen.c#L67-L72</code>)
+  serializes <code>pk = mseed_eq || y</code> and <code>sk = mseed_eq || y || x</code>, so the first
+  byte of <code>sk</code> is <code>sk[0] == pk[0] == mseed_eq[0]</code>, a public uniformly random
+  byte.</li>
+<li><code>sign.c:103-110</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L103-L110</code>)
+  (and <code>sign_pre.c:302-310</code>) computes <code>Hash_3(msg)</code> by absorbing
+  <code>DOMAIN_SEP_MSGDIGEST = "\x03"</code>
+  (<code>domain_separation.h:14</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/domain_separation.h#L14</code>))
+  followed directly by the raw message bytes with no length prefix or other
+  framing.</li>
+</ul>
+<p>Consequently, for the <code>1 / 256</code> of keys whose public leading byte satisfies
+<code>sk[0] == pk[0] == 0x03</code>, the raw byte string <code>sk || rnd</code> equals
+<code>0x03 || sk[1:] || rnd</code> = <code>Bits_8(3) || M*</code> for <code>M* = sk[1:] || rnd</code>. The
+entire pre-signature mask stream <code>XOF(sk || rnd)</code> is therefore byte-for-byte
+identical to <code>XOF_3(M*)</code>, and its first <code>2*lambda</code> bits (<code>32 / 48 / 64</code> bytes
+in Categories 1 / 3 / 5) equal <code>Hash_3(M*)</code>. Across all 18 parameter sets, the
+candidate body length <code>|M*| = SK + 31</code> (<code>103</code>, <code>127</code>, <code>139</code>, <code>175</code>, or <code>223</code>
+bytes) never equals the fixed input length of any of the other eight tagged
+domains (<code>0</code>, <code>1</code>, <code>2</code>, <code>4</code>, <code>5</code>, <code>6</code>, <code>7</code>, or <code>8</code>), so variable-length
+<code>Hash_3</code> is the unique domain overlap.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_mqom_14.py</code> pins <code>MQOM-spec.pdf</code> (verifying §2.5.6 on physical p.43
+/ printed p.39 and Algorithms 44–45 on physical p.68 / printed p.64 via
+<code>pdftotext</code>) and five shared source files (<code>sign_pre.c</code>, <code>sign_pre.h</code>,
+<code>keygen.c</code>, <code>sign.c</code>, <code>domain_separation.h</code>) across all 36 C directories;
+audits all <code>51</code> <code>xof_init*</code> sites (confirming only <code>sign_pre.c:210</code> and
+<code>sign_pre.c:262</code> lack a 1-byte tag) and all 18 parameter sets' tag body lengths
+(<code>0</code> fixed-tag overlaps); and builds unmodified
+<code>Reference_Implementation/mqom3_cat1_gf16_fast_ct</code> (<code>SK = 96</code>, <code>D = 32</code>,
+<code>salt = 16</code>, <code>presig_data_size = 608</code>) in a temporary directory:</p>
+<ul>
+<li><strong>Honest <code>sk[0] == 0x03</code> key (found on <code>crypto_sign_keypair</code> attempt <code>367</code>,
+  <code>sk[0] == pk[0] == 0x03</code>):</strong></li>
+<li>Unmodified <code>Sign_Prepare</code> + <code>Sign_Finalize</code> emits a signature accepted by
+    unmodified <code>crypto_sign_verify</code> (<code>0</code>).</li>
+<li>Evaluating MQOM's own <code>Hash_3</code> / <code>XOF_3</code> framing on <code>M* = sk[1:] || rnd</code>
+    matches <code>XOF(sk || rnd)</code> across all <code>608 / 608</code> mask bytes
+    (<code>Hash_3(M*)</code> prefix <code>b69343ac3473ad91c1794800c5d523ea...</code>).</li>
+<li>XORing the first <code>32</code> masked payload bytes <code>presig[32:64]</code> with
+    <code>Hash_3(sk[1:] || rnd)</code> recovers the exact <code>presig_id</code> (confirmed by
+    <code>Hash_4(presig_id, Hash_3(msg)) == sig_id</code> from the finalized signature),
+    and XORing <code>presig[64:80]</code> with <code>XOF_3(sk[1:] || rnd)[32:48]</code> recovers the
+    exact <code>16</code>-byte <code>salt</code>, cross-checked independently against Python
+    <code>hashlib.shake_128</code>.</li>
+<li><strong>Honest <code>sk[0] != 0x03</code> control (<code>crypto_sign_keypair</code> attempt <code>1</code>,
+  <code>sk[0] == pk[0] == 0x78</code>):</strong> <code>Sign_Prepare</code> + <code>Sign_Finalize</code> +
+  <code>crypto_sign_verify</code> succeeds (<code>0</code>) and <code>XOF(sk || rnd)</code> unmasks <code>presig_id</code>
+  and <code>salt</code>, whereas <code>Hash_3(sk[1:] || rnd)</code> / <code>XOF_3(sk[1:] || rnd)</code> does not
+  match the mask prefix or recover <code>presig_id</code> or <code>salt</code>.</li>
+<li><strong>Tagged-XOF control (temporary copy adding domain byte <code>0x09</code> before
+  <code>sk || rnd</code> in <code>sign_pre.c</code>):</strong> on the exact same <code>sk[0] == 0x03</code> honest key,
+  <code>Sign_Prepare</code> + <code>Sign_Finalize</code> + <code>crypto_sign_verify</code> still succeeds (<code>0</code>),
+  the observed mask matches <code>SHAKE-128(0x09 || sk || rnd)</code>, and <code>Hash_3</code> /
+  <code>XOF_3(sk[1:] || rnd)</code> no longer matches the pre-signature mask.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Design under
+<a href="../classification.html"><code>../security/methodology.md</code></a>. Both the reporter
+and this review classify the observation as <code>Informational</code>:</p>
+<ul>
+<li><strong>No security consequence or attack path:</strong> evaluating <code>Hash_3(M*)</code> requires
+  <code>M* = sk[1:] || rnd</code>, which contains the entire secret witness <code>x</code> (so anyone
+  able to form <code>M*</code> already holds <code>sk</code>), while an honest signer never signs
+  <code>sk[1:] || rnd</code> as a message. Moreover, §4.3 notes that the masking step is
+  optional storage protection outside the signature wire format.</li>
+<li><strong>Specification/proof hygiene:</strong> this is the sole exception to §2.5.6's
+  domain-separation rule across all <code>51</code> C XOF call sites; a formal random-oracle
+  proof modeling the pre-signature mask as an independent oracle must either
+  assign it its own tag or explicitly argue why the <code>Hash_3</code> overlap on
+  secret-bearing inputs is benign.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p>Either assign the pre-signature mask its own domain-separation tag (for
+example, <code>DOMAIN_SEP_PRESIG_MASK = "\x09"</code> / <code>XOF_9(sk || rnd, ...)</code> added to
+§2.5.6, Algorithms 44–45, <code>domain_separation.h</code>, and <code>sign_pre.c</code>), or document
+explicitly in §2.5.6 that the Algorithms 44–45 storage mask is intentionally
+untagged and why its overlap with <code>Hash_3</code> on <code>sk[1:] || rnd</code> does not affect
+EUF-CMA security.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_14.py
+</code></pre>
+<p>Requires Python 3, a C compiler, and <code>make</code> (optional <code>pdftotext</code> verifies
+§2.5.6 and Algorithms 44–45 in <code>MQOM/MQOM-spec.pdf</code>). Builds strictly in a
+temporary directory and leaves <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-14
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

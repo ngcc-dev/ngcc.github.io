@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-19</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-19</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>ec_theta_to_montgomery (normalize.c and fp_select in fp.c / fp_generic.c) under host clang default Release (ThinLTO): Reference_Implementation p324_3 and Additional_Implementations/broadwell p324_3, p500_27, and p664_17; gcc Release and non-LTO builds are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code disassembly and Valgrind Memcheck taint witness of loads from secret-selected addresses inside ec/gf modules claimed constant-time; pre-registered execution-time tests were null, cache-state observation was not tested, and no key recovery is shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#37); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-19</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_19.py</code> · SHA-256 <code class="digest">722ce1df<wbr>41e4faca<wbr>9fd59c8b<wbr>175b69bc<wbr>870b002f<wbr>259a3e1a<wbr>9f0136ea<wbr>b59c3134</code></small><br><small>pinned-source check, host clang 21 default Release ThinLTO objdump pointer-select census (ref p324_3 and broadwell p324_3/p500_27/p664_17) vs gcc Release and fp_select value-barrier controls, plus direct Release and shipped sqisign_test_ct_p324_3 Valgrind Memcheck taint runs</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-19-low-clang-default-release-thinlto-compiles-ec_theta_to_montgomery-into-secret-selected-address-loads">SQIsign-19 — Low: clang default Release ThinLTO compiles ec_theta_to_montgomery into secret-selected address loads</h1>
+<p>Bhabani Sankar Das reported this compiler-introduced side-channel defect on
+18 December 2026 (also filed upstream as
+<a href="https://github.com/SQISign/the-sqisign/issues/37">SQISign/the-sqisign#37</a>).
+Independent builds, disassembly inspection, Valgrind Memcheck taint runs, and
+value-barrier repair verification confirm the finding below.</p>
+<h2 id="defect">Defect</h2>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Chapter 7</a> (physical page 100),
+<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 8.5</a> (physical page 111), and
+<code>README.md:100</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/README.md#L100</code>)
+explicitly claim constant-time execution for the <code>gf</code>, <code>ec</code>, and <code>hd</code> modules
+("the modules that do promise constant time ... and are therefore fully
+checked are <code>hd</code>, <code>ec</code> and <code>gf</code>"). However,
+<code>.cmake/flags.cmake:52</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/.cmake/flags.cmake#L52</code>)
+enables link-time optimization (<code>CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE</code>,
+which passes <code>-flto=thin</code> under clang) for every non-Debug, non-coverage build
+<em>except</em> <code>ENABLE_CT_TESTING</code>, so the package's ctgrind CI job never checks the
+shipped <code>Release</code> codegen.</p>
+<p>In <code>normalize.c:99</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/normalize.c#L99</code>),
+<code>ec_theta_to_montgomery</code> computes a secret-derived model index
+<code>max = ec_find_max_coefficient_in_list(&amp;E-&gt;A, Montgomery_coefs, 6)</code> in
+${0, \dots, 5}$ (only <code>coef_is_zero</code> is declassified at lines 85–87; <code>max</code>
+remains tainted) and selects the $2 \times 2$ coordinate-change matrix entries
+<code>M-&gt;a</code>, <code>M-&gt;b</code>, <code>M-&gt;c</code>, <code>M-&gt;d</code> via six masked <code>fp2_select</code> calls at lines
+110–117. Both <code>fp.c:9</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/lvlx/fp.c#L9</code>)
+(<code>d-&gt;fp[i] = a0-&gt;fp[i] ^ (cw &amp; (a0-&gt;fp[i] ^ a1-&gt;fp[i]))</code>) and the Broadwell
+backend <code>fp_generic.c:141</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/sat64/lvlx/fp_generic.c#L141</code>)
+compute the masked select without an optimization barrier on the mask.</p>
+<p>When built with host <code>clang</code> (<code>Ubuntu clang 21.1.8</code>) in the submission's
+default <code>Release</code> configuration (ThinLTO on), ThinLTO inlines <code>fp_select</code> into
+<code>ec_theta_to_montgomery</code> and optimizes the masked arithmetic into a conditional
+pointer selection (<code>cmov</code>) followed immediately by a memory load from the
+secret-selected address:</p>
+<pre><code class="language-text">lea    0x528(%rsp),%rax | cmove  0x18(%rsp),%rax  | mov    (%rax),%rax
+lea    0x530(%rsp),%rax | cmove  0x168(%rsp),%rax | mov    (%rax),%rax
+lea    0x538(%rsp),%rax | cmove  0x170(%rsp),%rax | mov    (%rax),%rax
+lea    0x540(%rsp),%rsi | cmove  0x178(%rsp),%rsi | mov    (%rsi),%rax
+</code></pre>
+<p>The function is called during both key generation (<code>protocols_keygen</code> $\to$
+<code>dim2id2iso_arbitrary_isogeny_evaluation</code> $\to$ <code>splitting_to_elliptic_product</code>,
+<code>splitting.c:104</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/splitting.c#L104</code>),
+<code>:115</code>) and signing (<code>protocols_sign</code> commitment, challenge, and auxiliary
+2D isogenies).</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>normalize.c</code>, <code>fp.c</code>, <code>fp2.c</code>, <code>fp_generic.c</code>,
+<code>splitting.c</code>, <code>.cmake/flags.cmake</code>, <code>README.md</code>, and <code>test/ct-quaternion.supp</code>
+(plus byte-identity of the shared sources across <code>broadwell</code> and <code>arm64</code>), and
+executes all builds and Valgrind runs in a temporary directory on x86-64 Linux
+(<code>Ubuntu clang 21.1.8</code>, <code>gcc 15.2.0</code>, <code>valgrind 3.26.0</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Build configuration (<code>p324_3</code>, unless noted)</th>
+<th style="text-align: right;"><code>ec_theta_to_montgomery</code> pointer-select loads (<code>objdump</code>)</th>
+<th style="text-align: right;">Valgrind Memcheck secret-address reports (<code>uninit size 8</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>clang</code> default <code>Release</code> (<code>Reference_Implementation</code>, ThinLTO)</td>
+<td style="text-align: right;"><strong>12</strong></td>
+<td style="text-align: right;"><strong>48</strong> (direct <code>Release</code> driver)</td>
+</tr>
+<tr>
+<td><code>clang</code> default <code>Release</code> (<code>broadwell</code> <code>p324_3</code> / <code>p500_27</code> / <code>p664_17</code>)</td>
+<td style="text-align: right;"><strong>12 / 16 / 44</strong></td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><code>clang</code> <code>RelWithDebInfo</code> + <code>-flto=thin</code> (<code>sqisign_test_ct_p324_3</code>)</td>
+<td style="text-align: right;"><strong>12</strong></td>
+<td style="text-align: right;"><strong>96</strong> (48 at <code>normalize.c:113</code>, 48 at <code>:116</code>)</td>
+</tr>
+<tr>
+<td><code>gcc</code> default <code>Release</code> (<code>Reference_Implementation</code>, control)</td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>clang</code> default <code>Release</code> + value barrier <code>__asm__ volatile("" : "+r"(cw))</code> in <code>fp_select</code> (control)</td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>0</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>On <code>Reference_Implementation</code> <code>p500_27</code> and <code>p664_17</code>, <code>clang 21.1.8</code> keeps
+<code>fp_select</code> out of line (26 calls, 0 pointer-select loads), whereas
+<code>Additional_Implementations/broadwell</code> inlines it and exhibits 12, 16, and 44
+pointer-select loads across all three security levels.</p>
+<p>The reporter additionally ran a pre-registered execution-time test (isolated
+<code>cmov</code>-then-load idiom at $n = 500{,}000$ per class, $|t| \le 2.25$ vs
+positive branch control $|t| \approx 692$; whole <code>crypto_sign</code> at <code>p324_3</code>,
+$N = 1{,}500$, $\max |t| = 1.29$), which was null. As expected for branchless
+<code>cmov</code>, execution time does not measurably diverge; the remaining channel is
+cache-state / sub-line address observation by a co-resident attacker, which was
+not tested.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Side-channel: unlike <a href="SQIsign-2.html">SQIsign-2</a> (exempt <code>mp</code>
+layer with a measured timing channel, rated Medium) and
+<a href="SQIsign-13.html">SQIsign-13</a> (unclaimed power channel, Informational), this
+defect is introduced by a supported compiler (<code>clang</code>) in the default <code>Release</code>
+build inside modules (<code>ec</code>/<code>gf</code>) that explicitly claim constant-time execution,
+with a local repair (<code>__asm__ volatile</code> barrier). Because execution-time
+testing was null and no cache-state channel or key recovery was demonstrated,
+it stays Low rather than Medium.</p>
+<ul>
+<li>Codegen depends on compiler version and inlining heuristics (<code>clang 18.1.3</code>
+  was reported clean on ref <code>p324_3</code>; ARM64 clang and AppleClang were not
+  tested on this host).</li>
+<li>At most $\log_2(6)$ bits (<code>max</code>) are selected per call, and no reduction from
+  these model indices to the secret signing key is known.</li>
+</ul>
+<p><strong>Remediation (Local):</strong> place an optimization barrier on the mask inside
+<code>fp_select</code> in both <code>src/gf/ref/lvlx/fp.c</code> and <code>src/gf/sat64/lvlx/fp_generic.c</code>
+(for example reusing the <code>CT_BARRIER_BODY</code> idiom already present in
+<code>mp_ct.h:20</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/include/mp_ct.h#L20</code>)),
+verify disassembly under <code>Release</code> + ThinLTO, and extend CI constant-time
+checks to cover LTO builds.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_19.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-19
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

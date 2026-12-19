@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: QR-UOV-9</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>QR-UOV-9</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Secret-operand field reductions <code>gf_reduce(x) = x % QRUOV_q</code> (<code>gf.h:7-10</code>), <code>fql.h</code>, <code>fastop.h</code>, <code>qruov_common.c</code>, <code>qruov.c</code>, and <code>opt/emi_transform.c</code> outside the <code>linsys.c</code> solver (<code>QR-UOV-1</code> surface) across all 15 parameter sets (<code>Reference_Implementation/ref</code>, <code>Optimized_Implementation/opt</code>, and <code>Optimized_Implementation/avx2</code>). Triggered at shipped <code>GNUmakefile</code> <code>-O3</code> on <code>aarch64</code> (<code>udiv</code>/<code>sdiv</code>) and <code>ppc64le</code> (<code>divwu</code>) under <code>gcc 15.2</code> as reported by <code>@007bsd</code> (not cross-compiled locally), and locally verified on <code>x86-64</code> under <code>gcc 15.2 -Os</code> (<code>div</code>/<code>idiv</code> across all three trees and <code>opt</code> <code>evaluate()</code> conditional branches on <code>S</code>) and <code>clang-21 -O0</code></td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code witness only; no timing channel measured on <code>aarch64</code> or <code>POWER</code>, no key recovery claimed, and <code>@007bsd</code>'s pre-registered <code>x86-64</code> <code>-Os</code> timing test on Intel Kaby Lake was negative</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent x86-64 verification and repair control by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py QR-UOV-9</code><br><small>source: <code>nist/QR-UOV/reproduce_qruov_9.py</code> · SHA-256 <code class="digest">42915e84<wbr>450805af<wbr>4068f2d9<wbr>a6105713<wbr>6df43ae7<wbr>f772e9bf<wbr>ad2d28f7<wbr>05c6d726</code></small><br><small>3-tree non-solver x % q source pin, x86-64 gcc -Os objdump divide census across ref/opt/avx2 and 5 parameter sets, Valgrind Memcheck opt evaluate() branch witness, clang -O0 check, gcc -O3 and branchless Barrett controls (aarch64/ppc64le gcc -O3 census attributed to @007bsd)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/qruov_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/QR_UOV%20-%20Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="qr-uov-9-low-secret-operand-x-q-field-reductions-outside-linsysc-lower-to-hardware-division-on-targetflag-combinations">QR-UOV-9 — Low: Secret-operand <code>x % q</code> field reductions outside <code>linsys.c</code> lower to hardware division on target/flag combinations</h1>
+<h2 id="defect">Defect</h2>
+<p>Every modular reduction in QR-UOV's scalar and glue arithmetic passes through
+<code>gf_reduce(uint32_t x) { return x % QRUOV_q; }</code>
+(<code>gf.h:7-10</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/gf.h#L7</code>),
+byte-identical across <code>ref</code>, <code>opt</code>, and <code>avx2</code>) or direct <code>% QRUOV_q</code>
+expressions in <code>fastop.h</code>, <code>avx2/qruov.c:71,138</code>, and
+<code>opt/emi_transform.c:75,77,94</code> (<code>QR-UOV/submission/QR_UOV - Round3/Optimized_Implementation/opt/emi_transform.c#L75</code>).
+Although <code>%</code> by a compile-time constant (<code>q</code> in <code>{7, 31, 127}</code>) has no C
+branch, whether the compiled binary avoids variable-latency hardware division
+instructions depends entirely on the compiler, optimization level, and target
+tuning model.</p>
+<p>The affected secret-operand paths lie <strong>outside</strong> the linear-system solver
+surface already registered in <a href="QR-UOV-1.html">QR-UOV-1</a> (<code>linsys.c</code> and
+<code>qruov_common_sign_solve_oil</code>):</p>
+<ul>
+<li><strong>Signing (<code>qruov_common.c</code> and <code>avx2/qruov.c</code>):</strong> <code>qruov_common_sig_s</code>
+  (<code>qruov_common.c:75-86</code>) computes <code>sd_o = sd * oil</code> via <code>fql_mul_VxM_M</code> -&gt;
+  <code>fql_dot</code> (<code>fql.h:74-95</code>) and <code>s = y - sd_o</code> via <code>fql_sub_V</code> -&gt; <code>gf_sub</code>
+  (<code>qruov_common.c:82</code>); <code>sign_build_system</code> (<code>qruov_common.c:39-73</code>,
+  <code>avx2/qruov.c:101-152</code>) reduces secret <code>sdt</code>/<code>sd</code> and vinegar <code>y</code> products.
+  Exhaustive evaluation over all <code>q^2</code> pairs <code>(y, sd_o)</code> confirms that the
+  dividend <code>y + q - sd_o</code> at <code>qruov_common.c:82</code> has quotient <code>0</code> (<code>&lt; q</code>)
+  <strong>if and only if</strong> the pre-canonical signature coordinate satisfies
+  <code>s_i &gt; y_i</code> (with <code>s</code> published up to one global sign flip), occurring with
+  uniform probability <code>(q - 1) / (2q)</code> = <code>0.49606</code> (<code>q = 127</code>), <code>0.48387</code>
+  (<code>q = 31</code>), and <code>0.42857</code> (<code>q = 7</code>).</li>
+<li><strong>Key generation (<code>qruov.c</code> and <code>opt/emi_transform.c</code>):</strong> <code>qruov_keygen</code>
+  reduces products of secret <code>sdt</code>/<code>sd</code>, and <code>opt/qruov.c:141</code> invokes
+  <code>evaluate()</code> (<code>opt/emi_transform.c</code>) on secret <code>S^T</code>, where <code>EVALUATE_PAIR</code>
+  and <code>EVALUATE_AT</code> use signed <code>% QRUOV_q</code> for <code>L = 10</code> (<code>q = 127, 31</code>) and
+  <code>subq_if_greater</code> (<code>:26</code>) / <code>if (val &lt; 0) val += QRUOV_q</code> (<code>:78</code>) use C
+  conditionals.</li>
+<li><strong>Blind spot in specification TIMECOP analysis:</strong> Specification Appendix A.3
+  (p. 65) reports a TIMECOP (Valgrind Memcheck) analysis identifying only the
+  linear-system solver as needing protection. Memcheck flags secret branches
+  and memory addresses, not operand-dependent hardware division latency, so
+  hardware <code>div</code>/<code>udiv</code>/<code>sdiv</code>/<code>divwu</code> sites are invisible to it.</li>
+</ul>
+<h2 id="evidence-and-verification-scope">Evidence and verification scope</h2>
+<p><strong>Verified locally on this x86-64 host (<code>gcc 15.2.0</code>, <code>clang 21.1.8</code>, <code>valgrind 3.26</code>):</strong></p>
+<ul>
+<li><strong>Pinned source and <code>GNUmakefile</code> audit:</strong> verified identical <code>gf.h</code>,
+  <code>fql.h</code>, and <code>qruov_common.c</code> across <code>ref</code>, <code>opt</code>, and <code>avx2</code>, direct
+  <code>% QRUOV_q</code> sites in <code>fastop.h</code>, <code>avx2/qruov.c</code>, and <code>opt/emi_transform.c</code>,
+  default <code>CFLAGS ?= -O3 -Wall -Wextra -Wpedantic</code> (no <code>-march</code>/<code>-mtune</code>) in
+  all three <code>GNUmakefile</code>s, and the Appendix A.3 TIMECOP statement on p. 65.</li>
+<li><strong>Exact quotient-0 predicate check:</strong> exhaustively confirmed
+  <code>[y + q - sd_o &lt; q] == [pre_s &gt; y]</code> over all <code>q^2</code> pairs for <code>q = 127, 31, 7</code>
+  (<code>P = 0.49606 / 0.48387 / 0.42857</code>, and doubling <code>gf_add(a, a)</code> quotient-0
+  probability <code>0.50394 / 0.51613 / 0.57143</code>).</li>
+<li><strong><code>x86-64 gcc 15.2 -Os</code> compiled-object disassembly (<code>objdump -d</code>):</strong>
+  hardware <code>div</code>/<code>idiv</code> instructions appear in secret non-solver functions
+  (explicitly excluding <code>qruov_common_sign_solve_oil</code>, <code>linsys.c</code>, and public
+  <code>qruov_verify</code> helpers) across <strong>all three trees and all five tested
+  parameter sets</strong> (<code>1q127L3</code>, <code>1q127L10</code>, <code>1q31L3</code>, <code>1q31L10</code>, <code>1q7L10</code>):</li>
+<li><code>ref</code>: <code>10</code> (<code>L = 3</code>) / <code>6</code> (<code>L = 10</code>) secret non-solver divides
+    (<code>qruov_common.c:fql_sub, fql_dot, qruov_common_sign_scalar</code>;
+    <code>qruov.c:fql_add, fql_dot, qruov_keygen</code>);</li>
+<li><code>opt</code>: <code>8</code> (<code>1q127L3</code>), <code>9</code> (<code>1q31L3</code>), <code>6</code> (<code>1q7L10</code>), and <strong><code>23</code>
+    (<code>1q127L10</code>) / <code>24</code> (<code>1q31L10</code>)</strong>, including <strong><code>17</code> <code>idiv</code> instructions in
+    <code>emi_transform.c:evaluate</code></strong> run on secret <code>S^T</code>;</li>
+<li><code>avx2</code>: <code>8</code> (<code>L = 3</code>) / <code>6</code> (<code>L = 10</code>) secret non-solver divides
+    (<code>qruov_common.c</code> plus <code>avx2/qruov.c:qruov_sign, fastop_dotprod, qruov_keygen</code>).</li>
+<li><strong>Controls on <code>x86-64</code>:</strong></li>
+<li><code>x86-64 gcc 15.2 -O3</code> emits <strong><code>0</code></strong> hardware <code>div</code>/<code>idiv</code> instructions
+    across all three trees and all five tested sets.</li>
+<li><code>x86-64 clang 21.1.8</code> emits <code>1</code> <code>div</code> in <code>gf_reduce</code> at <code>-O0</code> (<code>ref</code>
+    <code>1q127L3</code> <code>qruov_common.c</code>) and <strong><code>0</code></strong> at <code>-Os</code> and <code>-O3</code>.</li>
+<li><em>Note on <code>opt</code> <code>evaluate()</code> at <code>gcc -Os</code> (non-default flag):</em> Valgrind
+    Memcheck on tainted secret input confirms <strong><code>7</code></strong> (<code>1q127L3</code>, <code>1q31L3</code>) and
+    <strong><code>8</code></strong> (<code>1q127L10</code>, <code>1q31L10</code>) secret-dependent conditional branches at
+    <code>gcc -Os</code> versus <strong><code>0</code></strong> at <code>gcc -O3</code> (where gcc emits <code>cmov</code>).</li>
+<li><em>Branchless repair control at <code>x86-64 gcc -Os</code>:</em> replacing <code>x % QRUOV_q</code>
+    with 5-fold Mersenne reduction (<code>q = 127</code>) and 64-bit Barrett
+    multiply-shift (<code>q = 31, 7</code>) and replacing <code>emi_transform.c</code>'s conditional
+    fix-ups with masked arithmetic plus a value barrier matches <code>x % q</code> and
+    original <code>evaluate()</code> 100% functionally and reduces secret non-solver
+    hardware divides to <strong><code>0</code></strong> across all three trees and all five sets at
+    <code>-Os</code> (and <code>0</code> Valgrind branches in <code>evaluate()</code>).</li>
+</ul>
+<p><strong>Reported by <code>@007bsd</code> (not cross-compiled on this verification host):</strong></p>
+<p><code>aarch64-linux-gnu-gcc</code> and <code>powerpc64le-linux-gnu-gcc</code> are not installed on
+this host (<code>cross_compile_verified_locally: false</code> in the reproducer JSON; if
+either cross-compiler is present, <code>reproduce_qruov_9.py</code> runs and records its
+<code>-O3</code> check automatically). In the upstream report, <code>@007bsd</code> compiled the
+unmodified sources at the shipped <code>GNUmakefile</code> <strong><code>-O3</code></strong> with <code>gcc 15.2</code>
+cross-compilers and reported:</p>
+<ul>
+<li><code>aarch64-linux-gnu-gcc -O3</code> (default <code>generic-armv8-a</code> tuning): hardware
+  <code>udiv</code> by <code>q</code> on secret reductions across all 15 parameter sets (<code>48 / 75 /
+  92</code> <code>udiv</code> in <code>qruov_common.c</code> for <code>1q127L3 / 1q31L3 / 1q7L10</code>, including
+  <code>24</code> in <code>qruov_common_sign_scalar</code> and <code>18</code> in <code>qruov_common_sig_s</code> for
+  <code>1q127L3</code>; <code>18</code> in <code>ref</code> <code>qruov_keygen</code>; and <code>8</code> <code>sdiv</code> in <code>opt</code> <code>evaluate()</code>
+  for <code>1q127L10</code> and <code>1q31L10</code>), while <code>-mtune=generic</code>, <code>-mtune=cortex-a72</code>,
+  and <code>aarch64 clang -O3</code> emitted <code>0</code>. Arm's Cortex-A72 Software Optimization
+  Guide (UAN 0016A §3.5) documents data-dependent early termination (<code>4</code>–<code>12</code>
+  cycles) for <code>UDIV</code>/<code>SDIV</code>, so default-tuned <code>aarch64</code> binaries run <code>udiv</code> on
+  such cores.</li>
+<li><code>powerpc64le-linux-gnu-gcc -O3</code>: hardware <code>divwu</code> by <code>q</code> (<code>48 / 75 / 124</code> in
+  <code>qruov_common.c</code> for <code>1q127L3 / 1q31L3 / 1q7L10</code>).</li>
+<li>A pre-registered Welch t-test on <code>x86-64</code> Intel Kaby Lake (<code>gcc -Os</code>,
+  <code>N = 2e6</code> per class) on <code>qruov_common_sig_s</code> was negative (<code>|t| &lt;= 1.82</code>
+  against threshold <code>10</code>, while a synthetic 156-<code>divl</code> control gave <code>|t| =
+  4143</code>), leaving no measured timing leak on <code>x86-64</code>; no timing was measured
+  on <code>aarch64</code> or <code>POWER</code> hardware.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Side-channel. This is compiler-introduced secret-operand
+hardware division outside the <code>QR-UOV-1</code> solver surface, in the same source
+class as KyberSlash (Bernstein et al., TCHES 2025(2),
+<a href="https://eprint.iacr.org/2024/1049">ePrint 2024/1049</a>) and compiler-broken
+constant-time reductions (Schneider et al., AsiaCCS 2025,
+<a href="https://arxiv.org/abs/2410.13489">arXiv:2410.13489</a>), as well as prior
+compiler-CT findings (<a href="UOV-6.html">UOV-6</a>, <a href="SNOVA-8.html">SNOVA-8</a>).
+It stays at Low because no timing channel has been measured on <code>aarch64</code> or
+<code>POWER</code> hardware (and the <code>x86-64</code> <code>-Os</code> test was negative), the vinegar vector
+<code>y</code> is fresh per signature so comparison bits <code>[s_i &gt; y_i]</code> do not yield a
+known key-recovery path (cf. Aulbach, Campos, and Krämer,
+<a href="https://eprint.iacr.org/2024/1818">ePrint 2024/1818</a>), the submitted READMEs
+disclaim Appendix A countermeasures, and <code>aarch64</code>/<code>ppc64le</code> <code>-O3</code>
+cross-compilation was not executed locally on this host.</p>
+<h2 id="remediation">Remediation</h2>
+<ul>
+<li>Replace <code>x % QRUOV_q</code> on secret operands (<code>gf.h</code>, <code>fastop.h</code>, <code>avx2/qruov.c</code>,
+  and <code>opt/emi_transform.c</code>) with division-free constant-time reductions:
+  Mersenne folding plus masked subtraction for <code>q = 127</code> (and <code>q = 31, 7</code>) or
+  64-bit Barrett multiply-shift for <code>q = 31</code> and <code>q = 7</code>.</li>
+<li>Replace <code>subq_if_greater</code> and <code>if (val &lt; 0) val += QRUOV_q</code> in
+  <code>opt/emi_transform.c</code> with masked arithmetic and a compiler value barrier.</li>
+<li>Add a CI disassembly check verifying zero <code>div</code>/<code>idiv</code>/<code>udiv</code>/<code>sdiv</code>/<code>divwu</code>
+  instructions in signing and key-generation objects across <code>aarch64</code>,
+  <code>ppc64le</code>, and <code>x86-64</code> (<code>-O3</code> and <code>-Os</code>).</li>
+</ul>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 QR-UOV/reproduce_qruov_9.py
+</code></pre>
+<p>Requires Python 3, <code>gcc</code>, <code>objdump</code>, and OpenSSL development headers (uses
+<code>clang</code>, <code>valgrind</code> + <code>valgrind/memcheck.h</code>, <code>pdftotext</code>, and <code>aarch64</code>/<code>ppc64le</code>
+cross-compilers automatically when installed). Builds strictly inside a
+temporary directory and leaves the submitted source trees untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py QR-UOV-9
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

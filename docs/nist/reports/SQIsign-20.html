@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-20</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-20</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Section 3.4.3 Algorithm 3.11 (physical p. 21) and Algorithm 4.94 output declaration (physical p. 59) for eh &gt; 0 across p324_3, p500_27, and p664_17; Algorithm 4.94 body, Algorithm 3.24 call sites, and all C implementations are correct</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None shown: interface and prose typo only; Algorithm 4.94's body and Algorithm 3.24's explicit decode-order call sites are correct, so an implementer following the algorithms still interoperates with no security consequence</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#38); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-20</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_20.py</code> · SHA-256 <code class="digest">6f2990bb<wbr>32070577<wbr>19a416df<wbr>e50c88d7<wbr>9ed7c252<wbr>6d2c117a<wbr>f8ca4cb9<wbr>f9eb1116</code></small><br><small>pinned specification pdftotext anchors (Alg. 3.11, 4.94, 3.9, 3.24, Sec. 3.1.3, 4.4.2), pinned C source checks, and 32-curve p324_3 runtime hint-order test with eh=0 control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-20-informational-torsionbasistohint-algorithms-311-and-494-states-the-wrong-hint-order-in-its-interface-and-prose">SQIsign-20 — Informational: TorsionBasisToHint (Algorithms 3.11 and 4.94) states the wrong hint order in its interface and prose</h1>
+<p>Bhabani Sankar Das reported this specification interface/prose discrepancy on
+18 December 2026 (also filed upstream as
+<a href="https://github.com/SQISign/the-sqisign/issues/38">SQISign/the-sqisign#38</a>).
+Independent specification-text checks, source inspection, and runtime hint
+decoding confirm the mismatch and verify why it has no interoperability or
+security impact.</p>
+<h2 id="defect">Defect</h2>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 3.4.3</a> Algorithm 3.11 (physical page 21) declares:</p>
+<pre><code class="language-text">Algorithm 3.11 TorsionBasisToHint(E : ECCurve, e : Int, eh : Int) : (ECBasis_e, Hint_{e-eh})
+  On input a curve E and integers e, eh, generate a basis B = (P, Q) of E[2^e]
+  and return a hint that decodes to the basis ([2^eh]P, [2^eh]Q) of E[2^(e-eh)].
+</code></pre>
+<p>Algorithm 4.94 (<code>TorsionBasisToHint</code>, physical page 59) repeats the same
+output type <code>hint : Hint_{e-eh}</code>.</p>
+<p>For $e_h &gt; 0$, this type and prose are inverted relative to both Algorithm
+4.94's own body and every caller in the specification and code, which adapt and
+decode the hint at order $2^{e_h}$ as $([2^{e-e_h}]P, [2^{e-e_h}]Q)$:</p>
+<ul>
+<li><strong>Algorithm 4.94 body (p. 59, lines 21–26):</strong> when $e_h &gt; 0$, multiplies <code>RS</code>
+  and <code>RS2</code> by $2^{e-e_h}$ (<code>Ladder(..., 2^(e-eh))</code>) so the deterministic
+  <code>ProjectiveDifference</code> choice matches decoding at order $2^{e_h}$.</li>
+<li><strong>Section 4.4.2 prose (p. 58):</strong> explicitly states that $e_h &gt; 0$ <em>"is used
+  to adapt the returned basis of order $2^e$ from <code>TorsionBasisToHint(A, e, eh)</code>
+  to be compatible with a call of <code>TorsionBasisFromHint(A, eh)</code>"</em>.</li>
+<li><strong>Section 3.1.3 (p. 17):</strong> types <code>Signature.hint_aux</code> and
+  <code>Signature.hint_chl</code> as <code>Hint_{e_rsp+2}</code> ($= \mathrm{Hint}_{e_h}$), not
+  <code>Hint_{f - e_rsp - 2}</code>.</li>
+<li><strong>Algorithm 3.9 (p. 20, lines 1–2) and Algorithm 3.23 (p. 24, line 18):</strong>
+  the sole $e_h &gt; 0$ call site passes <code>(E_i, f, e_rsp + 2)</code>.</li>
+<li><strong>Algorithm 3.24 (<code>SQIsign.Verify</code>, p. 24, lines 9–10):</strong> explicitly decodes
+  both signature hints at order $e_{\mathrm{rsp}} + 2$:
+  <code>TorsionBasisFromHint(E_aux, e_rsp + 2, hint_aux)</code> and
+  <code>TorsionBasisFromHint(E'_chl, e_rsp + 2, hint_chl)</code>.</li>
+<li><strong>Submitted C code (byte-identical across Reference, broadwell, and arm64):</strong>
+  <code>ec.h:340</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/include/ec.h#L340</code>)
+  documents <code>e</code> as matching <code>ec_curve_to_basis_2f_from_hint(&amp;B, E, e)</code>,
+  <code>basis.c:295</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L295</code>)
+  doubles <code>f - e</code> times, <code>sign.c:146</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L146</code>)
+  passes <code>f = RESPONSE_BITS + HD_EXTRA_TORSION</code>, and
+  <code>verify.c:102</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L102</code>),
+  <code>:105</code> decode at <code>RESPONSE_BITS + HD_EXTRA_TORSION</code>.</li>
+</ul>
+<p>At $e_h = 0$ (KeyGen Algorithm 3.22 line 5,
+<code>keygen.c:45</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/keygen.c#L45</code>)),
+$e - e_h = e$, so the printed type <code>Hint_{e-eh}</code> coincides with <code>Hint_e</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The reproducer pins <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">SQIsign-spec.pdf</a> and the five C
+source files (<code>ec.h</code>, <code>basis.c</code>, <code>sign.c</code>, <code>verify.c</code>, <code>keygen.c</code>), confirms
+all <code>pdftotext</code> anchors across physical pages 17, 20, 21, 24, 58, and 59, and
+runs the unmodified <code>p324_3</code> hint encoder and decoder on 32 deterministic
+honest public-key curves ($e = 324$, $e_h = e_{\mathrm{rsp}} + 2 = 198$,
+$e - e_h = 126$):</p>
+<ul>
+<li><strong>Caller / Algorithm 4.94 body reading</strong> (<code>decode(order 2^198) == 2^126 (</code>SQIsign/P, Q, P-Q<code>)</code>):
+  <strong>32/32</strong> curves match.</li>
+<li><strong>Literal Algorithm 3.11 prose reading</strong> (<code>decode(order 2^126) == 2^198 (</code>SQIsign/P, Q, P-Q<code>)</code>):
+  only <strong>9/32</strong> curves match (matching only when the deterministic sign choice
+  at order $2^{126}$ happens to coincide with the adaptation performed at
+  order $2^{198}$; the reporter similarly observed 44/100 on the Level-I KAT
+  public-key curves).</li>
+<li><strong>Control (<code>eh = 0</code>, KeyGen convention):</strong> <code>decode(order 2^324) == (P, Q, P-Q)</code>
+  matches <strong>32/32</strong> curves.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Design (assessed below the reporter's proposed
+Low). Under the project classification policy, a specification/code mismatch is
+Low when an interoperability failure or stronger consequence is shown, whereas
+a text defect shown to have no effect stays Informational:</p>
+<ul>
+<li>Unlike <a href="SQIsign-9.html">SQIsign-9</a> and <a href="SQIsign-18.html">SQIsign-18</a> (both Low),
+  where transcribing the normative algorithms as printed rejects honest
+  signatures, here <strong>Algorithm 4.94's pseudo-code body and Algorithm 3.24's
+  explicit call sites are both correct</strong>. An implementer who transcribes the
+  algorithms produces an interoperable signer and verifier without hitting the
+  interface typo.</li>
+<li>The misprinted order $2^{e - e_h}$ ($2^{126}$, $2^{196}$, $2^{262}$ at
+  Levels I, III, V) is strictly smaller than the required $(2^{e_{\mathrm{rsp}}},
+  2^{e_{\mathrm{rsp}}})$ isogeny order, so no silent acceptance or security
+  weakening can arise.</li>
+<li>This is distinct from <a href="SQIsign-15.html">SQIsign-15</a> (Informational), which
+  covers the $h \ge 128$ fallback byte encoding in Algorithms 4.94/4.95.</li>
+</ul>
+<p><strong>Remediation (Local):</strong> update Algorithm 3.11 and Algorithm 4.94's output type
+and description to state <code>Hint_{eh}</code> (decoding to $([2^{e-e_h}]P, [2^{e-e_h}]Q)$
+of $E[2^{e_h}]$) when $e_h &gt; 0$, and <code>Hint_e</code> (decoding to $(P, Q)$ of
+$E[2^e]$) when $e_h = 0$.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_20.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-20
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

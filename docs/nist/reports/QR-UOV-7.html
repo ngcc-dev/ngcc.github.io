@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: QR-UOV-7</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>QR-UOV-7</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Private-seed expansion <code>Expand_sk</code> (<code>qrop.c:133-156</code>, specification §4.6 Algorithm 4 and §4.8 <code>PRG_sk</code>), byte-identical across <code>Reference_Implementation/ref</code>, <code>Optimized_Implementation/opt</code>, and <code>Optimized_Implementation/avx2</code>; all 15 parameter sets (6 main <code>q = 127</code> sets and 9 Appendix B <code>q = 31</code> / <code>q = 7</code> sets) and both <code>PRG_pk</code> options (AES and SHAKE) when one raw 32-byte <code>seed_sk</code> is reused across variants</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Conditional on private-seed reuse across variants: public keys of different parameter sets or PRG options are linkable from <code>seed_pk</code> alone; disclosing <code>S'</code> of one key yields 100% of <code>S'</code> for the opposite PRG option (verified live by signing a fresh <code>1q127L3-shake</code> message from <code>1q127L3-aes</code>'s <code>S'</code> and <code>seed_pk</code> without <code>seed_sk</code>) and matches ~99.2% / ~97.0% / ~89.3% of common coefficients across same-<code>q</code> parameter sets (<code>q = 127 / 31 / 7</code>), though no cross-parameter completion attack is built</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py QR-UOV-7</code><br><small>source: <code>nist/QR-UOV/reproduce_qruov_7.py</code> · SHA-256 <code class="digest">25cbe3a2<wbr>1e2000ba<wbr>ff74004f<wbr>dc91fa23<wbr>fee555be<wbr>71d3fe9e<wbr>d589de05<wbr>9028eeb0</code></small><br><small>3-tree qrop.c and spec §4.6/§4.8 pin plus compiled C expansion across all 15 sets and both PRGs confirming shared seed_pk, identical AES/SHAKE S&#x27; with live S&#x27;-only cross-PRG fresh forgery, exact same-q overlap rates, cross-scheme BE16 check, and domain-separated control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/qruov_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/QR_UOV%20-%20Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="qr-uov-7-low-unlabelled-seed_sk-expansion-links-all-15-parameter-sets-and-both-prg-options-under-a-reused-private-seed">QR-UOV-7 — Low: Unlabelled <code>seed_sk</code> expansion links all 15 parameter sets and both PRG options under a reused private seed</h1>
+<h2 id="defect">Defect</h2>
+<p>QR-UOV derives both private-key products from a single raw 32-byte seed
+<code>seed_sk</code> (<code>QRUOV_SK_LEN = SEED_SK_LEN = 32</code> across all 15 parameter sets,
+<code>qruov.h:30-31,63</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/qruov.h#L30</code>))
+using <code>SHAKE256</code> with two 16-bit big-endian purpose tags (specification §4.6
+Algorithm 4, p. 24; §4.8 <code>PRG_sk</code>, p. 28;
+<code>qrop.c:133-156</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/qrop.c#L133</code>),
+byte-identical across <code>ref</code>, <code>opt</code>, and <code>avx2</code>):</p>
+<ul>
+<li><code>seed_pk = SHAKE256(seed_sk || BE16(1))[0:16]</code> (<code>prepare_seed_pk_from_seed</code>, <code>qrop.c:133-143</code>);</li>
+<li><code>S' = RejSamp(SHAKE256(seed_sk || BE16(0), tau_n2), n2)</code> (<code>prepare_sd_from_seed</code>, <code>qrop.c:145-156</code>).</li>
+</ul>
+<p><code>sign.c:7-36</code> stores the raw 32-byte seed verbatim as <code>sk</code> and re-derives
+<code>seed_pk</code> and <code>S'</code> from <code>sk</code> alone, with no algorithm name, parameter-set
+identifier <code>(q, L, v, m)</code>, or <code>PRG_pk</code> option (<code>AES</code> vs <code>SHAKE</code>) entering
+<code>PRG_sk</code>. The only domain-separation requirement in the specification (§4.9,
+p. 29) applies to per-signature signing randomness, not key expansion across
+parameter sets or PRG options.</p>
+<p><strong>Cross-scheme vs. within-QR-UOV distinction.</strong> In <a href="UOV-11.html">UOV-11</a>,
+<a href="MAYO-7.html">MAYO-7</a>, and <a href="SNOVA-17.html">SNOVA-17</a>, QR-UOV's
+<code>BE16</code> tags serve as a <em>cross-scheme</em> negative control because
+<code>SHAKE256(seed_sk || BE16(i))</code> does not share a prefix with unlabelled
+<code>SHAKE256(seed_sk)</code>. That separation holds <strong>cross-scheme only</strong>: <em>within</em>
+QR-UOV, the <code>BE16(0)</code> and <code>BE16(1)</code> tags are identical across every parameter
+set and both <code>PRG_pk</code> options, mirroring the within-MAYO (<code>MAYO1</code>/<code>MAYO2</code>) part
+of <a href="MAYO-7.html">MAYO-7</a> and the AES/SHAKE overlap in
+<a href="SNOVA-17.html">SNOVA-17</a>.</p>
+<p>If one 32-byte <code>seed_sk</code> is reused across QR-UOV variants, four consequences
+follow:</p>
+<ol>
+<li><strong>Public-key linkage.</strong> <code>seed_pk</code> (the first 16 bytes of every public key) is
+   identical across all 15 parameter sets and both PRG options (30 variants).
+   <code>@007bsd</code> also noted that the 30 upstream Intermediate Values files reuse a
+   single <code>seed_sk</code>, yielding the same <code>seed_pk</code> across all 30 files.</li>
+<li><strong>100% <code>S'</code> identity between AES and SHAKE.</strong> Because <code>PRG_sk</code> is <code>SHAKE256</code>
+   in both options, the <code>AES</code> and <code>SHAKE</code> keys of one parameter set share both
+   <code>seed_pk</code> and the entire secret oil matrix <code>S'</code>; only <code>P_{i,1}</code>, <code>P_{i,2}</code>,
+   and hence <code>P_{i,3}</code> differ. Because signing needs only <code>S'</code> and the public
+   <code>seed_pk</code>, disclosing <code>S'</code> for one PRG option (for example via
+   <a href="QR-UOV-3.html">QR-UOV-3</a> or <a href="QR-UOV-5.html">QR-UOV-5</a>) gives the full signing
+   secret of the opposite PRG option without touching <code>seed_sk</code>.</li>
+<li><strong>High common-prefix <code>S'</code> overlap across same-<code>q</code> parameter sets.</strong> For two
+   parameter sets sharing <code>q = 2^k - 1</code>, <code>SHAKE256(seed_sk || BE16(0))</code> is
+   prefix-identical; <code>RejSamp</code> leaves every masked byte <code>&lt; q</code> in place and
+   refills value-<code>q</code> positions from beyond <code>n2</code> (which differs across sets).
+   The flat <code>S'</code> vectors therefore agree on a theoretical fraction
+   <code>1 - 2^-k (1 - 1/q)</code> of common positions: <code>0.99225</code> (<code>q = 127</code>), <code>0.96976</code>
+   (<code>q = 31</code>), and <code>0.89286</code> (<code>q = 7</code>). By Pébereau
+   (<a href="https://eprint.iacr.org/2023/1131">ePrint 2023/1131</a>), any single exact
+   oil vector (checkable publicly via <code>P(o) = 0</code>) suffices to recover an
+   equivalent UOV key in polynomial time; for <code>q = 127, L = 3</code>, a single ring
+   column of <code>S'</code> (<code>v</code> coefficients) survives untouched with probability
+   roughly <code>r^v</code> (~30% at <code>v = 156</code>, ~9% at <code>v = 306</code>), whereas no general
+   error-tolerant completion is claimed for <code>q = 31</code> or <code>q = 7</code>.</li>
+<li><strong>Cross-<code>q</code> masked overlap.</strong> Because <code>RejSamp</code> masks the same raw byte
+   stream with <code>&amp; 127</code>, <code>&amp; 31</code>, and <code>&amp; 7</code>, <code>sd_31[j] == sd_127[j] &amp; 31</code> and
+   <code>sd_7[j] == sd_127[j] &amp; 7</code> hold wherever neither set refilled position <code>j</code>.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>QR-UOV-spec.pdf</code> and <code>qrop.c</code>, <code>sign.c</code>,
+<code>qruov.h</code>, <code>qruov_param.h</code>, <code>qruov_tau.h</code>, <code>prg.c</code>, <code>qruov_common.c</code>, and
+<code>qruov.c</code> across all three trees (<code>ref</code>, <code>opt</code>, <code>avx2</code>), verifies the quoted
+specification clauses, and compiles unmodified <code>ref</code> sources in a temporary
+directory for all 15 parameter sets (plus both <code>AES</code> and <code>SHAKE</code> binaries for
+<code>1q127L3</code>, <code>1q31L3</code>, and <code>1q7L10</code>):</p>
+<ul>
+<li><strong>Exact model/C parity and public linkage:</strong> across 20 deterministic seeds,
+  compiled C <code>prepare_seed_pk_from_seed</code> and <code>prepare_sd_from_seed</code> match the
+  independent Python model 100% across all 15 parameter sets and both PRGs,
+  with <code>20/20</code> seeds yielding an identical <code>seed_pk</code> across every variant.</li>
+<li><strong>AES vs. SHAKE <code>S'</code> identity and live signing transfer:</strong> <code>S'</code> is 100%
+  identical between <code>AES</code> and <code>SHAKE</code> (<code>60/60</code> pairs across <code>1q127L3</code>,
+  <code>1q31L3</code>, <code>1q7L10</code>). On <code>1q127L3</code>, <code>pk_aes[0:16] == pk_shake[0:16]</code> while
+  <code>P_3</code> differs; signing a fresh message for <code>1q127L3-shake</code> using only the
+  disclosed <code>S'</code> from <code>1q127L3-aes</code> and the public <code>seed_pk</code> (never touching
+  <code>seed_sk</code>) is accepted (<code>0</code>) by unmodified <code>1q127L3-shake</code>
+  <code>crypto_sign_open</code>, while corrupting one coefficient of <code>S'</code> or verifying
+  against <code>pk_aes</code> is rejected.</li>
+<li><strong>Measured <code>S'</code> agreement rates (compiled C, 20 reused seeds):</strong></li>
+<li>same-<code>q</code>: <code>q = 127</code>: <code>0.99218</code> (theory <code>0.99225</code>), <code>q = 31</code>: <code>0.96918</code>
+    (theory <code>0.96976</code>), <code>q = 7</code>: <code>0.89298</code> (theory <code>0.89286</code>);</li>
+<li>cross-<code>q</code> masked: <code>q = 31 vs 127</code>: <code>0.96838</code>, <code>q = 7 vs 31</code>: <code>0.87923</code>,
+    <code>q = 7 vs 127</code>: <code>0.87600</code>.</li>
+<li><strong>Controls:</strong></li>
+<li><em>Distinct-seed control (compiled C):</em> <code>0/20</code> shared <code>seed_pk</code>; same-<code>q</code>
+    overlaps drop to chance <code>~1/q</code> (<code>0.00765</code>, <code>0.03201</code>, <code>0.14216</code>).</li>
+<li><em>Cross-scheme control (<code>BE16</code> vs. unlabelled <code>SHAKE256(seed_sk)</code>):</em> <code>0/20</code>
+    <code>seed_pk</code> matches and <code>0.00782</code> masked byte overlap (<code>~1/128</code>), confirming
+    that <code>BE16</code> separates QR-UOV cross-scheme from UOV/MAYO/SNOVA.</li>
+<li><em>Domain-separated remediation control:</em> prepending
+    <code>"QR-UOV|" || param || "|" || prg || "|"</code> to <code>PRG_sk</code> gives <code>0/20</code> shared
+    <code>seed_pk</code> and chance <code>~1/q</code> overlap (<code>0.00777</code>, <code>0.03217</code>, <code>0.14282</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design. Single-key honest-RNG EUF-CMA is unaffected:
+<code>crypto_sign_keypair</code> draws a fresh 32-byte <code>seed_sk</code> on each call, so reuse
+requires owner or integrator misuse, and unlike <a href="UOV-11.html">UOV-11</a> /
+<a href="MAYO-7.html">MAYO-7</a> / <a href="SNOVA-17.html">SNOVA-17</a> there is no
+public-key-only secret leak across QR-UOV variants. No cross-parameter
+completion or forgery step was built beyond the exact <code>AES -&gt; SHAKE</code> <code>S'</code>-only
+signing transfer. Low aligns with the within-scheme parts of
+<a href="MAYO-7.html">MAYO-7</a> and <a href="SNOVA-17.html">SNOVA-17</a>, the absence
+of normative key-expansion domain separation, the trivial local fix, and the
+precedent of <a href="https://doi.org/10.6028/NIST.FIPS.204">NIST FIPS 204 (ML-DSA)</a>
+Algorithm 6, which absorbs <code>(k, l)</code> into <code>SHAKE256</code> key expansion.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Bind an unambiguous algorithm, parameter-set, and <code>PRG_pk</code>-option domain
+separator into <code>PRG_sk</code> (for example,
+<code>SHAKE256("QR-UOV" || q || L || v || m || PRG || seed_sk || BE16(i - 1), 8k)</code>),
+regenerate KATs and Intermediate Values accordingly, and prohibit reusing raw
+<code>seed_sk</code> values across parameter sets or PRG options.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 QR-UOV/reproduce_qruov_7.py
+</code></pre>
+<p>Requires Python 3, <code>gcc</code>, OpenSSL development headers (<code>-lcrypto</code>), and
+<code>pdftotext</code>. Builds strictly inside a temporary directory and leaves the
+submitted source trees untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py QR-UOV-7
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

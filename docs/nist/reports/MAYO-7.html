@@ -23,7 +23,9 @@
 (<code>Is/Ip/III/V</code>), and all nine recommended <code>q = 16</code> <code>SNOVA</code> parameter sets
 expand a raw 32-byte private seed <code>K</code> through unlabelled <code>SHAKE256(K)</code>,
 allowing disclosed original oil material to transfer signing capability across
-same-seed schemes (with <code>QR-UOV</code> as a negative control). Earlier design review
+same-seed schemes (with <code>QR-UOV</code> as a cross-scheme negative control; within
+<code>QR-UOV</code> itself, its fixed <code>BE16</code> purpose tags carry no parameter-set or
+PRG-option label, see <a href="QR-UOV-7.html"><code>QR-UOV-7</code></a>). Earlier design review
 in this project (<span class="citation-path"><code>analysis/design-review</code></span>)
 had separately noted <code>MAYO1</code>/<code>MAYO2</code> shared 24-byte seed misuse under repeated
 signing randomizers. Here we register MAYO's unlabelled key-expansion defect
@@ -51,7 +53,9 @@ decode(S + param_pk_seed_bytes, O, param_v * param_o);
 <code>H(xi || IntegerToBytes(k, 1) || IntegerToBytes(l, 1), 128)</code> with
 <code>(k, l) in {(4, 4), (6, 5), (8, 7)}</code> to distinguish ML-DSA-44, ML-DSA-65, and
 ML-DSA-87 under any shared seed, and <code>QR-UOV</code> appends <code>BE16(1)</code> and <code>BE16(0)</code>
-to its 32-byte seed.</p>
+to its 32-byte seed (which separates <code>QR-UOV</code> <em>cross-scheme</em> from UOV, MAYO,
+and SNOVA, though not across <code>QR-UOV</code>'s own parameter sets or PRG options; see
+<a href="QR-UOV-7.html"><code>QR-UOV-7</code></a>).</p>
 <p>Because <code>pk_seed_bytes = 16</code> across all four MAYO sets while <code>sk_seed_bytes</code> is
 <code>24</code> for <code>MAYO1</code> and <code>MAYO2</code>, <code>32</code> for <code>MAYO3</code>, and <code>40</code> for <code>MAYO5</code>
 (<code>mayo_constants.h:138-238</code> (<code>MAYO/submission/MAYO/Reference_Implementation/include/mayo_constants.h#L138-L238</code>)):</p>
@@ -113,8 +117,10 @@ seed <code>K</code> and target secret key from every attacker stage), and verifi
   <code>-1</code>). Conversely, <code>UOV Ip O[:540]</code> + <code>MAYO3 cpk</code> signs a fresh <code>MAYO3</code>
   message accepted (<code>0</code>) by unmodified <code>mayo_open(&amp;MAYO_3, ...)</code> (1-byte flip
   rejected <code>-1</code>).</li>
-<li><strong>Negative and remediation controls:</strong> <code>QR-UOV</code> <code>SHAKE256(K || BE16(1))</code>
-  mismatches <code>X32[:16]</code>, and FIPS 204-style domain-separated tags (<code>K ||
+<li><strong>Cross-scheme negative and remediation controls:</strong> <code>QR-UOV</code>
+  <code>SHAKE256(K || BE16(1))</code> mismatches <code>X32[:16]</code> (cross-scheme separation only;
+  within-<code>QR-UOV</code> linkage is tracked in <a href="QR-UOV-7.html"><code>QR-UOV-7</code></a>),
+  and FIPS 204-style domain-separated tags (<code>K ||
   "MAYO-1"</code>, <code>"MAYO-2"</code>, <code>"MAYO-3"</code>, <code>"UOV-Ip"</code>) eliminate all prefix overlaps
   and cause cross-set forgery attempts to fail (<code>-1</code>).</li>
 </ul>
@@ -133,8 +139,10 @@ expansion.</p>
 <h2 id="remediation">Remediation</h2>
 <p>Append an unambiguous domain-separation tag identifying the algorithm and
 parameter set (for example <code>MAYO || (n, m, o, k)</code>, analogous to FIPS 204
-ML-DSA's <code>H(xi || IntegerToBytes(k, 1) || IntegerToBytes(l, 1), 128)</code> and
-<code>QR-UOV</code>'s <code>BE16</code> tags) to <code>seed_sk</code> in <code>SHAKE256</code> inside <code>mayo_keypair_compact</code>
+ML-DSA's <code>H(xi || IntegerToBytes(k, 1) || IntegerToBytes(l, 1), 128)</code>—and
+unlike <code>QR-UOV</code>'s fixed <code>BE16</code> purpose tags, which separate schemes without
+distinguishing parameter sets or PRG options, see
+<a href="QR-UOV-7.html"><code>QR-UOV-7</code></a>) to <code>seed_sk</code> in <code>SHAKE256</code> inside <code>mayo_keypair_compact</code>
 and <code>expand_sk_internal</code>, and explicitly prohibit reusing raw private seeds
 across parameter sets or algorithms (updating KATs accordingly).</p>
 <h2 id="reproduction">Reproduction</h2>

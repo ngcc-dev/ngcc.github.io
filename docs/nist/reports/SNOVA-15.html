@@ -16,9 +16,16 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-15</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Verification for Table 6 odd-q Alternatives E (v=40, o=5, q=19, l=5, r=6) and F (v=47, o=6, q=19, l=4, r=6) in Additional_Implementations/generic/snova_opt_q_r.c, and Alternative F in Additional_Implementations/AVX2 and GFNI (rct_verify_oddq.h); recommended q = 16 sets and Alternatives A through D are not affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Exported SNOVA_NAMESPACE(verify) and snova_verify_digest_pkx mismatch reference verification on valid high-weight expanded_PK and signature field inputs (uint16_t sums reach 72,900 on E and 68,688 on F, wrapping modulo 65,536 and carrying +1 across 16-bit lanes via 64-bit vpaddq under USE_AVX2); negligible probability (&lt; 2^-200) on random 16-byte pk_seed inputs through crypto_sign_open</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; related 16-bit AVX2 verifier accumulator overflow in NGCC TSUOV by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-15</code><br><small>source: <code>nist/SNOVA/reproduce_snova_15.py</code> · SHA-256 <code class="digest">404becbd<wbr>6481107a<wbr>9b2571f8<wbr>091afa94<wbr>b5f7bbbc<wbr>d5181680<wbr>fa685e67<wbr>ec0a1042</code></small><br><small>clean-checkout generic and AVX2 builds on Alternatives E and F comparing snova_ref.c against scalar and USE_AVX2 snova_opt_q_r.c and rct_verify_oddq.h on GF(19)-solved high-weight expanded_PK witnesses, with uint32_t-widened controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Verification for Table 6 odd-q Alternatives E (<code>v=40, o=5, q=19, l=5, r=6</code>) and F (<code>v=47, o=6, q=19, l=4, r=6</code>) in <code>Additional_Implementations/generic/snova_opt_q_r.c</code>, and Alternative F in <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> (<code>rct_verify_oddq.h</code>); recommended <code>q = 16</code> sets and Alternatives A through D are not affected; upstream <code>SNOVA</code> <code>main</code> (<code>bad3360841</code>) dropped the odd-q parameter sets and the AVX2/GFNI <code>rct</code> core, while the frozen Round 3 submission remains affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Exported <code>SNOVA_NAMESPACE(verify)</code> and <code>snova_verify_digest_pkx</code> mismatch reference verification on valid high-weight <code>expanded_PK</code> and signature field inputs (<code>uint16_t</code> sums reach 72,900 on E and 68,688 on F, wrapping modulo 65,536 and carrying +1 across 16-bit lanes via 64-bit <code>vpaddq</code> under <code>USE_AVX2</code>); moreover, on unmodified honest <code>pk_seed</code>-expanded keys, a keyless crafted signature deterministically drives stage-2 <code>sum_t1</code> to 72,900 (E) and 68,688 (F), corrupting internal <code>hash_in_GF</code> and firing UBSan <code>implicit-integer-truncation</code>, though all backends still return Reject (<code>-1</code>) so no honest-key verdict split is shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; honest-<code>pk_seed</code> crafted-signature stage-2 overflow trigger by Bhabani Sankar Das (@007bsd), with AI assistance; related 16-bit AVX2 verifier accumulator overflow in NGCC TSUOV by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-15</code><br><small>source: <code>nist/SNOVA/reproduce_snova_15.py</code> · SHA-256 <code class="digest">b52bf604<wbr>9a70e936<wbr>2a1c4549<wbr>c076d6e1<wbr>fb6dcd8a<wbr>d7c85403<wbr>4fb02989<wbr>6c9a091c</code></small><br><small>pinned generic and AVX2/GFNI source checks plus high-weight expanded_PK verdict-split witnesses (scalar, AVX2 vpaddq, AVX2 rct) and honest pk_seed-expanded crafted-signature stage-2 overflow and UBSan implicit-integer-truncation witnesses on Alternatives E and F with uint32_t-widened controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="snova-15-informational-optimized-odd-characteristic-verifiers-overflow-16-bit-accumulators-on-alternatives-e-and-f">SNOVA-15 — Informational: Optimized odd-characteristic verifiers overflow 16-bit accumulators on Alternatives E and F</h1>
+<p>Extended on 19 December 2026 following Bhabani Sankar Das's report showing that
+the 16-bit stage-2 accumulator wrap is deterministically reachable without the
+secret key on <strong>honest <code>pk_seed</code>-expanded keys</strong> via a crafted signature
+(correcting the initial version's statement that overflow requires an
+uncompressed <code>expanded_PK</code> with <code>&lt; 2^-200</code> probability on <code>pk_seed</code> keys).
+Because the crafted signature is invalid, every verifier still returns Reject
+(<code>-1</code>), so severity remains <code>Informational</code>.</p>
 <h2 id="defect">Defect</h2>
 <p>All nine recommended Table 5 SNOVA parameter sets work over <code>GF(16)</code> using
 carryless XOR and cannot overflow integer accumulators. Among the six Table 6
@@ -118,49 +125,94 @@ unsigned lanes before reducing modulo <code>19</code> (<code>65,536 mod 19 = 7 !
    (Alternative E has <code>l = 5</code>, where <code>RCT_Q_SIMD == 0</code> selects the modular
    scalar path <code>rct_vf_contract_ref</code>.)</li>
 </ol>
+<h3 id="reachability-on-honest-pk_seed-expanded-keys">Reachability on honest <code>pk_seed</code>-expanded keys</h3>
+<p>Although random signatures produce stage-1 and stage-2 sums concentrated around
+<code>~17,000–20,000</code>, the verifier's inputs are chosen by the submitter. For any
+honest Alternative E or F public key <code>pk = pk_seed || P22</code> expanded through
+unmodified <code>pk_expand</code> that has at least one invertible <code>n*l x n*l</code> public
+matrix block <code>P_{mi}</code> over <code>F_19</code> (a random matrix block over <code>F_19</code> is
+invertible with probability <code>prod_{k=1}^{nl} (1 - 19^{-k}) ≈ 0.9445</code>, so at
+least one of the <code>m1 = 6</code> or <code>9</code> equation blocks is invertible for all but
+<code>~3 × 10^-8</code> of random E keys and <code>~5 × 10^-12</code> of random F keys), pick an
+invertible block <code>P_{mi}</code>, solve the linear system
+<code>P_{mi} * x = (18, ..., 18)^T</code> over <code>F_19</code> for signature column <code>b1 = 0</code>, and
+set signature column <code>b1 = 1</code> to <code>18</code> everywhere. Because <code>S^0 = I</code>, stage 1
+reduces every entry of <code>sum_t0[k1][b1=0]</code> to <code>18</code>, so stage-2
+<code>sum_t1[(mi, a1=0), i1=1][b1=0]</code> accumulates <code>n * l</code> identical terms of
+<code>18 * 18 = 324</code> — crossing <code>65,535</code> at the 203rd term
+(<code>203 * 324 = 65,772 -&gt; 236</code> in <code>uint16_t</code>) and reaching the exact theoretical
+maximum <code>72,900</code> on E (<code>16</code> vs wrapped <code>11</code> mod <code>19</code>) and <code>68,688</code> on F (<code>3</code> vs
+wrapped <code>17</code> mod <code>19</code>) without needing the secret key or modifying
+<code>expanded_PK</code>.</p>
 <h2 id="evidence">Evidence</h2>
 <p>The reproducer checks pinned SHA-256 digests and static-assertion guards,
 compiles <code>Additional_Implementations/generic</code> (<code>snova_ref.c</code>, scalar
 <code>snova_opt_q_r.c</code> with <code>-DUSE_AVX2=0</code>, AVX2 <code>snova_opt_q_r.c</code> with
-<code>-mavx2 -DUSE_AVX2=1</code>, and a <code>uint32_t</code>-widened control) on Alternatives E and
-F, plus <code>Additional_Implementations/AVX2</code> (<code>ARCH=ref</code> and <code>ARCH=x86_avx2</code>) on
+<code>-mavx2 -DUSE_AVX2=1</code>, clang UBSan <code>-fsanitize=undefined,implicit-integer-truncation</code>,
+and a <code>uint32_t</code>-widened control) on Alternatives E and F, plus
+<code>Additional_Implementations/AVX2</code> (<code>ARCH=ref</code> and <code>ARCH=x86_avx2</code>) on
 Alternative F:</p>
 <ul>
-<li>Constructing a valid <code>(pkx, sig, digest)</code> tuple with all field entries in
+<li><strong>Valid high-weight <code>expanded_PK</code> verdict split (E and F):</strong>
+  Constructing a valid <code>(pkx, sig, digest)</code> tuple with all field entries in
   <code>{0, ..., 18}</code> (high-weight <code>P11, P12, P21 = 18</code>, <code>X_vinegar = 18</code>, and <code>P22</code>
   solved linearly over <code>F_19</code> so <code>P*(X) == signed_gf</code>) produces <code>sum_t0</code> lane
-  totals up to <code>72,090..72,900</code> on E and <code>67,800..68,688</code> on F.</li>
-<li>On both E and F, unmodified <code>snova_ref.c</code> <code>SNOVA_NAMESPACE(verify)</code> returns
-  <code>0</code> (<code>Accept</code>), while unmodified <code>snova_opt_q_r.c</code> returns <code>-1</code> (<code>Reject</code>) in
-  both scalar (<code>-DUSE_AVX2=0</code>) and AVX2 (<code>-DUSE_AVX2=1</code>) builds; inspecting the
-  AVX2 output further confirms the <code>+1</code> <code>vpaddq</code> carry into adjacent 16-bit
-  lanes.</li>
-<li>On Alternative F in <code>Additional_Implementations/AVX2</code>, unmodified
+  totals up to <code>72,090..72,900</code> on E and <code>67,800..68,688</code> on F. On both E and
+  F, unmodified <code>snova_ref.c</code> <code>SNOVA_NAMESPACE(verify)</code> returns <code>0</code> (<code>Accept</code>),
+  while unmodified <code>snova_opt_q_r.c</code> returns <code>-1</code> (<code>Reject</code>) in both scalar and
+  AVX2 builds (with <code>vpaddq</code> confirmed in disassembly and distinct wrapped
+  outputs). On Alternative F in <code>Additional_Implementations/AVX2</code>, unmodified
   <code>snova_verify_digest_pkx</code> accepts (<code>0</code>) under <code>ARCH=ref</code> and rejects (<code>-1</code>)
   under <code>ARCH=x86_avx2</code>.</li>
-<li>Controls: honest random-seed signatures verify (<code>0</code>) across all builds, and
-  the <code>uint32_t</code>-widened <code>snova_opt_q_r.c</code> copy accepts (<code>0</code>) the high-weight
-  valid tuples on both E and F while still rejecting (<code>-1</code>) 1-bit-corrupted
-  digests.</li>
+<li><strong>Keyless crafted-signature overflow on unmodified honest <code>pk_seed</code> keys (E and F):</strong>
+  Tested on one sampled honest seed-expanded key per set (finding an invertible
+  <code>P_{mi}</code> block on the first block <code>mi = 0</code>), solving <code>P_{mi} * x = 18</code> for
+  column 0 and setting column 1 to <code>18</code> reaches exact stage-2 sums <code>72,900</code> (E)
+  and <code>68,688</code> (F), versus <code>~16,000–19,000</code> on honest and random signatures. Under clang 21
+  UBSan <code>implicit-integer-truncation</code>, unmodified <code>snova_opt_q_r.c</code> fires
+  <code>snova_opt_q_r.c:1492: runtime error: implicit conversion from type 'int' of value 65772 ... to type 'uint16_t' ... changed the value to 236</code>
+  on both E and F (silent on honest/random signatures and on the <code>uint32_t</code>
+  control). Internal <code>hash_in_GF</code> diverges from reference across nearly all
+  entries on the crafted signature (<code>~142/150</code> on E and <code>~138–141/144</code> on F in
+  both <code>generic</code> scalar/AVX2 and <code>Additional_Implementations/AVX2</code>
+  <code>ARCH=x86_avx2</code>), while matching identically (<code>0</code> diffs) on random signatures
+  and under the <code>uint32_t</code>-widened control. Every backend returns <code>-1</code>
+  (<code>Reject</code>) on the invalid crafted signature.</li>
+<li><strong>Controls:</strong> honest random-seed signatures verify (<code>0</code>) across all builds,
+  and the <code>uint32_t</code>-widened <code>snova_opt_q_r.c</code> copy accepts (<code>0</code>) the
+  high-weight valid tuples on E and F, matches <code>snova_ref.c</code>'s <code>hash_in_GF</code> on
+  the honest-key crafted signatures (<code>0</code> diffs, <code>0</code> UBSan reports), and rejects
+  (<code>-1</code>) 1-bit-corrupted digests.</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Informational / Confirmed / Implementation: both <code>SNOVA_NAMESPACE(verify)</code>
-(<code>snova.h:234</code>) and <code>snova_verify_digest_pkx</code> (<code>snova.h:43</code>) are exported public
-functions and deterministically disagree with the reference verifier on valid
-<code>F_19</code> matrices, and the <code>vpaddq</code> lane-carry under <code>USE_AVX2</code> is a confirmed
-vector-arithmetic bug. However, when <code>P11</code>, <code>P12</code>, and <code>P21</code> are expanded from a
-16-byte <code>pk_seed</code> via SHAKE128 or AES-128-CTR inside <code>crypto_sign_open</code>, the
-expected sum of <code>225</code> (E) or <code>212</code> (F) independent products in <code>F_19</code> is
-<code>~18,225</code> or <code>~17,172</code> (more than 40 standard deviations below <code>65,536</code>, wrap
-probability <code>&lt; 2^-200</code>). Under <a href="../classification.html">the classification policy</a>,
-a defect of negligible probability on <code>pk_seed</code>-expanded keys that requires
-uncompressed <code>expanded_PK</code> inputs an honest party never produces is rated
-<code>Informational</code>.</p>
-<p>Widen <code>sum_t0</code>, <code>sum_t1</code>, and <code>hash_in_GF</code> to <code>uint32_t</code> (or reduce periodically
-before <code>65,535</code>), replace <code>__m256i</code> <code>+=</code> in <code>snova_opt_q_r.c</code> with explicit SIMD
-intrinsics (<code>_mm256_add_epi32</code> / widened lanes), and remove the
-<code>#if (SNOVA_r == SNOVA_l)</code> guard around the <code>_Static_assert</code> in
-<code>snova_rect_verify.h:159</code>.</p>
+<p>Informational / Confirmed / Implementation:</p>
+<ul>
+<li>Both <code>SNOVA_NAMESPACE(verify)</code> (<code>snova.h:234</code>) and <code>snova_verify_digest_pkx</code>
+  (<code>snova.h:43</code>) are exported public functions that deterministically disagree
+  with reference verification on valid high-weight <code>expanded_PK</code> inputs, and
+  any party without the secret key can deterministically trigger the 16-bit
+  stage-2 accumulator wrap on any honest <code>pk_seed</code>-expanded Alternative E or F
+  key.</li>
+<li>However, only Table 6 odd-<code>q</code> alternatives are affected (not the nine
+  recommended <code>q = 16</code> sets), and on honest <code>pk_seed</code>-expanded keys the
+  keyless crafted signature is invalid so every backend still returns Reject
+  (<code>-1</code>). Producing a keyless Accept/Reject verdict split on an honest
+  <code>pk_seed</code> key would require solving the SNOVA MQ system under the overflow
+  linear constraints, and a key-owner verdict split was not attempted. Under
+  <a href="../classification.html">the classification policy</a>, an internal arithmetic
+  wrap with no verdict or interoperability divergence on honest-key API calls
+  remains rated <code>Informational</code>.</li>
+<li><strong>Upstream status:</strong> upstream <code>SNOVA</code> <code>main</code> (<code>bad3360841</code>) dropped the
+  odd-<code>q</code> parameter sets (<code>src/snova_opt.c</code> is <code>GF(16)</code>-only) and removed the
+  Round 3 AVX2/GFNI <code>rct</code> core, while the frozen NIST On-Ramp Round 3
+  submission archive remains affected.</li>
+</ul>
+<p>Widen <code>sum_t0</code>, <code>sum_t1</code>, and <code>hash_in_GF</code> to <code>uint32_t</code> (or reduce every
+<code>&lt;= 202</code> products before <code>65,535</code>), replace <code>__m256i</code> <code>+=</code> in <code>snova_opt_q_r.c</code>
+with explicit widened SIMD intrinsics, remove the <code>#if (SNOVA_r == SNOVA_l)</code>
+guard around <code>_Static_assert</code> in <code>snova_rect_verify.h:159</code>, and add the
+honest-key crafted signature (<code>col1 = q - 1</code>, <code>P_0 * col0 = q - 1</code>) as a
+regression vector.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SNOVA/reproduce_snova_15.py
 </code></pre>

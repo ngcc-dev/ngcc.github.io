@@ -16,48 +16,95 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-3</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve parameter sets of the reference tree when built with OpenSSL support and run without the AES-NI path; the AVX2 and AArch64 trees are not affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Environment-fault witness: crypto_sign returns success and emits a non-verifying signature; key bytes appeared in it only because unwritten buffers were zero-filled</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-3</code><br><small>source: <code>nist/FAEST/reproduce_faest_3.py</code> · SHA-256 <code class="digest">4aa55551<wbr>a21fab34<wbr>f79245cb<wbr>ae55c59c<wbr>18b3ea89<wbr>3afd71e7<wbr>f56414a0<wbr>615097c5</code></small><br><small>clean-checkout build and run of the reference signer with OpenSSL providing no AES, with a working-OpenSSL control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve parameter sets of the reference tree on the signing PRG path (and the eight AES/EM-128 sets <code>faest_{128,192,256}{s,f}</code> and <code>faest_em_128{s,f}</code> on the key-generation <code>owf_*</code> path; <code>owf_em_192</code>/<code>owf_em_256</code> use built-in Rijndael) when built with OpenSSL support and run without the AES-NI path; the AVX2 and AArch64 trees are not affected (upstream faest-ref main has already fixed <code>owf_*</code> return checking in key generation, while the pinned Round 3 submission remains affected)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Environment-fault witness: under an OpenSSL configuration without AES, <code>crypto_sign</code> returns 0 with a non-verifying signature (key bytes appeared only because unwritten buffers were zero-filled), and <code>crypto_sign_keypair</code> likewise returns 0 with a mismatched <code>(pk, sk)</code> that fails <code>validate_keypair</code> (rc=2) and cannot sign validly (<code>pk</code> holds caller prefill bytes on <code>faest_128f</code> and <code>prefill XOR sk_key</code> on <code>faest_em_128f</code>)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; Bhabani Sankar Das (@007bsd), with AI assistance (addendum: <code>void owf_*</code> key-generation path in <code>owf.c</code>)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-3</code><br><small>source: <code>nist/FAEST/reproduce_faest_3.py</code> · SHA-256 <code class="digest">fc74281e<wbr>96151ce3<wbr>5792dbdb<wbr>9c9db1d5<wbr>c5398440<wbr>998a3549<wbr>544d1a07<wbr>637048c6</code></small><br><small>12-directory Reference owf.c and aes.c source check plus clean-checkout null-provider signing (faest_128f, faest_em_256s) and keygen (faest_128f, faest_em_128f) witnesses with working-OpenSSL and AES-NI controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="faest-3-low-reference-prg-ignores-an-openssl-aes-failure-and-signs-with-unwritten-buffers">FAEST-3 — Low: Reference PRG ignores an OpenSSL AES failure and signs with unwritten buffers</h1>
+<h1 id="faest-3-low-reference-prg-and-generic-owf-ignore-openssl-aes-failures-in-signing-and-key-generation">FAEST-3 — Low: Reference PRG and generic OWF ignore OpenSSL AES failures in signing and key generation</h1>
 <h2 id="defect">Defect</h2>
-<p>The reference PRG takes its OpenSSL path when the build defines
-<code>HAVE_OPENSSL</code> and the AES-NI path is unavailable: a build without AES-NI
-intrinsics, or an x86 CPU without AES-NI at run time. On that path the result
-of <code>EVP_EncryptInit_ex</code> is discarded
-(<code>aes.c:1027</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/aes.c#L1027</code>)), and
-<code>generic_prg</code> checks the cipher calls only with <code>assert</code>
-(<code>aes.c:726-749</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/aes.c#L726</code>)).
-The submitted
-<code>Makefile:4</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/Makefile#L4</code>) sets
-<code>-DNDEBUG</code>, which removes those asserts. When OpenSSL cannot provide AES, the
-PRG output buffers are never written, and signing carries on.</p>
+<p>The reference PRG and generic OWF take their OpenSSL path when the build
+defines <code>HAVE_OPENSSL</code> and the AES-NI path is unavailable: a build without
+AES-NI intrinsics, or an x86 CPU without AES-NI at run time. On that path,
+<code>generic_aes_ecb_new</code> discards the return value of <code>EVP_EncryptInit_ex</code>
+(<code>aes.c:1027</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/aes.c#L1027</code>)),
+and both callers check the cipher calls only with <code>assert</code>, which the submitted
+<code>Makefile:4</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/Makefile#L4</code>)
+strips with <code>-DNDEBUG</code>:</p>
+<ol>
+<li><strong>Signing PRG path (all 12 Reference sets):</strong> <code>generic_prg</code>
+   (<code>aes.c:726-749</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/aes.c#L726</code>))
+   returns <code>void</code> and checks <code>generic_aes_ecb_new</code> and <code>generic_aes_ecb_encrypt</code>
+   only with <code>assert(ret == 0)</code> (lines <code>730</code>, <code>735</code>, <code>743</code>). When OpenSSL
+   cannot provide AES, the PRG output buffers are never written, and signing
+   carries on and returns <code>0</code>.</li>
+<li><strong>Key-generation OWF path (8 of 12 Reference sets):</strong> <code>void owf_128</code>,
+   <code>void owf_192</code>, and <code>void owf_256</code>
+   (<code>owf.c:155-240</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/owf.c#L155</code>)),
+   along with <code>void owf_em_128</code>
+   (<code>owf.c:243-260</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/owf.c#L243</code>),
+   which calls <code>owf_128</code> and then XORs the secret key into <code>output</code>), likewise
+   return <code>void</code> and check <code>generic_aes_ecb_new</code>/<code>generic_aes_ecb_encrypt</code> only
+   with <code>assert(ret == 0)</code>. Neither <code>faest_&lt;set&gt;_keygen</code> nor
+   <code>faest_&lt;set&gt;_unpack_private_key</code> nor <code>faest_&lt;set&gt;_validate_keypair</code> can
+   detect the failure. When OpenSSL provides no AES, <code>crypto_sign_keypair</code>
+   returns <code>0</code> with a mismatched <code>(pk, sk)</code> pair whose <code>pk</code> output half
+   contains untouched caller buffer bytes (standard AES sets) or
+   <code>caller_buffer XOR sk_key</code> (<code>faest_em_128{s,f}</code>, which equals the raw secret
+   key <code>sk_key</code> if the caller zeroed <code>pk</code>). The four EM-192/256 sets use
+   built-in Rijndael (<code>owf.c:262-274</code>) for keygen and are unaffected on the
+   OWF path, though all twelve sets remain affected on the signing PRG path.</li>
+</ol>
+<p>Upstream <code>faest-ref</code> <code>main</code> has already fixed <code>owf_*</code> return checking in key
+generation; the pinned Round 3 submission remains affected on both paths.</p>
 <h2 id="evidence">Evidence</h2>
-<p>The reproducer builds faest_128f and faest_em_256s with the submitted
-Makefile's preprocessor flags and a build-time <code>config.h</code> that leaves
-<code>HAVE_AESNI</code> undefined. It generates a key pair with working OpenSSL, then
-signs once with working OpenSSL and once under an OpenSSL configuration that
-activates only the null provider. Both outputs are checked by the same binary
-with working OpenSSL.</p>
+<p><code>reproduce_faest_3.py</code> verifies pinned SHA-256 hashes (including byte-identical
+<code>owf.c</code> and <code>aes.c</code> across all 12 <code>Reference_Implementation</code> directories),
+builds <code>faest_128f</code>, <code>faest_em_256s</code>, and <code>faest_em_128f</code> with the submitted
+<code>Makefile</code>'s preprocessor flags (<code>-DNDEBUG -DHAVE_OPENSSL</code>) and a build-time
+<code>config.h</code> leaving <code>HAVE_AESNI</code> undefined, and runs under working OpenSSL vs.
+an <code>OPENSSL_CONF</code> activating only the null provider (where <code>EVP_EncryptInit_ex</code>
+for AES-128-ECB fails):</p>
 <ul>
-<li>With the AES backend failing, <code>crypto_sign</code> returns 0 with the full
-  signed-message length, and <code>crypto_sign_open</code> rejects the output (−1).</li>
-<li>Control: the same binary with working OpenSSL signs, and its output
-  verifies. The default AES-NI build under the same failing configuration
-  also signs and verifies.</li>
-<li>Recorded, not required: in every run, the first λ bits of the signature's
-  <code>d</code> field equalled the secret OWF key, and every <code>c_i</code> byte was zero. This
-  happens because the unwritten PRG buffers came from zero-filled heap pages;
-  with other memory contents the key need not appear in this form.</li>
+<li><strong>Signing path (<code>faest_128f</code> and <code>faest_em_256s</code>):</strong> generating a key pair
+  with working OpenSSL and signing under the null provider returns <code>0</code> with the
+  full signed-message length, while <code>crypto_sign_open</code> under working OpenSSL
+  rejects the output (<code>-1</code>). Controls: the same generic binary with working
+  OpenSSL and the default AES-NI build under the null provider both sign and
+  verify (<code>0</code>). Recorded, not required: in every failing run, the first
+  <code>lambda</code> bits of <code>d</code> equalled the secret OWF key and every <code>c_i</code> byte was
+  zero because the unwritten PRG heap pages happened to be zero-filled.</li>
+<li><strong>Key-generation OWF path (<code>faest_128f</code> and <code>faest_em_128f</code>):</strong> calling
+  <code>crypto_sign_keypair</code> under the null provider with <code>pk</code> prefilled with <code>0xA5</code>
+  or <code>0x00</code> returns <strong><code>0</code></strong>, while checking the resulting <code>(pk, sk)</code> under
+  working OpenSSL yields <code>validate_keypair == 2</code> (mismatch) and a signature
+  rejected by <code>crypto_sign_open</code> (<code>-1</code>):</li>
+<li>On <code>faest_128f</code>, <code>pk[16..32)</code> equals the untouched <code>0xA5</code> or <code>0x00</code>
+    caller prefill bytes.</li>
+<li>On <code>faest_em_128f</code>, <code>owf_em_128</code> XORs the secret key into the unwritten
+    output buffer, yielding <code>pk[16..32) == sk[16..32)</code> for a <code>0x00</code>-prefilled
+    buffer and <code>pk[16..32) XOR 0xA5 == sk[16..32)</code> for a <code>0xA5</code>-prefilled
+    buffer (the mismatched <code>pk</code> cannot be signed for under valid FAEST
+    verification, so this exposes key bytes in a failed keygen output rather
+    than breaking signatures under a valid public key).</li>
+<li>Controls: the generic build under working OpenSSL and the AES-NI build
+    under the null provider both produce valid key pairs (<code>validate_keypair ==
+    0</code>, <code>crypto_sign == 0</code>, <code>crypto_sign_open == 0</code>).</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
 <p>Low / Confirmed / Implementation. The trigger is an environment fault (an
-OpenSSL build or configuration without AES), not attacker input, and the
-emitted signature does not verify. A caller that trusts the success return
-may nonetheless publish secret-derived bytes. The no-AES-NI configuration was
-emulated on x86 with <code>config.h</code>; no non-x86 build was run. Only two of the
-twelve parameter sets were run; the others share the source.</p>
-<p>Check every OpenSSL return value and propagate PRG failure out of
-<code>crypto_sign</code>, rather than relying on <code>assert</code> in an <code>-DNDEBUG</code> build.</p>
+OpenSSL build or configuration without AES), not attacker input, and both the
+emitted faulty signature and the mismatched key pair fail verification. A
+caller that trusts the success return may nonetheless publish secret-derived
+bytes (or an unusable key pair whose public output carries <code>sk_key</code> on a
+zeroed EM-128 buffer). The no-AES-NI configuration was emulated on x86 with
+<code>config.h</code>; no non-x86 build was run. Two sets were run on the signing path
+(<code>faest_128f</code>, <code>faest_em_256s</code>) and two on the key-generation path
+(<code>faest_128f</code>, <code>faest_em_128f</code>); all twelve reference directories share
+byte-identical <code>aes.c</code> and <code>owf.c</code>.</p>
+<p>Check every OpenSSL return value in <code>generic_aes_ecb_new</code> (<code>aes.c:1027</code>) and
+<code>generic_aes_ecb_encrypt</code>, convert the <code>assert(ret == 0)</code> checks in both
+<code>generic_prg</code> (<code>aes.c:726-749</code>) and <code>owf_{128,192,256,em_128}</code> (<code>owf.c:155-260</code>)
+into real error returns, and propagate failures out of <code>crypto_sign</code>,
+<code>crypto_sign_keypair</code>, <code>unpack_private_key</code>, and <code>validate_keypair</code> (as
+already fixed for key generation on upstream <code>faest-ref</code> <code>main</code>).</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 FAEST/reproduce_faest_3.py
 </code></pre>

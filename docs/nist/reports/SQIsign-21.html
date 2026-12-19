@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-21</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-21</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>ec_curve_to_basis_2f_from_hint (basis.c) and callers in verify.c across Reference_Implementation, broadwell, and arm64 for p324_3, p500_27, and p664_17 in builds that define NDEBUG (p324_3 measured)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None shown: Release and Debug verifiers return identical accept/reject verdicts across all tested honest and structured-malformed inputs, with no false acceptance, crash, or hang beyond known IDs</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#39); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-21</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_21.py</code> · SHA-256 <code class="digest">40d5431a<wbr>bb0bc209<wbr>b331386d<wbr>26bca04f<wbr>1de76409<wbr>a096ddd8<wbr>dc670afa<wbr>49e1bfd3</code></small><br><small>pinned-source NDEBUG-guard check and 3,260-input p324_3 Release vs Debug differential verification suite confirming identical per-input verdicts while verify.c hint-decode guards fire 0/0/0 in Release vs 906/885/761 in Debug</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-21-informational-verifier-hint-decoding-skips-on-curve-and-full-order-checks-under-ndebug-with-no-verdict-effect">SQIsign-21 — Informational: verifier hint decoding skips on-curve and full-order checks under NDEBUG with no verdict effect</h1>
+<p>Bhabani Sankar Das reported this verifier build-configuration behavior on
+18 December 2026 (also filed upstream as
+<a href="https://github.com/SQISign/the-sqisign/issues/39">SQISign/the-sqisign#39</a>).
+It is the verifier-side sibling of <a href="SQIsign-17.html">SQIsign-17</a> (which records
+four <code>NDEBUG</code>-removed signing assertions). Independent source verification and
+a Release-vs-Debug differential suite confirm both the skipped decode-time
+checks and the identical verification verdicts.</p>
+<h2 id="defect">Defect</h2>
+<p>During verification, <code>protocols_verify</code> decodes three torsion bases from
+one-byte hints (<code>hint_pk</code>, <code>hint_chall</code>, <code>hint_aux</code>) by calling
+<code>ec_curve_to_basis_2f_from_hint</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L336</code>)
+and testing its return value at
+<code>verify.c:51</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L51</code>),
+<code>verify.c:102</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L102</code>),
+and
+<code>verify.c:105</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L105</code>).</p>
+<p>Inside <code>ec_curve_to_basis_2f_from_hint</code>, the only paths that can return <code>0</code>
+(failure) are guarded by <code>#ifndef NDEBUG</code>:</p>
+<ul>
+<li><code>basis.c:397</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L397</code>)–409:
+  <code>is_on_curve(&amp;x_test, curve)</code> (rejecting off-curve quadratic-twist points)
+  and <code>!fp2_is_square(&amp;x_test)</code> (rejecting non-full-order points).</li>
+<li><code>basis.c:420</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L420</code>)–425:
+  <code>test_basis_order_twof(PQ2, curve, f)</code> (verifying full $2^f$-torsion basis
+  order).</li>
+</ul>
+<p>Shipped <code>Release</code> and KAT builds define <code>NDEBUG</code>, removing both blocks. Because
+$x$-only Montgomery arithmetic runs identically on a curve and its quadratic
+twist, malformed hints are never rejected at decode time in <code>Release</code>;
+<code>ec_curve_to_basis_2f_from_hint</code> always returns <code>1</code>, and rejection is deferred
+to downstream 1D/2D isogeny checks and the final challenge-hash comparison.</p>
+<p>The specification anticipates this deferral: Algorithm 3.12 (physical page 21)
+states that <em>"Optimized implementations may drop the validity check if they
+have an indirect mean of checking validity later"</em>, and Section 4.4.2 (physical
+page 59) notes that unverified twist points cause no problem <em>"as long as the
+order of these points is verified whenever they are used"</em>, citing
+<code>TwoIsogenyChain</code> and Section 4.5.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>basis.c</code>, <code>verify.c</code>, and <code>sqisign.c</code> (shared
+byte-identically by <code>Reference_Implementation</code>, <code>broadwell</code>, and <code>arm64</code>),
+verifies the specification text on pages 21 and 59, instruments only the three
+hint-decode caller returns in <code>verify.c</code> on a temporary copy, and builds and
+runs both CMake <code>Release</code> (<code>-DNDEBUG</code>) and CMake <code>Debug</code> for <code>p324_3</code> over
+<strong>3,260</strong> deterministic <code>crypto_sign_verify</code> calls (4 honest signatures across
+2 keys, exhaustive single-byte sweeps over all 255 mutated values of <code>hint_pk</code>,
+<code>hint_chall</code>, and <code>hint_aux</code>, <code>SQIsign-1</code> matrix high-bit aliases as a known
+accept control, matrix structural/range mutations, special $A$ values,
+challenge flips, and twist-like $E_{\mathrm{aux}}$ mutations):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>p324_3</code> build</th>
+<th style="text-align: right;">Runs</th>
+<th>Accepts (honest + <code>SQIsign-1</code> + other)</th>
+<th style="text-align: right;">Rejects</th>
+<th>Verdict FNV-64</th>
+<th style="text-align: right;"><code>verify.c:53</code> fails</th>
+<th style="text-align: right;"><code>verify.c:103</code> fails</th>
+<th style="text-align: right;"><code>verify.c:106</code> fails</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Release</code> (<code>-DNDEBUG</code>)</td>
+<td style="text-align: right;">3,260</td>
+<td>19 (<code>4 + 15 + 0</code>)</td>
+<td style="text-align: right;">3,241</td>
+<td><code>ee16f33109211dac</code></td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>Debug</code> (no <code>NDEBUG</code>)</td>
+<td style="text-align: right;">3,260</td>
+<td>19 (<code>4 + 15 + 0</code>)</td>
+<td style="text-align: right;">3,241</td>
+<td><code>ee16f33109211dac</code></td>
+<td style="text-align: right;"><strong>906</strong></td>
+<td style="text-align: right;"><strong>885</strong></td>
+<td style="text-align: right;"><strong>761</strong></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Exact verdict identity:</strong> <code>Release</code> and <code>Debug</code> returned the exact same
+  accept/reject decision on all 3,260 inputs (<code>0</code> mismatches, <code>0</code> crashes, <code>0</code>
+  hangs). Only honest signatures (<code>4</code>) and known <a href="SQIsign-1.html">SQIsign-1</a>
+  matrix high-bit aliases (<code>15</code>) accepted; zero hint mutations or other
+  malformed inputs accepted.</li>
+<li><strong>Reporter's larger 59-site census:</strong> across 18 honest signatures (6 keys
+  $\times$ 3 signatures) and <strong>14,670</strong> total runs covering all 59 verifier
+  reject sites in <code>p324_3</code>, the reporter likewise observed identical verdicts
+  (<code>86</code> accepts = <code>18</code> honest + <code>68</code> <code>SQIsign-1</code> matrix aliases, <code>14,584</code>
+  rejects, <code>0</code> crashes, <code>0</code> timeouts), with <code>verify.c:53</code>, <code>:103</code>, <code>:106</code>
+  firing <code>0 / 0 / 0</code> in <code>Release</code> versus <code>4,143 / 3,722 / 3,536</code> in <code>Debug</code>,
+  and 30 of the 59 reject sites never firing in either build.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation, as the reporter proposed. Under the
+project policy, <em>"a behaviour shown to have no effect"</em> remains Informational
+until a concrete security or interoperability consequence is shown. The known
+reachable consequences of feeding unvalidated malformed curve/hint data into
+deep isogeny code are already captured separately as <a href="SQIsign-3.html">SQIsign-3</a>
+(Low, unchecked gluing failure) and <a href="SQIsign-14.html">SQIsign-14</a> (Low,
+non-terminating fallback search for $\mathrm{Re}(A^2)=2$ with hint <code>0x01</code>); no
+new crash, hang, or false accept arises here.</p>
+<ul>
+<li>Only <code>p324_3</code> was executed; <code>p500_27</code>, <code>p664_17</code>, <code>broadwell</code>, and <code>arm64</code>
+  compile the same byte-identical <code>basis.c</code> and <code>verify.c</code> sources.</li>
+<li>The local differential suite tests 3,260 inputs and tracks the three
+  hint-decode caller guards rather than instrumenting all 59 reject sites.</li>
+</ul>
+<p><strong>Remediation (Local, optional):</strong> either enable the on-curve and full-order
+checks in <code>ec_curve_to_basis_2f_from_hint</code> unconditionally (rejecting invalid
+hints before entering the isogeny chain), or document clearly that the
+<code>#ifndef NDEBUG</code> blocks are debug diagnostics and that downstream isogeny
+checks and the final hash comparison form the intended validation gate.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_21.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-21
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

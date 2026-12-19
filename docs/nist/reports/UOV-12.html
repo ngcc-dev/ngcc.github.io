@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: UOV-12</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-12</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Exported SIMD matrix-vector kernels gf16mat_prod_avx2 (Optimized_Implementation/avx2, GF(16) sets Is, Is_pkc, Is_pkc_skc), gf16mat_prod_gfni (Optimized_Implementation/gfni, GF(16) sets Is, Is_pkc, Is_pkc_skc), and gf256mat_prod_avx2_gfni (Optimized_Implementation/gfni, GF(256) sets Ip, III, V in classic, pkc, and pkc_skc); byte-identical blas_matrix_avx2.c across all 24 avx2/gfni directories and byte-identical blas_matrix_avx2_gfni.c across all 12 gfni directories</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: direct kernel calls with out-of-range shapes (n_vec &gt; 96 for GF(16), or 16 &lt;= vec_byte &lt;= 31 with n_vec == 1 for GF(256) GFNI) produce wrong outputs and AddressSanitizer-confirmed stack or heap over-reads, but no shipped keygen, sign, or verify path reaches those shapes</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream pqov/pqov#71); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-12</code><br><small>source: <code>nist/UOV/reproduce_uov_12.py</code> · SHA-256 <code class="digest">92d90837<wbr>d1647528<wbr>8ddc4f4e<wbr>8de022fa<wbr>b4df22ea<wbr>4cd8817f<wbr>735c2c8b<wbr>18aed452</code></small><br><small>24-directory avx2/gfni source pin, native AVX2 and GFNI direct shape sweeps against ref and bit-serial references, AddressSanitizer exact-allocation stack/heap over-read witnesses with repaired controls, and 8-build -Wl,--wrap NIST API reachability check</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="uov-12-informational-latent-wrong-output-and-out-of-bounds-read-defects-in-exported-avx2-and-gfni-matrix-vector-kernels">UOV-12 — Informational: Latent wrong-output and out-of-bounds read defects in exported AVX2 and GFNI matrix-vector kernels</h1>
+<p>Bhabani Sankar Das (<code>@007bsd</code>) reported on 18 December 2026 (also filed
+upstream as <code>pqov/pqov#71</code>) that three exported SIMD matrix-vector product
+kernels in the On-Ramp Round 3 <code>Optimized_Implementation/avx2</code> and
+<code>Optimized_Implementation/gfni</code> trees compute wrong products and read past
+stack or caller heap buffers when invoked with matrix dimensions outside the
+shapes reached by UOV's shipped key-generation, signing, and verification
+paths. Independent verification here confirms all three defects natively on
+x86-64 AVX2 and GFNI hardware (including AddressSanitizer stack and heap
+over-reads), verifies minimal repairs in temporary copies, and instruments
+unmodified AVX2 and GFNI API builds to confirm zero out-of-range calls in
+normal NIST API execution.</p>
+<h2 id="defects">Defects</h2>
+<p>All 24 <code>Optimized_Implementation/avx2/*</code> and <code>Optimized_Implementation/gfni/*</code>
+directories ship byte-identical
+<code>blas_matrix_avx2.c</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/avx2/Is/blas_matrix_avx2.c#L196-L215</code>)
+(<code>SHA-256</code> <code>c0b7d0dce4617d49e44c711ac23bdf43c20c4f96318fbcc8db9001ace09730ec</code>),
+and all 12 <code>Optimized_Implementation/gfni/*</code> directories ship byte-identical
+<code>blas_matrix_avx2_gfni.c</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/gfni/Is/blas_matrix_avx2_gfni.c#L154-L173</code>)
+(<code>SHA-256</code> <code>fca9dd016677342bcefbebf31ead62b0fd35db753d9b5899fe184c6e50de5dc3</code>).
+Three exported kernels that compute <code>c = sum_{j &lt; n_vec} b[j] * A_j</code>
+(for <code>n_vec</code> columns of <code>vec_byte</code> bytes) fail on out-of-range shapes:</p>
+<ol>
+<li><strong>Wrong chunk-count argument and stack over-read in <code>gf16mat_prod_avx2</code>
+   (<code>blas_matrix_avx2.c:196-215</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/avx2/Is/blas_matrix_avx2.c#L196-L215</code>)).</strong>
+   Line 197 allocates <code>__m256i multabs[_V]</code> on the stack (<code>_V = 96</code> in all
+   <code>GF(16)</code> <code>Is</code> sets). Outside the <code>32</code>- and <code>48</code>-byte fast paths, the chunk
+   loop builds <code>n_ele = min(matA_n_vec, _V)</code> multiplication tables and then
+   calls at line 209:</li>
+</ol>
+<p><code>c
+   gf16mat_madd_multab_avx2(c, matA, matA_vec_byte, matA_n_vec, (const uint8_t *)multabs);</code></p>
+<p>passing the total remaining column count <code>matA_n_vec</code> instead of the chunk
+   size <code>n_ele</code>. Whenever <code>n_vec &gt; _V</code> (<code>&gt; 96</code>), the first chunk reads
+   <code>multabs[_V .. n_vec - 1]</code> past the end of the <code>3,072</code>-byte stack array in
+   <code>gf16mat_blockmat_madd_avx2</code> (<code>:137</code>) or <code>gf16mat_remaining_madd_avx2</code>
+   (<code>:120</code>), accumulates columns <code>_V .. n_vec - 1</code> multiplied by out-of-bounds
+   stack data, and then accumulates those columns a second time in subsequent
+   chunks.
+2. <strong>Identical chunk-count bug and stack over-read in <code>gf16mat_prod_gfni</code>
+   (<code>blas_matrix_avx2_gfni.c:154-173</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/gfni/Is/blas_matrix_avx2_gfni.c#L154-L173</code>)).</strong>
+   Line 155 allocates <code>__m256i multabs[_V]</code> on the stack and line 167 passes
+   <code>matA_n_vec</code> instead of <code>n_ele</code> to <code>gf16mat_madd_multab_gfni</code>, causing the
+   exact same stack-buffer over-read (in <code>gf16mat_blockmat_madd_gfni</code> at
+   line 96 or <code>gf16mat_remaining_madd_gfni</code> at line 81) and wrong product
+   whenever <code>n_vec &gt; 96</code>.
+3. <strong>Unconditional two-column load and read in <code>gf256mat_prod_avx2_gfni</code> /
+   <code>_gf256mat_prod_smaller</code>
+   (<code>blas_matrix_avx2_gfni.c:206-228,357-367</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/gfni/Ip/blas_matrix_avx2_gfni.c#L206-L228</code>)).</strong>
+   For <code>16 &lt;= matA_vec_byte &lt;= 31</code>, <code>gf256mat_prod_avx2_gfni</code> dispatches
+   (<code>:366</code>) to <code>_gf256mat_prod_smaller</code>, which unconditionally reads column 0
+   with a 32-byte <code>_mm256_loadu_si256</code> (<code>:210</code>), runs
+   <code>for (unsigned i = 1; i &lt; matA_n_vec - 1; i++)</code> (<code>:215</code>, zero iterations for
+   <code>n_vec == 1</code> and wrapping to <code>UINT_MAX</code> for <code>n_vec == 0</code>), and then
+   unconditionally multiplies and accumulates column 1 (<code>b[1]</code> and
+   <code>matA + matA_vec_byte</code>, <code>:222-226</code>). For any single-column input
+   (<code>n_vec == 1</code>, <code>16 &lt;= vec_byte &lt;= 31</code>), the kernel reads past the caller's
+   <code>vec_byte</code>-byte <code>matA</code> allocation and 1-byte <code>b</code> allocation and returns
+   <code>b[0] * A_0 + b[1] * A_1</code>. By contrast, the AVX2 counterpart
+   <code>gf256mat_prod_multab_1ymm_avx2</code> (<code>blas_matrix_avx2.c:302-322</code>) loops over
+   <code>0 .. n_vec - 2</code> before handling the final column safely, and the SSE
+   counterpart <code>gf16mat_prod_sse</code> (<code>blas_matrix_sse.c:115</code>) passes <code>n_ele</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>blas_matrix_avx2.c</code> across all 24 <code>avx2</code>/<code>gfni</code>
+directories, <code>blas_matrix_avx2_gfni.c</code> across all 12 <code>gfni</code> directories, and
+<code>blas_matrix_sse.c</code> as a source control, then runs all three kernels natively
+on x86-64 AVX2 + GFNI hardware inside a temporary directory against both the
+submitted <code>gf16mat_prod_ref</code> / <code>gf256mat_prod_ref</code> and an independent
+bit-serial reference (which agree with <code>0</code> mismatches across every tested
+shape):</p>
+<ul>
+<li><strong><code>gf16mat_prod_avx2</code> (<code>avx2/Is</code>):</strong></li>
+<li><code>-O3</code> sweep (<code>vec_byte 1..96</code>, <code>n_vec 1..192</code>, <code>18,432</code> shapes): <code>0 / 9,216</code>
+    mismatches for <code>n_vec &lt;= 96</code>; <code>9,216 / 9,216</code> mismatches for <code>n_vec &gt; 96</code>
+    (<code>smallest failing n_vec = 97</code>).</li>
+<li>AddressSanitizer (<code>-O1 -g -fsanitize=address</code>, exact-size <code>malloc</code>):
+    shipped shapes <code>(32, 96)</code> and <code>(48, 64)</code> match <code>gf16mat_prod_ref</code> with <code>0</code>
+    errors; <code>(32, 97)</code> aborts with <code>AddressSanitizer: stack-buffer-overflow</code>
+    <code>READ of size 32</code> past <code>multabs</code> (<code>blas_matrix_avx2.c:209</code> -&gt; <code>:137</code>).</li>
+<li>Repaired temporary copy (<code>n_ele</code> at line 209): <code>0 / 18,432</code> mismatches
+    under <code>-O3</code>, and <code>(32, 97)</code> / <code>(48, 97)</code> pass cleanly under ASan.</li>
+<li><strong><code>gf16mat_prod_gfni</code> (<code>gfni/Is</code>):</strong></li>
+<li><code>-O3</code> sweep (<code>18,432</code> shapes): <code>0 / 9,216</code> mismatches for <code>n_vec &lt;= 96</code>;
+    <code>9,216 / 9,216</code> mismatches for <code>n_vec &gt; 96</code> (<code>smallest failing n_vec = 97</code>).</li>
+<li>AddressSanitizer: shipped shapes <code>(32, 96)</code> and <code>(48, 64)</code> pass cleanly;
+    <code>(32, 97)</code> aborts with <code>AddressSanitizer: stack-buffer-overflow</code>
+    <code>READ of size 32</code> past <code>multabs</code> (<code>blas_matrix_avx2_gfni.c:167</code> -&gt; <code>:96</code>).</li>
+<li>Repaired temporary copy (<code>n_ele</code> at line 167): <code>0 / 18,432</code> mismatches
+    under <code>-O3</code>, and <code>(32, 97)</code> / <code>(48, 97)</code> pass cleanly under ASan.</li>
+<li><strong><code>gf256mat_prod_avx2_gfni</code> (<code>gfni/Ip</code>):</strong></li>
+<li><code>-O3</code> guarded sweep (<code>vec_byte 1..64</code>, <code>n_vec 1..130</code>, <code>8,320</code> shapes,
+    deterministic sentinel bytes after <code>A</code> and <code>b</code>): exact <code>16 / 8,320</code>
+    mismatches, all confined to <code>n_vec == 1</code> and <code>16 &lt;= vec_byte &lt;= 31</code>, with
+    <code>0 / 8,304</code> mismatches on every other shape.</li>
+<li>AddressSanitizer (exact-size <code>malloc</code>): safe controls <code>(32, 1)</code>, <code>(45, 1)</code>,
+    <code>(16, 2)</code>, and <code>(15, 1)</code> pass cleanly; <code>(16, 1)</code> aborts with
+    <code>AddressSanitizer</code> <code>READ of size 32</code> past the 16-byte heap region in
+    <code>_gf256mat_prod_smaller</code> (<code>blas_matrix_avx2_gfni.c:210</code>, called from
+    <code>:366</code>).</li>
+<li>Repaired temporary copy (<code>0 .. matA_n_vec - 2</code> loop plus final <code>_load_ymm</code>
+    and <code>n_vec == 0</code> guard): <code>0 / 8,320</code> mismatches under <code>-O3</code>, and <code>(16, 1)</code>
+    / <code>(31, 1)</code> pass cleanly under ASan.</li>
+<li><strong>Live NIST API reachability (<code>-Wl,--wrap</code> on unmodified full UOV builds):</strong>
+  running <code>crypto_sign_keypair</code>, <code>crypto_sign</code>, and <code>crypto_sign_open</code> on
+  <code>avx2/{Is,Is_pkc_skc}</code> and <code>gfni/{Is,Is_pkc_skc,Ip,Ip_pkc_skc,III,V}</code>
+  confirms <code>0</code> out-of-range calls across all 8 instrumented builds (<code>Is</code>
+  invokes <code>gf16mat_prod_*</code> only with <code>n_vec in {64, 96} &lt;= _V</code>; <code>Ip</code>, <code>III</code>,
+  and <code>V</code> invoke <code>gf256mat_prod_avx2_gfni</code> only with
+  <code>vec_byte in {45, 74, 2025}</code>, <code>{72, 121, 5184}</code>, and <code>{96, 163, 9216}</code>,
+  never in <code>[16, 31]</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation. All three defects are confirmed
+wrong-result and out-of-bounds memory-read bugs in exported SIMD kernels, but
+they are strictly latent in the pinned Round 3 submission: no shipped parameter
+set or NIST <code>crypto_sign_*</code> path calls <code>gf16mat_prod_{avx2,gfni}</code> with
+<code>n_vec &gt; _V</code> (<code>96</code>) or <code>gf256mat_prod_avx2_gfni</code> with <code>16 &lt;= vec_byte &lt;= 31</code>,
+so no wrong signature, verification failure, crash, or secret disclosure is
+reachable through the submitted API. The defects would become live only if
+downstream code or a new parameter set invoked these exported symbols with
+out-of-range dimensions.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Pass <code>n_ele</code> instead of <code>matA_n_vec</code> in both <code>GF(16)</code> chunk loops
+(<code>blas_matrix_avx2.c:209</code> and <code>blas_matrix_avx2_gfni.c:167</code>), and rewrite
+<code>_gf256mat_prod_smaller</code> (<code>blas_matrix_avx2_gfni.c:206-228</code>) to loop over
+<code>0 .. matA_n_vec - 2</code> before handling the last column with <code>_load_ymm</code> (plus an
+early zero-return guard for <code>matA_n_vec == 0</code>).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 UOV/reproduce_uov_12.py
+</code></pre>
+<p>Requires Python 3, <code>gcc</code> with AddressSanitizer (<code>-fsanitize=address</code>), OpenSSL
+development headers (<code>-lcrypto</code>), and an x86-64 Linux host with native AVX2 and
+GFNI support (exits <code>77</code> SKIP if prerequisites are absent). Builds strictly in
+a temporary directory and modifies no submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py UOV-12
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-20</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-20</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Odd-characteristic parameter sets (Table 6 Alternatives A through F, <code>q</code> in <code>{11, 13, 19}</code>) in <code>Additional_Implementations/generic</code> (<code>snova_opt_q_r.c</code>, <code>snova_opt_q_s.c</code>) and in <code>Additional_Implementations/{AVX2,GFNI}</code>'s portable backends (<code>ARCH=portable_opt</code>, <code>ARCH=ref</code>, <code>src/snova_core/snova_rect.h:103,671</code>, shared by all 36 directories), when compiled with <code>gcc</code> under <code>-O3</code> on <code>aarch64</code> or <code>ppc64le</code> or under <code>-Os</code> on <code>x86-64</code> (and <code>clang -O0</code>); recommended <code>q = 16</code> sets (including <code>Optimized_Implementation/</code>, which ships <code>q = 16</code> only), <code>x86-64 gcc -O3</code>, and <code>clang -O3</code>/<code>-Os</code> are not affected; upstream <code>SNOVA</code> <code>main</code> (<code>bad3360841</code>) dropped the odd-q parameter sets and the AVX2/GFNI <code>rct</code> core, while the frozen Round 3 submission remains affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code hardware-divide census on secret signing and key-expansion operands (<code>sk_seed</code>-derived <code>T12</code>, Gaussian-elimination pivots, <code>gf_mult_sec</code>, and <code>T12 * solution</code>), contradicting §5.4 and <code>generic/README.md</code> constant-time claims; no timing measurement or key recovery is shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-20</code><br><small>source: <code>nist/SNOVA/reproduce_snova_20.py</code> · SHA-256 <code class="digest">886d30c2<wbr>6b3c0e18<wbr>d0b10d71<wbr>7b5cac60<wbr>e64672da<wbr>b92c03c1<wbr>5cb5a5a8<wbr>9debc7de</code></small><br><small>pinned generic and 36-directory AVX2/GFNI source pin plus x86-64 gcc -Os and clang -O0 objdump secret-path hardware-divide census across q=19/13/11, gcc -O3 / clang -O3 / q=16 clean controls, and Barrett-reduction -Os repair controls (aarch64/ppc64le gcc -O3 census attributed to @007bsd)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-20-low-gcc-compiles-odd-q-constant-time-field-reductions-into-hardware-divides-on-secret-data">SNOVA-20 — Low: gcc compiles odd-q constant-time field reductions into hardware divides on secret data</h1>
+<h2 id="defect">Defect</h2>
+<p>Specification §5.4 (p. 53) states that the optimized implementation of SNOVA is
+constant time (citing Valgrind checks on KAT generation, which cannot detect
+variable-latency hardware division instructions), and
+<code>Additional_Implementations/generic/README.md:3,15-17</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/README.md#L3</code>)
+describes that tree as <em>"the official constant-time optimized implementation of
+the SNOVA signature scheme"</em> while documenting odd-<code>q</code> builds.
+(<code>Optimized_Implementation/</code> ships only <code>q = 16</code> files <code>snova_opt_16.c</code> and
+<code>snova_opt_16_5.c</code>, which enforce <code>#if SNOVA_q != 16 #error</code>; all odd-<code>q</code>
+optimized code in the frozen Round 3 archive resides in
+<code>Additional_Implementations/generic</code> and
+<code>Additional_Implementations/{AVX2,GFNI}</code>.)</p>
+<p>For odd prime <code>q</code> (Table 6 Alternatives A–F, <code>q in {11, 13, 19}</code>), both odd-<code>q</code>
+optimized codebases reduce secret field operands using C's <code>% SNOVA_q</code> operator
+rather than an explicit constant-time Barrett multiply-high reduction:</p>
+<ol>
+<li><strong><code>Additional_Implementations/generic</code> (<code>snova_opt_q_r.c</code> and <code>snova_opt_q_s.c</code>):</strong>
+   Secret-path modulo reductions appear in <code>ct_gf_inverse</code>
+   (<code>snova_opt_q_r.c:56,58,62,65</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_r.c#L56</code>)),
+   <code>expand_T12</code>
+   (<code>snova_opt_q_r.c:483</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_r.c#L483</code>),
+   <code>T12coef[t_idx] = sk_data[idx] % SNOVA_q;</code> on raw <code>SHAKE256(sk_seed)</code> bytes),
+   <code>genkeys</code> (<code>:566,581,599</code>), <code>sk_expand</code> (<code>:668,688</code>), and <code>sign</code> (<code>:808-1201</code>,
+   including Gaussian system construction at <code>:1116</code>, pivot inversion and
+   elimination at <code>:1129-1177</code>, and <code>T12 * solution</code> at <code>:1200-1201</code>), with the
+   same pattern in
+   <code>snova_opt_q_s.c:56-65,483,570-1312</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_s.c#L56</code>).</li>
+<li><strong><code>Additional_Implementations/{AVX2,GFNI}</code> (all 36 directories, portable backends <code>ARCH=portable_opt</code> and <code>ARCH=ref</code>):</strong>
+   <code>src/snova_core/snova_rect.h:101-103</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L101</code>)
+   and
+   <code>src/snova_core/snova_rect.h:671</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L671</code>)
+   write:
+   <code>c
+   static inline gf_t gf_mult_sec(const gf_t a, const gf_t b) {
+   #if SNOVA_q != 16
+       return (gf_t)(((unsigned)a * b) % SNOVA_q);
+   ...
+   /* expand_T12 (:671): sk_data = SHAKE256(sk_seed) */
+   T12coef[t_idx] = sk_data[idx] % SNOVA_q;</code></li>
+</ol>
+<p>Because <code>% SNOVA_q</code> leaves strength reduction to the compiler's cost model,
+<code>gcc</code> lowers these secret-operand reductions into variable-latency hardware
+integer-divide instructions whenever its target tuning or size optimization
+deems hardware division cheaper than multiply-high — including at the shipped
+<code>-O3</code> optimization level on <code>aarch64</code> (<code>udiv</code>) and <code>ppc64le</code> (<code>divwu</code>), and at
+<code>-Os</code> on <code>x86-64</code> (<code>div</code>/<code>idiv</code>). Because <code>crypto_sign</code> re-expands <code>T12</code> from
+the compact <code>sk_seed</code> on every call, the same secret seed bytes pass through
+the divider repeatedly across signatures.</p>
+<h2 id="evidence">Evidence</h2>
+<h3 id="local-verification-x86-64-host-gcc-1520-clang-2118-gnu-objdump">Local verification (<code>x86-64</code> host: <code>gcc 15.2.0</code>, <code>clang 21.1.8</code>, GNU <code>objdump</code>)</h3>
+<p>The reproducer pins all odd-<code>q</code> sources across <code>Additional_Implementations/generic</code>
+and all 36 <code>Additional_Implementations/{AVX2,GFNI}</code> directories (confirming
+<code>Optimized_Implementation/</code> ships <code>q = 16</code> only), exhaustively checks Barrett
+multiply-high constants over <code>[0, 324]</code> and <code>[0, 65535]</code> for <code>q in {11, 13, 19}</code>,
+and runs a compiled-object divide census (<code>objdump -d -l</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Target and build (<code>x86-64</code>, locally compiled and disassembled)</th>
+<th style="text-align: right;">Total <code>div</code>/<code>idiv</code></th>
+<th>Secret-path sites</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Positive control (<code>a % b</code>, <code>gcc -O2</code>)</td>
+<td style="text-align: right;"><code>1</code></td>
+<td><code>pos_mod: 1</code> (validates detector)</td>
+</tr>
+<tr>
+<td><code>generic</code> Alt A (<code>q=19</code>, <code>snova_opt_q_r.c</code>), <code>gcc -Os</code></td>
+<td style="text-align: right;"><code>56</code></td>
+<td><code>sign: 33</code> (incl. <code>ct_gf_inverse</code> <code>:58,:62</code>, <code>:1116</code>, <code>:1200-1201</code>), <code>genkeys: 4</code>, <code>sk_expand: 2</code>, <code>expand_T12</code> <code>:483: 1</code></td>
+</tr>
+<tr>
+<td><code>generic</code> Alt B (<code>q=13</code>, <code>snova_opt_q_s.c</code>), <code>gcc -Os</code></td>
+<td style="text-align: right;"><code>57</code></td>
+<td><code>sign: 32</code> (incl. <code>:56,:58</code>), <code>genkeys: 4</code>, <code>sk_expand: 2</code>, <code>expand_T12</code> <code>:483: 1</code></td>
+</tr>
+<tr>
+<td><code>generic</code> Alt C (<code>q=11</code>, <code>snova_opt_q_r.c</code>), <code>gcc -Os</code></td>
+<td style="text-align: right;"><code>53</code></td>
+<td><code>sign: 32</code>, <code>genkeys: 4</code>, <code>sk_expand: 2</code>, <code>expand_T12</code> <code>:483: 1</code></td>
+</tr>
+<tr>
+<td><code>AVX2</code> tree <code>ARCH=portable_opt</code> Alt A/B/C (<code>q=19,13,11</code>), <code>gcc -Os</code></td>
+<td style="text-align: right;"><code>28</code> / <code>28</code> / <code>26</code></td>
+<td><code>snova_rect.h:103</code> (<code>gf_mult_sec</code>): <code>16</code> (<code>13</code> in <code>rct_sign_expanded</code>, <code>1</code> each in <code>expand_T12</code>, <code>gf_mat_mul_add_sec</code>, <code>gf_mat_mul_add_lr_sec</code>); <code>snova_rect.h:671</code> (<code>expand_T12</code>): <code>1</code></td>
+</tr>
+<tr>
+<td><code>generic</code> / <code>AVX2</code> tree Alt A (<code>q=19</code>), <code>clang 21 -O0</code></td>
+<td style="text-align: right;"><code>61</code> / <code>17</code></td>
+<td><code>snova_opt_q_r.c:483,1116,1200-1201,58,62</code>; <code>snova_rect.h:103,671</code></td>
+</tr>
+<tr>
+<td>Controls: <code>x86-64 gcc -O3</code>, <code>clang 21 -O3</code> / <code>-Os</code> (Alt A/B/C)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td><code>0</code> (multiply-high emitted on x86-64 at <code>-O3</code>)</td>
+</tr>
+<tr>
+<td>Control: <code>AVX2</code> tree <code>SNOVA_I_K</code> (<code>q=16</code>), <code>gcc -Os</code></td>
+<td style="text-align: right;"><code>5</code></td>
+<td><code>0</code> secret (<code>0</code> at <code>:103</code>, <code>:671</code>, <code>expand_T12</code>; only public <code>% m1</code> / init)</td>
+</tr>
+<tr>
+<td>Control: Barrett-patched <code>AVX2</code> tree &amp; <code>generic</code> Alt A (<code>q=19</code>), <code>gcc -Os</code></td>
+<td style="text-align: right;"><code>11</code> / <code>13</code></td>
+<td><code>0</code> secret divides (only the 3 public <code>i_prime</code> <code>% m1</code> indices in sign + public encode/init); linked binaries produce byte-identical <code>pk</code>, <code>sk</code>, and verified (<code>0</code>) <code>sm</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="aarch64-and-ppc64le-gcc-152-o3-cross-compilation-census-attributed-to-bhabani-sankar-das-007bsd"><code>aarch64</code> and <code>ppc64le</code> <code>gcc 15.2 -O3</code> cross-compilation census (attributed to Bhabani Sankar Das, <code>@007bsd</code>)</h3>
+<p>Because <code>aarch64-linux-gnu-gcc</code> and <code>powerpc64le-linux-gnu-gcc</code> are not
+installed on the local x86-64 verification host, <code>reproduce_snova_20.py</code>
+auto-detects and runs those cross-compilers when present on a runner host and
+records them as absent otherwise. Using <code>gcc 15.2</code> cross-toolchains at the
+shipped <code>-O3</code> optimization level, Bhabani Sankar Das reported:</p>
+<ul>
+<li><strong><code>Additional_Implementations/{AVX2,GFNI}</code> <code>ARCH=portable_opt</code>, Alt A (<code>q=19</code>), <code>gcc 15.2 -O3</code>:</strong></li>
+<li><code>aarch64</code> (default tuning, <code>-march=armv8-a</code>, <code>armv9-a</code>, <code>cortex-a53</code>,
+    <code>cortex-a76</code>, <code>neoverse-n1</code>, <code>neoverse-v1</code>, <code>apple-m1</code>): <code>512</code> <code>udiv</code>
+    instructions (<code>rct_sign_expanded = 406</code>, <code>rct_genkeys = 65</code>,
+    <code>rct_sk_expand = 32</code>; <code>475</code> at <code>snova_rect.h:103</code>, <code>2</code> at <code>:671</code> with
+    <code>mov w24, #0x13; udiv w3, w0, w24</code>).</li>
+<li><code>ppc64le</code> (<code>-mcpu=power9</code>, <code>power10</code>): <code>588</code> <code>divwu</code> instructions
+    (<code>rct_sign_expanded = 483</code>, <code>549</code> at <code>snova_rect.h:103</code>, <code>2</code> at <code>:671</code>);
+    also <code>387</code> (<code>q=13</code>) and <code>579</code> (<code>q=11</code>).</li>
+<li><strong><code>Additional_Implementations/generic</code> <code>snova_opt.c</code>, Alt A (<code>q=19</code>), <code>gcc 15.2 -O3</code>:</strong></li>
+<li><code>aarch64</code> (no <code>-march</code>): <code>213</code> <code>udiv</code> (<code>sign = 90</code>, <code>sk_expand = 38</code>,
+    <code>genkeys = 37</code>; <code>snova_opt_q_r.c:483 = 4</code>, <code>:1116 = 24</code>, <code>:58 = 3</code>, <code>:62 = 1</code>),
+    dropping to <code>0</code> only under <code>-mcpu=cortex-a72</code>.</li>
+<li><code>ppc64le</code> (<code>power9</code>): <code>234</code> <code>divwu</code> (<code>sign = 108</code>, <code>sk_expand = 51</code>,
+    <code>genkeys = 34</code>; also <code>246</code> on <code>q=13</code>, <code>235</code> on <code>q=11</code>), dropping to <code>0</code>
+    under <code>-mcpu=power8</code>.</li>
+<li><strong>Cross-target controls reported by <code>@007bsd</code>:</strong> <code>clang 21</code> emitted <code>0</code>
+  divides on both <code>aarch64</code> and <code>ppc64le</code>; <code>q = 16</code> emitted <code>0</code> on <code>aarch64</code>
+  and <code>4</code> public <code>i_prime</code> <code>% m1</code> divides on <code>ppc64le</code>; and <code>qemu-user</code> KAT
+  runs confirmed byte-identical 100-entry <code>.rsp</code> output against <code>snova_ref.c</code>.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Side-channel: compiler-introduced secret-operand hardware
+division instructions in code explicitly documented as constant time, with no
+measured timing channel and a local repair — matching <a href="SNOVA-8.html">SNOVA-8</a>,
+<a href="UOV-6.html">UOV-6</a>, and <a href="SDitH-4.html">SDitH-4</a>.</p>
+<ul>
+<li>No timing measurement or SNOVA key recovery from per-divide latency on small
+  dividends (<code>&lt;= 324</code> in <code>gf_mult_sec</code>, <code>&lt;= 255</code> in <code>expand_T12</code>) is shown.</li>
+<li>Only Table 6 odd-<code>q</code> alternatives are affected; the nine recommended <code>q = 16</code>
+  sets are unaffected. (Table 6 odd-<code>q</code> alternatives are already rated High on
+  cryptanalytic grounds in <a href="SNOVA-1.html">SNOVA-1</a>.)</li>
+<li><strong>Upstream status:</strong> upstream <code>SNOVA</code> <code>main</code> (<code>bad3360841</code>) dropped all
+  odd-<code>q</code> parameter sets and removed the Round 3 AVX2/GFNI <code>rct</code> core, leaving
+  only the nine <code>q = 16</code> sets; this defect is confined to the frozen NIST
+  On-Ramp Round 3 submission archive.</li>
+</ul>
+<p>Replace secret-operand <code>% SNOVA_q</code> reductions in both odd-<code>q</code> trees with
+explicit Barrett multiply-high reductions — <code>t = (x * M) &gt;&gt; 16; r = x - q * t</code>
+with <code>M = 5958, 5042, 3450</code> for <code>q = 11, 13, 19</code> over <code>x in [0, 324]</code> (covering
+<code>gf_mult_sec</code> and <code>expand_T12</code>), and 32-bit multiply-high (<code>M = 390451573,
+330382100, 226050911</code>, <code>&gt;&gt; 32</code>) for <code>uint16_t</code> accumulated sums up to <code>65,535</code>
+— and gate CI disassembly for hardware divide mnemonics on <code>x86-64 -Os</code>,
+<code>aarch64</code>, and <code>ppc64le</code>.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_20.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-20
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

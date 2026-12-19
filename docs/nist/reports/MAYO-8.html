@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MAYO-8</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-8</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>sample_solution back-substitution in all five submitted C trees (Reference_Implementation, Optimized_Implementation, and Additional_Implementations/{AVX2,GFNI,NEON}; byte-identical src/arithmetic.c, src/AVX2/echelon_form.h, and src/neon/echelon_form.h) for MAYO_2, MAYO_3, and MAYO_5 (MAYO_1 has square ko = m = 80 and is structurally immune)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: direct sample_solution calls on crafted full-rank matrices with a non-diagonal pivot in row r &lt;= m - 33 return 1 with an output x violating Ax = y, whereas honest random systems hit the missed window with negligible probability about 2^-132 per signing attempt and no forgery or secret leakage occurs</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-8</code><br><small>source: <code>nist/MAYO/reproduce_mayo_8.py</code> · SHA-256 <code class="digest">1ed1c062<wbr>0e7fe095<wbr>2382a964<wbr>28bfd86c<wbr>d11a1b7b<wbr>03150cdd<wbr>1f28c034<wbr>75375ef1</code></small><br><small>pinned MAYO-spec.pdf Algorithm 2 and 5-tree C + Sage source checks plus direct generic and AVX2 sample_solution runs across MAYO_1/2/3/5 confirming col0_zero and exact row m-33/m-32 window boundary failures, MAYO_1 immunity, random controls, exact 2^-132 probability, and unbounded-search repaired control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mayo-8-informational-windowed-back-substitution-in-sample_solution-returns-wrong-solutions-on-crafted-full-rank-systems-algorithm-2-divergence">MAYO-8 — Informational: Windowed back-substitution in sample_solution returns wrong solutions on crafted full-rank systems (Algorithm 2 divergence)</h1>
+<p>Bhabani Sankar Das (<code>@007bsd</code>) reported on 18 December 2026 that
+<code>sample_solution</code> across all five submitted MAYO C implementations restricts
+its constant-time back-substitution pivot scan to a bounded column window,
+diverging from specification Algorithm 2 (<code>SampleSolution</code>, §2.1.2). On crafted
+full-rank <code>MAYO_2</code>, <code>MAYO_3</code>, and <code>MAYO_5</code> linear systems whose leading <code>1</code> in
+any row <code>r &lt;= m - 33</code> lies right of the diagonal, <code>sample_solution</code> returns <code>1</code>
+(success) while outputting a vector <code>x</code> with <code>A * x != y</code>. Independent
+verification here confirms the divergence against <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a>
+and across both the generic (<code>ref</code>/<code>opt</code>) and <code>AVX2</code> (<code>avx2</code>/<code>gfni</code>) back-ends,
+confirms <code>MAYO_1</code>'s structural immunity, pinpoints the exact row <code>m - 33</code> vs.
+<code>m - 32</code> boundary, and verifies an unbounded-search repair control.</p>
+<h2 id="defect">Defect</h2>
+<p>In <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> (§2.1.2, Algorithm 2 <code>SampleSolution</code>,
+physical page 10), <code>SampleSolution(A, y, r)</code> specifies output <code>x</code> satisfying
+<code>A * x = y</code> whenever <code>rank(A) = m</code>, using an unbounded search in lines 13–16:
+for <code>r</code> from <code>m - 1</code> down to <code>0</code>, <em>"Let <code>c</code> be the index of the first non-zero
+element of <code>A[r, :]</code>."</em> The submitted Sage implementation
+(<code>mayo.sage</code> (<code>MAYO/submission/MAYO/Additional_Implementations/sage/mayo.sage#L550-L585</code>))
+follows the unbounded specification (<code>while A[r,c] == 0: c += 1</code> in its
+spec-faithful loop, and <code>A.solve_right</code> with <code>assert A*x == y - A*r</code> in its
+default path).</p>
+<p>By contrast, all five submitted C trees (<code>Reference_Implementation</code>,
+<code>Optimized_Implementation</code>, and <code>Additional_Implementations/{AVX2,GFNI,NEON}</code>)
+ship byte-identical copies of
+<code>src/arithmetic.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/arithmetic.c#L97-L107</code>)
+(<code>SHA-256</code> <code>5823524f2d75d2f7dc29b403547748f2b27d03dc503a9a76d1d1acba716f07b7</code>),
+<code>src/AVX2/echelon_form.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/AVX2/echelon_form.h#L449-L459</code>)
+(<code>SHA-256</code> <code>256c129adf8d18946c94a3c4fb4234e2ae3376baaaec9c86fa71984bf4d57090</code>),
+and
+<code>src/neon/echelon_form.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/neon/echelon_form.h#L192-L202</code>)
+(<code>SHA-256</code> <code>3bf7a8905b27dcd77fcd1f344f3c41b5b552ae987869c225cfa9a8735cc8930c</code>),
+every one of which bounds the inner column scan to:</p>
+<pre><code class="language-c">col_upper_bound = MAYO_MIN(row + (32/(m-row)), k*o);
+// the first nonzero entry in row r is between r and col_upper_bound with probability at least ~1-q^{-32}
+</code></pre>
+<p>For every row <code>r &lt;= m - 33</code>, integer division gives <code>32 / (m - r) == 0</code>, so the
+search window is <code>[r, r]</code> (width <code>0</code>) and assumes the leading <code>1</code> sits on the
+diagonal. When <code>rank(A) = m</code> (so the last-row check at <code>src/arithmetic.c:76-88</code>
+passes) yet a pivot in some row <code>r &lt;= m - 33</code> lies at column <code>c &gt; r</code>, the inner
+loop sees <code>A[r, r] == 0</code>, skips the update for row <code>r</code>, and still returns <code>1</code>
+with an <code>x</code> that fails <code>A * x = y</code> (and <code>mayo_sign_signature</code> at <code>src/mayo.c:520</code>
+does not verify the resulting signature). Because <code>MAYO_1</code> has square dimensions
+<code>k * o = m = 80</code>, every full-rank <code>MAYO_1</code> system has every leading <code>1</code> on the
+diagonal and cannot trigger the window miss; <code>MAYO_2</code> (<code>m = 64, ko = 65</code>),
+<code>MAYO_3</code> (<code>m = 108, ko = 110</code>), and <code>MAYO_5</code> (<code>m = 142, ko = 144</code>) all satisfy
+<code>ko &gt; m &gt; 32</code> and are affected.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>MAYO-spec.pdf</code> (SHA-256 and <code>pdftotext</code>
+anchors for Algorithm 2 on physical page 10), pins <code>src/arithmetic.c</code>,
+<code>src/AVX2/echelon_form.h</code>, and <code>src/neon/echelon_form.h</code> across all five C
+trees plus <code>mayo.sage</code>, and compiles unmodified <code>sample_solution</code> in a
+temporary directory for all four parameter sets across both the generic
+(<code>ref</code>/<code>opt</code>) and <code>AVX2</code> (<code>avx2</code>/<code>gfni</code>) back-ends (200 deterministic trials
+per mode, with independent exact <code>GF(16)</code> rank and <code>A * x == y</code> checks):</p>
+<ul>
+<li><strong>Honest uniform random control (all four sets, generic and AVX2 identical):</strong>
+  <code>MAYO_1</code> <code>192 / 192</code>, <code>MAYO_2</code> <code>199 / 199</code>, <code>MAYO_3</code> <code>200 / 200</code>, and
+  <code>MAYO_5</code> <code>200 / 200</code> full-rank systems return <code>1</code> with <code>0</code> invalid solutions.</li>
+<li><strong><code>MAYO_1</code> structural immunity control (<code>m = 80, ko = 80</code>):</strong> <code>0</code> full-rank
+  systems exist with column <code>0</code> zeroed or duplicated (<code>col0_zero</code>,
+  <code>dup_col_m_minus_33</code>, <code>dup_col_m_minus_32</code>).</li>
+<li><strong>Crafted full-rank systems with column <code>0</code> zeroed (<code>col0_zero</code>, every row
+  pivot shifted right by <code>1</code>; generic and AVX2 identical):</strong>
+  <code>sample_solution</code> returns <code>1</code> on <code>188 / 188</code> (<code>MAYO_2</code>), <code>199 / 199</code>
+  (<code>MAYO_3</code>), and <code>199 / 199</code> (<code>MAYO_5</code>) verified full-rank systems while
+  <strong><code>100%</code> (<code>188 / 188</code>, <code>199 / 199</code>, <code>199 / 199</code>) satisfy <code>A * x != y</code></strong>.</li>
+<li><strong>Exact window-boundary confirmation (generic and AVX2 identical):</strong></li>
+<li>Copying column <code>0</code> into column <code>m - 33</code> (shifting row <code>m - 33</code>'s pivot into
+    column <code>m - 32</code>, outside the width-<code>0</code> window <code>[m - 33, m - 33]</code>):
+    <code>179 / 191</code> (<code>MAYO_2</code>), <code>192 / 200</code> (<code>MAYO_3</code>), and <code>192 / 200</code> (<code>MAYO_5</code>)
+    full-rank systems return <code>1</code> with <code>A * x != y</code> (the remaining ~<code>1/16</code> have
+    zero residual in row <code>m - 33</code>).</li>
+<li>Copying column <code>0</code> into column <code>m - 32</code> (shifting row <code>m - 32</code>'s pivot into
+    column <code>m - 31</code>, inside the width-<code>1</code> window <code>[m - 32, m - 31]</code>):
+    <code>0 / 189</code> (<code>MAYO_2</code>), <code>0 / 199</code> (<code>MAYO_3</code>), and <code>0 / 200</code> (<code>MAYO_5</code>)
+    failures.</li>
+<li><strong>Repaired unbounded-search control:</strong> setting <code>col_upper_bound = k * o - 1</code>
+  (generic) and <code>col_upper_bound = BS_KO - 1</code> (<code>AVX2</code>) in temporary copies
+  reduces <code>A * x != y</code> on the identical <code>col0_zero</code> and <code>dup_col_m_minus_33</code>
+  systems to <strong><code>0</code></strong> across all three affected sets (<code>MAYO_2</code>, <code>MAYO_3</code>,
+  <code>MAYO_5</code>) on both back-ends.</li>
+<li><strong>Exact honest-signer probability check:</strong> for uniform random <code>A</code> over
+  <code>GF(16)</code>, the dominant miss event (the first <code>m - 32</code> columns being linearly
+  dependent) has exact probability
+  <code>1 - prod_{t=33}^{m} (1 - 16^-t) ≈ (16/15) * 2^-132 ≈ 2^-131.91</code> for
+  <code>m in {64, 108, 142}</code>; weighting by the <code>15/16</code> nonzero-residual rate yields
+  an honest-signer <code>A * x != y</code> probability of approximately <code>2^-132</code> per
+  signing attempt.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation. The windowed scan is a deliberate,
+code-commented optimization that diverges from Algorithm 2 in the specification
+(which does not document the window) and from <code>mayo.sage</code>. It remains
+Informational because: (i) through the submitted NIST API, <code>A</code> is derived from
+SHAKE256 output and the secret key rather than attacker-chosen matrix entries,
+so an honest signer triggers a miss only with negligible probability <code>~2^-132</code>
+per attempt; (ii) verification and KAT interoperability are unaffected; and
+(iii) even if the <code>~2^-132</code> event occurred, the consequence would be a single
+non-verifying signature returned with a success code—neither an EUF-CMA forgery
+nor secret key leakage.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Either document the bounded back-substitution window and its <code>~2^-132</code> failure
+bound normatively in Algorithm 2 of the specification, scan all columns up to
+<code>k * o - 1</code> in constant time to match Algorithm 2 unconditionally, or check
+<code>A * x == y</code> in constant time after back-substitution and treat any mismatch as
+a rank failure (restarting the signing attempt).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MAYO/reproduce_mayo_8.py
+</code></pre>
+<p>Requires Python 3, a C99 compiler, and <code>pdftotext</code> (exits <code>77</code> SKIP if either
+is unavailable). Tests both generic and AVX2 back-ends when run on an AVX2
+x86-64 host, builds strictly in a temporary directory, and modifies no
+submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MAYO-8
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

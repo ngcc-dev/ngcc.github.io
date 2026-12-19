@@ -24,7 +24,10 @@
 raw 32-byte private seed <code>K</code> directly through unlabelled <code>SHAKE256(K)</code> with no
 algorithm or parameter-set domain separator, allowing disclosed original oil
 material to transfer signing capability across same-seed keys (with <code>QR-UOV</code>
-serving as a negative control because it appends <code>BE16(0)</code> and <code>BE16(1)</code>).
+serving as a cross-scheme negative control because it appends <code>BE16(0)</code> and
+<code>BE16(1)</code>; within <code>QR-UOV</code> itself, those fixed purpose tags carry no
+parameter-set or PRG-option label, see
+<a href="QR-UOV-7.html"><code>QR-UOV-7</code></a>).
 Here we add a self-contained clean-checkout witness across all four UOV sets
 and the cross-scheme transfers, tighten UOV's linear completion threshold from
 two full columns (<code>2v</code> elements: <code>96 / 148 / 242 / 326</code> bytes) to <code>2v - m</code>
@@ -57,7 +60,9 @@ parameter-set identifier.</p>
   <code>S^0, ..., S^{l-1}</code> (column rank <code>4/4</code> for Cat I/III, <code>5/5</code> for Cat V).
   Original <code>T12</code> therefore inverts linearly to the exact stream prefix <code>X[0:L]</code>.</li>
 <li><strong>Domain-separated controls:</strong> <code>QR-UOV</code> absorbs <code>K || BE16(1)</code> for <code>seed_pk</code>
-  and <code>K || BE16(0)</code> for <code>sd</code>, while standardized
+  and <code>K || BE16(0)</code> for <code>sd</code> (separating <code>QR-UOV</code> <em>cross-scheme</em> from UOV,
+  MAYO, and SNOVA, though not across <code>QR-UOV</code>'s own parameter sets or PRG
+  options; see <a href="QR-UOV-7.html"><code>QR-UOV-7</code></a>), while standardized
   <a href="https://doi.org/10.6028/NIST.FIPS.204">NIST FIPS 204 (ML-DSA)</a> Algorithm 6
   (<code>ML-DSA.KeyGen_internal</code>) absorbs
   <code>H(xi || IntegerToBytes(k, 1) || IntegerToBytes(l, 1), 128)</code> with matrix
@@ -129,8 +134,10 @@ forgeries and controls:</p>
   <code>SNOVA_V_S</code> (<code>600</code> B) and <code>UOV Ip-pkc</code> -&gt; <code>SNOVA_I_K</code> (with an independent
   SNOVA <code>pk_seed</code>) both forge fresh messages accepted by unmodified <code>SNOVA</code>
   <code>crypto_sign_open</code> (1-byte flip controls rejected <code>-1</code>).</li>
-<li><strong>Negative and remediation controls:</strong> unmodified <code>QR-UOV</code> <code>1q127L3</code>
-  (<code>prepare_seed_pk_from_seed</code>) outputs <code>SHAKE256(K || BE16(1))[:16] != X[0:16]</code>;
+<li><strong>Cross-scheme negative and remediation controls:</strong> unmodified <code>QR-UOV</code>
+  <code>1q127L3</code> (<code>prepare_seed_pk_from_seed</code>) outputs
+  <code>SHAKE256(K || BE16(1))[:16] != X[0:16]</code> (cross-scheme separation only;
+  within-<code>QR-UOV</code> linkage is tracked in <a href="QR-UOV-7.html"><code>QR-UOV-7</code></a>);
   FIPS 204-style domain-separated tags (<code>K || "UOV-Ip"</code>, <code>K || "MAYO-3"</code>,
   <code>K || "SNOVA-I_K"</code>) break all prefix overlaps and reject transfer signing
   (<code>-1</code>).</li>
@@ -151,7 +158,9 @@ parameter dimensions <code>(k, l)</code> to the 32-byte seed in <code>SHAKE256</
 <p>Append an unambiguous domain-separation tag identifying the algorithm and
 parameter set (for example <code>UOV || (q, n, m)</code> or a fixed domain prefix,
 analogous to FIPS 204 ML-DSA's <code>H(xi || IntegerToBytes(k, 1) ||
-IntegerToBytes(l, 1), 128)</code> and <code>QR-UOV</code>'s <code>BE16</code> tags) to <code>sk_seed</code> in
+IntegerToBytes(l, 1), 128)</code>—and unlike <code>QR-UOV</code>'s fixed <code>BE16</code> purpose tags,
+which separate schemes without distinguishing parameter sets or PRG options,
+see <a href="QR-UOV-7.html"><code>QR-UOV-7</code></a>) to <code>sk_seed</code> in
 <code>SHAKE256</code> key expansion (<code>ov_keypair.c</code>), and explicitly forbid sharing raw
 private seeds across parameter sets or algorithms (updating KATs accordingly).</p>
 <h2 id="reproduction">Reproduction</h2>

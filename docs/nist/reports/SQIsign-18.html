@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-18</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-18</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Section 4.5 (Algorithms 4.118, 4.119 lines 14–21, 4.131 line 35, and 4.128 lines 8–9) reached from Algorithm 3.24 line 12 (DimTwoKaniIsogeny) for p324_3, p500_27, and p664_17; submitted C implementations and KATs use the corrected formulas</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability failure: implementing any one of the four printed Section 4.5 errata causes a verifier to reject 100% of honest signatures across all three parameter sets; no false acceptance, forgery, or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#36); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-18</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_18.py</code> · SHA-256 <code class="digest">502d01bc<wbr>316729a6<wbr>19c35cd4<wbr>55cacde9<wbr>9e4d256f<wbr>59144cb0<wbr>373d9a6c<wbr>5fe13e7d</code></small><br><small>pinned specification pdftotext anchors for all four Section 4.5 errata, E1 curve-geometry check over 24 ordered 4-torsion bases, and all-level (p324_3, p500_27, p664_17) NIST KAT-verified verifier switches</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-18-low-section-45-verification-algorithms-as-printed-reject-all-honest-signatures">SQIsign-18 — Low: Section 4.5 verification algorithms as printed reject all honest signatures</h1>
+<p>Bhabani Sankar Das reported these four specification errata on 18 December 2026
+(also filed upstream as
+<a href="https://github.com/SQISign/the-sqisign/issues/36">SQISign/the-sqisign#36</a>).
+Independent specification-text checks, curve-geometry verification, and
+all-level NIST KAT runtime witnesses confirm every item below.</p>
+<h2 id="defect">Defect</h2>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 4.5</a> is the specification's sole description of the
+dimension-2 $(2^e, 2^e)$-isogeny chain invoked by <code>SQIsign.Verify</code>
+(Algorithm 3.24 line 12, physical page 24: <code>DimTwoKaniIsogeny</code>, Algorithm 4.133
+$\to$ 4.132 $\to$ 4.131 / 4.119 / 4.118 and Algorithm 4.128). Four printed
+steps in this chain contradict the reference C implementation (shared verbatim
+by the <code>Reference_Implementation</code>, <code>broadwell</code>, and <code>arm64</code> trees):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Erratum</th>
+<th>Specification (physical page)</th>
+<th>Printed text</th>
+<th>Submitted C implementation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>E1</strong></td>
+<td>Alg. 4.118 <code>CoSymElem</code>, all 6 cases (p. 73)</td>
+<td>Defines $t_2 \leftarrow i \cdot s_2 = i(x^2 + z^2)$ and $n_2 \leftarrow i \cdot m_2 = i \cdot 2xz$, then puts $\pm t_2$ on the diagonal and $\pm n_2$ off-diagonal in the $i$-scaled matrix</td>
+<td>Exposes $r_1 = x^2 + z^2$, $r_2 = 2xz$, and places $\pm i r_2$ on the diagonal (<code>g3.s00</code>) and $\pm i r_1$ off-diagonal (<code>g3.s01</code>, <code>g3.s10</code>) at <code>gluing.c:280</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L280</code>)</td>
+</tr>
+<tr>
+<td><strong>E2</strong></td>
+<td>Alg. 4.119 <code>ThetaChangeOfCoordinates</code>, lines 14–21 (p. 74)</td>
+<td>Builds rows 2 and 3 of $M$ (<code>M_{2,j}</code>, <code>M_{3,j}</code>) using $G^2$ (the second matrix returned by <code>CoSymElem(K'_{1,1}, K'_{2,1})</code>)</td>
+<td>Builds the third and fourth rows (<code>M-&gt;m[2]</code>, <code>M-&gt;m[3]</code>) using <code>Basis_1.g1</code> ($G^1$) at <code>gluing.c:353</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L353</code>)</td>
+</tr>
+<tr>
+<td><strong>E3</strong></td>
+<td>Alg. 4.131 <code>FirstIsogeny</code>, line 35 (p. 80)</td>
+<td>Places <code>orders[k] &lt;- orders[k] - 1</code> inside the <code>for m from 1 up to k</code> loop, decrementing only <code>orders[k]</code> $k$ times and leaving <code>orders[0..k-1]</code> unchanged</td>
+<td>Decrements each entry once (<code>--todo[0]</code> and <code>--todo[j]</code> for $j = 1 \dots \text{current}-1$) at <code>gluing.c:697</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L697</code>) and <code>gluing.c:713</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L713</code>), matching Alg. 4.132 line 23 (p. 81)</td>
+</tr>
+<tr>
+<td><strong>E4</strong></td>
+<td>Alg. 4.128 <code>Dim2StructToECCurves</code>, lines 8–9 (p. 78), with Alg. 3.24 line 12 (p. 24)</td>
+<td>Returns <code>E1 &lt;- ThetaToMontgomery(a', b')</code> and <code>E2 &lt;- ThetaToMontgomery(a', c')</code>, and Alg. 3.24 line 12 binds the first output curve to $E'_{\mathrm{com}}$ for challenge hashing</td>
+<td>Maps $(x : z) = (a' : c')$ to <code>P1</code> (<code>codomain.E1</code>) and $(x : y) = (a' : b')$ to <code>P2</code> (<code>codomain.E2</code>) at <code>splitting.c:35</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/splitting.c#L35</code>), then copies <code>codomain.E1</code> to <code>E_com</code> at <code>verify.c:160</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L160</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Erratum <strong>E1</strong> is algebraically inconsistent on its own terms, independent of
+any SQIsign code: in case 1 ($x_P = z_P$), the product of the translations for
+$[2]P$ and $[2]Q$,
+$$\begin{pmatrix} 0 &amp; \lambda \ \lambda &amp; 0 \end{pmatrix} \begin{pmatrix} s_2 &amp; -m_2 \ m_2 &amp; -s_2 \end{pmatrix} = \lambda \begin{pmatrix} m_2 &amp; -s_2 \ s_2 &amp; -m_2 \end{pmatrix},$$
+requires $m_2 = 2xz$ on the diagonal and $s_2 = x^2 + z^2$ off-diagonal. As
+printed, the $i$-scaled matrix is simply proportional to $g_Q$ in cases 1–2.</p>
+<p>By specification reading, <code>DimTwoKaniIsogeny</code> is also invoked on the keygen and
+signing paths by <code>HDResponse</code> (Alg. 3.21 line 12, p. 23) and <code>IdealToIsogeny</code>
+(Alg. 4.150, which feeds KeyGen, Commit, and <code>HDResponse</code>), so a key generator
+or signer written literally from Section 4.5 is affected by the same chain and
+factor-ordering errata.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">SQIsign-spec.pdf</a> and the
+three C source files (<code>gluing.c</code>, <code>splitting.c</code>, <code>verify.c</code>, confirmed
+byte-identical across <code>Reference_Implementation</code>, <code>broadwell</code>, and <code>arm64</code>),
+and checks three independent layers:</p>
+<ol>
+<li><strong>Specification-text verification (<code>pdftotext</code>):</strong> confirms exact anchors
+   for E1 (p. 73, all 6 cases), E2 (p. 74, lines 14–21), E3 (p. 80 line 35 vs
+   Alg. 4.132 line 23 on p. 81), and E4 (p. 78 lines 8–9 with Alg. 3.24 lines
+   12–13 on p. 24).</li>
+<li><strong>Independent E1 curve geometry (pure Python, no SQIsign code):</strong> on
+   $E_0 : y^2 = x^3 + x$ over $\mathbb{F}<em>{431^2}$, across all 24 ordered
+   4-torsion bases (4 bases per case across all 6 cases of Alg. 4.118), the
+   printed $i$-scaled matrix matches the true translation Möbius map in <strong>0/24</strong>
+   bases (acting as translation by $[2]Q$ instead of $[2]\,(P+Q)$ in all 8 bases
+   of cases 1–2), whereas exchanging $t_2 \leftrightarrow n_2$ matches all three
+   translations $(g_P, g_Q, g</em>{P+Q})$ in <strong>24/24</strong> bases.</li>
+<li><strong>Clean-checkout NIST KAT runtime witness (<code>p324_3</code>, <code>p500_27</code>, <code>p664_17</code>):</strong>
+   generates 28 honest signatures directly from the official NIST KAT seeds
+   in <code>SQIsign/kat/{p324_3,p500_27,p664_17}.tsv</code> (verifying 28/28 <code>pk</code> and <code>sm</code>
+   SHA-256 digests against the manifest) and verifies each signature with
+   unmodified C and with a temporary copy that switches in each printed
+   Section 4.5 formula individually or all four together:</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;">KAT sigs</th>
+<th style="text-align: right;">Unmodified C</th>
+<th style="text-align: right;">Switched-off control</th>
+<th style="text-align: right;">E1 printed</th>
+<th style="text-align: right;">E2 printed</th>
+<th style="text-align: right;">E3 printed</th>
+<th style="text-align: right;">E4 printed</th>
+<th style="text-align: right;">All 4 printed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>p324_3</code></td>
+<td style="text-align: right;">16</td>
+<td style="text-align: right;">16/16</td>
+<td style="text-align: right;">16/16</td>
+<td style="text-align: right;">0/16</td>
+<td style="text-align: right;">0/16</td>
+<td style="text-align: right;">0/16</td>
+<td style="text-align: right;">0/16</td>
+<td style="text-align: right;">0/16</td>
+</tr>
+<tr>
+<td><code>p500_27</code></td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">8/8</td>
+<td style="text-align: right;">8/8</td>
+<td style="text-align: right;">0/8</td>
+<td style="text-align: right;">0/8</td>
+<td style="text-align: right;">0/8</td>
+<td style="text-align: right;">0/8</td>
+<td style="text-align: right;">0/8</td>
+</tr>
+<tr>
+<td><code>p664_17</code></td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">4/4</td>
+<td style="text-align: right;">4/4</td>
+<td style="text-align: right;">0/4</td>
+<td style="text-align: right;">0/4</td>
+<td style="text-align: right;">0/4</td>
+<td style="text-align: right;">0/4</td>
+<td style="text-align: right;">0/4</td>
+</tr>
+</tbody>
+</table></div>
+<p>In addition, the reporter tested 100 KAT signatures per level (300/300 accepted
+unmodified and 0/100 under each printed erratum) and built a standalone
+specification-transcribed Python verifier that accepted 0/300 as printed and
+300/300 with the four corrections applied.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design: a normative specification/code mismatch that breaks
+interoperability for 100% of honest signatures across all three parameter sets,
+matching the class and precedent of <a href="SQIsign-9.html">SQIsign-9</a> (Low / Confirmed
+/ Design).</p>
+<ul>
+<li>All four errata fail closed; no false acceptance, forgery, or key-recovery
+  consequence occurs, and the submitted C implementations and KATs already
+  implement the corrected formulas.</li>
+<li>The KeyGen and Sign call sites of <code>DimTwoKaniIsogeny</code> were verified by
+  specification reading rather than a text-transcribed signer.</li>
+</ul>
+<p><strong>Remediation (Local):</strong> in the specification, (1) swap $t_2$ and $n_2$ (define
+$t_2 \leftarrow i \cdot m_2$, $n_2 \leftarrow i \cdot s_2$) across all six
+cases of Alg. 4.118; (2) replace $G^2$ by $G^1$ in Alg. 4.119 lines 14–21;
+(3) move the <code>orders</code> decrement out of the <code>for m</code> loop in Alg. 4.131 line 35
+so every <code>orders[0..k]</code> is decremented once as in Alg. 4.132 line 23; and
+(4) return <code>ThetaToMontgomery(a', c')</code> as <code>E1</code> in Alg. 4.128 (or document the
+swapped factor order consistently across Alg. 4.128, 3.24, 3.21, and 4.150).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_18.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-18
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

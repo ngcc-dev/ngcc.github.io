@@ -16,97 +16,173 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-16</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Key generation and signing in all 18 Reference_Implementation directories, all 18 Optimized_Implementation directories, and Additional_Implementations/generic (sign.c:23,41); Additional_Implementations/AVX2 and GFNI wipe seed, T12, and skx with snova_secure_clear</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Residue witness: after crypto_sign_keypair and crypto_sign return, the dead stack holds the 48-byte secret keypair seed and the entire expanded_SK struct (sk_seed, T12, F12, and F21), from which fresh-message signatures can be generated; reading the residue requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; independent report of Reference_Implementation compact-key stack residue by Freeman Slaughter</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-16</code><br><small>source: <code>nist/SNOVA/reproduce_snova_16.py</code> · SHA-256 <code class="digest">b7028c2e<wbr>c4fc9845<wbr>2317649e<wbr>1d587d85<wbr>5e1aa642<wbr>0459e5dc<wbr>08c66490<wbr>f837cebd</code></small><br><small>37-directory sign.c check and clean-checkout Reference and Optimized SNOVA_I_K builds with driver-owned pthread stack scans, blind sk_seed recovery and fresh-message verification, plus prefill, AVX2-tree, and explicit_bzero controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Key generation and signing across all 73 directories in all five Round 3 trees — all 18 <code>Reference_Implementation</code> directories, all 18 <code>Optimized_Implementation</code> directories, and <code>Additional_Implementations/generic</code> (<code>sign.c:23,41</code>, <code>snova_ref.c:878-886</code>, <code>snova_opt_16.c:780-788</code>, <code>snova_opt_16_5.c:802-810</code>, <code>snova_opt_16_2.c:1040-1048</code>, <code>snova_opt_q_r.c:779-787</code>, <code>snova_opt_q_s.c:835-843</code>, <code>symmetric.c:89-95</code>, <code>symmetric_ref.c:45-50</code>), plus all 36 <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> directories (<code>src/snova_core/snova_rect_sign.h:298-306,469</code>, <code>src/snova_core/snova_rect.h:655-685</code>, <code>src/third_party/keccak_legacy/keccak.c:59-99</code>); upstream <code>SNOVA</code> <code>main</code> (<code>bad3360841</code>) clears the signing stack with <code>clear_stack_sign()</code> and removed the AVX2/GFNI <code>rct</code> core, while the frozen Round 3 submission remains affected</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Residue witness: after <code>crypto_sign_keypair</code> and <code>crypto_sign</code> return, the dead stack in <code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, and <code>generic</code> holds the 48-byte keypair seed and <code>expanded_SK</code> (<code>sk_seed</code>, <code>T12</code>, <code>F12</code>, <code>F21</code>), and across all five trees — including <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> (which wipe raw <code>seed</code>, <code>T12</code>, <code>F12</code>, <code>vinegar_in_byte</code>, and <code>skx</code>) — <code>crypto_sign</code> leaves the unwiped 200-byte SHAKE256 vinegar sponge state <code>v_instance</code> that absorbed <code>sk_seed</code> in a single rate-136 block; inverting <code>Keccak-f[1600]</code> four times recovers <code>sk_seed</code> verbatim and generates valid fresh-message signatures, though reading the dead stack requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; independent report of <code>Reference_Implementation</code> compact-key stack residue by Freeman Slaughter; five-tree SHAKE256 vinegar sponge residue extension (<code>AVX2</code>/<code>GFNI</code> coverage and remediation gap) by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-16</code><br><small>source: <code>nist/SNOVA/reproduce_snova_16.py</code> · SHA-256 <code class="digest">ca33e991<wbr>f3b69784<wbr>a7b06550<wbr>1b4a98e2<wbr>2ab03963<wbr>75083b39<wbr>7b9f1ecd<wbr>b4d27bee</code></small><br><small>73-directory five-tree source pin plus clean-checkout dead-stack residue witnesses across Reference, Optimized (unmodified and prior-wipe-only), AVX2, and GFNI confirming 200-byte SHAKE256 v_instance sponge retention, 4-round Keccak-f[1600]^-1 blind sk_seed recovery and fresh-message forgery, and full sponge-wipe controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="snova-16-low-reference-and-optimized-implementations-leave-secret-seeds-and-expanded-keys-on-the-stack">SNOVA-16 — Low: Reference and optimized implementations leave secret seeds and expanded keys on the stack</h1>
+<h1 id="snova-16-low-all-five-trees-leave-secret-seeds-expanded-keys-or-the-shake256-vinegar-sponge-state-on-the-stack">SNOVA-16 — Low: All five trees leave secret seeds, expanded keys, or the SHAKE256 vinegar sponge state on the stack</h1>
 <p>Freeman Slaughter independently reported the <code>Reference_Implementation</code>
 <code>expanded_SK</code> compact-key stack residue (<code>snova_ref.c:765-770</code>, where dummy
 <code>sk_expand</code> copies all 96 bytes of <code>sk</code> into the head of <code>skx_d</code>) on 11 December
-2026.</p>
+2026. Extended on 19 December 2026 following Bhabani Sankar Das's report that
+the unwiped SHAKE256 vinegar sponge context <code>v_instance</code> leaves a
+<code>sk_seed</code>-equivalent 200-byte Keccak state on the dead stack across all five
+trees — including <code>Additional_Implementations/AVX2</code> and <code>GFNI</code>, which the
+initial version of this report had recorded as already mitigated, and including
+<code>Optimized_Implementation</code> even after applying the initial non-sponge wipe list.</p>
 <h2 id="defect">Defect</h2>
-<p>All 18 <code>Reference_Implementation</code> directories, all 18 <code>Optimized_Implementation</code>
-directories, and <code>Additional_Implementations/generic</code> share a byte-identical
-NIST API wrapper
-(<code>sign.c:22-64</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L22</code>)):</p>
-<ul>
-<li><code>crypto_sign_keypair</code> allocates <code>uint8_t seed[48]</code> on the stack
-  (<code>sign.c:23</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L23</code>)),
-  fills it via <code>randombytes</code>, passes it to <code>SNOVA_NAMESPACE(genkeys)</code>, and
-  returns without wiping <code>seed</code>.</li>
-<li><code>crypto_sign</code> allocates <code>expanded_SK skx_d</code> on the stack
-  (<code>sign.c:41</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L41</code>);
-  <code>154,752..636,096</code> bytes across the 18 <code>Optimized_Implementation</code> sets and
-  <code>181,536..682,296</code> bytes across the 18 <code>Reference_Implementation</code> sets),
-  expands or copies the secret key via <code>SNOVA_NAMESPACE(sk_expand)</code> (in
-  <code>snova_ref.c:765-770</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L765</code>),
-  dummy <code>sk_expand</code> copies the entire 96-byte compact <code>sk</code> contiguously into the
-  start of <code>skx_d</code>), signs, and returns without wiping <code>skx_d</code>.</li>
-<li>Inside the underlying key-generation and signing functions, stack-allocated
-  secret trapdoor and vinegar buffers — <code>T12</code> and <code>F12</code>/<code>F21</code> in
-  <code>snova_ref.c:674,783</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L674</code>),
-  <code>snova_opt_16.c:531,636</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/snova_opt_16.c#L531</code>),
-  and
-  <code>snova_opt_16_5.c:531,636</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_V_K/snova_opt_16_5.c#L531</code>),
-  together with <code>vinegar_in_byte</code> (<code>snova_ref.c:877</code>, <code>snova_opt_16.c:779</code>,
-  <code>snova_opt_16_5.c:801</code>) and <code>T12coef</code>/<code>sk_data</code> in <code>expand_T12</code> — are likewise
-  never cleared before return.</li>
-</ul>
-<p>By contrast, <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> define an explicit
-compiler-barrier zeroization helper <code>snova_secure_clear</code> (<code>SNOVA_CLEAR_OBJ</code>) in
-<code>secure_clear.h:10-33</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/secure_clear.h#L10</code>)
-and call it to wipe <code>seed</code> in <code>snova_crypto_sign_keypair</code>
-(<code>snova_rect_api.h:11</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L11</code>)),
-<code>T12coef</code> and <code>sk_data</code> in <code>expand_T12</code>
-(<code>snova_rect.h:683-684</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L683</code>)),
-<code>T12</code> and <code>F12</code> in <code>rct_genkeys</code>
-(<code>snova_rect_keygen.h:374-375</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_keygen.h#L374</code>)),
-and <code>skx</code> plus signing intermediates in <code>rct_sign</code> / <code>rct_sign_expanded</code>
-(<code>snova_rect_sign.h:495-516,532</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_sign.h#L495</code>)).</p>
+<p>Two overlapping zeroization omissions leave key-equivalent material on the dead
+stack across all 73 directories in the frozen Round 3 archive:</p>
+<ol>
+<li>
+<p><strong>Unwiped seeds, <code>expanded_SK</code>, and signing intermediates (<code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, <code>Additional_Implementations/generic</code> — 37 directories):</strong>
+   All 18 <code>Reference_Implementation</code> directories, all 18
+   <code>Optimized_Implementation</code> directories, and
+   <code>Additional_Implementations/generic</code> share a byte-identical NIST API wrapper
+   (<code>sign.c:22-64</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L22</code>)):
+   - <code>crypto_sign_keypair</code> allocates <code>uint8_t seed[48]</code> on the stack
+     (<code>sign.c:23</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L23</code>)),
+     fills it via <code>randombytes</code>, passes it to <code>SNOVA_NAMESPACE(genkeys)</code>, and
+     returns without wiping <code>seed</code>.
+   - <code>crypto_sign</code> allocates <code>expanded_SK skx_d</code> on the stack
+     (<code>sign.c:41</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L41</code>);
+     <code>154,752..636,096</code> bytes across the 18 <code>Optimized_Implementation</code> sets and
+     <code>181,536..682,296</code> bytes across the 18 <code>Reference_Implementation</code> sets),
+     expands or copies the secret key via <code>SNOVA_NAMESPACE(sk_expand)</code> (in
+     <code>snova_ref.c:765-770</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L765</code>),
+     dummy <code>sk_expand</code> copies the entire 96-byte compact <code>sk</code> contiguously into
+     the start of <code>skx_d</code>), signs, and returns without wiping <code>skx_d</code>.
+   - Inside the underlying key-generation and signing functions, stack-allocated
+     secret trapdoor and vinegar buffers — <code>T12</code> and <code>F12</code>/<code>F21</code> in
+     <code>snova_ref.c:674,783</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L674</code>),
+     <code>snova_opt_16.c:531,636</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/snova_opt_16.c#L531</code>),
+     and
+     <code>snova_opt_16_5.c:531,636</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_V_K/snova_opt_16_5.c#L531</code>),
+     together with <code>vinegar_in_byte</code> (<code>snova_ref.c:877</code>, <code>snova_opt_16.c:779</code>,
+     <code>snova_opt_16_5.c:801</code>) and <code>T12coef</code>/<code>sk_data</code> in <code>expand_T12</code> — are
+     likewise never cleared before return.</p>
+</li>
+<li>
+<p><strong>Unwiped SHAKE256 vinegar sponge state across all five trees (all 73 directories, including <code>Additional_Implementations/AVX2</code> and <code>GFNI</code>):</strong>
+   <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> define an explicit
+   compiler-barrier zeroization helper <code>snova_secure_clear</code> (<code>SNOVA_CLEAR_OBJ</code>)
+   in
+   <code>secure_clear.h:10-33</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/secure_clear.h#L10</code>)
+   and call it on <code>seed</code> in <code>snova_crypto_sign_keypair</code>
+   (<code>snova_rect_api.h:11</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L11</code>)),
+   <code>T12coef</code> and <code>sk_data</code> in <code>expand_T12</code>
+   (<code>snova_rect.h:683-684</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L683</code>)),
+   <code>T12</code> and <code>F12</code> in <code>rct_genkeys</code>
+   (<code>snova_rect_keygen.h:374-375</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_keygen.h#L374</code>)),
+   and <code>vinegar_in_byte</code>, <code>skx</code>, and signing arrays in <code>rct_sign</code> /
+   <code>rct_sign_expanded</code>
+   (<code>snova_rect_sign.h:469,495-516,532</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_sign.h#L469</code>)).
+   However, <code>rct_sign_expanded</code> never clears the stack-local <code>keccak_ctx v_instance</code>
+   (<code>snova_rect_sign.h:298-306,469</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_sign.h#L298</code>)):
+   <code>c
+   uint8_t vinegar_in_byte[NUM_GEN_SEC_BYTES];
+   keccak_ctx v_instance;
+   shake_init(&amp;v_instance, 256);
+   shake_absorb(&amp;v_instance, seed + SEED_LENGTH_PUBLIC, SEED_LENGTH_PRIVATE);
+   shake_absorb(&amp;v_instance, digest, BYTES_DIGEST);
+   shake_absorb(&amp;v_instance, salt, BYTES_SALT);
+   shake_absorb(&amp;v_instance, &amp;num_sign, 1);
+   shake_finalize(&amp;v_instance);
+   shake_squeeze(&amp;v_instance, vinegar_in_byte, NUM_GEN_SEC_BYTES);
+   ...
+   SNOVA_CLEAR_OBJ(vinegar_in_byte); /* v_instance is never cleared */</code>
+   Similarly, <code>expand_T12</code> in
+   <code>snova_rect.h:655-685</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L655</code>)
+   clears <code>T12coef</code> and <code>sk_data</code> without clearing <code>keccak_ctx state</code>, and the
+   vendored SHAKE implementation in
+   <code>keccak.c:59-99</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/third_party/keccak_legacy/keccak.c#L59</code>)
+   performs no zeroization. The same unwiped <code>shake_t v_instance</code> appears in
+   <code>snova_ref.c:878-886</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L878</code>),
+   <code>snova_opt_16.c:780-788</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/snova_opt_16.c#L780</code>),
+   <code>snova_opt_16_5.c:802-810</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_V_K/snova_opt_16_5.c#L802</code>),
+   <code>snova_opt_16_2.c:1040-1048</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_16_2.c#L1040</code>),
+   <code>snova_opt_q_r.c:779-787</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_r.c#L779</code>),
+   and
+   <code>snova_opt_q_s.c:835-843</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_s.c#L835</code>),
+   while <code>shake_release</code> is a no-op <code>(void)instance;</code> and one-shot <code>shake256</code>
+   leaves <code>shake_t instance</code> unwiped in
+   <code>symmetric.c:86-95</code> (<code>SNOVA/submission/SNOVA_Round3/Optimized_Implementation/SNOVA_I_K/symmetric.c#L86</code>)
+   and
+   <code>symmetric_ref.c:42-50</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/symmetric_ref.c#L42</code>).</p>
+</li>
+</ol>
+<p>Because the absorbed vinegar input is <code>32 + 64 + 16 + 1 = 113</code> bytes —
+   strictly less than SHAKE256's 136-byte rate — the sponge performs zero
+   absorption permutations before <code>shake_finalize</code>, so the final 200-byte state
+   after squeezing <code>NUM_GEN_SEC_BYTES</code> bytes (<code>464</code> bytes = <code>4</code> blocks on
+   <code>SNOVA_I_K</code>) is <code>Keccak-f[1600]^4(pad(sk_seed || digest || salt || num_sign) || 0^64)</code>.
+   Because <code>Keccak-f[1600]</code> is an efficiently invertible bijection, the unwiped
+   200-byte sponge state is directly equivalent to <code>sk_seed</code>.</p>
 <h2 id="evidence">Evidence</h2>
-<p>The reproducer verifies that all 36 <code>Reference_Implementation</code> and
-<code>Optimized_Implementation</code> directories plus <code>Additional_Implementations/generic</code>
-share the identical <code>sign.c</code>, compiles unmodified <code>Reference_Implementation/SNOVA_I_K</code>
-and <code>Optimized_Implementation/SNOVA_I_K</code> at <code>-O3</code>, executes
-<code>crypto_sign_keypair</code> and <code>crypto_sign</code> on driver-allocated <code>0xA5</code>-prefilled
-<code>pthread</code> stacks, zeroes the caller's <code>sk</code> buffer immediately after each call,
-and inspects the dead thread stacks:</p>
+<p>The reproducer verifies pinned SHA-256 digests and unwiped source sites across
+all 73 directories in all five Round 3 trees, compiles unmodified
+<code>Reference_Implementation/SNOVA_I_K</code>, <code>Optimized_Implementation/SNOVA_I_K</code>,
+<code>Additional_Implementations/AVX2/SNOVA_I_K</code>, and (on GFNI-capable hosts)
+<code>Additional_Implementations/GFNI/SNOVA_I_K</code> at <code>-O3</code> together with three
+remediation/control builds, executes <code>crypto_sign_keypair</code> and <code>crypto_sign</code> on
+driver-owned <code>0xA5</code>-prefilled <code>pthread</code> stacks, zeroes the caller's <code>sk</code>
+immediately after each call, and inspects the dead thread stacks:</p>
 <ul>
 <li><strong>Unmodified <code>Reference_Implementation/SNOVA_I_K</code> and
-  <code>Optimized_Implementation/SNOVA_I_K</code>:</strong> the 32-byte secret <code>sk_seed</code> (and full
-  48-byte <code>seed</code>) and the expanded secret trapdoor matrix <code>T12</code> (<code>1,392</code>
-  <code>GF(16)</code> elements in <code>Reference</code>, <code>1,392</code> <code>uint16_t</code> expanded elements in
-  <code>Optimized</code>, plus <code>F12</code> and <code>F21</code>) remain verbatim in the dead stack frames
-  after both <code>crypto_sign_keypair</code> and <code>crypto_sign</code>.</li>
-<li><strong>Key reconstruction and fresh-message signing:</strong> reassembling a 96-byte
-  secret key <code>pk[0..16) || recovered_sk_seed || SHAKE256(pk)</code> from the dead
-  stack and the public key alone produces fresh-message signatures accepted
-  (<code>0</code>) by unmodified <code>crypto_sign_open</code>.</li>
-<li><strong>Controls:</strong> scanning the <code>0xA5</code>-prefilled stack before the calls finds <code>0</code>
-  matches; unmodified <code>Additional_Implementations/AVX2/SNOVA_I_K</code> leaves <code>0</code>
-  copies of <code>sk_seed</code> in the dead <code>crypto_sign_keypair</code> and <code>crypto_sign</code> stacks
-  thanks to <code>SNOVA_CLEAR_OBJ(seed)</code> and <code>SNOVA_CLEAR_OBJ(skx)</code>; and a temporary
-  <code>Optimized_Implementation/SNOVA_I_K</code> copy adding <code>snova_secure_clear</code> wipes on
-  <code>seed</code>, <code>skx_d</code>, <code>T12</code>, <code>T12coef</code>, <code>sk_data</code>, <code>F12</code>, and <code>vinegar_in_byte</code>
-  reduces all secret residue matches to <code>0</code>.</li>
+  <code>Optimized_Implementation/SNOVA_I_K</code>:</strong> the 32-byte secret <code>sk_seed</code> (and
+  full 48-byte <code>seed</code>), expanded trapdoor <code>T12</code> (<code>1,392</code> <code>GF(16)</code> elements in
+  <code>Reference</code>, <code>1,392</code> <code>uint16_t</code> expanded elements in <code>Optimized</code>), and the
+  exact 200-byte SHAKE256 vinegar sponge state (and its 64-byte capacity) all
+  remain verbatim on the dead stack. Reassembling <code>sk</code> from either the
+  <code>pk_seed</code>/<code>pk_hash</code> flanks or by inverting <code>Keccak-f[1600]</code> four times on the
+  dead-stack <code>v_instance</code> produces fresh-message signatures accepted (<code>0</code>) by
+  unmodified <code>crypto_sign_open</code>.</li>
+<li><strong>Unmodified <code>Additional_Implementations/AVX2/SNOVA_I_K</code> and
+  <code>Additional_Implementations/GFNI/SNOVA_I_K</code>:</strong> raw <code>seed</code>, <code>sk_seed</code>, and
+  <code>T12</code> leave <code>0</code> matches (<code>SNOVA_CLEAR_OBJ</code> wipes them), <strong>yet</strong> the full
+  200-byte <code>v_instance</code> Keccak state and its 64-byte capacity remain verbatim
+  (<code>1</code> match each) on the dead <code>crypto_sign</code> stack. Scanning the dead stack
+  blindly using only public <code>keccak_ctx</code> metadata (<code>pos = 56</code>, <code>rate = 136</code>,
+  <code>delim = 0x1F</code>, <code>squeezing = 1</code>), applying <code>Keccak-f[1600]^{-1}</code> four times,
+  validating the public digest, salt, padding (<code>0x1F .. 0x80</code>), and zero
+  capacity, and extracting <code>st_0[0..32)</code> recovers <code>sk_seed</code> verbatim and signs
+  a fresh message accepted (<code>0</code>) by unmodified <code>crypto_sign_open</code> in both
+  <code>AVX2</code> and <code>GFNI</code>.</li>
+<li><strong>Remediation-gap witness (<code>opt_wipes_added</code>):</strong> an <code>Optimized_Implementation</code>
+  copy patched with only the initial SNOVA-16 non-sponge wipes (<code>seed</code>,
+  <code>skx_d</code>, <code>T12</code>, <code>T12coef</code>, <code>sk_data</code>, <code>F12</code>, <code>vinegar_in_byte</code>) reduces raw
+  <code>sk_seed</code> and <code>T12</code> matches to <code>0</code>, yet still leaves the 200-byte vinegar
+  sponge state (<code>1</code> match), from which <code>Keccak-f[1600]^{-1}</code> still recovers
+  <code>sk_seed</code> and produces accepted fresh-message signatures.</li>
+<li><strong>Controls:</strong> scanning the <code>0xA5</code>-prefilled stacks before calls finds <code>0</code>
+  matches for <code>sk_seed</code>, <code>T12</code>, and sponge capacity; adding
+  <code>SNOVA_CLEAR_OBJ(v_instance)</code> (<code>snova_rect_sign.h:469</code>) and
+  <code>SNOVA_CLEAR_OBJ(state)</code> (<code>snova_rect.h:685</code>) to <code>AVX2</code>, and adding wipes of
+  <code>v_instance</code> and <code>shake256</code>'s <code>instance</code> to <code>Optimized</code>, reduces all raw and
+  sponge residue matches to <code>0</code> (<code>blind_sponge_recovered = 0</code>) while preserving
+  byte-identical public keys and signatures.</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Confirmed / Implementation: an Asymmetric zeroization omission across the
-reference, optimized, and generic trees (already mitigated in the <code>AVX2</code> and
-<code>GFNI</code> trees), matching <a href="QR-UOV-5.html">QR-UOV-5</a> and
-<a href="SQIsign-8.html">SQIsign-8</a>.</p>
+<p>Low / Confirmed / Implementation: key-equivalent stack residue left after
+returning from the NIST signing API across all five Round 3 trees, matching
+<a href="FAEST-8.html">FAEST-8</a>, <a href="SDitH-10.html">SDitH-10</a>,
+<a href="QR-UOV-5.html">QR-UOV-5</a>, and <a href="SQIsign-8.html">SQIsign-8</a>.</p>
 <ul>
 <li>Reading the dead stack requires a separate in-process memory-disclosure bug or
   uninitialized stack-reuse path, which is not shown.</li>
-<li>In <code>sign.c</code>, <code>skx_d</code> sits at a fixed offset in <code>crypto_sign</code>'s stack frame
-  with <code>pk_seed</code> (<code>pk[0..16)</code>) and <code>pk_hash</code> (<code>SHAKE256(pk)</code>) immediately
-  flanking <code>sk_seed</code> (<code>snova.h:200-204</code>), so <code>sk_seed</code> is directly identifiable
-  from <code>pk</code> alone even without prior knowledge of <code>sk</code>.</li>
+<li><strong>Upstream status:</strong> upstream <code>SNOVA</code> <code>main</code> (<code>bad3360841</code>, 13 December 2026)
+  clears the optimized signing stack frame via <code>clear_stack_sign()</code> (budgeting
+  <code>2 * sizeof(shake_t)</code>) and removed the Round 3 AVX2/GFNI <code>rct</code> core (archived
+  at <code>9b3455c58f</code>). The frozen NIST On-Ramp Round 3 submission archive remains
+  affected across all five trees.</li>
 </ul>
-<p>Port <code>secure_clear.h</code> (<code>snova_secure_clear</code>) from <code>Additional_Implementations/AVX2</code>
-into <code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, and
-<code>Additional_Implementations/generic</code>, and clear <code>seed</code>, <code>skx_d</code>, <code>T12</code>,
-<code>T12coef</code>, <code>sk_data</code>, <code>F12</code>, <code>F21</code>, <code>vinegar_in_byte</code>, <code>gauss</code>, and <code>solution</code>
-on all return paths.</p>
+<p>In <code>Additional_Implementations/AVX2</code> and <code>GFNI</code>, call
+<code>SNOVA_CLEAR_OBJ(v_instance)</code> alongside <code>SNOVA_CLEAR_OBJ(vinegar_in_byte)</code>
+(<code>snova_rect_sign.h:469</code>, on all exit paths) and <code>SNOVA_CLEAR_OBJ(state)</code> in
+<code>expand_T12</code> (<code>snova_rect.h:685</code>), or zeroize inside <code>keccak.c</code>. In
+<code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, and
+<code>Additional_Implementations/generic</code>, port <code>snova_secure_clear</code> and wipe
+<code>seed</code>, <code>skx_d</code>, <code>T12</code>, <code>T12coef</code>, <code>sk_data</code>, <code>F12</code>, <code>F21</code>, <code>vinegar_in_byte</code>,
+<code>v_instance</code>, <code>shake256</code>'s <code>instance</code>, <code>gauss</code>, and <code>solution</code> on all return
+paths (or adopt upstream <code>main</code>'s whole-frame <code>clear_stack_sign()</code> wipe).</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SNOVA/reproduce_snova_16.py
 </code></pre>
