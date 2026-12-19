@@ -173,12 +173,13 @@ The wrapper fetches Wang's hash-pinned toy script and checks two scaled-key lift
 Severity: Critical
 Status: Confirmed
 Layer: Implementation
-Affected: QCTM128, QCTM256 and QCTM512 optimized implementations; the reference implementation is not affected
+Affected: QCTM128, QCTM256 and QCTM512 optimized implementations; the reference implementation is not affected by the key-recovery attack (see the 2026-12-19 scope addendum for the shared omission of the H eᵀ = C and trailing-bit checks)
 Discovery: Moderate
 Exploitation: About n decapsulation queries on C* + H_j, or about 2n when a second pass is needed, recover the encapsulated error and the challenge key on all three optimized sets; the private key is not recovered
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-06
 Original source: [GitHub issue #113](https://github.com/ngcc-dev/ngcc-harness/issues/113)
+Follow-up source: [2026-12-18 scope addendum on GitHub issue #113](https://github.com/ngcc-dev/ngcc-harness/issues/113#issuecomment-7841016346)
 
 Decode returns ⊥ unless it finds an error of weight w (Algorithm 7, physical p. 13), and Decaps then returns H(0, s, C) (Algorithm 11 and §6.4, physical pp. 14 and 20). The optimized `goppa_decode` first finds the locator's roots with `roots_berl` (`decode.c:804–810`), which runs its Euclidean splitting in place on the locator (`roots.c:511–523`). If that does not give exactly w roots, the decoder scans the support with the overwritten polynomial (`decode.c:811–826`); only the environment variable `QCTM_LOCATE_BERL` turns this off (`:807`). When the overwritten polynomial is zero, positions 0, …, w−1 are recorded and the "too many roots" exit leaves with count w, which `cleanup` accepts (`:818–823, 847`). `decrypt_nied` checks only that count (`kem.c:773`), so decapsulation returns SHAKE256(0x01 ‖ {0,…,w−1} ‖ C) (`kem.c:901–909`), which anyone can compute.
 
@@ -186,7 +187,9 @@ For a challenge C* = H e*ᵀ and a public column H_j, C* + H_j has weight w−1 
 
 The reference decoder scans the intact locator with a per-root check and rejects the same queries, as does the optimized decoder with `QCTM_LOCATE_BERL=1`. The harness builds only the reference tree.
 
-Fix: Treat any Berlekamp root count other than w as a decoding failure, and accept a decoded e only if H eᵀ = C.
+Extended on 2026-12-19: the reference `decrypt_nied` (`kem.c:448–552`), the optimized `decrypt_nied` and Algorithm 7 (physical p. 13) all omit the `H eᵀ = C` re-check and ignore unused trailing bits in the last ciphertext byte. Because row `u − 1` of `H` is the all-ones parity row (`goppa.c:2123`), flipping syndrome bit `u − 1` changes only the constant term `R[0]` of the definition syndrome by 1 (`kem.c:152–158`). Since `σ(z)(R(z) + 1) ≡ ω(z) + σ(z) (mod g(z))` has degree `w = target` and `twisted_euclidean` stops at degree `≤ target` (`decode.c:249`), both the locator `σ` and the Forney evaluations `r_cur(α_j) = ω(α_j)` stay unchanged. On reference QCTM128, optimized QCTM128 and optimized QCTM128 with `QCTM_LOCATE_BERL=1`, flipping last-byte bit 0 (syndrome bit `u − 1`), any of bits 1–7 (unused padding; `u = 5,113 ≡ 1 mod 8`) or all eight bits (`0xff`) of an honest ciphertext decodes to the original `e` on the `b = 1` branch and returns `K′ = SHAKE256(1 ‖ e ‖ C′) ≠ K`, while flipping byte 0 bit 0 or syndrome bit `u − 2` takes the implicit-rejection branch (`b = 0`). By `u = m(t − 1) + 1`, QCTM128 (`u = 5,113`) and QCTM256 (`u = 9,217`) have `u ≡ 1 (mod 8)` (7 unused padding bits, 255 accepted last-byte variants), whereas QCTM512 (`u = 18,109`, 2,264 bytes) has `u ≡ 5 (mod 8)` (3 unused bits, bits 5–7, plus parity bit 4: 15 accepted last-byte variants). Because `C′` enters `SHAKE256(1 ‖ e ‖ C′)`, every variant produces a distinct key; no IND-CCA2 break or key recovery follows in the reference tree.
+
+Fix: Treat any Berlekamp root count other than w as a decoding failure, and in both the optimized and reference trees reject nonzero trailing padding bits and accept a decoded e only if H eᵀ = C.
 
 ### Reproducing
 

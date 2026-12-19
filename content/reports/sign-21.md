@@ -14,7 +14,7 @@ Exploitation: One signature; about 2^248.2, 2^375.6, or 2^503.2 TCCR evaluations
 Credit: Zhenyu Xiong and Mingsheng Wang, with GLM-5.3 assistance
 Date: 2026-10-01
 Original source: [Xiong and Wang's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PH6Q6UHS7YJAN3RHER7YWUNXOHOZYIFF/)
-Follow-up source: [ReSolveD-α team's acknowledgment](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/WI3PDQ3FGAT6H7TSKV4STFL5X6WCZEQF/), [initial confirmation](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GEDCFLSHBQTVSIW5K7ACXWGY7GKOXASI/), and [gate-count response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/LENFP6BEMJ3FLXKLKGXM4GGTCAC4IAKU/); [Xiong and Wang's reply](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PIHDF2YFZDOURZJXDI5USKT6KPGTAFC2/)
+Follow-up source: [ReSolveD-α team's acknowledgment](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/WI3PDQ3FGAT6H7TSKV4STFL5X6WCZEQF/), [initial confirmation](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GEDCFLSHBQTVSIW5K7ACXWGY7GKOXASI/), [gate-count response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/LENFP6BEMJ3FLXKLKGXM4GGTCAC4IAKU/), and [v1.1 notice](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/Q76DX4P2EIWC4TH3A5W7NKJ2LKRWYCWL/); [Xiong and Wang's reply](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PIHDF2YFZDOURZJXDI5USKT6KPGTAFC2/)
 
 `BAVC.Commit` expands every internal node of one signature with the same TCCR parameters `(s, iv)`. The reference code passes no node position to `tccr_hash` (`bavc.c:50–69`, `tccr.c:13–51`); the optimized AES and Rijndael paths likewise compute the node position but do not pass it into TCCR (`prgs.hpp:494–516`; the generic fallback is at 521–540). The output-block byte inside TCCR is not a tree-node tweak. A signature reveals `T` sibling nodes, each a public function of a different hidden parent under this one TCCR instance.
 
@@ -46,7 +46,7 @@ MPC-in-the-head signatures are discussed in [Bui et al., ePrint
 
 ### Proposed fixes
 
-The [original post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PH6Q6UHS7YJAN3RHER7YWUNXOHOZYIFF/) proposes adding a node-index/instance tweak to TCCR and the leaf PRG, or increasing `lambda` by `ceil(log2(T_open)) + 1` bits and removing the single-target claim. The [team response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GEDCFLSHBQTVSIW5K7ACXWGY7GKOXASI/) proposes node-index tweaks as in FAEST v2. This section records those proposals without evaluating them.
+The [original post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PH6Q6UHS7YJAN3RHER7YWUNXOHOZYIFF/) proposes adding a node-index/instance tweak to TCCR and the leaf PRG, or increasing `lambda` by `ceil(log2(T_open)) + 1` bits and removing the single-target claim. The [team response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GEDCFLSHBQTVSIW5K7ACXWGY7GKOXASI/) proposes node-index tweaks as in FAEST v2. In a [2026-12-17 notice](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/Q76DX4P2EIWC4TH3A5W7NKJ2LKRWYCWL/), the team announced Version 1.1 of its specification and code at [resolved.pqcrypto.team](https://resolved.pqcrypto.team/index.html) (no changelog against the submission). Neither the earlier proposals nor Version 1.1 was evaluated here; this entry concerns the Round 1 archive.
 
 ### Reproducing
 
@@ -67,7 +67,7 @@ Exploitation: One signature; about 2^250.87, 2^378.27, or 2^505.83 leaf-PRG eval
 Credit: Zhenyu Xiong and Mingsheng Wang, with GLM-5.3 assistance
 Date: 2026-10-01
 Original source: [Xiong and Wang's original PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PH6Q6UHS7YJAN3RHER7YWUNXOHOZYIFF/)
-Follow-up source: [Xiong and Wang's clarification](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/TU4TWGKTQ46F5HCMMRX25XMKVQG7JPEX/)
+Follow-up source: [Xiong and Wang's clarification](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/TU4TWGKTQ46F5HCMMRX25XMKVQG7JPEX/); [ReSolveD-α team's v1.1 notice](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/Q76DX4P2EIWC4TH3A5W7NKJ2LKRWYCWL/)
 
 The specified `LeafHash(x,iv)` uses the fixed tweak `0^8` (§4.4.7), while
 `BAVC.Open` publishes one hidden-leaf commitment per instance (§4.4.2,
@@ -117,7 +117,11 @@ signatures.
 
 The [original post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PH6Q6UHS7YJAN3RHER7YWUNXOHOZYIFF/)
 proposes assigning every leaf-PRG invocation a node/instance tweak, as in
-FAEST v2. This section records the proposal without evaluating it.
+FAEST v2. In a [2026-12-17 notice](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/Q76DX4P2EIWC4TH3A5W7NKJ2LKRWYCWL/),
+the team announced Version 1.1 of its specification and code at
+[resolved.pqcrypto.team](https://resolved.pqcrypto.team/index.html) (no
+changelog against the submission). Neither the proposal nor Version 1.1 was
+evaluated here; this entry concerns the Round 1 archive.
 
 ### Reproducing
 
@@ -288,7 +292,7 @@ Exploitation: While another thread of the process signs or verifies, signatures 
 Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; signing and key-generation failures by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-07
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PGW6YUTY4M6RFM2T3VONKVA7EFZ6NFS5/)
-Follow-up source: [GitHub issue #144](https://github.com/ngcc-dev/ngcc-harness/issues/144); [ReSolveD-alpha team's 2026-12-15 reply](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/R65JQAK4MCYTWCE2NEBPXUPWIICGZATU/)
+Follow-up source: [GitHub issue #144](https://github.com/ngcc-dev/ngcc-harness/issues/144); [ReSolveD-alpha team's 2026-12-15 reply](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/R65JQAK4MCYTWCE2NEBPXUPWIICGZATU/); [ReSolveD-alpha team's v1.1 notice](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/Q76DX4P2EIWC4TH3A5W7NKJ2LKRWYCWL/)
 
 `enc()` keeps the last expanded AES-192, AES-256 or Rijndael-256 key schedule and its key in four function-static variables and expands a new schedule only when the key differs (`enc.c:559–583`). The PRG and TCCR calls of the BAVC tree, the leaf commitments and the VOLE expansion go through it (`prg.c:42,47`, `tccr.c:43`), and so does the noise sampling of the RSD one-way function (`rsd.c:42`), which key generation and signing both run (`SIG_AlgorithmInstance.c:58,91`). Nothing locks the cache, so between one call's check or expansion and its encryption another thread can install a different schedule. The 512-bit sets return through SHACAL-2 first (`enc.c:554–557`).
 
@@ -296,7 +300,7 @@ With the Makefile flags (GCC 15.2, `-O3 -march=native`, pseudo-XOF) and the ICCS
 
 The ICCS API does not promise thread safety, and the single-threaded security game is unaffected.
 
-In a [2026-12-15 reply](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/R65JQAK4MCYTWCE2NEBPXUPWIICGZATU/), the ReSolveD-alpha team confirms that the cache is not thread-safe and affects the ReSolveD-alpha-160, -256 and -384 reference implementations, and says that its next revision of the reference implementation removes the shared state, keeps the key-schedule reuse and adds concurrent verification to its regression tests, with no change to the specification or the signature format.
+In a [2026-12-15 reply](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/R65JQAK4MCYTWCE2NEBPXUPWIICGZATU/), the ReSolveD-alpha team confirms that the cache is not thread-safe and affects the ReSolveD-alpha-160, -256 and -384 reference implementations, and says that its next revision of the reference implementation removes the shared state, keeps the key-schedule reuse and adds concurrent verification to its regression tests, with no change to the specification or the signature format. On 2026-12-17, the team [announced Version 1.1](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/Q76DX4P2EIWC4TH3A5W7NKJ2LKRWYCWL/) of its specification and code at [resolved.pqcrypto.team](https://resolved.pqcrypto.team/index.html) (no changelog against the submission); the revision was not evaluated here, and this entry concerns the Round 1 archive.
 
 Fix: Keep the expanded key schedule in per-call storage and clear it after use.
 
