@@ -148,3 +148,31 @@ sh hash-11/reproduce_asm_padding.sh
 ```
 
 For each rate the witness regenerates KAT_2_12 from the reference (checked against `hash-11/kat.sha256`), from the unmodified assembly and from a copy with `inc rcx` inserted. It requires the mismatches to be exactly the 480 byte-aligned lengths and the patched copy to match. The rate-1024 assembly is the control. It needs an x86-64 host and takes about 20 seconds.
+
+## hash-11-7: The additional implementation byte-reverses each message, so it matches no reference digest and ignores byte 0 at lengths that are a multiple of 16 bytes
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: `CryptHash` in `Additional_Implementation/hash_garnet_universal.c` at Garnet-512 (rate 1024), Garnet-768 and its Garnet-1024 variant, in a build that skips `CryptHash_Garnet.h`; the reference and optimized implementations, the KATs and the additional engine called directly are not affected
+Discovery: Trivial
+Exploitation: Built with the header skipped, messages whose byte length is a multiple of 16 collide when they differ only in byte 0, and every message longer than 7 bits gets a digest that differs from the reference; the file does not compile against the submitted header as shipped
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; collision lengths and the Garnet-1024 variant by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #303](https://github.com/ngcc-dev/ngcc-harness/issues/303)
+
+The additional `CryptHash` pads the caller's buffer and then reverses its first `byte_len` bytes (`hash_garnet_universal.c:1334–1344`; `garnet_port_reverse_buffer` at `:1313–1322`). For a byte-aligned message, `byte_len` is one more than the message's byte count. The engine then reads the buffer forwards (`:1378`). The padding byte 0x80 is now byte 0, and message byte 0 sits at offset `byte_num`, just past the bytes the engine counts. When `byte_num` is a multiple of 16, the engine absorbs whole words up to `byte_num` and appends a separate 0x80 word (`:1222–1231`), so it never reads message byte 0. Otherwise it copies that byte in place of the padding byte (`:1228`).
+
+`CryptHash` (`:1327`) drops the `const` of `CryptHash_Garnet.h:37`, which GCC and Clang reject as conflicting types. Built with `-DCRYPTHASH_GARNET_H`, it was tested at byte lengths 1 to 300. Pairs of messages differing only in byte 0 collided at exactly the 18 multiples of 16, at all three digest sizes. Pairs differing in byte 1, and the reference on the byte-0 pairs, never collided. At 16 lengths from 0 to 10,000 bits, the additional `CryptHash` matched the reference only at 0, 1 and 7 bits for Garnet-512 and -768. For Garnet-1024 it matched at none, and there it also selects a different variant (`COUNTER_1024_W2048_DM`, `garnet_config.h:13`). The engine called as the submitters' `main.cpp` calls it, with the padded message in forward order, matched the reference at all 16 lengths at Garnet-512 and -768.
+
+The collision needs no work, but only a build that bypasses the submitted header has it.
+
+Fix: Remove the reversal, pad a copy instead of the caller's buffer, and declare `msg` `const` as in the header.
+
+### Reproducing
+
+```sh
+sh hash-11/reproduce_additional_reversal.sh
+```
+
+The script shows that the shipped file does not compile, then builds it with the header skipped, alongside the reference `CryptHash`. It compares their digests and those of the engine called directly, and tests byte-0 and byte-1 pairs at 1 to 300 bytes. It takes a few seconds.

@@ -165,3 +165,58 @@ NGCC_LONG=1 sh sign-03/reproduce_short_key.sh   # all 16 trees
 ```
 
 The witness builds the four f sets of both trees and CEDRUSC-160s with AddressSanitizer, checks a full-length sign and verify, and requires both over-reads. It takes about 50 seconds, or about three and a half minutes for all 16 trees.
+
+## sign-03-7: At n > 32 a failed hash allocation yields a valid signature that allows grafting forgeries
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: CEDRUS+C-384f, -384s, -512f and -512s, reference and optimized implementations by source; run at all four reference sets, forgery at 384f
+Discovery: Moderate
+Exploitation: A signature made while one fixed-size allocation inside the contest XOF fails in a layer D−2 subtree verifies, but the top-layer one-time key, which every signature uses, has signed a non-canonical root; from 8 such signatures anyone grafts signatures on new messages, 2^23.0 counter trials in our 384f run; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; grafting forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #305](https://github.com/ngcc-dev/ngcc-harness/issues/305)
+
+At n = 48 and 64 the tweakable hash and the secret-seed PRF call the contest `pseudoXOF` and discard its status (`thash_sm3_simple.c:24–31`, `hash_sm3.c:29–36`). `pseudoXOF` returns before writing when its input copy or output block cannot be allocated (`auxfunc.c:486–497`), the callers are `void`, and signing returns 0 (`sign.c:175`). A failed node hash in `treehashx1` leaves the right child as the parent (`utilsx1.c:90–93`). Off the signing leaf's path the stale value enters both the authentication path and the subtree root, so the signature verifies, but the next layer's one-time key signs a non-canonical root.
+
+In the witness, one failed WOTS-chain allocation at each of 8 leaves of the 384f layer-10 subtree gave 8 valid signatures. All were signed by the same top-layer WOTS+C key over roots that differ from the unfaulted one; 512f gave 4 of 4, and 384s and 512s 2 of 2. The digest always selects tree 0 (`hash_sm3.c:172`), so every ordinary signature carries that key's canonical one-time signature. The attacker extends each chain from its lowest disclosed value, as in the grafting fault attack on SPHINCS (Castelnovi, Martinelli and Prest, PQCrypto 2018). A fresh counter succeeds with probability 2^-84.7 to 2^-110.1 per trial with one faulted signature, and 2^-23.5 with eight. The attacker built its own lower hypertree under the victim's PK.seed and needed 2^23.0 counter trials to sign a message the victim never signed; the unmodified verifier accepted it. The grafted key keeps signing without further faults.
+
+Every failing allocation is a fixed-size buffer inside the contest helper. The attacker cannot cause the failure; memory pressure or a resource limit is needed. The optimized trees share the scalar tree hashing, and their 8-way chain and PRF hashes discard each lane's status (`thash_sm3_simplex8.c:82–87`, `hash_sm3x8.c:71`).
+
+Fix: Compute the n > 32 hashes with a non-allocating XOF over fixed stack buffers, or propagate the status through `thash`, `prf_addr`, `thashx8`, `prf_addrx8` and their callers so that signing aborts.
+
+### Reproducing
+
+```sh
+sh sign-03/reproduce_thash_alloc_graft.sh
+NGCC_LONG=1 sh sign-03/reproduce_thash_alloc_graft.sh
+```
+
+The witness checks all 16 trees, then builds the 384f reference with a `malloc` wrapper. It re-signs one message with the DRNG reset and one allocation failing at each of 8 layer-10 leaves, then grafts. It requires the attacker's own signature to fail before grafting, the grafted one to verify on the new message, and the same bytes to fail on the victim's message. About 50 seconds on 2 jobs; NGCC_LONG=1 adds 512f, 384s and 512s (about 3 minutes in all).
+
+## sign-03-8: Allocation failure in message hashing is ignored
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All eight CEDRUS+C parameter sets, reference and optimized implementations
+Discovery: Moderate
+Exploitation: Under memory pressure, signing returns success with a valid signature whose randomizer R is whatever the caller's buffer held, not PRF output; a long message makes signing fail instead, and no forgery follows
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #307](https://github.com/ngcc-dev/ngcc-harness/issues/307)
+
+`gen_message_random` allocates `2n + mlen` bytes and, if `malloc` fails, returns without writing R and without an error (`hash_sm3.c:46–50`). At n > 32 it also drops the status of the contest `pseudoXOF` (`:64`), which returns before writing when it cannot allocate (`auxfunc.c:486–497`). The signer passes the signature buffer as R (`sign.c:127`), and the verifier reads R back from it (`:217`). The digest helper checks its own allocation, and signing returns −1 (`hash_sm3.c:116–121`, `sign.c:132–133`), but it drops the `pseudoXOF` status at every n (`hash_sm3.c:132,152`).
+
+With only the randomizer's buffer failing, the 160f and 384f references returned 0 with R equal to a 0xCC or 0x00 prefill. Each signature verified and was rejected for another message; at 384f, failing only the randomizer's `pseudoXOF` copy did the same. Failing both message-sized buffers, as a long message would, made signing return −1. Failing the digest's `pseudoXOF` copy in each of the first 64 counter trials at 160f, and the first 2 at 384f, always gave valid signatures: the unwritten buffer failed the zero-bit test, so the search went on. The faulted signature is valid for the signer's own message and publishes the first n bytes of the caller's buffer as R; no forgery or key exposure follows.
+
+Fix: Give `gen_message_random` an `int` return, check the `pseudoXOF` status in it and in `hash_message`, and abort signing on failure.
+
+### Reproducing
+
+```sh
+sh sign-03/reproduce_randomizer_alloc.sh
+```
+
+The witness checks the silent return in all 16 trees. It then builds the 160f and 384f references with a `malloc` wrapper and fails, in turn, the randomizer's buffer, its `pseudoXOF` copy, both message-sized buffers and the digest's `pseudoXOF` copies; about 30 seconds.

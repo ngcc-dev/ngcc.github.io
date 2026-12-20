@@ -192,3 +192,31 @@ sh kem-04/reproduce_xof_alloc_failure.sh
 ```
 
 The witness checks the cited lines, builds the eight trees with the CMake flags, fails the first allocation of the chosen `pseudoXOF` call, and recovers the keys from `pk` and `ct` only. Unfaulted controls must not match. It takes about 60 seconds.
+
+## kem-04-8: A ciphertext computed from the public key makes decapsulation loop forever
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: BAG-Piglet-128, -256, -384 and -512; reference and optimized implementations (identical files)
+Discovery: Moderate
+Exploitation: Anyone holding the public key can send a ciphertext that keeps the decapsulating thread busy indefinitely; no disclosure or key recovery
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #295](https://github.com/ngcc-dev/ngcc-harness/issues/295)
+
+`ffi_elt_nth_root(o, e, n)` should return e^(2^−n). It sets `exp = n(m − 1) mod m` and squares once before its loop (`src/ffi/ffi_elt.c:59–66`), so for n = 0 it returns e² instead of e. `q_polynomial_left_div` passes the divisor's q-degree as n and loops while the remainder's degree is at least the divisor's (`src/common/q_polynomial.c:464–479`). With a divisor of q-degree 0, each step replaces the ratio y of the leading coefficients by y + y², which is zero only when y = 1. Because m is odd (47, 79, 103, 131), Tr(1) = 1 while Tr(y + y²) = 0. After the first step y can never equal 1, so the loop does not end.
+
+Decryption adds x·u to v (`src/scheme/bag_piglet.c:361–362`), so with u = 0 the decoder sees v alone, and g is expanded from the public seed (`:355–358`). Let A be the q-polynomial of q-degree k′ = k + ε that vanishes on g_0, …, g_{k′−1}. Set the error part and the first k′ positions of v to zero, and position i ≥ k′ to (c·A(g_i))^(2^(m−ε)). The interpolation in `gabidulin_code_decode_3` then ends with V1 of q-degree 0, and the first left division (`src/common/gabidulin.c:425`) never returns. The re-encryption check is never reached.
+
+In all eight trees, built from the unmodified sources, honest ciphertexts decapsulated correctly. The crafted ciphertext was still in that division, with a divisor of q-degree 0, after 20 seconds. A copy of `ffi_elt.c` that returns e for n = 0 made it return. Each such ciphertext ties up one thread; nothing is corrupted or disclosed.
+
+Fix: Return e when `exp` is 0, and stop the division with an error when the remainder's degree does not fall.
+
+### Reproducing
+
+```sh
+sh kem-04/reproduce_nth_root_hang.sh
+```
+
+The script checks both functions in all eight trees. It builds each tree with `kem-04/reproduce_nth_root_hang.c`; the optimized trees use the CMake `-O3 -mpclmul`. It decapsulates an honest and a crafted ciphertext in child processes with a 3-second limit (`LIMIT=` changes it) and records the divisor degree of the running division. A patched `ffi_elt.c` in the temporary directory is the control. It takes about 35 seconds.

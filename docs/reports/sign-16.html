@@ -177,6 +177,27 @@ sed -n '93p' &quot;$d/sign_ring.c&quot;; sed -n '87p' &quot;$d/parameters.h&quot
 <pre><code class="language-sh">sh sign-16/reproduce_sampler_map.sh
 </code></pre>
 <p>The witness compares the unmodified samplers with the Section 4 formulas on XOF streams built from the specification text, then exchanges signatures between the submitted build and a build whose <code>D_A</code> follows Section 4. A build with the same replacement but the code's map is the control. About 30 seconds.</p>
+<h2 class="issue-heading" id="sign-16-8-the-avx2-5-bit-packer-writes-one-byte-past-the-octarine-256-commitment">sign-16-8: The AVX2 5-bit packer writes one byte past the Octarine-256 commitment</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Octarine-256 optimized and additional implementations; the same <code>packing_avx.S</code> is in all six AVX2 trees, but Octarine-128 and -512 never pack 5-bit values; the reference implementations are unaffected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Signing and verification store one zero byte past a stack array; the value and position are fixed; in every build tested the byte was overwritten before being read and outputs were unchanged</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/297">GitHub issue #297</a></p>
+<p>Each <code>.Lpack5_loop</code> iteration packs 16 coefficients into 10 bytes but stores 8 bytes at <code>r9</code> and 16 bytes at <code>r9 + 5</code> (<code>arith/packing_avx.S:813–814</code>). The loop runs while <code>r8 &lt; 4032</code> (<code>:817</code>). Its last iteration, at <code>r9 = 620</code>, therefore writes bytes 620–640 of the 640-byte output, and the tail (<code>:819–824</code>) rewrites only 630–639. Octarine-256 packs w1 with 24 − 18 − 1 = 5 bits (<code>parameters.h:43,103</code>), one polynomial after another into the end of <code>K_rnd_mu_w1</code> in <code>sig_sign</code> (<code>sign.c:143,206</code>; <code>sign_ring.c:65</code>) and of <code>mu_w1</code> in <code>sig_verify</code> (<code>sign.c:306,374</code>). The last polynomial's extra byte lies past the array.</p>
+<p>Against the scalar packer with canary bytes, the 5-bit packer wrote exactly one byte past its output in 2,003 of 2,003 runs, always 0x00, and faulted when the output ended at an inaccessible page. No other AVX2 packer or unpacker left its buffer. Under GDB, in builds with the Makefile flags, -O2, <code>-fstack-protector-all</code> and Clang 21, the next access to that byte was always a write. The optimized build's keys and signatures equal the reference ones.</p>
+<p>Fix: Stop the loop at <code>r8 &lt; 3968</code> and write the last two blocks with the bounded <code>STORE5</code> sequence.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-16/reproduce_pack5_overrun.sh
+</code></pre>
+<p>The witness checks the loop and that the six <code>packing_avx.S</code> files are identical. It runs every packer against the scalar one with canaries and a guard page, then builds Octarine-256 from the three trees with the Makefile flags and compares keys and signatures. It needs AVX2 and takes about 10 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

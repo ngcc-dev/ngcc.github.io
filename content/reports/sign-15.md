@@ -512,3 +512,29 @@ sh sign-15/reproduce_pseudoxof_status.sh
 ```
 
 For each reference set, the script fails pseudoXOF's input copy by size, once in a verification after a valid one and for the mask expansions of one signing attempt, with unfaulted and reordered controls. `NGCC_LONG=1` adds the `RLIMIT_AS` check. It takes about 10 seconds.
+
+## sign-15-21: The norm check rejects z coefficients equal to −(γ1 − β1 − 1)
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: ATLAS-128, -192, -256 and -512; all eight reference and optimized trees (one `poly_chknorm`)
+Discovery: Trivial
+Exploitation: About one signature in 1,100 to 5,000 from a signer that follows Algorithm 2 is rejected by the submitted verifiers; the submitted signer never emits the value; nothing outside the bound is accepted; no forgery
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #298](https://github.com/ngcc-dev/ngcc-harness/issues/298)
+
+Algorithm 3 accepts ∥z∥∞ < γ1 − β1 (line 5, physical p. 14), and the implementation notes describe `poly_chknorm` as an absolute value in the centred range (p. 32). The code forms t = mod/2 − a and negates it with `t ^= (t >> 31)` (`poly.c:341–344`). That is a one's complement, so a negative centred coefficient −v is measured as v + 1. With B = γ1 − β1, the value −(B − 1) fails while +(B − 1) passes. `sig_sign` and `sig_verify` both check z this way (`SIG_lwrdsa128.c:365,470`).
+
+Over every standard representative, for each bound the code uses at all four sets, only −(B − 1) is wrongly rejected, and no value at or above the bound is accepted. The submitted signers emitted no such coefficient in 140,000 signatures, all of which verified. A copy whose only change is a two's-complement negation stands in for a signer that follows Algorithm 2. The submitted verifiers rejected exactly its signatures containing −(B − 1): 18 of 40,000 at ATLAS-128, 21 and 37 of 40,000 at -192 and -256, and 4 of 20,000 at -512. The corrected copy accepted all of them.
+
+Fix: Negate in two's complement, `m = t >> 31; t = (t ^ m) - m;`.
+
+### Reproducing
+
+```sh
+sh sign-15/reproduce_chknorm_boundary.sh
+```
+
+The witness checks the function in all eight trees and runs the exhaustive bound check at all four sets. It then signs 10,000 ATLAS-128 messages with the submitted and corrected optimized builds and verifies them with the submitted reference and optimized verifiers. It needs AVX2 and takes about 75 seconds.

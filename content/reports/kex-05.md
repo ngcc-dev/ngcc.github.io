@@ -409,3 +409,33 @@ NGCC_LONG=1 sh kex-05/reproduce_mask_seed.sh
 ```
 
 The script checks the byte identity with the Shuttle files, the seed width and both signing calls in all six trees. It builds the three reference levels with a wrapper that records each seed and, in the reduced model, keeps 12 bits (16 with `NGCC_LONG=1`), and enumerates all seeds against 64 handshakes per level (256), with a shipped-width control. About 70 seconds; `NGCC_LONG=1` about 15 minutes.
+
+## kex-05-15: Failed noise-PRF allocations in the initiator's KEM key generation put a rank-one key in msg1
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: LoomKEX-128, -256 and -512 ICCS builds, reference (run) and optimized (same wrapper and loop, by source); the SHAKE build does not allocate
+Discovery: Moderate
+Exploitation: If the helper fails for s_1 to s_{k−1} in one pass-1 key generation, the handshake completes and msg1 carries a key whose secret is (s_0, …, s_0); a passive observer recovers s_0 from msg1 (BKZ, 28 minutes on one core at LoomKEX-128; estimated 2^75.2 and 2^123.9 at -256 and -512) and derives that session's key; no way to force the failures is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; handshake runs, Loom estimates and recovery from msg1 by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #314](https://github.com/ngcc-dev/ngcc-harness/issues/314)
+
+Algorithm 10 (physical p. 10) samples each `s[i]` from `PRF(seed_sk, ctr)` and adds no error. In the ICCS build `prf` is `weaver_iccs_prf` (`loom/symmetric.h:47`), which drops the `pseudoXOF` status (`loom/symmetric-iccs.c:55–62`). `poly_getnoise_eta1` decodes its stack buffer regardless (`kem/poly.c:116–121`), so after a failure `s_i = s_{i−1}`. `crypto_kem_keypair_derand` returns 0 (`kem/kem_cpaf.c:50–56`), and `crypto_loom_init` sends the key in msg1 (`loom/loom.c:310–316`). The session key depends only on the KEM key and the public nonces. The KEM sources `poly.c`, `indcpa.c` and `polyvec.c` are byte-identical to the embedded WeaverKEM at all three levels.
+
+With calls 1 to k−1 failing, all six KEX calls succeeded at every level, and msg1, msg2 and s_0 alone gave the session key. From msg1 alone, BKZ at dimension 279 with block size up to 60 recovered the initiator's s_0 at LoomKEX-128 in about 28 minutes on one core, and with msg2 this gave the session key; the unfaulted control found nothing up to block size 20. The lattice estimator gives 2^43.4, 2^75.2 and 2^123.9 for the three levels against the targets of Table 5 (physical p. 17).
+
+The failing allocations are fixed-size buffers inside the contest helper, the attacker cannot cause them, and what one failure exposes is a single handshake's ephemeral key.
+
+Fix: Propagate the `weaver_iccs_prf` status through `poly_getnoise_eta1`, `indcpa_keypair_derand` and `crypto_kem_keypair_derand`, so that `crypto_loom_init` aborts.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_kem_prf_alloc_failure.sh
+NGCC_LONG=1 sh kex-05/reproduce_kem_prf_alloc_failure.sh
+LATTICE_ESTIMATOR_PATH=../lattice-estimator sage -python kex-05/reproduce_kem_rank1_estimate.py
+```
+
+The witness fails the PRF allocations for s_1 to s_{k−1} in the initiator's pass-1 key generation at all three levels, requires every call to return success, and checks that s_0 alone reproduces the session key, with unfaulted controls. About 6 seconds; NGCC_LONG=1 adds the BKZ recovery from msg1 at LoomKEX-128, which needs fpylll and about 30 minutes. The estimator script needs SageMath and the lattice estimator.

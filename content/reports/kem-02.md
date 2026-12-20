@@ -266,3 +266,31 @@ sh kem-02/reproduce_short_inputs.sh
 ```
 
 The witness checks the ten wrappers by source and builds the five reference sets with recoverable AddressSanitizer. Honest operations also trip a separately recorded stack report, so only heap reports on the caller's buffers count. It requires both over-reads and clean controls, then runs both byte-recovery checks with the byte after the declared length inside the caller's allocation. It takes about 20 seconds.
+
+## kem-02-11: Parse shifts the third byte of each triple by 8 bits instead of 4, so the public polynomial is not uniform
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: All five Amoeba parameter sets, reference and optimized (byte-identical `backend/cpapke.c` in all ten trees); measured at the five reference sets
+Discovery: Trivial
+Exploitation: None demonstrated; in every coefficient of â, 224 residues are drawn twice as often as the others, so key generation and encryption do not use the uniform a of Theorem 3.1
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #301](https://github.com/ngcc-dev/ngcc-harness/issues/301)
+
+Algorithms 5 and 6 (physical p. 7) expand â := Parse(XOF(ρ)). The specification does not define Parse, but Definition 2.1 (p. 10) and the proof of Theorem 3.1 (p. 19) sample a uniformly from R_q, with the XOF as a random oracle. `Parse` turns three XOF bytes b0, b1, b2 into two 12-bit candidates. The second is `(b1 >> 4) + (b2 << 8)` rather than `(b1 >> 4) + 16·b2` (`backend/cpapke.c:114`). Its bits 4–7 are always zero, so it passes `x2 < q = 3457` only for the 224 values 256h + l with h ≤ 13 and l ≤ 15. The first candidate can produce each of these values too.
+
+Each coefficient therefore takes one of those 224 values with probability 2/3681, and any other residue with probability 1/3681. That is a statistical distance of 0.057 from uniform per coefficient, and 11.724 instead of 11.755 bits of entropy. Over a whole â it is 18 bits (Amoeba-576) to 72 bits (Amoeba-2304) below uniform. Over 2,000 seeds per set, the unmodified `Parse` put 12.10–12.17% of coefficients in the 224-value set, against a predicted 12.17% and a uniform 6.48%.
+
+We know of no attack that uses this bias, and the lattice attacks behind the parameter estimates do not depend on how a is distributed. The submitted key generation is nevertheless outside the hypothesis of Theorem 3.1, whose RLWE instances take a uniform a. The bias comes from the byte layout, so an ideal XOF gives the same law, and the submitted KATs use this `Parse`.
+
+Fix: Assemble the second candidate as `((uint16_t)arr[j + 2] << 4)` and define Parse in the specification. This changes â for every seed, so the KATs must be regenerated.
+
+### Reproducing
+
+```sh
+sh kem-02/reproduce_parse_bias.sh
+```
+
+The script checks the line in all ten byte-identical trees and expands 2,000 public seeds per set with the unmodified `Parse` at the five reference sets. It compares the histogram with the predicted and the uniform law, and prints the exact per-coefficient and per-polynomial divergence. It takes about 10 seconds.

@@ -183,6 +183,28 @@ sed -n '11,72p' kem-04/Implementations/Reference_Implementation/bag_piglet128/sr
 <pre><code class="language-sh">sh kem-04/reproduce_xof_alloc_failure.sh
 </code></pre>
 <p>The witness checks the cited lines, builds the eight trees with the CMake flags, fails the first allocation of the chosen <code>pseudoXOF</code> call, and recovers the keys from <code>pk</code> and <code>ct</code> only. Unfaulted controls must not match. It takes about 60 seconds.</p>
+<h2 class="issue-heading" id="kem-04-8-a-ciphertext-computed-from-the-public-key-makes-decapsulation-loop-forever">kem-04-8: A ciphertext computed from the public key makes decapsulation loop forever</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>BAG-Piglet-128, -256, -384 and -512; reference and optimized implementations (identical files)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Anyone holding the public key can send a ciphertext that keeps the decapsulating thread busy indefinitely; no disclosure or key recovery</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/295">GitHub issue #295</a></p>
+<p><code>ffi_elt_nth_root(o, e, n)</code> should return e^(2^−n). It sets <code>exp = n(m − 1) mod m</code> and squares once before its loop (<code>src/ffi/ffi_elt.c:59–66</code>), so for n = 0 it returns e² instead of e. <code>q_polynomial_left_div</code> passes the divisor's q-degree as n and loops while the remainder's degree is at least the divisor's (<code>src/common/q_polynomial.c:464–479</code>). With a divisor of q-degree 0, each step replaces the ratio y of the leading coefficients by y + y², which is zero only when y = 1. Because m is odd (47, 79, 103, 131), Tr(1) = 1 while Tr(y + y²) = 0. After the first step y can never equal 1, so the loop does not end.</p>
+<p>Decryption adds x·u to v (<code>src/scheme/bag_piglet.c:361–362</code>), so with u = 0 the decoder sees v alone, and g is expanded from the public seed (<code>:355–358</code>). Let A be the q-polynomial of q-degree k′ = k + ε that vanishes on g_0, …, g_{k′−1}. Set the error part and the first k′ positions of v to zero, and position i ≥ k′ to (c·A(g_i))^(2^(m−ε)). The interpolation in <code>gabidulin_code_decode_3</code> then ends with V1 of q-degree 0, and the first left division (<code>src/common/gabidulin.c:425</code>) never returns. The re-encryption check is never reached.</p>
+<p>In all eight trees, built from the unmodified sources, honest ciphertexts decapsulated correctly. The crafted ciphertext was still in that division, with a divisor of q-degree 0, after 20 seconds. A copy of <code>ffi_elt.c</code> that returns e for n = 0 made it return. Each such ciphertext ties up one thread; nothing is corrupted or disclosed.</p>
+<p>Fix: Return e when <code>exp</code> is 0, and stop the division with an error when the remainder's degree does not fall.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-04/reproduce_nth_root_hang.sh
+</code></pre>
+<p>The script checks both functions in all eight trees. It builds each tree with <code>kem-04/reproduce_nth_root_hang.c</code>; the optimized trees use the CMake <code>-O3 -mpclmul</code>. It decapsulates an honest and a crafted ciphertext in child processes with a 3-second limit (<code>LIMIT=</code> changes it) and records the divisor degree of the running division. A patched <code>ffi_elt.c</code> in the temporary directory is the control. It takes about 35 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

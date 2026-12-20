@@ -186,20 +186,25 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <tr><th>Affected</th><td>CreTAKE-K2K-PLAC512 and -PLAC512Star, reference and optimized implementations</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
 <tr><th>Exploitation</th><td>About 2^128 offline candidate encryptions, given the initiator StateReveal allowed for an honestly matched session</td></tr>
-<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; session-key-recovery extension by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Credit</th><td>LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; session-key-recovery extension by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; public-key digest length by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-10-06</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/NPW7UHH4G3Y5MTSWGK7H6KHPKFFCUIMD/">LK-PQC-Hunter's PKC Forum post</a></p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/NPW7UHH4G3Y5MTSWGK7H6KHPKFFCUIMD/">LK-PQC-Hunter's PKC Forum post</a>
+Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/304">GitHub issue #304</a></p>
 <p>In the reference trees for <code>CreTAKE-K2K-PLAC512</code> (<code>twokem.c:107,155</code>) and <code>CreTAKE-K2K-PLAC512Star</code> (<code>twokem.c:108,156</code>), <code>sizeof(buf3) = 128</code> is passed to <code>pseudoXOF</code> as a <em>bit</em> length. The XOF copies only 16 bytes (<code>auxfunc.c:482–507</code>), all from the 64-byte random message <code>m</code>; the remaining message bytes and public-key digest do not affect its output. Thus the two encryption seeds and double-key KEM secret have at most 128 bits of input entropy. The 128/256-bit and ZEN512 K2K variants use the correct <code>* 8</code> length. The certificate below inspects and executes only the reference tree; the optimized call sites are source-inspected.</p>
 <p>The first POLARLAC ciphertext component is generated from an encryption seed and public key, independently of <code>m</code> (<code>POLARLAC-512/pke.c:144–190</code>). An attacker can enumerate the 2^128 message prefixes, derive candidate seeds, and check that component against the observed ciphertext. This recovers the K2K secret <code>k_i</code>; the search is a concrete bound, not a run we performed. The full ciphertext is still compared on decapsulation—this is not a truncated re-encryption check.</p>
 <p>CreTAKE claims IND-StAA for K2K (§4.2.2 and Theorem 3). In the <a href="https://iacr.org/archive/pkc2020/12110176/12110176.pdf">adopted model</a>, an initiator StateReveal of an honestly matched test session is permitted without corrupting that party's long-term key (Figure 14, physical pp. 23–24). The revealed initiator state contains the independent <code>k_j</code> (<code>KEX_AlgorithmInstance.c:131–145</code>). Alternatively, corruption of the responder's static KEM key permits decapsulation of the public <code>ct_j</code> to obtain <code>k_j</code>. With both <code>k_i</code> and <code>k_j</code>, the attacker computes the transcript-bound session key. This below-target attack is conditional on one of those preconditions; a passive attack on every session is not claimed.</p>
 <h3 id="proposed-fixes_6">Proposed fixes</h3>
 <p>The <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/T624LE7EOQZEMDHF5TZI42TYSPMGW3YP/">CreTAKE team</a> says it corrected the affected XOF length argument in a revision to be released at the next permitted update. This is recorded without evaluating the revision.</p>
+<p>Extended on 2026-12-20: the public-key digest in that input has the same unit error. <code>twokem_enc</code> and <code>twokem_dec</code> hash <code>buf = pk ‖ p̃k</code> with <code>pseudohash(SEED_BYTES*8, buf, sizeof(buf), buf2)</code> (<code>twokem.c:102,150</code>; PLAC512Star <code>:103,151</code>; both trees). Only 4,232 or 5,044 bits are hashed: the first 529 or 630.5 bytes of the initiator's long-term <code>pk</code>, and nothing of <code>p̃k</code>. Figure 9 instead derives (seed, seed′, K) ← G(m ‖ H(pk, pk′)) (physical p. 14). As submitted the digest has no effect, because the next call reads only <code>m[0..15]</code>. With only <code>sizeof(buf3)</code> corrected, K and both seeds still ignore <code>p̃k</code> and the last 1,587 or 1,891.5 bytes of <code>pk</code>, so that build still disagrees with Figure 9. Re-encryption and the session-key hash use the full keys, and no attack follows from the digest alone. The fix must also pass <code>sizeof(buf) * 8</code> in the four <code>twokem.c</code> files.</p>
 <h3 id="reproducing_6">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
 <pre><code class="language-sh">python3 kex-03/reproduce_k2k_prefix.py
 </code></pre>
 <p>The certificate checks both 512-bit PLAC source variants, the bit-length conversion, and the session-state layout. It also tests that changing bytes after the first 16 does not alter the submitted XOF's effective input. It does not perform the 2^128 search.</p>
+<pre><code class="language-sh">sh kex-03/reproduce_k2k_pk_digest.sh
+</code></pre>
+<p>The second witness builds the K2K-PLAC512 and -PLAC512Star pairs as submitted, with only <code>sizeof(buf3)</code> corrected, and with both lengths corrected, and checks which public-key bytes change the session key in each; about 5 seconds.</p>
 <h2 class="issue-heading" id="kex-03-8-generic-qrom-reduction-terms-give-loose-one-query-bounds">kex-03-8: Generic QROM reduction terms give loose one-query bounds</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
@@ -510,6 +515,69 @@ NGCC_LONG=1 sh kex-03/reproduce_bit_seed_search.sh
   mamba run -n sage python kex-03/reproduce_zen512_zshape.py
 </code></pre>
 <p>The script checks that both embedded ZEN_512 copies equal the ZEN submission's trees, their parameters and sampler, and that exactly the four CreTAKE-512 ZEN instances include them. It raises the estimator's block-size cap in its own process and prints the MATZOV primal BDD cost under GSA (the control, which must stay above 512), ZGSA and CN11. About 15 seconds.</p>
+<h2 class="issue-heading" id="kex-03-21-the-embedded-polarlac-re-encryption-loop-makes-static-key-decapsulation-time-depend-on-the-decrypted-message">kex-03-21: The embedded PolarLAC re-encryption loop makes static-key decapsulation time depend on the decrypted message</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-probable">Probable</span></td></tr>
+<tr><th>Affected</th><td>The ten PolarLAC instance pairs that decapsulate under a long-term key (K2K-PLAC128/256/512/512Star responder and initiator; K2S-PLAC-BiT initiator and S2K-BiT-PLAC responder at all levels), reference and optimized; measured on reference K2K-PLAC128</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Any party sends the K2K responder first messages with chosen c_j and times the reply; one extra draw in the static-key re-encryption added a median 11,600 of about 548,000 cycles; no key recovery run on CreTAKE</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; handshake timing measurement by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/313">GitHub issue #313</a></p>
+<p>CreTAKE uses PolarLAC as a black box (physical p. 12) and ships its own copies of it. <code>kem_dec</code> decrypts (<code>KEM_AlgorithmInstance.c:205</code>), derives the coins from <code>m</code> (<code>:207</code>) and re-encrypts (<code>:217</code>). <code>PKE_Encrypt</code> draws r and e1 through <code>sample_screened_poly</code> (<code>pke.c:166–167</code>), which repeats until <code>spectral_bound</code> holds (<code>:30–42</code>; optimized <code>:26–35</code>). The draw count is therefore a function of the decrypted message. The K2K responder decapsulates c_j under its static key before any authentication (<code>CreTAKE-K2K-PLAC128/KEX_AlgorithmInstance.c:165</code>). The K2K initiator (<code>:192</code>) decapsulates the responder's c_i unauthenticated. The K2S initiator (<code>:201</code>) and the S2K responder (<code>:177</code>) decapsulate only after verifying a signature.</p>
+<p>Against the unmodified K2K-PLAC128 responder, 9 of 200 chosen c_j (4.5%) needed one more draw, and each repeated across two handshakes. Over 1,000 sends each, the slower class added about 11,600 cycles in median and was slower in 71–73% of paired rounds, despite the responder's own randomised encapsulation.</p>
+<p>A physical-timing attack on the same loop in the PolarLAC submission recovered a complete PolarLAC-Light key; it was not run here. A recovered key lets the attacker act as its owner. CreTAKE itself makes no constant-time claim.</p>
+<p>Fix: Make the re-encryption sampling fixed-work and message-independent in all eight copies.</p>
+<h3 id="reproducing_20">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-03/reproduce_polarlac_rejection_timing.sh
+</code></pre>
+<p>The witness builds the reference K2K-PLAC128 pair, finds chosen <code>c_j</code> whose static-key decapsulation needs an extra screening draw, and times 1,000 paired pass-2 responses for each class; about 5 seconds. The timings depend on the host.</p>
+<h2 class="issue-heading" id="kex-03-22-the-embedded-polarlac-decoder-indexes-its-llr-table-with-each-decrypted-coefficient">kex-03-22: The embedded PolarLAC decoder indexes its LLR table with each decrypted coefficient</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All 13 PolarLAC instance pairs, reference and optimized (eight <code>poly.c</code> copies); memcheck run on reference K2K-PLAC128</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Secret-dependent cache addresses in every PolarLAC decryption, including static-key decapsulations that any K2K first message triggers; no cache trace or recovery</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/313">GitHub issue #313</a></p>
+<p><code>Decode_m</code> computes each LLR as <code>llr_table[centered + RATIO - 1]</code> after a range reduction that branches on the same value. The lines are <code>POLARLAC-128/poly.c:327–332</code>, <code>-256 :327</code>, <code>-512 :369</code> and <code>-512-Star :342</code>; in the optimized tree <code>:595</code>, <code>:565</code>, <code>:548</code> and <code>:533</code>. With the responder's static secret marked undefined, memcheck reported a load address and a conditional jump that depend on it, both reached from <code>kex_generate_pass2_msg_b</code>; a control run with the secret defined was clean. No cache trace was collected and no recovery was attempted.</p>
+<p>Fix: Compute the LLR arithmetically, or read the table by an oblivious scan.</p>
+<h3 id="reproducing_21">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-03/reproduce_polarlac_llr_lookup.sh
+</code></pre>
+<p>The witness checks the cited lines in all eight copies and runs the reference K2K-PLAC128 responder under memcheck with the static secret marked undefined, requiring the reported load and branch and a clean control; a few seconds.</p>
+<h2 class="issue-heading" id="kex-03-23-failed-xof-allocations-in-the-embedded-polarlac-give-a-wrong-long-term-key-or-a-silently-failed-session">kex-03-23: Failed XOF allocations in the embedded PolarLAC give a wrong long-term key or a silently failed session</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All 13 PolarLAC instance pairs with the default SM3 backend, reference and optimized trees by source; run on reference K2K-PLAC128</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>If one fixed-size allocation in the contest <code>pseudoXOF</code> fails, <code>kex_init_b</code> returns 0 with a working long-term key other than the specified one, or a decapsulation gives a wrong key and the parties finish with different session keys; no outsider use shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; handshake runs by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/313">GitHub issue #313</a></p>
+<p><code>PKE_KeyGen</code> calls <code>bit_xof</code> as a bare statement and copies its seeds out of <code>expanded</code> (<code>pke.c:114–116</code>; optimized <code>:101</code>). The samplers decode after an unchecked squeeze (<code>sample.c:39,58</code>). <code>PKE_Encrypt</code> and <code>PKE_Decrypt</code> return <code>void</code>, so no status reaches the KEM or KEX layer.</p>
+<p>Failing the key-generation squeeze made <code>kex_init_b</code> return 0 with a public key that differs from the unfaulted one; the handshake then completed and both parties agreed. The faulted key differed for each DRBG seed, so it is not one fixed key. Failing the decapsulation squeeze instead left the two parties with different session keys, with every call still returning success. The allocations that fail are fixed-size buffers in the contest helper (<code>auxfunc.c:486,493</code>), and nobody outside gains a usable key.</p>
+<p>Fix: Propagate the <code>pseudoXOF</code> status through the samplers, the PKE functions and the KEM and KEX calls.</p>
+<h3 id="reproducing_22">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-03/reproduce_polarlac_xof_status.sh
+</code></pre>
+<p>The witness builds the reference K2K-PLAC128 pair with a <code>malloc</code> wrapper and fails the key-generation or decapsulation squeeze, with three DRBG seeds each and an unfaulted control; about 3 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

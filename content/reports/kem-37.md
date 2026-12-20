@@ -210,3 +210,31 @@ NGCC_LONG=1 sh kem-37/reproduce_tie_dfr.sh
 ```
 
 The witness checks the cited decoder, encoder and KEM lines and the specification text. It builds the submitted reference `reed_muller.c` and `reed_solomon.c` of TriQ-KEM-128 with a driver, decodes 127 exactly tied error words for every byte (16,256 of 32,512 ties are lost, by the index rule alone), and encodes the worst message through the submitted encoder. It then reproduces Table 6 as a control and evaluates the Table 8 chain with and without the tie step for all four sets in directed-rounding arithmetic, at Table 8's pairs and over every pair of the post-rejection domain; about 45 seconds on two jobs. NGCC_LONG=1 adds the Monte Carlo estimate, checked sample by sample against the submitted decoder (about 80 seconds on two jobs).
+
+## kem-37-8: A failed allocation in key generation or encapsulation returns success with a key anyone can compute
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: TriQ-KEM-128, -256, -384 and -512, reference and optimized; the `hash_i` and `hash_g` paths at TriQ-KEM-256, -384 and -512 only, and the `hash_j` path at TriQ-KEM-384 and -512
+Discovery: Moderate
+Exploitation: If one fixed-size allocation inside the contest `pseudoXOF` or `pseudohash` fails, `kem_keygen` returns 0 with a fixed key pair whose decapsulation key anyone can compute, or `kem_enc` returns 0 with a key computable from the public key and ciphertext; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; encapsulation and rejection-key paths by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #308](https://github.com/ngcc-dev/ngcc-harness/issues/308)
+
+The symmetric adapters return `void`: `aux_xof_stream` writes zeros when the contest `pseudoXOF` fails (`src/common/symmetric.c:50–52`), `hash_i` drops its status (`:104–105`), and `hash_g` and `hash_j` write zeros (`:143–144`, `:167–169`). `crypto_kem_keypair` and `crypto_kem_enc` return 0 unconditionally (`src/common/kem.c:84,151`), so the wrapper checks (`KEM_AlgorithmInstance.c:62,81`) never fire. A failure under `prng_get_bytes(seed_kem)` (`kem.c:52`) gives `KeyGen(seed_kem = 0)`. Above TriQ-KEM-128, `hash_i` uses `pseudoXOF`, and a failure there leaves `keypair_seed = {0}` (`src/ref/triq_pke.c:31,43`; `src/opt/triq_pke.c:31,53`), so `dk_pke = 0`. In encapsulation, a failure under `prng_get_bytes(m)` (`kem.c:117`) gives m = 0, and one in `hash_g` (`:122`) the all-zero key.
+
+With the Makefile flags (GCC 15.2), failing the first or second allocation inside `crypto_kem_keypair` or `hash_i` made two key generations from different DRBG seeds return 0 with one public key, in all eight trees. It equalled the key pair for `seed_kem = 0` or `keypair_seed = 0` computed from public inputs, and a secret key built from public data (`pk ‖ 0` in the second case) decapsulated an honest encapsulation, while the owner's decapsulation still agreed. A failure in `crypto_kem_enc` returned 0 with G(H(pk), 0, salt), which the recipient also derived; one in `hash_g` returned the all-zero key. At TriQ-KEM-384 and -512, one in `hash_j` while decapsulating an invalid ciphertext returned the all-zero rejection key.
+
+Every failing allocation is inside the contest helper; the candidate code calls no `malloc`. A replacement helper need not allocate, so the attack exists only in the contest build, hence Medium, although the key pair is long-term.
+
+Fix: Return a status from `aux_xof_stream`, `hash_i`, `hash_g` and `hash_j` up to `crypto_kem_keypair`, `crypto_kem_enc` and `crypto_kem_dec`, and clear the outputs on failure; a zero `hash_i` output is not a safe default.
+
+### Reproducing
+
+```sh
+sh kem-37/reproduce_alloc_failure.sh
+```
+
+For each of the eight trees, built outside the tree with the Makefile flags, the script fails the first or second allocation inside `crypto_kem_keypair`, `hash_i`, `crypto_kem_enc`, `hash_g` or `hash_j`, selected by caller, and compares the results with keys computed from public data; unfaulted runs are the controls. About 25 seconds.

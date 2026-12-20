@@ -189,3 +189,29 @@ sh sign-16/reproduce_sampler_map.sh
 ```
 
 The witness compares the unmodified samplers with the Section 4 formulas on XOF streams built from the specification text, then exchanges signatures between the submitted build and a build whose `D_A` follows Section 4. A build with the same replacement but the code's map is the control. About 30 seconds.
+
+## sign-16-8: The AVX2 5-bit packer writes one byte past the Octarine-256 commitment
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Octarine-256 optimized and additional implementations; the same `packing_avx.S` is in all six AVX2 trees, but Octarine-128 and -512 never pack 5-bit values; the reference implementations are unaffected
+Discovery: Trivial
+Exploitation: Signing and verification store one zero byte past a stack array; the value and position are fixed; in every build tested the byte was overwritten before being read and outputs were unchanged
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #297](https://github.com/ngcc-dev/ngcc-harness/issues/297)
+
+Each `.Lpack5_loop` iteration packs 16 coefficients into 10 bytes but stores 8 bytes at `r9` and 16 bytes at `r9 + 5` (`arith/packing_avx.S:813–814`). The loop runs while `r8 < 4032` (`:817`). Its last iteration, at `r9 = 620`, therefore writes bytes 620–640 of the 640-byte output, and the tail (`:819–824`) rewrites only 630–639. Octarine-256 packs w1 with 24 − 18 − 1 = 5 bits (`parameters.h:43,103`), one polynomial after another into the end of `K_rnd_mu_w1` in `sig_sign` (`sign.c:143,206`; `sign_ring.c:65`) and of `mu_w1` in `sig_verify` (`sign.c:306,374`). The last polynomial's extra byte lies past the array.
+
+Against the scalar packer with canary bytes, the 5-bit packer wrote exactly one byte past its output in 2,003 of 2,003 runs, always 0x00, and faulted when the output ended at an inaccessible page. No other AVX2 packer or unpacker left its buffer. Under GDB, in builds with the Makefile flags, -O2, `-fstack-protector-all` and Clang 21, the next access to that byte was always a write. The optimized build's keys and signatures equal the reference ones.
+
+Fix: Stop the loop at `r8 < 3968` and write the last two blocks with the bounded `STORE5` sequence.
+
+### Reproducing
+
+```sh
+sh sign-16/reproduce_pack5_overrun.sh
+```
+
+The witness checks the loop and that the six `packing_avx.S` files are identical. It runs every packer against the scalar one with canaries and a guard page, then builds Octarine-256 from the three trees with the Makefile flags and compares keys and signatures. It needs AVX2 and takes about 10 seconds.

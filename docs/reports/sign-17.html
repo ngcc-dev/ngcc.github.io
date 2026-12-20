@@ -143,6 +143,28 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh sign-17/reproduce_stale_mask.sh
 </code></pre>
 <p>The witness checks the wrapper and mask sampler, builds each reference set with <code>malloc</code> wrapped, fails the y[i] buffer until each difference is obtained from public data, and compares the result with the key. Ordinary signatures and unfaulted key generation are the controls. About 8 seconds.</p>
+<h2 class="issue-heading" id="sign-17-6-the-opssig-128-avx2-verifier-applies-a-hint-at-a0-0-in-the-opposite-direction">sign-17-6: The OPSsig-128 AVX2 verifier applies a hint at a0 = 0 in the opposite direction</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>OPSsig-128 AVX2 implementation; the reference implementations and the OPSsig-256 and -512 AVX2 implementations are unaffected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>A signature with hint 1 on a coefficient whose low part is 0 verifies under one OPSsig-128 verifier and not the other; making one requires signing for the key; honest signatures verify in both and cannot be altered into one; no forgery</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/296">GitHub issue #296</a></p>
+<p>Algorithm 32 (physical p. 15) and the reference <code>use_hint</code> move the high part up when h = 1 and a0 &gt; 0, and down otherwise (<code>rounding.c:43–53</code>). The OPSsig-128 AVX2 <code>use_hint_avx</code> passes a0 itself as the mask of <code>_mm256_blendv_epi32</code> (<code>rounding.c:221</code>). That instruction tests only the sign bit, so a0 = 0 moves up. The verifier reaches it through <code>poly_use_hint</code> (<code>poly.c:170–171</code>, <code>sign.c:286</code>). The OPSsig-256 and -512 AVX2 trees compare a0 &gt; 0 first (<code>rounding.c:233–234</code>).</p>
+<p>a0 = 0 occurs where a coefficient of Az − c·t1·2^d is a multiple of 2γ2. Under a public key with t1 = 0, z was chosen so that one coefficient equals 8·2γ2, with h = 1 there. The reference accepted the signature hashed with high part 7 and rejected the one hashed with 9; the AVX2 verifier did the reverse. A hint-free control verified in both.</p>
+<p>The honest signer bounds |w0 − cs2| &lt; γ2 − β and |ct0| &lt; γ2 (<code>sign.c:148–161</code>), so every coefficient it hints has a nonzero a0 at the verifier. Both verifiers accepted all 40,000 honest signatures from the two trees, and none of their 171,457 hints fell on a0 = 0. Adding h = 1 at the 14 honest coefficients with a0 = 0 was rejected by both.</p>
+<p>Fix: Compute <code>_mm256_cmpgt_epi32(f, zero)</code> before the blend, as the OPSsig-256 and -512 AVX2 trees do.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-17/reproduce_use_hint_avx.sh
+</code></pre>
+<p>The witness checks the blend and compare lines, builds both OPSsig-128 trees with their Makefile flags and cross-verifies the crafted pair and the control. It then cross-verifies 10,000 honest signatures from the two signers and runs the hint audit and the added-hint control. It needs AVX2 and takes about 40 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -329,6 +329,28 @@ NGCC_LONG=1 sh kem-33/reproduce_opt_tail_leak.sh
 NGCC_LONG=1 sh kem-33/reproduce_tie_dfr.sh
 </code></pre>
 <p>The witness checks the cited decoder, encoder and KEM lines and the specification text. It builds the submitted reference <code>reed_muller.c</code> and <code>reed_solomon.c</code> of QUBE-256, -384 and -512 with a driver, decodes 127 exactly tied error words for every byte (16,256 of 32,512 ties are lost, by the index rule alone), and encodes the worst messages through the submitted encoder. It then recomputes Table 7 and the count-every-tie bound in directed-rounding arithmetic, with QUBE-128 and -192 as controls; about 15 seconds on one job. NGCC_LONG=1 adds the Monte Carlo estimates, checked sample by sample against the submitted decoder (about 7 minutes on two jobs).</p>
+<h2 class="issue-heading" id="kem-33-12-the-optimized-kem-api-ignores-declared-input-lengths-and-the-supplier-of-a-short-public-key-learns-the-byte-after-it">kem-33-12: The optimized KEM API ignores declared input lengths, and the supplier of a short public key learns the byte after it</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Optimized QUBE-128, -256, -384 and -512 (<code>qube-1/3/4/5</code>; the unbuilt <code>qube-6/7/8</code> share the wrapper); reference implementation unaffected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A caller-supplied public key or ciphertext shorter than its fixed size is read out of bounds and the call returns 0; the key owner who supplied a short public key recovers the byte after the encapsulator's buffer from the ciphertext with 256 offline re-encryptions</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance; byte recovery by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/309">GitHub issue #309</a></p>
+<p>The optimized <code>kem_enc</code> and <code>kem_dec</code> name <code>pk_len_bytes</code>, <code>sk_len_bytes</code> and <code>ct_len_bytes</code> only in their signatures and return 0 (<code>Optimized_Implementation/src/common/kem_qube.c:53–72</code>, one file for all sets). The reference wrappers return −2 unless each length matches (<code>Reference_Implementation/qube-128/src/common/kem_qube.c:57–61,83–86</code>). Encapsulation hashes the full public key (<code>src/common/kem.c:140,144</code>) and decapsulation parses the full ciphertext (<code>:220</code>, <code>src/x86/parsing.c:65–67</code>).</p>
+<p>Under AddressSanitizer, with the CMake flags without <code>-flto</code> (GCC 15.2), a public key or ciphertext one byte short, in a heap buffer of exactly the declared length, was read past its end at all four built sets, and both calls returned 0. A secret key one byte short was not read past its end, since decapsulation does not use its last field. The reference QUBE-128 wrapper returned −2 for all three.</p>
+<p>The over-read byte enters SM3(pk), hence the coins θ and the key (<code>kem.c:144–155</code>). The key owner decrypts the ciphertext with its secret key and re-encrypts under the public key completed with each of the 256 byte values; this identified the byte after the encapsulator's buffer uniquely in 16 of 16 sessions per set. At QUBE-128, a ciphertext one byte short gave the sender's key in 16 of 16 sessions when the byte after it equalled the sender's last salt byte and in none otherwise, so its sender learns only that equality. Each session reveals one byte of whatever follows the caller's buffer, and only when the caller passes the attacker's length.</p>
+<p>Fix: Port the reference wrapper's <code>NULL</code> and length checks to the optimized <code>kem_qube.c</code> and return the inner status.</p>
+<h3 id="reproducing_11">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-33/reproduce_opt_short_inputs.sh
+</code></pre>
+<p>The script checks the six wrappers by source and builds optimized <code>qube-1/3/4/5</code> and reference QUBE-128 outside the tree with AddressSanitizer. It requires a clean full-length round trip, the two over-reads with return 0 and the unique byte recovery in 16 sessions per optimized set, and −2 from the reference. About 55 seconds on two jobs.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

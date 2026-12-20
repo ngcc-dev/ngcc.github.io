@@ -122,14 +122,18 @@ sh sign-04/reproduce_forc_accumulation.sh
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: All parameter sets; reference implementation
+Affected: All parameter sets; reference and optimized implementations
 Discovery: Moderate
-Exploitation: Under memory pressure, signing returns success with a randomizer and digest that are not derived from the message; the result verifies for no message, and no forgery follows
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: Under memory pressure, signing returns success either with a valid signature whose randomizer is whatever the caller's buffer held, or with a digest not derived from the message, giving a signature that verifies for no message; no forgery follows
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; randomizer and `pseudoXOF` extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-15
+Follow-up source: [GitHub issue #306](https://github.com/ngcc-dev/ngcc-harness/issues/306)
+
 `gen_message_random` and the message-digest helper allocate a buffer of the message length plus a few hash blocks. If `malloc` fails, each returns without writing its output and without an error (`hash_sm3.c:53–55,94–96`). Both are `void`, so signing continues with unwritten values: the randomizer `R` keeps whatever the output buffer held, and the digest that selects the few-time-signature leaves and the tree address is an uninitialised local.
 
 With allocation made to fail, `sig_sign` returned 0, left the first bytes of the signature buffer as it found them, and produced a signature that did not verify for the message. The signer has nevertheless released few-time secrets for a digest and address not bound to any message, and reports success for an invalid signature. A caller needs a message large enough, or memory scarce enough, for the allocation to fail.
+
+Extended on 2026-12-20: with only the randomizer's buffer failing, the signature verifies, because the verifier reads R from the signature (`sign.c:198`). The 160f and 384f references returned 0 with R equal to a 0xCC or 0x00 prefill of the caller's buffer; each signature verified and was rejected for another message. Both helpers also drop the status of the contest `pseudoXOF` (`auxfunc.c:486–497`): the randomizer at n > 32 (`hash_sm3.c:69`) and the digest at every n (`:105`). At 384f, failing the randomizer's `pseudoXOF` copy gave the same valid signature. Failing the digest's gave a success return with a signature that does not verify, as did failing both message-sized buffers, as a long message would. In the valid case the signature is canonical for the signer's own message and publishes the first n bytes of the caller's buffer as R.
 
 ### Reproducing
 
@@ -138,6 +142,12 @@ grep -n -A3 'malloc(total_bytes)' sign-04/Implementations/Reference_Implementati
 ```
 
 This is a source witness: the two allocations and their silent returns. The unwritten randomizer was observed by failing `malloc` under a driver and is not part of the witness.
+
+```sh
+sh sign-04/reproduce_randomizer_alloc.sh
+```
+
+The second witness builds the 160f and 384f references with a `malloc` wrapper and fails, in turn, the randomizer's buffer, its `pseudoXOF` copy, both message-sized buffers and the digest's `pseudoXOF` copies; about 30 seconds.
 
 ## sign-04-6: The signature API ignores declared key lengths
 
@@ -163,3 +173,32 @@ NGCC_LONG=1 sh sign-04/reproduce_short_key.sh   # all 16 trees
 ```
 
 The witness builds the four f sets of both trees and CEDRUSALPHA-160s with AddressSanitizer, checks a full-length sign and verify, and requires both over-reads. It takes about 45 seconds, or about three and a half minutes for all 16 trees.
+
+## sign-04-7: At n > 32 a failed hash allocation yields a valid signature that allows grafting forgeries
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: CEDRUSALPHA-384f, -384s, -512f and -512s, reference and optimized implementations (identical sources); run at all four, forgery at 384f and 512f
+Discovery: Moderate
+Exploitation: A signature made while one fixed-size allocation inside the contest XOF fails in a layer D−2 subtree verifies, but its top-layer one-time key has signed a non-canonical root; from 8 such signatures anyone grafts signatures on new messages, 2^10.4 counter trials at 384f and 2^17.4 at 512f in our runs; no way to force the failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; grafting forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #306](https://github.com/ngcc-dev/ngcc-harness/issues/306)
+
+At n = 48 and 64 the tweakable hash and the secret-seed PRF call the contest `pseudoXOF` and discard its status (`thash_sm3_simple.c:23–30`, `hash_sm3.c:32–39`). `pseudoXOF` returns before writing when its input copy or output block cannot be allocated (`auxfunc.c:486–497`), the callers are `void`, and signing returns 0 (`sign.c:162`). A failed node hash in `treehashx1` leaves the right child as the parent (`utilsx1.c:91–94`). Off the signing leaf's path the stale value enters both the authentication path and the subtree root, so the signature verifies, but the next layer's one-time key signs a non-canonical root.
+
+In the witness, one failed allocation at each of 8 leaves of the layer D−2 subtree gave 8 valid signatures at 384f and 512f, and 2 of 2 at 384s and 512s, all signed by the same top-layer key over roots that differ from the unfaulted one. The attacker first picks a message that routes through that key (17 and 90 tries in our runs) and extends each chain from its lowest disclosed value, as in the grafting fault attack on SPHINCS (Castelnovi, Martinelli and Prest, PQCrypto 2018). The constant-sum one-time signature has no counter to grind, so the attacker instead varies the top authentication node of its own layer D−2 block, which the verifier takes from the signature, until the root's chain lengths dominate the disclosed ones. One faulted signature gives 2^-84.7 to 2^-97.8 per root at 384f; eight give 2^-10.6 at 384f and 2^-19.4 at 512f. Our forgeries took 2^10.4 and 2^17.4 trials, and the unmodified verifier accepted both on messages the victim never signed.
+
+Every failing allocation is a fixed-size buffer inside the contest helper. The attacker cannot cause the failure; memory pressure or a resource limit is needed. The optimized trees are identical to the reference apart from their Makefile.
+
+Fix: Compute the n > 32 hashes with a non-allocating XOF over fixed stack buffers, or propagate the status through `thash`, `prf_addr` and their callers so that signing aborts.
+
+### Reproducing
+
+```sh
+sh sign-04/reproduce_thash_alloc_graft.sh
+NGCC_LONG=1 sh sign-04/reproduce_thash_alloc_graft.sh
+```
+
+The witness checks the trees, then builds the 384f reference with a `malloc` wrapper. It re-signs one message with the DRNG reset and one allocation failing at each of 8 layer D−2 leaves, then grafts. It requires the attacker's own signature to fail before grafting, the grafted one to verify on the new message, and the same bytes to fail on the victim's message. About 30 seconds on 2 jobs; NGCC_LONG=1 adds the other three sets and grafts at 512f (about 3 minutes in all).

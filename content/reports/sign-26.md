@@ -309,3 +309,32 @@ NGCC_LONG=1 sh sign-26/reproduce_signing_sigfpe.sh
 ```
 
 The script builds Level 2 with the Makefile flags and a copy of `sign.c` that only adds prints. Three fixed keys die with SIGFPE and two give no result within 30 seconds; a control key makes eight verifying signatures. It takes about 75 seconds; `NGCC_LONG=1` adds a non-terminating Level-1 signature, a non-terminating Level-3 signature, an empty-interval case and a 30-key Level-2 sample (about 14 minutes in all).
+
+## sign-26-12: Concurrent verifications and signatures share the file-scope kernel-point array, so valid signatures are rejected
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: SQIsign2D-push Levels 1–4 (byte-identical `kps.c`, `xisog.c`, `xeval.c` and `isog_chains.c`); run at Level 1
+Discovery: Trivial
+Exploitation: Two threads verifying at once reject valid signatures, and two signing at once return non-verifying signatures as successes; no invalid signature was accepted and nothing was exposed
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; signing and control measurements by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #299](https://github.com/ngcc-dev/ngcc-harness/issues/299)
+
+Every odd-degree isogeny step keeps its kernel points in the file-scope `ec_point_t K[500000]` (`src/ec/ref/ecx/kps.c:6`). `kps_t` writes them (`:61–65`), and `xisog_t` and `xeval_t` read them back (`xisog.c:104–109`, `xeval.c:132–134`). The verifier computes its 3^f challenge isogeny this way (`src/sqisigndim2/ref/sqisigndim2x/sign.c:1047–1048`, `isog_chains.c:241–246`). Signing (`sign.c:169,281,360,506,905`) and key generation (`keygen.c:149`, through `doublepath.c`) do the same. Nothing locks the array, so another call's kernel point can replace the one a step has just written.
+
+We built Level 1 with the Makefile flags and serialised the ICCS DRBG. Threads then verified a rotation of two valid signatures and three invalid ones: a wrong message, another key's signature, and a flipped first byte. A single thread accepted exactly the valid cases. In 16 processes of two threads × 100 verifications, 842 of 1,280 valid verifications were rejected, and four threads rejected 120 of 120. None of 1,920 invalid verifications was accepted. In 12 concurrent `sig_sign` pairs, all 24 signatures were returned with status 0 and none verified. With `K` declared `_Thread_local` and nothing else changed, all 480 concurrent valid verifications and every concurrent signature verified.
+
+A corrupted step mixes the verifier's own curve with another call's kernel point. Its codomain is then hashed with the message and the public key (`sign.c:1132–1133`). We see no way to steer it to a curve whose challenge matches. The ICCS API does not promise thread safety, and the single-threaded game is unaffected. Whether the faulty signatures reveal anything about the secret key was not examined.
+
+Fix: Keep the kernel points in a per-call array passed to `kps`, `xisog` and `xeval`.
+
+### Reproducing
+
+```sh
+sh sign-26/reproduce_concurrent_verify.sh
+NGCC_LONG=1 sh sign-26/reproduce_concurrent_verify.sh
+```
+
+The script checks the global and its byte-identical copies at Levels 1–4. It builds Level 1 with the Makefile flags and a serialised DRBG, then runs a single-thread control, four two-thread verification processes, and concurrent and sequential signing pairs. It then rebuilds a copy with `K` thread-local, which must give no wrong result. It takes about a minute on 2 jobs; NGCC_LONG=1 runs 16 verification processes.

@@ -242,6 +242,28 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh kem-02/reproduce_short_inputs.sh
 </code></pre>
 <p>The witness checks the ten wrappers by source and builds the five reference sets with recoverable AddressSanitizer. Honest operations also trip a separately recorded stack report, so only heap reports on the caller's buffers count. It requires both over-reads and clean controls, then runs both byte-recovery checks with the byte after the declared length inside the caller's allocation. It takes about 20 seconds.</p>
+<h2 class="issue-heading" id="kem-02-11-parse-shifts-the-third-byte-of-each-triple-by-8-bits-instead-of-4-so-the-public-polynomial-is-not-uniform">kem-02-11: Parse shifts the third byte of each triple by 8 bits instead of 4, so the public polynomial is not uniform</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>All five Amoeba parameter sets, reference and optimized (byte-identical <code>backend/cpapke.c</code> in all ten trees); measured at the five reference sets</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>None demonstrated; in every coefficient of â, 224 residues are drawn twice as often as the others, so key generation and encryption do not use the uniform a of Theorem 3.1</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/301">GitHub issue #301</a></p>
+<p>Algorithms 5 and 6 (physical p. 7) expand â := Parse(XOF(ρ)). The specification does not define Parse, but Definition 2.1 (p. 10) and the proof of Theorem 3.1 (p. 19) sample a uniformly from R_q, with the XOF as a random oracle. <code>Parse</code> turns three XOF bytes b0, b1, b2 into two 12-bit candidates. The second is <code>(b1 &gt;&gt; 4) + (b2 &lt;&lt; 8)</code> rather than <code>(b1 &gt;&gt; 4) + 16·b2</code> (<code>backend/cpapke.c:114</code>). Its bits 4–7 are always zero, so it passes <code>x2 &lt; q = 3457</code> only for the 224 values 256h + l with h ≤ 13 and l ≤ 15. The first candidate can produce each of these values too.</p>
+<p>Each coefficient therefore takes one of those 224 values with probability 2/3681, and any other residue with probability 1/3681. That is a statistical distance of 0.057 from uniform per coefficient, and 11.724 instead of 11.755 bits of entropy. Over a whole â it is 18 bits (Amoeba-576) to 72 bits (Amoeba-2304) below uniform. Over 2,000 seeds per set, the unmodified <code>Parse</code> put 12.10–12.17% of coefficients in the 224-value set, against a predicted 12.17% and a uniform 6.48%.</p>
+<p>We know of no attack that uses this bias, and the lattice attacks behind the parameter estimates do not depend on how a is distributed. The submitted key generation is nevertheless outside the hypothesis of Theorem 3.1, whose RLWE instances take a uniform a. The bias comes from the byte layout, so an ideal XOF gives the same law, and the submitted KATs use this <code>Parse</code>.</p>
+<p>Fix: Assemble the second candidate as <code>((uint16_t)arr[j + 2] &lt;&lt; 4)</code> and define Parse in the specification. This changes â for every seed, so the KATs must be regenerated.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-02/reproduce_parse_bias.sh
+</code></pre>
+<p>The script checks the line in all ten byte-identical trees and expands 2,000 public seeds per set with the unmodified <code>Parse</code> at the five reference sets. It compares the histogram with the predicted and the uniform law, and prints the exact per-coefficient and per-polynomial divergence. It takes about 10 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

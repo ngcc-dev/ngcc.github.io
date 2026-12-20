@@ -454,6 +454,27 @@ grep -n 'define QBITS\|define Q ' sign-15/Implementation/Reference_Implementatio
 <pre><code class="language-sh">sh sign-15/reproduce_pseudoxof_status.sh
 </code></pre>
 <p>For each reference set, the script fails pseudoXOF's input copy by size, once in a verification after a valid one and for the mask expansions of one signing attempt, with unfaulted and reordered controls. <code>NGCC_LONG=1</code> adds the <code>RLIMIT_AS</code> check. It takes about 10 seconds.</p>
+<h2 class="issue-heading" id="sign-15-21-the-norm-check-rejects-z-coefficients-equal-to-1-1-1">sign-15-21: The norm check rejects z coefficients equal to −(γ1 − β1 − 1)</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>ATLAS-128, -192, -256 and -512; all eight reference and optimized trees (one <code>poly_chknorm</code>)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>About one signature in 1,100 to 5,000 from a signer that follows Algorithm 2 is rejected by the submitted verifiers; the submitted signer never emits the value; nothing outside the bound is accepted; no forgery</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/298">GitHub issue #298</a></p>
+<p>Algorithm 3 accepts ∥z∥∞ &lt; γ1 − β1 (line 5, physical p. 14), and the implementation notes describe <code>poly_chknorm</code> as an absolute value in the centred range (p. 32). The code forms t = mod/2 − a and negates it with <code>t ^= (t &gt;&gt; 31)</code> (<code>poly.c:341–344</code>). That is a one's complement, so a negative centred coefficient −v is measured as v + 1. With B = γ1 − β1, the value −(B − 1) fails while +(B − 1) passes. <code>sig_sign</code> and <code>sig_verify</code> both check z this way (<code>SIG_lwrdsa128.c:365,470</code>).</p>
+<p>Over every standard representative, for each bound the code uses at all four sets, only −(B − 1) is wrongly rejected, and no value at or above the bound is accepted. The submitted signers emitted no such coefficient in 140,000 signatures, all of which verified. A copy whose only change is a two's-complement negation stands in for a signer that follows Algorithm 2. The submitted verifiers rejected exactly its signatures containing −(B − 1): 18 of 40,000 at ATLAS-128, 21 and 37 of 40,000 at -192 and -256, and 4 of 20,000 at -512. The corrected copy accepted all of them.</p>
+<p>Fix: Negate in two's complement, <code>m = t &gt;&gt; 31; t = (t ^ m) - m;</code>.</p>
+<h3 id="reproducing_20">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh sign-15/reproduce_chknorm_boundary.sh
+</code></pre>
+<p>The witness checks the function in all eight trees and runs the exhaustive bound check at all four sets. It then signs 10,000 ATLAS-128 messages with the submitted and corrected optimized builds and verifies them with the submitted reference and optimized verifiers. It needs AVX2 and takes about 75 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

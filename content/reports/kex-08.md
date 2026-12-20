@@ -44,7 +44,7 @@ The command uses this host's Sage environment; elsewhere, any Python with `sage.
 Severity: Critical
 Status: Confirmed
 Layer: Implementation
-Affected: NIIKE-lv512 reference and optimized implementations
+Affected: NIIKE-lv512 reference and optimized implementations, in builds with assertions compiled out (`NDEBUG`), which lv512 needs to complete at all
 Discovery: Trivial
 Exploitation: At most two candidate private keys per party; shared-secret recovery from a public key requires at most two public-key comparisons and one agreement
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
@@ -214,3 +214,31 @@ NGCC_LONG=1 sh kex-08/reproduce_concurrent_kps.sh
 ```
 
 The script checks the globals in the reference and optimized trees and builds NIIKE-lv128 with the CMake flags. It generates two key pairs, runs each derivation alone in its own process as the control, and runs both derivations at once in two threads of each of two processes, which must die or disagree. It takes 1–2 minutes; `NGCC_LONG=1` uses six concurrent processes.
+
+## kex-08-8: NIIKE-lv512 public keys and shared secrets encode uninitialised stack memory
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: NIIKE-lv512 reference and optimized implementations (identical `NIIKE-lv512/gf/fp2.c`), in builds with assertions compiled out (`NDEBUG`), which lv512 needs to complete at all; lv128 and lv256 are not affected
+Discovery: Trivial
+Exploitation: Half of every public-key element and of the shared secret is stack residue, so two parties can derive different 4100-byte secrets; no secret was found in the published bytes
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #302](https://github.com/ngcc-dev/ngcc-harness/issues/302)
+
+lv512 computes over F_p but keeps the F_{p²} type. Its `fp2_add`, `fp2_sub`, `fp2_neg`, `fp2_mul`, `fp2_sqr` and `fp2_inv` write only `re`; the `im` lines are commented out (`NIIKE-lv512/gf/fp2.c:70–127`). `fp2_encode` still writes `im` as bytes 2050–4099 of each 4100-byte element (`:330–336`). `encode_bundlevertex` computes the ten public-key coordinates into the local `fp2_t result` (`NIIKE-lv512/protocols/bundleprotocols_internal.c:20–33`). `kex_derive_ss_a` and `_b` encode the local `fp2_t sharedkey` after `ec_j_inv` (`ngccapi/KEX_AlgorithmInstance.c:140–144,155–159`). Neither `im` is ever written. Each public key therefore repeats one 2050-byte encoding of stack contents ten times, and the second half of the shared secret is another such encoding.
+
+We built lv512 at the CMake flags and at `-O2`. We encoded the public base vertex twice, and derived the same j-invariant through `kex_derive_ss_a` and `kex_derive_ss_b`, each time over a stack filled with a different byte. The first halves were equal and the second halves differed; lv128 agreed in full. With the class-group walk skipped in a debugger, the public-key halves were zero at both flags, and the shared-secret half differed between runs of one binary. Parties in separate processes therefore agree only on the j-invariant half. That half is unchanged, so the secret is no easier to predict. What the published halves hold after a real key generation, which takes about a day, was not determined.
+
+The path is reached only with assertions compiled out. With `M_LEN = 0`, `bundleeval_action_stra` reaches `assert(top == 0)` with `top = 1` (`protocols/bundleprotocols.c:131–137,191`). GCC compiles the lv512 function without a return unless `NDEBUG` is defined.
+
+Fix: Set `im` to zero in the lv512 `fp2_*` functions, or encode only `re`, and initialise `result` and `sharedkey`.
+
+### Reproducing
+
+```sh
+sh kex-08/reproduce_lv512_fp2_im.sh
+```
+
+The script checks the lv512 functions in both trees, the two locals, and the lv128 control. It builds lv512 at the CMake flags and at `-O2`, and lv128, with `kex-08/reproduce_lv512_fp2_im.c`, which replaces only the walk in `niike_SecretAgreement` by its final j-invariant step. It takes about 35 seconds.

@@ -59,7 +59,7 @@ The command uses this host's Sage environment; elsewhere, any Python with <code>
 <tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr>
 <tr><th>Scope</th><td>implementation</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>NIIKE-lv512 reference and optimized implementations</td></tr>
+<tr><th>Affected</th><td>NIIKE-lv512 reference and optimized implementations, in builds with assertions compiled out (<code>NDEBUG</code>), which lv512 needs to complete at all</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
 <tr><th>Exploitation</th><td>At most two candidate private keys per party; shared-secret recovery from a public key requires at most two public-key comparisons and one agreement</td></tr>
 <tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
@@ -196,6 +196,28 @@ NGCC_LONG=1 python3 kex-08/reproduce_exponent_reaction_oracle.py
 NGCC_LONG=1 sh kex-08/reproduce_concurrent_kps.sh
 </code></pre>
 <p>The script checks the globals in the reference and optimized trees and builds NIIKE-lv128 with the CMake flags. It generates two key pairs, runs each derivation alone in its own process as the control, and runs both derivations at once in two threads of each of two processes, which must die or disagree. It takes 1–2 minutes; <code>NGCC_LONG=1</code> uses six concurrent processes.</p>
+<h2 class="issue-heading" id="kex-08-8-niike-lv512-public-keys-and-shared-secrets-encode-uninitialised-stack-memory">kex-08-8: NIIKE-lv512 public keys and shared secrets encode uninitialised stack memory</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>NIIKE-lv512 reference and optimized implementations (identical <code>NIIKE-lv512/gf/fp2.c</code>), in builds with assertions compiled out (<code>NDEBUG</code>), which lv512 needs to complete at all; lv128 and lv256 are not affected</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Half of every public-key element and of the shared secret is stack residue, so two parties can derive different 4100-byte secrets; no secret was found in the published bytes</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-20</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/302">GitHub issue #302</a></p>
+<p>lv512 computes over F_p but keeps the F_{p²} type. Its <code>fp2_add</code>, <code>fp2_sub</code>, <code>fp2_neg</code>, <code>fp2_mul</code>, <code>fp2_sqr</code> and <code>fp2_inv</code> write only <code>re</code>; the <code>im</code> lines are commented out (<code>NIIKE-lv512/gf/fp2.c:70–127</code>). <code>fp2_encode</code> still writes <code>im</code> as bytes 2050–4099 of each 4100-byte element (<code>:330–336</code>). <code>encode_bundlevertex</code> computes the ten public-key coordinates into the local <code>fp2_t result</code> (<code>NIIKE-lv512/protocols/bundleprotocols_internal.c:20–33</code>). <code>kex_derive_ss_a</code> and <code>_b</code> encode the local <code>fp2_t sharedkey</code> after <code>ec_j_inv</code> (<code>ngccapi/KEX_AlgorithmInstance.c:140–144,155–159</code>). Neither <code>im</code> is ever written. Each public key therefore repeats one 2050-byte encoding of stack contents ten times, and the second half of the shared secret is another such encoding.</p>
+<p>We built lv512 at the CMake flags and at <code>-O2</code>. We encoded the public base vertex twice, and derived the same j-invariant through <code>kex_derive_ss_a</code> and <code>kex_derive_ss_b</code>, each time over a stack filled with a different byte. The first halves were equal and the second halves differed; lv128 agreed in full. With the class-group walk skipped in a debugger, the public-key halves were zero at both flags, and the shared-secret half differed between runs of one binary. Parties in separate processes therefore agree only on the j-invariant half. That half is unchanged, so the secret is no easier to predict. What the published halves hold after a real key generation, which takes about a day, was not determined.</p>
+<p>The path is reached only with assertions compiled out. With <code>M_LEN = 0</code>, <code>bundleeval_action_stra</code> reaches <code>assert(top == 0)</code> with <code>top = 1</code> (<code>protocols/bundleprotocols.c:131–137,191</code>). GCC compiles the lv512 function without a return unless <code>NDEBUG</code> is defined.</p>
+<p>Fix: Set <code>im</code> to zero in the lv512 <code>fp2_*</code> functions, or encode only <code>re</code>, and initialise <code>result</code> and <code>sharedkey</code>.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kex-08/reproduce_lv512_fp2_im.sh
+</code></pre>
+<p>The script checks the lv512 functions in both trees, the two locals, and the lv128 control. It builds lv512 at the CMake flags and at <code>-O2</code>, and lv128, with <code>kex-08/reproduce_lv512_fp2_im.c</code>, which replaces only the walk in <code>niike_SecretAgreement</code> by its final j-invariant step. It takes about 35 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

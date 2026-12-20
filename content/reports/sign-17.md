@@ -153,3 +153,31 @@ sh sign-17/reproduce_stale_mask.sh
 ```
 
 The witness checks the wrapper and mask sampler, builds each reference set with `malloc` wrapped, fails the y[i] buffer until each difference is obtained from public data, and compares the result with the key. Ordinary signatures and unfaulted key generation are the controls. About 8 seconds.
+
+## sign-17-6: The OPSsig-128 AVX2 verifier applies a hint at a0 = 0 in the opposite direction
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: OPSsig-128 AVX2 implementation; the reference implementations and the OPSsig-256 and -512 AVX2 implementations are unaffected
+Discovery: Moderate
+Exploitation: A signature with hint 1 on a coefficient whose low part is 0 verifies under one OPSsig-128 verifier and not the other; making one requires signing for the key; honest signatures verify in both and cannot be altered into one; no forgery
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-20
+Original source: [GitHub issue #296](https://github.com/ngcc-dev/ngcc-harness/issues/296)
+
+Algorithm 32 (physical p. 15) and the reference `use_hint` move the high part up when h = 1 and a0 > 0, and down otherwise (`rounding.c:43–53`). The OPSsig-128 AVX2 `use_hint_avx` passes a0 itself as the mask of `_mm256_blendv_epi32` (`rounding.c:221`). That instruction tests only the sign bit, so a0 = 0 moves up. The verifier reaches it through `poly_use_hint` (`poly.c:170–171`, `sign.c:286`). The OPSsig-256 and -512 AVX2 trees compare a0 > 0 first (`rounding.c:233–234`).
+
+a0 = 0 occurs where a coefficient of Az − c·t1·2^d is a multiple of 2γ2. Under a public key with t1 = 0, z was chosen so that one coefficient equals 8·2γ2, with h = 1 there. The reference accepted the signature hashed with high part 7 and rejected the one hashed with 9; the AVX2 verifier did the reverse. A hint-free control verified in both.
+
+The honest signer bounds |w0 − cs2| < γ2 − β and |ct0| < γ2 (`sign.c:148–161`), so every coefficient it hints has a nonzero a0 at the verifier. Both verifiers accepted all 40,000 honest signatures from the two trees, and none of their 171,457 hints fell on a0 = 0. Adding h = 1 at the 14 honest coefficients with a0 = 0 was rejected by both.
+
+Fix: Compute `_mm256_cmpgt_epi32(f, zero)` before the blend, as the OPSsig-256 and -512 AVX2 trees do.
+
+### Reproducing
+
+```sh
+sh sign-17/reproduce_use_hint_avx.sh
+```
+
+The witness checks the blend and compare lines, builds both OPSsig-128 trees with their Makefile flags and cross-verifies the crafted pair and the control. It then cross-verifies 10,000 honest signatures from the two signers and runs the hint audit and the added-hint control. It needs AVX2 and takes about 40 seconds.
