@@ -706,3 +706,31 @@ sh kex-03/reproduce_polarlac_xof_status.sh
 ```
 
 The witness builds the reference K2K-PLAC128 pair with a `malloc` wrapper and fails the key-generation or decapsulation squeeze, with three DRBG seeds each and an unfaulted control; about 3 seconds.
+
+## kex-03-24: The embedded BiT-256 signer's 13-bit mask sampler truncates every `8i+4` lane of `y_2` to 12 bits and overlaps 7 bits with `8i+5`
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: The six CreTAKE-256 BiT-backed instances (`K2S-PLAC256-BiT256`, `K2S-ZEN256-BiT256`, `S2K-BiT256-PLAC256`, `S2K-BiT256-ZEN256`, `S2S-BiT256-ePLAC256` and `S2S-BiT256-eZEN256`), reference and optimized trees (both embedded `Common/primitives/sig/BiT-256/sample.c` copies); wire handshakes run on reference `CreTAKE-K2S-PLAC256-BiT256`
+Discovery: Trivial
+Exploitation: None demonstrated beyond `kex-03-9` and `kex-03-19`; every BiT-256 handshake signature loses 1,397.89 bits of `y_2` mask entropy, violates BiT's `RejectSample` target-independence premise on 1/8 of `y_2` coordinates (TVD 0.3333 from target; secret-dependent TVD 2.005e-4), and halves the nonzero hint rate on every `8i+4` lane in transmitted messages
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #332](https://github.com/ngcc-dev/ngcc-harness/issues/332)
+
+CreTAKE instantiates its 256-bit signature credentials with its own bundled copies of BiT-256 (§3.2.2, Table 1 and Table 3, physical pp. 14, 16 and 28), and Theorems 1, 2 and 4 (pp. 21, 23 and 26) assume BiT is EUF-CMA. Every one of the six BiT-256 instances in both trees includes `Common/primitives/sig/BiT-256` (`primitive_interfaces.h:40–42`).
+
+Both embedded copies carry the same 13-bit triangular unpacking bug as the standalone BiT-256 submission (`sign-02-7`). In `Reference_Implementation/Common/primitives/sig/BiT-256/sample.c:42–84`, `poly_sample_triangular_13bit` (called for `y_2` at `polyvec.c:174`) starts `a1` at `lo[2] >> 5` instead of `lo[1] >> 5`, dropping bits 13–20 of every 13-byte half-chunk (3,072 XOF bits per signature), truncating `a4 = (lo[7] >> 4) | (lo[8] << 4)` to 12 bits so every `y_2[8i+4]` lies in `[-4095, 4095]` instead of `[-8191, 8191]`, and starting `a5` at `lo[8] >> 1` so `a4` and `a5` share 7 bits (`lo[8]` bits 1–7). The optimized copy (`Optimized_Implementation/Common/primitives/sig/BiT-256/sample.c:445–475`, with `unpack13_shuf` defined inline at `:445–448` and `0x0FFF` lane-4 mask at `:455`) intentionally replicates both defects to remain KAT-identical to the reference copy.
+
+Each BiT-256 handshake signature therefore loses 1,397.89 bits of `y_2` mask entropy, leaves `z_2[8i+4]` at statistical distance 0.3333 from the target `T_{\hat{G}_{8192,58}}`, and leaves `check_reject_sample_z2` secret-dependent (`TVD(|(ec)_j|=0, 58) = 2.005 × 10^-4`). Both embedded BiT-256 copies gave bit-identical sampler outputs over 32,000 blocks (`max|y_2[8i+4]| = 4064`, `0/32,000 ≥ 4096`, `32,000/32,000` modular overlap vs `510/32,000` on lanes 2–3; a contiguous 13-bit control reached `8136` with `7,983 ≥ 4096` and `513/32,000` overlap). Over 500 completed, agreeing handshakes of unmodified reference `CreTAKE-K2S-PLAC256-BiT256`, unpacking the responder's signature from wire message `m2` gave `P(h ≠ 0) = 0.2561`, `P(|h| ≥ 2) = 0.00716` and `E[h^2] = 0.2777` on lane 4 vs `0.4863`, `0.03679` and `0.6211` on the other seven lanes. No new AKE key recovery beyond `kex-03-9` and `kex-03-19` is demonstrated.
+
+Fix: Unpack all eight 13-bit lanes contiguously at bit offsets `13k` (`k = 0..7`) in both embedded `BiT-256/sample.c` copies (updating `a1..a4`, `b1..b4`, inline `unpack13_shuf`, lane shifts, and lane 4's mask to `0x1FFF`), and regenerate affected KATs.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_bit256_triangular13.sh
+```
+
+The script checks both embedded BiT-256 copies and all twelve BiT-256 instance headers by source, tests `poly_sample_triangular_13bit` in both embedded trees against a contiguous control, and runs 500 full handshakes of unmodified reference `CreTAKE-K2S-PLAC256-BiT256` to verify the lane-4 hint distortion directly on wire `m2` signatures. About 8 seconds.

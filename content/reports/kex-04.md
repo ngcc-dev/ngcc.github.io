@@ -194,3 +194,37 @@ sh kex-04/reproduce_keygen_hash_g.sh
 The witness checks the cited lines in the three DKEX-512 KEX trees, builds the reference DKEX-512 with `build.sh`'s sources and flags (hard-coded, because the harness copy has no `build.sh`) and `malloc` wrapped, and fails each KDF allocation once on both sides. DKEX-128, whose derive calls make no allocation, is the control. It takes about 3 seconds.
 
 The second script fails the seed-expansion allocation in `kex_generate_pass1_msg_a` in 8 fresh processes per set and requires the coins in `m1` and agreeing session keys, with the ML-DSA `kex_init_b` and an unfaulted run as controls; about 3 seconds.
+
+## kex-04-8: Concurrent key generations share the file-scope ML-DSA coin hook and return identical key pairs to two callers
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: DKEX-128, -256 and -512: byte-identical `adkex_sig_mldsa.c` and `randombytes.c` in all 12 submitted trees (`Reference_Implementation`, `Optimized_Implementation`, `AArch64_NEON`, and `Cortex-M4`, which exposes `adkex_derand.c` without `KEX_AlgorithmInstance.c`); measured on reference DKEX-128, -256, -512 and optimized DKEX-128, -512 (optimized DKEX-256 fails to compile under GCC 15 `-std=c99` due to a missing `<string.h>` in `poly.c:595`)
+Discovery: Moderate
+Exploitation: When threads of one process call `kex_init_a` or `kex_init_b` at the same time, roughly 0.01–0.5% of calls return a byte-identical long-term ML-DSA key pair `(pk, sk)` to two distinct callers, letting the second caller impersonate the first in complete authenticated three-pass DKEX sessions against an honest peer
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; concurrent public-API duplicate-key and impersonation analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #333](https://github.com/ngcc-dev/ngcc-harness/issues/333)
+
+Algorithms 13 and 14 generate each party's long-term signing key pair from fresh randomness (physical pp. 16–17). `kex_init_a` and `kex_init_b` draw 32 bytes from `get_random_number` and call `ADKEX_init_{a,b}_derand` (`KEX_AlgorithmInstance.c:33–69`, `adkex_derand.c:34–48`), which calls `adkex_sig_keygen` (`adkex_sig_mldsa.c:55–63`). Rather than passing those coins directly into ML-DSA key generation, `adkex_sig_keygen` publishes them through two unlocked file-scope globals, `g_coin_buf` and `g_coin_remaining` (`adkex_sig_mldsa.c:29–51`), invokes upstream `crypto_sign_keypair` (`dilithium/sign.c:23–35`), and clears both globals on return. Inside `crypto_sign_keypair`, `randombytes` forwards to `adkex_sig_random_hook` (`randombytes.c:30–34`), which checks the globals, calls `memcpy(out, g_coin_buf, 32)`, and only afterward advances `g_coin_buf` and subtracts 32 from `g_coin_remaining` (`adkex_sig_mldsa.c:32–39`). Two threads executing `adkex_sig_random_hook` concurrently before the first writes back `g_coin_remaining = 0` therefore copy the same 32-byte seed and return byte-identical `(pk, sk)`.
+
+We built the reference trees (`-O2`) and optimized trees (`-O3 -mavx2 -flto`) with their shipped `build.sh` flags, without a sanitizer, and strictly serialised the non-thread-safe ICCS placeholder `get_random_number` with a mutex (renaming `drng.c`'s symbol so `-flto` cannot inline past the lock). Running concurrent `kex_init_a` and `kex_init_b` calls across 48 threads on a 28-core host:
+- reference DKEX-128: 1–3 cross-thread identical `(pk, sk)` pairs in 19,200 calls; optimized DKEX-128: 1–4 in 19,200–28,800 calls;
+- reference DKEX-256: 30–66 cross-thread identical `(pk, sk)` pairs in 14,400 calls (46 in 19,200);
+- reference DKEX-512: 19–39 in 14,400 calls (63 in 19,200); optimized DKEX-512: 36–73 in 14,400 calls (and 2 in 9,600 with 16 threads, 19 in 19,200 with 32 threads);
+- in every build, the second caller used its legitimately returned secret key to complete an authenticated three-pass DKEX handshake claiming the first caller's public key against an honest responder (`kex_derive_ss_b` returned 0 with matching shared secrets), while an unrelated-key control was rejected;
+- 101–260 calls per concurrent batch also saw `g_coin_buf == NULL` or `g_coin_remaining < 32` and silently fell back to `get_random_number`, which breaks determinism in `ADKEX_init_{a,b}_derand`.
+
+Serialised `kex_init_a`/`kex_init_b` calls, and a control build with only `g_coin_buf` and `g_coin_remaining` changed to `_Thread_local`, produced 0 duplicates and exact 1:1 DRNG call counts across 14,400–19,200 calls. Concurrent three-pass sessions on distinct keys (`8 × 200` sessions) had 0 failures because `adkex_sig_sign` calls `crypto_sign_signature_internal` with zero `rnd` and does not touch `randombytes`. The ICCS API does not promise thread safety and the single-threaded game is unaffected, so the severity is High rather than Critical. Rates depend on thread scheduling.
+
+Fix: Pass `coins` directly into a coin-parameterised internal ML-DSA key-generation entry point `crypto_sign_keypair_internal(pk, sk, coins)` (or store `g_coin_buf` and `g_coin_remaining` in `_Thread_local` storage) and remove the process-global hook.
+
+### Reproducing
+
+```sh
+sh kex-04/reproduce_concurrent_coin_hook.sh
+NGCC_LONG=1 sh kex-04/reproduce_concurrent_coin_hook.sh
+```
+
+The script verifies `adkex_sig_mldsa.c` and `randombytes.c` across all 12 trees, builds reference DKEX-256 and -512 and optimized DKEX-128 and -512 with their `build.sh` flags and a strictly serialised `get_random_number`, checks the `_Thread_local`, serial, and concurrent-session controls, and confirms cross-thread identical `(pk, sk)` pairs and full three-pass impersonation (against an unrelated-key control). Counts depend on scheduling; it takes about 15–25 seconds (`NGCC_LONG=1` doubles iterations and adds reference DKEX-128).

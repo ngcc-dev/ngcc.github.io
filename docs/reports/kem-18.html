@@ -219,7 +219,7 @@ objdump -dl --no-show-raw-insn /tmp/loong_poly.o |
 <tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
 <tr><th>Scope</th><td>design</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
-<tr><th>Affected</th><td>Loong128 and Loong256 as specified in Table 2 and in the reference, optimized and additional trees (identical <code>params.h</code>); Loong384 meets its stated rate, and Loong512 is at 2^-212 against a stated 2^-260</td></tr>
+<tr><th>Affected</th><td>Loong128 and Loong256 as specified in Table 2 and in the reference, optimized and additional trees (identical <code>params.h</code>); Loong384 meets its stated rate as the key average that Table 2 states, and Loong512 is at 2^-212 against a stated 2^-260</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
 <tr><th>Exploitation</th><td>None demonstrated; 2^-11.8 (Loong128) and 2^-4.4 (Loong256) failures are expected among 2^80 honest decapsulations, ciphertext selection is estimated to reach a first failure within 2^80 queries at a cost far below the classical target, and no failure-based key recovery is shown</td></tr>
 <tr><th>Credit</th><td>Hugo Louiso and Jintai Ding (PQC-X), with AI assistance</td></tr>

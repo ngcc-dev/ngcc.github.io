@@ -439,3 +439,29 @@ LATTICE_ESTIMATOR_PATH=../lattice-estimator sage -python kex-05/reproduce_kem_ra
 ```
 
 The witness fails the PRF allocations for s_1 to s_{k−1} in the initiator's pass-1 key generation at all three levels, requires every call to return success, and checks that s_0 alone reproduces the session key, with unfaulted controls. About 6 seconds; NGCC_LONG=1 adds the BKZ recovery from msg1 at LoomKEX-128, which needs fpylll and about 30 minutes. The estimator script needs SageMath and the lattice estimator.
+
+## kex-05-16: Embedded LoomKEX-512 adds eight Montgomery products in 16 bits without intermediate reduction
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: LoomKEX-512, Reference_Implementation and Optimized_Implementation; LoomKEX-128 and -256 multiply pointwise and are not affected
+Discovery: Moderate
+Exploitation: About one honest handshake in 2^62.56 wraps and aborts explicitly in pass 3 (`rc = -3`, 0 silent key mismatches); this is 37.8 bits below Table 5's designed 2^-24.8 failure rate and does not enter the ephemeral rigid KEM security proof
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance (title reference); Loom verification by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #324](https://github.com/ngcc-dev/ngcc-harness/issues/324)
+
+LoomKEX-512 embeds the WeaverKEM-512 arithmetic verbatim: `polyvec_basemul_acc_montgomery` (`kem/polyvec.c:487–498` in `Reference_Implementation`; `kem/polyvec.c:544–555` and `kem/avx2/ntt7681_avx.c:451–475` in `Optimized_Implementation`) adds four degree-2 base-case products (`WEAVER_K = 4`, `WEAVER_Q = 7681`, `WEAVER_N = 512`) in `int16_t` with `poly_add` before a single trailing `poly_reduce`. Each odd coefficient sums eight Montgomery products; on valid `[0, 7680] × [-3840, 3840]` operands (`a = 7633, b = 3834`), the sum reaches `34,272 > 32,767` and wraps to `7141` instead of `3548 (mod 7681)` in both trees.
+
+Across honest 4-pass handshakes, `t_lift^T · r` in pass 2 uses centered `[-3840, 3840]^2` operands (`8 × 4059 = 32,472 ≤ 32,767`, cannot wrap), while the remaining nine calls (`4 A · s` in pass 1, `4 A^T · r` in pass 2, `1 s^T · u` in pass 3) use `[0, 7680] × [-3840, 3840]` and wrap with total probability `9 × 2^-65.73 = 2^-62.56` per handshake (`2^-65.73` in pass 3). Unlike WeaverKEM-512 (`kem-39-12`) and DKEM-512 (`kem-13-7`), Loom-KEM-512 is strictly ephemeral (§3.3 physical p. 20, §4.1.5 physical pp. 32–33), rigid (injecting a single wrap delta at pass 1, pass 2, or pass 3 caused `20/20` explicit pass-3 aborts `rc = -3` and `0/20` silent key mismatches in both trees), carries a deliberate `2^-24.8` failure rate in Table 5 (physical p. 17) that dominates `2^-62.56` by 37.8 bits, and does not include `δ` in Theorem 4.10 or Theorem 4.13 (physical pp. 28–30, 34).
+
+Fix: Barrett-reduce after each `poly_add` in `polyvec_basemul_acc_montgomery`, or accumulate in `int32_t` before reducing once, in both Reference and Optimized `LoomKEX-512/kem/polyvec.c`.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_loom512_acc_wrap.sh
+```
+
+Builds both `Reference_Implementation/LoomKEX-512` and `Optimized_Implementation/LoomKEX-512` in a temporary directory, verifies the `(7633, 3834)` wrap witness against a `(1, 1)` control, checks operand ranges across 10 honest handshakes, and confirms `10/10` explicit `-3` pass-3 aborts with `0` silent mismatches when a wrap delta is injected at each wrappable site.

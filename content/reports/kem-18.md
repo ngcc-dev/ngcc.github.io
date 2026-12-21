@@ -250,7 +250,7 @@ The listing shows the conditional jumps of `standard_mod`. No timing was measure
 Severity: High
 Status: Proof gap
 Layer: Design
-Affected: Loong128 and Loong256 as specified in Table 2 and in the reference, optimized and additional trees (identical `params.h`); Loong384 meets its stated rate, and Loong512 is at 2^-212 against a stated 2^-260
+Affected: Loong128 and Loong256 as specified in Table 2 and in the reference, optimized and additional trees (identical `params.h`); Loong384 meets its stated rate as the key average that Table 2 states, and Loong512 is at 2^-212 against a stated 2^-260
 Discovery: Moderate
 Exploitation: None demonstrated; 2^-11.8 (Loong128) and 2^-4.4 (Loong256) failures are expected among 2^80 honest decapsulations, ciphertext selection is estimated to reach a first failure within 2^80 queries at a cost far below the classical target, and no failure-based key recovery is shown
 Credit: Hugo Louiso and Jintai Ding (PQC-X), with AI assistance

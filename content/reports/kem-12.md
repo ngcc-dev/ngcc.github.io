@@ -146,3 +146,31 @@ sh kem-12/reproduce_unwritten_secret.sh
 ```
 
 The witness checks the cited lines, builds the three reference sets with the candidate Makefile's flags (GMP and libquadmath are needed), finds `make_secret`'s allocation in an unfaulted call, and fails it in encapsulation and in decapsulation of an honest and a tampered ciphertext. It takes about 16 seconds.
+
+## kem-12-6: Static watermark kg_cw_max_v1_abs latches across calls, breaking CTL-3329-2048 short-key decoding and hanging keygen
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: CTL-3329-2048 reference and optimized implementations (and identical `中文资料` copies) via public `kem_dec` and `ctl_3329_2048_decode_private_key`; the same static check is present in CTL-257-512 and CTL-769-1024 `keygen.c` but is mathematically unreachable through their public APIs
+Discovery: Moderate
+Exploitation: Passing a single malformed 3,105-byte short-format private key (`TAG_PRIVKEY_SHORT = 0x7B`) to public `kem_dec` or `ctl_3329_2048_decode_private_key` permanently breaks decoding of all valid short-format keys and causes every subsequent `kem_keygen` call in the process to spin in an infinite loop; no secret disclosure or memory corruption
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #322](https://github.com/ngcc-dev/ngcc-harness/issues/322)
+
+`compute_w` and `compute_w_i16` track the maximum magnitude `|v1|` of the numerator `t1 = G·adj(g) + gamma2·F·adj(f)` in a file-static variable `kg_cw_max_v1_abs` (`keygen.c:254` in reference, `:257` in optimized) that is cleared only by the diagnostic helper `ctl_keygen_diag_reset` (`:563` / `:566`), which neither `api.c` nor `KEM_AlgorithmInstance.c` ever invokes. Instead of testing a per-call maximum against `lim1`, both functions update `kg_cw_max_v1_abs` monotonically and reject when `kg_cw_max_v1_abs >= lim1` (reference `CTL-3329-2048` `keygen.c:11193–11209`, `:11366–11382`; optimized `:11196–11212`, `:11369–11385`). Once any call reaches `lim1`, every later call to `compute_w` or `compute_w_i16` in the process returns `0`. Because `Zn(keygen)` retries in an unbounded `for (;;)` loop (`api.c:195–222`) and `Zn(decode_private_key)` calls `ctl_keygen_compute_w_3329` for `TAG_PRIVKEY_SHORT` (`api.c:409–416`), key generation hangs indefinitely and short-format private key decoding permanently fails, violating `ctl.h:61–66` (invalid keys must return `0`) and §3.5.4 / Algorithm 1 (physical pp. 31–33, 38–39).
+
+In `CTL-257-512` and `CTL-769-1024`, public APIs cannot reach `lim1` (`4,260,814` and `2,130,407` at `scale_bits = 16`): `ctl_keygen_make_fg` bounds `sqrt(||f||_2^2 + ||g||_2^2) <= alpha·sqrt(q)` (`alpha = 1.18` and `1.23`), and both `solve_NTRU` and `ctl_rebuild_G_{257,769}` bound `|F_i|, |G_i| <= 31`, giving Cauchy-Schwarz ceilings of `18,765` and `172,537` (100 and 40 honest keygens reached at most `363` and `3,480`). In `CTL-3329-2048` (`gamma2 = 21`, `|F_i|, |G_i| <= 2047`, `lim1 = 1,065,203`), 65 honest keygens (15 reference, 50 optimized) stayed below `57,680` with zero `lim1` rejections, but `ctl_rebuild_G_3329_i16` reduces `G mod 3329` into `[-1664, 1664]`, which always passes the `2047` bound. Consequently, 50 of 50 random 3,105-byte `TAG_PRIVKEY_SHORT` inputs (random seed and random `F`) reached `compute_w_i16` and latched `kg_cw_max_v1_abs >= 1,065,203`.
+
+In both reference and optimized `CTL-3329-2048`, honest keygen, encapsulation, and decapsulation of long- and short-format keys succeeded before the trigger. Passing one malformed 3,105-byte `TAG_PRIVKEY_SHORT` key to public `kem_dec` returned `-1` and caused subsequent `ctl_3329_2048_decode_private_key` and `kem_dec` on the valid short key to fail (`0` and `-1`), while valid long-format `kem_dec` still succeeded (`0`). A subsequent `kem_keygen` spun until killed after 3 seconds, whereas two back-to-back honest `kem_keygen` calls completed cleanly in an unpoisoned control process.
+
+Fix: Compute `local_max_v1` in a function-local variable for the `scale_bits` loop and `lim1` check, and update `kg_cw_max_v1_abs` only as a read-only diagnostic counter.
+
+### Reproducing
+
+```sh
+sh kem-12/reproduce_max_v1_latch.sh
+```
+
+The witness checks the static `kg_cw_max_v1_abs` comparisons in all six English `keygen.c` trees, builds reference and optimized `CTL-3329-2048` (AVX2, GMP, libquadmath and `timeout` are required), poisons `kg_cw_max_v1_abs` via one malformed `TAG_PRIVKEY_SHORT` key passed to public `kem_dec`, verifies permanent failure of valid short-key decoding alongside working long-key decoding and an unpoisoned keygen control, and confirms `kem_keygen` times out. It takes about 30 seconds.

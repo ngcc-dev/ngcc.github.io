@@ -240,3 +240,31 @@ sh kem-09/reproduce_stale_encaps_key.sh
 ```
 
 The witness wraps `malloc` to fail the (`MSG_BYTES` + `HASH_BYTES` + 4)-byte allocation of `pseudoXOF` in the second encapsulation. It requires Mallory to predict the Alice–Bob key in that run only. It takes about 6 seconds.
+
+## kem-09-9: `sample_vector` decodes 16-bit XOF words big-endian instead of Algorithm 8's little-endian order
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Cheetah128, -256, -384 and -512; reference, optimized and additional (AVX2) implementations (all twelve trees share the same `sample_vector`)
+Discovery: Trivial
+Exploitation: None; an implementation that follows Algorithm 8 produces a different public matrix `Â`, fails to interoperate with the submitted code, and does not reproduce the submitted KATs; the sampled distribution over `Z_q` remains strictly uniform
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #326](https://github.com/ngcc-dev/ngcc-harness/issues/326)
+
+Algorithm 8 (`SampleVec`, physical p. 11) decodes each two-byte XOF chunk in little-endian order, `x ← bytes[i] + 2^8 · bytes[i + 1]`, accepting `x < 61448` (`8·q`) and reducing modulo `q = 7681`. Algorithms 10, 15 and 16 (pp. 12, 14–15) use `SampleVec` to expand the NTT-domain matrix `Â` from `ρ`. In all twelve submitted trees, `sample_vector` is byte-identical and writes `uint16_t x = ((uint16_t)  (buf[i + 1]|buf[i] << 8));` directly beneath a comment stating `(little-endian)` (`poly.c:42` in the reference and optimized trees, `:43` in the additional trees; called from `KEM_Cheetah.c:73,117`). Because `<<` binds tighter than `|`, the code places `buf[i]` in the high byte and decodes big-endian instead.
+
+Over uniform XOF bytes, swapping each pair's two bytes is a bijection on `{0, …, 65535}`. Exhaustive evaluation over all 65,536 byte pairs through the unmodified `sample_vector` in all twelve trees accepts 61,448 pairs and hits every residue of `Z_7681` exactly eight times, matching Algorithm 8's uniform law. On non-symmetric inputs straddling `61448 = 0xF008`, all twelve trees output the big-endian values rather than Algorithm 8's, while agreeing on symmetric byte-pair controls.
+
+Because key generation and encryption call the same `sample_vector`, the shipped builds are internally consistent and match all four canonical digests in `kem-09/kat.sha256`. Across all four reference parameter sets, a copy modified only to decode little-endian failed all four KAT digests, produced different public keys on 10 of 10 seeds, and failed interoperability in both directions (0 of 10 decapsulations matched when pairing shipped and Algorithm 8 endpoints, against 10 of 10 for both self-consistent controls). Interoperability and KAT divergence only, hence Low.
+
+Fix: Either decode little-endian as `((uint16_t)buf[i] | ((uint16_t)buf[i + 1] << 8))` and regenerate the KATs, or revise Algorithm 8 line 3 to specify big-endian order.
+
+### Reproducing
+
+```sh
+sh kem-09/reproduce_sample_vector_endian.sh
+```
+
+The witness checks Algorithm 8 and all twelve trees in source, exercises unmodified `sample_vector` (positive, symmetric control and exhaustive 65,536-pair uniformity check) in all twelve builds, and runs end-to-end interoperability (10 seeds per set) and canonical KAT checks against Algorithm 8 little-endian copies at all four reference sets. It takes about 25 seconds.

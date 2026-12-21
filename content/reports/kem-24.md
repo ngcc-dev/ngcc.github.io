@@ -5,20 +5,29 @@ Archive: [MORNING-Scabbard.zip](https://www.niccs.org.cn/niccs/Proposal/Public-K
 
 ## kem-24-1: Encryption omits the specified rounding constant
 
-Severity: Medium
-Status: Confirmed
+Severity: High
+Status: Probable
 Layer: Implementation
-Affected: Reference implementation, scabbard128 and scabbard256
+Affected: Scabbard-128 and Scabbard-256; reference, optimized (AVX2) and Cortex-M4 encryption, and the Cortex-M4 re-encryption compare; failure rate quantified at Scabbard-128; Scabbard-512 applies the constant everywhere
 Discovery: Trivial
-Exploitation: Exact specification/source mismatch confirmed; no cryptanalytic attack demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: Exact specification/source mismatch confirmed; measured noise supports an independent-atom single-coefficient model whose Scabbard-128 DFR lower bound is 2^-62.0 against the claimed 2^-99, putting expected failures inside the 2^64-query budget of §3.2.6; no natural failure observed and no failure-based or key-recovery attack attempted
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; Scabbard-128 failure-rate quantification by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-09-21
+Follow-up source: [GitHub issue #312](https://github.com/ngcc-dev/ngcc-harness/issues/312)
 
 Algorithm 10 forms encryption component `u` by adding the constant `h` before the `q`-to-`p` right shift, implementing nearest rounding. The scabbard128 and scabbard256 reference implementations omit `+h` and truncate instead. The scabbard512 source contains the specified addition and provides a direct comparison.
 
 Re-encryption repeats the same altered operation, so functional KATs and the Fujisaki-Okamoto equality check remain internally consistent. Nevertheless, the ciphertext distribution and decryption-noise law differ from those used by the specification's correctness, decryption-failure, and IND-CPA analyses.
 
 This is a confirmed implementation/specification mismatch in two of three parameter sets. No concrete distinguisher or key-recovery attack has yet been derived from the changed distribution, so the report does not claim a complete confidentiality break.
+
+Extended on 2026-12-20: the omission also stands in the optimized and Cortex-M4 trees of both sets. The AVX2 `indcpa_enc` shifts with no `v_h1` add (`Optimized_Implementation/scabbard128/indcpa.c:99,104,109,114`; `scabbard256` `:124`–`:159`), while the same file's `indcpa_keypair` adds it (`:43,49,55,61`), and the Cortex-M4 `indcpa_enc` and `indcpa_enc_cmp` pass `h = 0` to `matrix_vector_mul_tobytes` (`Cortex_M4/scabbard/scabbard128/indcpa.c:39`, `:67`–`:72`), where `indcpa_keypair` passes `h1` (`:23`). Scabbard-512 applies the constant in all three trees.
+
+Quantified at Scabbard-128, the deviation costs the published correctness claim under the standard independent-atom noise model. Encryption's rounding error becomes ρ = (A s′) mod 2^4, uniform on {0, …, 15} instead of centred on ±8, so modelling the per-coefficient decryption noise −⟨ρ, s⟩ − ⟨e1, s′⟩ + σ (`indcpa.c:96–102`) as 576 independent product atoms of each kind (with s and s′ from CBD(2), `cbd.c:29–35`) raises its standard deviation from 215.85 to 280.80 about a model mean of +248. Scanned at step 1 over the full q × q grid, the submitted Minal B2 decoder returns no symbol once either coordinate's noise leaves [−2564, 2563], with no interior holes, and one such coefficient fails the message whatever the other 63 carry. In exact integer arithmetic for that single-coefficient model, leaving [−2564, 2563] has probability 2^-62.0, which bounds the model's full-ciphertext failure rate from below without assuming independence across the 64 ciphertext coordinates, against the 2^-99 of Table 7 (physical p. 19). With Algorithm 10 line 5's `+h` restored the same model gives 2^-132.5, and with the ciphertext compression also rounded to nearest 2^-161.3; truncation with `v` rounded to nearest still gives 2^-74.3, so the omitted constant accounts for the breach on its own.
+
+Section 3.2.6 (physical p. 24) allows an adversary "at most 2^64 queries to the decapsulation oracle" and concludes "2^64 × 2^-99 = 2^-35 for Scabbard-128"; at the modelled 2^-62.0 rate the same arithmetic gives about 3.9 expected failing valid ciphertexts inside that budget, and Theorem 5's additive q_RO · δ term (p. 21) is vacuous well before 2^80 random-oracle queries. In the real implementation the 576 product terms share `A`, `s` and `s′` rather than being independent, and no natural failure was observed; the 2^-62.0 tail probability itself therefore remains a model extrapolation, hence Probable (matching `kem-24-3`). Over 480,000 honest encapsulations per variant the measured noise has mean 255.6 and standard deviation 279.5 as shipped, against 253.8 and 215.9 with the constant restored, matching the model's spread ratio to 0.5% and running heavier than modelled in the far tail. The measured means sit +7.6 and +5.8 above the model's +248.0; this shift is largely explained by `σ`'s coset, as the model fixes `σ` on `0 mod 16` whereas the code's `σ = (v_q − m) mod 512` lies on `−m mod 16` (contributing about +6 on average over messages, up to +15), shifting the noise toward the positive failure boundary +2563. For the model bound to fall below 2^-99 the exhaustively verified decoder boundary would have to lie near 3190 rather than 2563, or the noise mean about 620 lower. No failure-boosting, key-recovery or oracle-exploitation work was attempted.
+
+Fix: Add the specified rounding constant before the q-to-p shift of `u` in encryption for Scabbard-128 and Scabbard-256, in the reference `indcpa_enc`, the AVX2 `indcpa_enc` and the Cortex-M4 `indcpa_enc` and `indcpa_enc_cmp`, then regenerate the KATs; Scabbard-512 is already consistent.
 
 ### Reproducing
 
@@ -35,6 +44,13 @@ done
 
 The `u` shift is at lines 69, 67, and 69 respectively; only scabbard512 adds
 `h1` first. Compare Algorithm 10 in `kem-24/kem-24-spec.pdf`.
+
+```sh
+sh kem-24/reproduce_dfr_h1.sh
+NGCC_LONG=1 sh kem-24/reproduce_dfr_h1.sh
+```
+
+The second witness checks the cited lines in all nine implementation trees and the three specification pages, characterises the submitted Minal B2 decoder exhaustively at step 1 in all 16 symbols, evaluates the one-coefficient noise law under the independent-atom model in exact integer arithmetic for the shipped code, for Algorithm 10 line 5 and for each compression in isolation, with the Scabbard-256 and Scabbard-512 figures as controls, and measures 5.8 million noise coefficients per variant as shipped and with the constant restored. It requires the computed bound to miss 2^-99 and the measured moments to match the model; about 45 seconds on two jobs. NGCC_LONG=1 measures about six times as many encapsulations.
 
 ## kem-24-2: Unvalidated ciphertext and public-key lengths overrun buffers or bypass the comparison
 

@@ -227,3 +227,29 @@ sh kem-14/reproduce_short_pk.sh
 ```
 
 The witness checks that no `kem_enc` tests the declared length, builds the seven reference sets and the five `PK_PACK_OPT=1` variants with AddressSanitizer, and requires a clean full-length call and the over-read for the one-byte-short key. It takes about 30 seconds.
+
+## kem-14-9: DTRU-Prime AVX2 noise samplers write two bytes past the 2174-byte `poly` struct
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: DTRU-Prime `Optimized_Implementation/performance-optimized` (`kem_keygen_avx2`, `kem_enc_avx2`, `kem_dec_avx2`, `pke_keygen_avx2`, `pke_enc_avx2`, and unit-only `cbd2_avx2_fast`); `resource-optimized` compiles the same `avx2_cbd.c` only in tests while its `kem_*_avx2` wrappers forward to scalar; the submitted NGCC `KEM_AlgorithmInstance.c` wrapper calls scalar `pke_*` and is not affected
+Discovery: Trivial
+Exploitation: Deterministic 2-byte stack overwrite (`r->coeffs[1087] ∈ {-1, 0, +1}`) on every AVX2 key generation, encapsulation, and decapsulation; masked by 16-byte stack padding under GCC, but under x86-64 Clang (`clang-21`) it corrupts saved `%rbx` (`sk_byts`) in `kem_keygen_avx2` (causing `SIGSEGV` / `-fstack-protector-all` aborts) and overwrites `r.coeffs[0]` in `pke_enc_avx2`, breaking `64/100` `kem_enc_avx2` -> scalar `kem_dec` round trips; written values come from internal randomness rather than attacker-controlled input
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; Clang stack-corruption and interoperability verification by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #330](https://github.com/ngcc-dev/ngcc-harness/issues/330)
+
+In `DTRU-Prime`, `DTRU_N = 1087` and `poly` (`poly.h:7–10`) contains `int16_t coeffs[1087]` with no alignment attribute or tail padding, so `sizeof(poly) = 2174` and `_Alignof(poly) = 2`. In `Optimized_Implementation/performance-optimized/DTRU-Prime/avx2_cbd.c`, `cbd1_avx2_fast` (`:13–73`) runs 17 iterations of four unaligned 32-byte AVX2 stores (`17 × 64 = 1088` `int16_t`), so the last `_mm256_storeu_si256` at `:63` writes `r->coeffs[1087]` two bytes past `poly`. A comment at `:72` explicitly assumes `poly` carries alignment padding, which is false. `cbd2_avx2_fast` (`:75–143`, final store at `:136`, `34 × 32 = 1088` `int16_t`) has the same 2-byte overflow, though `avx2_poly.c:72,77` calls the bounded `cbd2_avx2_intrinsic` instead and only `test/test_cbd.c` and `test/test_speed.c` call `cbd2_avx2_fast`. In `performance-optimized/DTRU-Prime`, `cbd1_avx2_fast` is called on stack-allocated `poly` locals by `kem_keygen_avx2` (`kem.c:157` -> `dtru.c:69`, `fp`), `kem_enc_avx2` (`kem.c:190` -> `dtru.c:92`, `e`), and `kem_dec_avx2` (`kem.c:227` -> `dtru.c:92`, `e`). The submitted NGCC wrapper `KEM_AlgorithmInstance.c` (`:53, :86, :110, :120`) calls only scalar `pke_*`, and `resource-optimized/DTRU-Prime`'s `kem_*_avx2` and `pke_*_avx2` forward directly to scalar; both paths are clean under AddressSanitizer.
+
+In a struct `{ poly p; uint16_t canary; }` (`offsetof(canary) = 2174`), `cbd1_avx2_fast` and `cbd2_avx2_fast` overwrote the canary on `256/256` final-byte values (and crashed on a trailing `PROT_NONE` guard page), while scalar `cbd1`/`cbd2` and `cbd1_avx2_intrinsic`/`cbd2_avx2_intrinsic` had `0/1024` hits. Under GCC AddressSanitizer on `performance-optimized/DTRU-Prime`, `kem_keygen_avx2`, `kem_enc_avx2`, and `kem_dec_avx2` each aborted with `WRITE of size 32` at `avx2_cbd.c:63` overflowing `fp` or `e` (2174 bytes), while a copy storing only 15 coefficients on the final iteration ran cleanly with matching shared secrets. Because GCC aligns `poly` stack slots to 16-byte stride (`0x880 = 2176` bytes), GCC builds (`-O0` through `-O3` and `-fstack-protector-all`) matched scalar across 50 round trips. Under Ubuntu Clang 21.1.8, which packs `poly` at its 2-byte ABI alignment (`stride 0x87e = 2174`), `fp` ends directly against saved `%rbx` (`sk_byts`) in `pke_keygen_avx2`—triggering `SIGSEGV` (`3/20` at `-O3`, plus `-O2/-Os/-O0`) and `100%` stack-smashing `SIGABRT` under `-fstack-protector-all`—while in `pke_enc_avx2` `e` sits directly below `r`, overwriting `r.coeffs[0]` with `e.coeffs[1087]` and causing `64/100` `kem_enc_avx2` ciphertexts to fail decapsulation silently against scalar `kem_dec`. Bounding the final store removed all Clang crashes (`0/20`) and all interoperability failures (`0/100`).
+
+Fix: store only the final 15 coefficients (`r->coeffs[1072..1086]`) on the last iteration of `cbd1_avx2_fast` (`i == 16`) and `cbd2_avx2_fast` (`i == 33`), or use the existing bounded `cbd1_avx2_intrinsic` / `cbd2_avx2_intrinsic`, in both `performance-optimized` and `resource-optimized` `DTRU-Prime`.
+
+### Reproducing
+
+```sh
+sh kem-14/reproduce_prime_cbd_oob.sh
+```
+
+The script verifies the 256/256 unit canary overwrites against `0/1024` controls, triggers GCC AddressSanitizer stack overflows on `fp` (`kem_keygen_avx2`) and `e` (`kem_enc_avx2`, `kem_dec_avx2`) versus a clean bounded-tail control, and (when x86-64 Clang is present) reproduces both the `-fstack-protector-all` stack-smashing crash in `kem_keygen_avx2` and the `64/100` `kem_enc_avx2` -> scalar `kem_dec` failures versus `0/100` on the patched control.

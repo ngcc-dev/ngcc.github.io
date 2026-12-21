@@ -275,3 +275,33 @@ NGCC_LONG=1 python3 -B kem-17/reproduce_dfr_union_bound.py
 ```
 
 The witness checks the parameter files of both trees and the cited specification text, evaluates Propositions 6.2.1–6.2.5 in directed-rounding decimal arithmetic under both readings of p, and requires the bound to exceed the claim for HEP-QC-1, -3 and -5, with HEP-QC-7 as the control. It then builds the submitted `reed_muller.c` in a temporary directory, decodes one exactly tied error pattern for bytes 0x7f and 0x00, checks the decoder against nearest-codeword decoding with the lowest-index rule, and runs a small Monte Carlo of one HEP-QC-1 block; about 3 seconds. NGCC_LONG=1 runs the Monte Carlo for all four sets (a few minutes).
+
+## kem-17-11: HEP-QC-7 sets `UTILS_REJECTION_THRESHOLD` above `2^24`, disabling key-generation rejection sampling
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: HEP-QC-7 reference and x86_64 implementations (identical `parameters.h` and `PKE_HEP_QC.c`); HEP-QC-1, -3 and -5 use the correct floor threshold
+Discovery: Trivial
+Exploitation: None demonstrated; key generation accepts every 24-bit draw and biases the first 21,761 of 197,123 coordinates of secret vectors `x` and `y` by 86/85 (+1.18%), placing HEP-QC-7 outside the uniform-secret premise of Theorem 6.3.1 and Section 6.3.3 and diverging from a conforming sampler on about 49% of seeds
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #327](https://github.com/ngcc-dev/ngcc-harness/issues/327)
+
+Section 3.2.1 (physical p. 10) and Algorithm 1 (p. 15) sample the secret weight-ω vectors `y` and `x` uniformly via rejection sampling (`SampleFixedWeightVect_$`), while Section 6.3.3 (pp. 28–29) applies its non-uniformity correction only to encryption's 32-bit sampler (`SampleFixedWeightVect`, factor `1.0207`, `0.030` bits) and keeps `(x, y)` uniform. The shared `vect_generate_random_support1` (`common/vector.c:54–89`, called by `PKE_HEP_QC.c:48–49` and `common/parsing.c:28–29`) documents the threshold `floor(2^24 / PARAM_N) * PARAM_N` and rejects 24-bit XOF candidates `candidate >= UTILS_REJECTION_THRESHOLD`.
+
+HEP-QC-1, -3 and -5 set that floor correctly (`16,767,881`, `16,742,417` and `16,772,367`), rejecting 9,335, 34,799 and 4,849 values respectively. HEP-QC-7 (`n = 197,123`, `ω = 261`) instead sets `UTILS_REJECTION_THRESHOLD` to `16952578` = `86 · n` = `ceil(2^24 / n) · n` (`ref/hep-qc-7/parameters.h:67`, identical in `x86_64/hep-qc-7/parameters.h:67`). Because `16,952,578 > 2^24 = 16,777,216`, no 24-bit candidate is ever rejected. All 21,761 values in `[16755455, 16777215]` pass into `barrett_reduce` (exact over `[0, 2^24 - 1]`) and fold onto `[0, 21760]` (11.04% of the support), giving those coordinates 86 preimages versus 85 for `[21761, 197122]` (+1.18%).
+
+Under the exact without-replacement law for `ω = 261`, one secret vector has total variation distance 0.0236 from uniform and Shannon entropy loss 0.0025 bits (out of 2,866.3 bits); for the pair `(x, y)`, TVD is 0.0334, Shannon entropy loss is 0.0051 bits, `R_2 = 1.0071`, `log2 R_256 = 2.35` bits (costing 4.34 bits on a 512-bit bound), and the worst-case density ratio is `R_inf = 228.5` (7.84 bits under Section 6.3.3's Lemma 6.3.6). In unmodified `common/vector.c`, feeding `{16755455, 16777215, 42, 43}` returned `{0, 21760}` in two draws for HEP-QC-7, while HEP-QC-1, -3 and -5 rejected both and returned `{42, 43}` in four draws. Over 40,000 weight-261 vectors (10.44 million coordinates) drawn through unmodified `vect_generate_random_support1`, 11.1553% fell in `[0, 21760]` (predicted 11.1546%, uniform 11.0393%, `z = +11.96`). Using the submitted XOF across 200 seeds, 98 (49.0%, analytic 49.21%) generated different `(y, x)` pairs from a build with the floor threshold `16755455`.
+
+No concrete key-recovery attack using this bias is shown, and `kem-17-2` and `kem-17-6` impose much lower ceilings on HEP-QC-7 independently. The shipped key generation nevertheless breaks the uniform-secret hypothesis of Theorem 6.3.1 and Section 6.3.3, hence Medium.
+
+Fix: Set `UTILS_REJECTION_THRESHOLD` in `{ref,x86_64}/hep-qc-7/parameters.h` to `16755455` (`floor(2^24 / 197123) * 197123`) and regenerate the HEP-QC-7 KATs.
+
+### Reproducing
+
+```sh
+sh kem-17/reproduce_rejection_threshold.sh
+```
+
+The witness checks all eight `parameters.h` files and `PKE_HEP_QC.c` in source, runs the boundary test and exhaustive 24-bit audit on unmodified `common/vector.c` across all four sets (with HEP-QC-1, -3 and -5 as controls), draws 40,000 weight-261 HEP-QC-7 vectors empirically, compares 200 real-XOF key generations against the floor threshold, and computes the exact without-replacement divergences. It takes about 6 seconds.

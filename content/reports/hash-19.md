@@ -225,3 +225,30 @@ sh hash-19/reproduce_xof256_continuation.sh
 ```
 
 The script builds the reference source as shipped and with `K` cleared, and compares their 768-bit outputs. It takes under a second.
+
+## hash-19-9: XOF output requests near 2^31 bits return success without output
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: MoFang-256-XOF and MoFang-768-XOF reference and optimized implementations (all four XOF trees, under harness flags `-fwrapv` and at `-O0`, GCC 15 and Clang 21; GCC 15 `-O2`/`-O3` without `-fwrapv` still returns 0 with 0 bytes at `INT_MAX` and truncates MoFang-256-XOF at `INT_MAX − 254`); the eight fixed-length builds ignore `digest_len_bits` (`hash-19-3`)
+Discovery: Trivial
+Exploitation: A request for one of the top 255 (MoFang-256-XOF) or 767 (MoFang-768-XOF) positive `int` output lengths, about 256 MiB of output, returns 0 and leaves the output buffer untouched
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #336](https://github.com/ngcc-dev/ngcc-harness/issues/336)
+
+The XOF `CryptHash` forwards `digest_len_bits` to `hash_MDP` (`MoFang-256-XOF`) or `hash_MDPH` (`MoFang-768-XOF`), which compute `output_blocks` and `output_len_bytes` in signed 32-bit `int`: `(output_len_bits + 255) / 256` and `(output_len_bits + 7) / 8` in `MoFang-256-XOF` (reference `CryptHash_AlgorithmInstance.c:246–249`, optimized `:254–257`), and `(output_len_bits + 767) / 768` and `(output_len_bits + 7) / 8` in `MoFang-768-XOF` (reference `:292–295`, optimized `:307–310`). Every positive request above `INT_MAX − 255` bits (`MoFang-256-XOF`) or `INT_MAX − 767` bits (`MoFang-768-XOF`) overflows the signed addition. The overflow is undefined; in the harness build (`-fwrapv`, GCC 15 and Clang 21) and at `-O0` (GCC 15 and Clang 21), `output_blocks` wraps negative (`-8,388,608` and `-2,796,202`), the output loop does not run, `padded_input` is freed, and `CryptHash` returns `0` without writing to `digest`. The specification defines both XOFs for an arbitrary output length `ℓ` (§2.2 and Table 1, physical p. 5; Algorithms 5 and 6, physical pp. 17–18), and a 256 MiB output buffer is an ordinary allocation.
+
+Hashing `"abc"` into a `0xA5`-filled buffer under harness flags and `-O0`, all four XOF trees returned `0` with `0` bytes changed at `INT_MAX − 254` (`2,147,483,393`) and `INT_MAX` (`2,147,483,647`) bits for `MoFang-256-XOF`, and at `INT_MAX − 766` (`2,147,482,881`) and `INT_MAX` bits for `MoFang-768-XOF`. One bit shorter (`2,147,483,392` and `2,147,482,880` bits), both reference and optimized builds wrote the identical full ~268 MB stream (`267,385,676 / 268,435,424` and `267,387,688 / 268,435,360` non-`0xA5` bytes). Without `-fwrapv`, GCC 15 `-O2` and `-O3` truncated `MoFang-256-XOF` at `INT_MAX − 254` to 32 and 64 bytes and wrote 0 bytes at `INT_MAX` for all four trees (where `output_len_bytes` also overflows), whereas Clang 21 `-O2` without `-fwrapv` widened the arithmetic and wrote the full stream.
+
+Fix: Reject non-positive output lengths and compute `output_blocks` and `output_len_bytes` in `size_t` or `uint64_t` (or reject requests above a supported maximum).
+
+### Reproducing
+
+```sh
+sh hash-19/reproduce_xof_int_overflow.sh
+NGCC_LONG=1 sh hash-19/reproduce_xof_int_overflow.sh
+```
+
+The witness builds all four reference and optimized XOF trees with the harness flags and at `-O0`, requires `rc = 0` with no byte written at the first failing length and at `INT_MAX`, checks a 4,096-bit control, and requires the full stream one bit shorter (`NGCC_LONG=1` adds the ~256 MiB boundary control for `-O0`). It needs about 260 MB of memory and takes about 26 seconds.

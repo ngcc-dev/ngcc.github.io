@@ -215,3 +215,42 @@ sh sign-16/reproduce_pack5_overrun.sh
 ```
 
 The witness checks the loop and that the six `packing_avx.S` files are identical. It runs every packer against the scalar one with canaries and a guard page, then builds Octarine-256 from the three trees with the Makefile flags and compares keys and signatures. It needs AVX2 and takes about 10 seconds.
+
+## sign-16-9: AVX2 ring multiplication overflows 64-bit accumulators in Octarine-512 and Octarine-256
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Octarine-512 and Octarine-256 optimized (SM3) and additional (SHAKE) implementations (`arith/pointwise.S` and `arith/ntt.S` are byte-identical in all six AVX2 trees); Octarine-128 (`K = 1`) and the reference implementations are unaffected
+Discovery: Moderate
+Exploitation: About 2–3×10⁻⁵ of honest Octarine-512 ring products wrap in `montreduce_acc`, silently producing unusable key pairs, invalid signatures, or rejected honest signatures; crafted norm-valid inputs also split reference and AVX2 verifiers in both directions at Octarine-512 and Octarine-256; no forgery without the signing key, no key recovery, and no secret-dependent oracle
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; `montreduce_acc` threshold, Octarine-256 reachability, and honest Octarine-512 failure analysis by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #325](https://github.com/ngcc-dev/ngcc-harness/issues/325)
+
+In all six AVX2 trees, `ntt_avx` stores its final butterfly outputs without a trailing reduction pass (`arith/ntt.S:117–126`), leaving coefficients in `(−2p, 2p)` rather than `[−p, p]` as in the reference `poly_ntt32` (`arith/poly.c:21–23`). `ring_mul_Awin_row_avx` then accumulates all `RRLWR_K` unreduced 64-bit signed products `row[j]·b[j]` into `ymm2`/`ymm3` via `vpaddq` before a single `montreduce_acc` (`arith/pointwise.S:12–21, 42–55`; called from `arith/ring.c:136–141` during `sig_keygen`, `sig_sign` and `sig_verify` at `sign.c:74, 203, 348`). Because `p1 = 0x3fff7801` and `p2 = 0x3fff5801` lie just below `2^30`, a single product reaches almost `4p^2`, `INT64_MAX ≈ 8.0005 p^2`, and `montreduce_acc` adds a signed term `m·p` of magnitude up to `2^31·p ≈ 2.0001 p^2` (`pointwise.S:17–18`). Consequently:
+
+- signed 64-bit wraparound begins inside `montreduce_acc` at `|acc| > 6.0004 p^2`, and inside `.Lrow_acc_loop` at `|acc| > 8.0005 p^2`;
+- any wrap shifts `(acc + m·p) >> 32` by `∓2^32`, adding `∓0x21ffc (mod p1)` or `∓0x29ffc (mod p2)` to the NTT slot and corrupting the CRT polynomial across all 1,024 coefficients;
+- at Octarine-512 (`K = 5`), sums reach up to `20 p^2` and wrap even on honest inputs, contradicting §5.2's perfect-correctness claim (physical p. 27);
+- at Octarine-256 (`K = 2`), sums stay below `8 p^2` in `.Lrow_acc_loop` but `acc + m·p` reaches up to `10 p^2 > INT64_MAX` inside `montreduce_acc`;
+- at Octarine-128 (`K = 1`), `|acc + m·p| < 6.0001 p^2 < INT64_MAX` cannot wrap.
+
+Measured across unmodified builds with the shipped Makefile flags:
+- In 1,600,000 random honest Octarine-512 `(A, y)` products, 33 wrapped (`2.06 × 10⁻⁵`, all inside `montreduce_acc`, 31 in row 0 and 2 in row 1); in 160,000 honest `(A, s1)` products, 5 wrapped (`3.13 × 10⁻⁵`).
+- On a pinned honest Octarine-512 key-generation seed (`trial = 23796`), unmodified optimized `sig_keygen` returned 0 with a key differing from the reference key whose signatures verified `0/10` in both optimized and reference verifiers; the reference build and an optimized copy with per-iteration reduction returned byte-identical working keys (`10/10`).
+- Over 60,000 honest Octarine-512 signatures on a normal key, optimized `sig_sign` returned 0 with an invalid signature (rejected by both optimized and reference verifiers) 4 times (first at `s = 1147`), and once (`s = 33081`) produced a byte-identical honest signature accepted by reference and rejected by optimized `sig_verify`. The fixed-reduction control had 0 failures.
+- Under a public key with `b1 = 0` and norm-valid `z` (`‖z‖_∞ < γ1 − β`), crafted signatures split `sig_verify` in both directions (accepted by AVX2 and rejected by reference/fixed, and the reverse, with small-`z` controls accepted by all) across Octarine-512 optimized, Octarine-512 additional (SHAKE), Octarine-256 optimized, and Octarine-256 additional (SHAKE). Octarine-128 had 0 failures in 200 honest signatures and 0 mismatches in 2,000 random products.
+
+Neither `A·y` in signing nor `A·z` in verification depends on the signing key, and a faulted key pair fails immediately on self-test, so no secret-dependent oracle, forgery without `sk`, or key recovery follows.
+
+Fix: Add a final `reduce_low_oct` pass at the end of `ntt_avx` so NTT outputs lie in `[−p, p]` (bounding `|acc + m·p| ≤ 7.0001 p^2 < INT64_MAX` for `K ≤ 5`), or perform `montreduce_acc` and `reduce_low_oct` on every iteration of `.Lrow_acc_loop` (reducing every two iterations is still vulnerable because `K = 2` overflows `montreduce_acc`).
+
+### Reproducing
+
+```sh
+sh sign-16/reproduce_awin_acc_overflow.sh
+NGCC_LONG=1 sh sign-16/reproduce_awin_acc_overflow.sh
+```
+
+The witness checks that `pointwise.S` and `ntt.S` are identical across all six AVX2 trees, builds the unmodified reference, optimized, additional and fixed-reduction libraries with the Makefile flags, reproduces the pinned honest Octarine-512 keygen, signing and verification failures, demonstrates two-way `sig_verify` splits at Octarine-512 and Octarine-256 (optimized and additional), and checks the Octarine-128 control. It requires AVX2 and takes about 17 seconds (`NGCC_LONG=1` adds a 200,000-trial honest overflow-rate scan).

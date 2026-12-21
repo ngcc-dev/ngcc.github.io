@@ -183,3 +183,30 @@ sh hash-18/reproduce_round_count.sh
 ```
 
 The script regenerates the six KAT_2_12 files with the submitted generator and checks them against `hash-18/kat.sha256`. It then compares the shipped builds with builds using 20 and 24 rounds on every vector. It takes about 7 seconds.
+
+## hash-18-7: XOF output requests near 2^31 bits return success without output
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: MEGASCON-384-XOF and MEGASCON-512-XOF reference implementation (harness flags, `-O0`, and GCC 15 / Clang 21 `-O2` alike); the fixed-length reference instances reject mismatched digest lengths, and the optimized and Verilog implementations have no XOF instances
+Discovery: Trivial
+Exploitation: A request for one of the top 1,023 (MEGASCON-512-XOF) or 1,279 (MEGASCON-384-XOF) positive `int` output lengths, about 256 MiB of output, returns 0 and leaves the output buffer untouched
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #323](https://github.com/ngcc-dev/ngcc-harness/issues/323)
+
+The XOF `CryptHash` passes `digest_len_bits` to `hash_sponge` as the output length, and the squeeze computes `output_blocks = (output_len_bits + rate*8 - 1) / (rate*8)` and `output_len_bytes = (output_len_bits + 7) / 8` in signed `int` (`MEGASCON-512-XOF/CryptHash_AlgorithmInstance.c:166–168`, `CryptHash` at `:187–190`; the same lines in `MEGASCON-384-XOF`). With rates of 128 and 160 bytes, every positive request above `INT_MAX − 1,023` bits (`MEGASCON-512-XOF`) or `INT_MAX − 1,279` bits (`MEGASCON-384-XOF`) overflows the signed addition. The overflow is undefined; in the harness build (`-fwrapv`), at `-O0`, and in GCC 15 and Clang 21 `-O2` builds it wraps negative, the squeeze loop executes zero iterations, and `CryptHash` returns `0`. The specification defines both XOFs for an arbitrary output bit-size `ℓ` (Eq. (3) and Table 1, physical p. 4; Algorithm 1, physical p. 5), and a 256 MiB output buffer is an ordinary allocation, so an honest caller can make this request.
+
+Hashing `"abc"` into a `0xA5`-filled buffer, requests of `INT_MAX − 1,022` (`2,147,482,625`) and `INT_MAX` (`2,147,483,647`) bits on `MEGASCON-512-XOF` and `INT_MAX − 1,278` (`2,147,482,369`) and `INT_MAX` bits on `MEGASCON-384-XOF` returned `0` and changed no byte, while one bit shorter (`2,147,482,624` and `2,147,482,368` bits) the entire ~268 MB stream was written. Under GCC 15 `-O3` without `-fwrapv`, `MEGASCON-512-XOF` wrote 256 bytes at `INT_MAX − 1,022` and none at `INT_MAX`, while `MEGASCON-384-XOF` wrote the full stream at `INT_MAX − 1,278` and none at `INT_MAX`. The caller receives success and whatever its output buffer already held.
+
+Fix: Reject non-positive output lengths and compute `output_blocks` and `output_len_bytes` in `size_t` or `uint64_t` (or reject requests above a supported maximum).
+
+### Reproducing
+
+```sh
+sh hash-18/reproduce_xof_int_overflow.sh
+NGCC_LONG=1 sh hash-18/reproduce_xof_int_overflow.sh
+```
+
+The witness builds both reference XOF instances with the harness flags and at `-O0`, requires `rc = 0` with no byte written at the first failing length and at `INT_MAX`, checks a 4,096-bit control, and requires the full stream one bit shorter (`NGCC_LONG=1` adds the ~256 MiB boundary control for `-O0`). It needs about 260 MB of memory and takes about 11 seconds.

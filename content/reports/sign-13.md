@@ -254,3 +254,59 @@ NGCC_LONG=1 sh sign-13/reproduce_chall3_degree.sh
 ```
 
 The script checks the cited lines in all 16 trees and the specification. Per reference set it counts the chall3 bits that `batch_vector_open` decodes or rejects and runs the shipped QuickSilver on explicit VOLE correlations: the honest proof is accepted, a false witness leaves E·Δ(Δ + 1), both planted roots are accepted, other admissible Δ are not, and a degree-1 control plants one root. It takes about 80 seconds (GreatWall512s: bit count only); `NGCC_LONG=1` adds Δ values and the optimized trees.
+
+## sign-13-10: The HVZK simulation bound of Definitions 2 and 3 becomes vacuous within the signing-query budget for GreatWall-128s/f
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: GreatWall-128s and GreatWall-128f specification (§6.6.3 Definition 2 item 2, Theorem 2, Remark 2; §6.6.4 Definition 3 item 2, Theorem 3, Remark 3); GreatWall-192, -256 and -512 stay negligible at 2^80 queries
+Discovery: Trivial
+Exploitation: Proof gap; at lambda = 128 the signing-only term q_S^2/2^lambda equals 1 at 2^64 signatures and 2^32 at 2^80 even with q_H = 0; no forgery or key recovery follows
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #318](https://github.com/ngcc-dev/ngcc-harness/issues/318)
+
+Definition 2 item 2 (physical p. 54) states the submission's only classical HVZK simulation bound as `eps_sim <= q_S·q_H/2^lambda + q_S^2/2^lambda`, explaining that the second term bounds collisions among programmed random-oracle points across signature queries. Theorem 2 (pp. 54–56) includes `eps_sim` additively in its EUF-CMA advantage bound, and Remark 2 (p. 57) states that the concrete security claim follows from this explicit bound together with the preimage resistance of Pylon. Definition 3 item 2 (p. 58), Theorem 3 (pp. 58–59) and Remark 3 (p. 59) repeat the same bound in the QROM.
+
+The `q_S^2/2^lambda` summand depends on signing queries alone. For GreatWall-128s/f (`SECURITY_PARAM 128` in `config.h:4` of both trees; listed in Table 3, p. 31, at NGCC Level 1 with 128 classical bits, while §3.4 on p. 30 notes GreatWall-128 as an additional variant for applications not requiring above 64-bit quantum security), the term is already `1` at `q_S = 2^64`, the per-key message lifetime required by the call, and `2^32` at the `2^80` evaluation ceiling, even at `q_H = 0`. The printed ROM and QROM bounds therefore certify nothing for GreatWall-128s/f across either budget. For GreatWall-192, -256 and -512 the same term stays at `2^-64`, `2^-128` and `2^-384` at `2^64` queries, and `2^-32`, `2^-96` and `2^-352` at `2^80`.
+
+For the stateless simulator described in Algorithm 20 (p. 56), the term is not merely loose. Algorithm 2 line 4 (p. 15) draws a `lambda`-bit coin `rho` (`random_seed[SECURITY_PARAM / 8]` in `api.c:35–36` across all 16 trees), and signing is deterministic in `(sk, m, rho)`. Repeating one message `2^64` times repeats `rho` — and thus returns a byte-identical signature — with probability `1 - e^(-1/2) ≈ 0.393` (and `≈ 1` at `2^80`), distinguishing real signing from a stateless simulator. Because that repetition is benign and `H3` derives a `(lambda + 128)`-bit `(r, iv_vole)` pair (§2.3.4, p. 27), a stateful simulator that replays its cached signature on repeated `(m, rho)` removes the `q_S^2/2^lambda` term without changing parameters; the harmful event of an `(r, iv_vole)` collision under distinct `mu` stays bounded by `q_S^2/2^(lambda+129) = 2^-97` at `lambda = 128` and `q_S = 2^80`. No attack on GreatWall-128s/f follows from this gap. (The generic Fiat–Shamir `q_S·q_H/2^lambda` terms in Theorems 2–3 and the `q_H^2/2^lambda` compressed-oracle term of Definition 3 item 1 are separate proof-technique losses not claimed as candidate defects.)
+
+Fix: State the target signing-query budget next to Table 3, replace the stateless simulator of Definitions 2 and 3 and Algorithm 20 by a stateful one that caches `(m, rho)`, and bound distinct-message `(r, iv_vole)` collisions directly through `H3`'s `(lambda + 128)`-bit output.
+
+### Reproducing
+
+```sh
+python3 sign-13/reproduce_eps_sim_budget.py
+```
+
+The script checks `SECURITY_PARAM`, the `random_seed` width and the `H3` output width in all 16 submitted trees, verifies the cited specification text on physical pp. 15, 27, 30, 31, 54 and 56–59, and evaluates `q_S^2/2^lambda` at `2^64` and `2^80` queries for all four variants. It runs in under a second.
+
+## sign-13-11: Signing discards faest_sign failures and returns success with uninitialized heap bytes
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All eight GreatWall parameter sets, reference and optimized implementations (byte-identical `api.c` and `SIG_AlgorithmInstance.c` in all 16 trees)
+Discovery: Trivial
+Exploitation: Calling `crypto_sign` or `sig_sign` with an invalid or corrupted secret key that fails witness validation returns 0 while leaving the caller's buffer untouched or copying 2,758 to 57,812 bytes of uninitialized heap memory into `sn`; honest keys from `sig_keygen` cannot trigger this path, internal OOM crashes instead of returning false, and the output fails verification
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #320](https://github.com/ngcc-dev/ngcc-harness/issues/320)
+
+`faest_sign` returns `bool`: it returns `false` without writing `signature` if `faest_unpack_sk_and_get_pubkey` rejects the secret key (`faest.c:518–519` reference, `:491–492` optimized), or if all `2^64` outer grinding attempts fail (`:533` / `:506`). In `api.c:27–39`, `crypto_sign` sets `*smlen = mlen + FAEST_SIGNATURE_BYTES`, copies `m` into `sm`, calls `faest_sign(sm + mlen, …)` while discarding its return value (`:37`), and unconditionally returns `0` (`:38`). Its wrapper `sig_sign` (`SIG_AlgorithmInstance.c:38–68`) allocates `signed_msg = malloc(m_len_bytes + CRYPTO_BYTES)` (`:48`), treats `ret == 0` as success, copies `signed_msg + m_len_bytes` into `sn` (`:64`), sets `*sn_len_bytes = CRYPTO_BYTES`, and returns `0` instead of `-3`.
+
+Because `crypto_sign_keypair` loops `while (!faest_pubkey(pk, sk))` (`api.c:10–23`), calling the exact same deterministic `faest_unpack_sk_and_get_pubkey`, an honestly generated key pair cannot take this failure exit. Nor can a heap-allocation failure: `sig_sign` checks its own `malloc` and returns `-4` (`SIG_AlgorithmInstance.c:49–51`), `drng.c`'s `get_random_number` makes no allocations, and the internal `faest_aligned_alloc`/`aligned_alloc` buffers are unchecked and terminate with `SIGSEGV` on `NULL`. The reachable trigger is therefore a caller-supplied invalid or corrupted secret key failing the two dot-product checks in `faest_compute_witness` (~75% of arbitrary masked `sk` byte strings; the all-zero `sk` fails at 128, 192 and 256 bits, whereas at GreatWall-512 it is a valid key).
+
+In Reference GreatWall-128f, -192f, -256f and -512f (and Optimized -128f, -192f and -256f), 10 of 10 honest keys signed and verified cleanly, while 70–86 of 100 random masked keys failed `faest_pubkey`. On a failing key, `crypto_sign` returned `0` leaving every `0xAA` sentinel byte in `sm + mlen` untouched (`3,396`, `8,012`, `14,260` and `57,812` bytes), and `sig_sign` returned `0` while copying freed same-size `0xCC` heap spray bytes into `sn` (`3,380/3,396`, `8,012/8,012`, `14,260/14,260` and `57,796/57,812`). Every returned signature failed `sig_verify` (`-1`), and no secret-key material was exposed. At GreatWall-128f, failing `sig_sign`'s `malloc` returned `-4` and failing `faest_aligned_alloc` died with `SIGSEGV`. Checking `if (!faest_sign(…)) { *smlen = 0; return -1; }` in a temporary `api.c` copy made `crypto_sign` return `-1` and `sig_sign` return `-3` with zero bytes copied.
+
+Fix: Check the return value of `faest_sign` in `api.c` across all 16 trees, clearing `*smlen` and returning `-1` on failure (matching `crypto_sign_open` in the same file).
+
+### Reproducing
+
+```sh
+sh sign-13/reproduce_sign_error_discard.sh
+```
+
+The script checks the cited lines in all 16 trees, then builds Reference GreatWall-128f, -192f, -256f and -512f (plus a GreatWall-128f OOM check and a patched `api.c` clean control) with `sign-13/reproduce_sign_error_discard.c`. It takes about 35 seconds; `NGCC_LONG=1` adds the `s` sets and optimized trees.

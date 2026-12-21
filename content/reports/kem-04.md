@@ -220,3 +220,33 @@ sh kem-04/reproduce_nth_root_hang.sh
 ```
 
 The script checks both functions in all eight trees. It builds each tree with `kem-04/reproduce_nth_root_hang.c`; the optimized trees use the CMake `-O3 -mpclmul`. It decapsulates an honest and a crafted ciphertext in child processes with a 3-second limit (`LIMIT=` changes it) and records the divisor degree of the running division. A patched `ffi_elt.c` in the temporary directory is the control. It takes about 35 seconds.
+
+## kem-04-9: message_random2 indexes its tail mask by PARAM_K, clearing five bits of every encapsulated plaintext
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: BAG-Piglet-128, -256, -384 and -512; reference and optimized implementations (byte-identical `src/ffi/ffi_vec.c` and `src/common/ccakem.c` in all eight trees)
+Discovery: Trivial
+Exploitation: Five bits of the first plaintext coordinate are fixed to zero in every encapsulation, shrinking the plaintext space from 141, 316, 412 and 524 bits to 136, 311, 407 and 519 bits; all four remain above their classical security targets and no attack follows
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #319](https://github.com/ngcc-dev/ngcc-harness/issues/319)
+
+Algorithm 2 (physical p. 7) samples the encapsulated plaintext `m` uniformly from `F_{2^m}^k`. `ccakem_encaps` calls `message_random2(message, PARAM_K)` (`src/common/ccakem.c:107`), where `PARAM_K` is the vector dimension (3 for BAG-Piglet-128; 4 for -256, -384 and -512), whereas the packed buffer has `CPAPKE_PT_SIZE = (PARAM_M * PARAM_K + 7) / 8` bytes (18, 40, 52 and 66 bytes; `src/scheme/parameters.h:13–14,28,48`). `message_random2` packs the random vector via `ffi_vec_to_string_compact`, which already clears the buffer with `memset` and writes exactly `PARAM_K * PARAM_M` bits (`src/ffi/ffi_vec.c:271–278,444–456`), and then executes `o[size - 1] &= 0x07` (`:276`).
+
+Using the coordinate count `size = PARAM_K` as a byte index unconditionally clears bits 3–7 of `message[2]` at BAG-Piglet-128 (bits 19–23 of `m_0`) and of `message[3]` at -256, -384 and -512 (bits 27–31 of `m_0`). Even on the final byte, `0x07` would mismatch the actual `5` (128) or `4` (256/384/512) used tail bits.
+
+The effective plaintext space shrinks by 5 bits, from `2^141`, `2^316`, `2^412` and `2^524` to `2^136`, `2^311`, `2^407` and `2^519` (note that BAG-Piglet-128's coded `PARAM_M = 47` matches Table 2 rather than Table 1's swapped `m = 43`). All four stay 7 to 55 bits above their classical targets (128, 256, 384 and 512 bits) and meet §2.2's `2^{km} >= 2^lambda` rule (physical p. 10); the three higher levels also stay above their quantum targets, while at 128 bits the raw square root (70.5 → 68.0) omits the full PKE-encryption Grover oracle cost. Every masked plaintext remains a valid `F_{2^m}^k` element and decapsulates normally; the underlying rank-decoding problems and Theorem 3.1 are unaffected, and SFO Lemmas 3.1–3.2 (pp. 14–15) lose 5 bits in `|M|`.
+
+In all eight unmodified trees (reference `-O2` and optimized `-O3 -mpclmul`), 256 direct calls to `message_random2` and 16 end-to-end `kem_enc`/`kem_dec`/PKE-decrypt runs never set any of the five bits `(msg[PARAM_K - 1] & 0xF8)`, observing exactly 136/141, 311/316, 407/412 and 519/524 active bits while neighboring bytes were nonzero in 243–252 of 256 direct trials and 16 of 16 KEM trials. Removing `o[size - 1] &= 0x07` in temporary copies restored all 141, 316, 412 and 524 bits (246–248/256 direct, 16/16 KEM) while keeping all unused tail-padding bits at zero.
+
+Fix: Remove `o[size - 1] &= 0x07;` from `message_random2` in `src/ffi/ffi_vec.c` across all eight trees. (Because `message_random2` alters encapsulated plaintexts, KAT outputs will change.)
+
+### Reproducing
+
+```sh
+sh kem-04/reproduce_message_mask_bug.sh
+```
+
+The script verifies the cited lines across all eight trees, builds `kem-04/reproduce_message_mask_bug.c` for all eight unmodified trees and four patched reference controls, and checks direct bit coverage, tail padding and end-to-end KEM/PKE decryption. It takes about 25 seconds.

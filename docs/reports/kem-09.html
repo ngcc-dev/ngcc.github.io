@@ -215,6 +215,28 @@ sh kem-09/reproduce_failure_recovery.sh      # NGCC_LONG=1 adds boosted Cheetah1
 <pre><code class="language-sh">sh kem-09/reproduce_stale_encaps_key.sh
 </code></pre>
 <p>The witness wraps <code>malloc</code> to fail the (<code>MSG_BYTES</code> + <code>HASH_BYTES</code> + 4)-byte allocation of <code>pseudoXOF</code> in the second encapsulation. It requires Mallory to predict the Alice–Bob key in that run only. It takes about 6 seconds.</p>
+<h2 class="issue-heading" id="kem-09-9-sample_vector-decodes-16-bit-xof-words-big-endian-instead-of-algorithm-8s-little-endian-order">kem-09-9: `sample_vector` decodes 16-bit XOF words big-endian instead of Algorithm 8&#x27;s little-endian order</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>Cheetah128, -256, -384 and -512; reference, optimized and additional (AVX2) implementations (all twelve trees share the same <code>sample_vector</code>)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>None; an implementation that follows Algorithm 8 produces a different public matrix <code>Â</code>, fails to interoperate with the submitted code, and does not reproduce the submitted KATs; the sampled distribution over <code>Z_q</code> remains strictly uniform</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-21</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/326">GitHub issue #326</a></p>
+<p>Algorithm 8 (<code>SampleVec</code>, physical p. 11) decodes each two-byte XOF chunk in little-endian order, <code>x ← bytes[i] + 2^8 · bytes[i + 1]</code>, accepting <code>x &lt; 61448</code> (<code>8·q</code>) and reducing modulo <code>q = 7681</code>. Algorithms 10, 15 and 16 (pp. 12, 14–15) use <code>SampleVec</code> to expand the NTT-domain matrix <code>Â</code> from <code>ρ</code>. In all twelve submitted trees, <code>sample_vector</code> is byte-identical and writes <code>uint16_t x = ((uint16_t)  (buf[i + 1]|buf[i] &lt;&lt; 8));</code> directly beneath a comment stating <code>(little-endian)</code> (<code>poly.c:42</code> in the reference and optimized trees, <code>:43</code> in the additional trees; called from <code>KEM_Cheetah.c:73,117</code>). Because <code>&lt;&lt;</code> binds tighter than <code>|</code>, the code places <code>buf[i]</code> in the high byte and decodes big-endian instead.</p>
+<p>Over uniform XOF bytes, swapping each pair's two bytes is a bijection on <code>{0, …, 65535}</code>. Exhaustive evaluation over all 65,536 byte pairs through the unmodified <code>sample_vector</code> in all twelve trees accepts 61,448 pairs and hits every residue of <code>Z_7681</code> exactly eight times, matching Algorithm 8's uniform law. On non-symmetric inputs straddling <code>61448 = 0xF008</code>, all twelve trees output the big-endian values rather than Algorithm 8's, while agreeing on symmetric byte-pair controls.</p>
+<p>Because key generation and encryption call the same <code>sample_vector</code>, the shipped builds are internally consistent and match all four canonical digests in <code>kem-09/kat.sha256</code>. Across all four reference parameter sets, a copy modified only to decode little-endian failed all four KAT digests, produced different public keys on 10 of 10 seeds, and failed interoperability in both directions (0 of 10 decapsulations matched when pairing shipped and Algorithm 8 endpoints, against 10 of 10 for both self-consistent controls). Interoperability and KAT divergence only, hence Low.</p>
+<p>Fix: Either decode little-endian as <code>((uint16_t)buf[i] | ((uint16_t)buf[i + 1] &lt;&lt; 8))</code> and regenerate the KATs, or revise Algorithm 8 line 3 to specify big-endian order.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-09/reproduce_sample_vector_endian.sh
+</code></pre>
+<p>The witness checks Algorithm 8 and all twelve trees in source, exercises unmodified <code>sample_vector</code> (positive, symmetric control and exhaustive 65,536-pair uniformity check) in all twelve builds, and runs end-to-end interoperability (10 seeds per set) and canonical KAT checks against Algorithm 8 little-endian copies at all four reference sets. It takes about 25 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

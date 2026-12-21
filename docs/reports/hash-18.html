@@ -166,6 +166,28 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforu
 <pre><code class="language-sh">sh hash-18/reproduce_round_count.sh
 </code></pre>
 <p>The script regenerates the six KAT_2_12 files with the submitted generator and checks them against <code>hash-18/kat.sha256</code>. It then compares the shipped builds with builds using 20 and 24 rounds on every vector. It takes about 7 seconds.</p>
+<h2 class="issue-heading" id="hash-18-7-xof-output-requests-near-231-bits-return-success-without-output">hash-18-7: XOF output requests near 2^31 bits return success without output</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>MEGASCON-384-XOF and MEGASCON-512-XOF reference implementation (harness flags, <code>-O0</code>, and GCC 15 / Clang 21 <code>-O2</code> alike); the fixed-length reference instances reject mismatched digest lengths, and the optimized and Verilog implementations have no XOF instances</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A request for one of the top 1,023 (MEGASCON-512-XOF) or 1,279 (MEGASCON-384-XOF) positive <code>int</code> output lengths, about 256 MiB of output, returns 0 and leaves the output buffer untouched</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-21</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/323">GitHub issue #323</a></p>
+<p>The XOF <code>CryptHash</code> passes <code>digest_len_bits</code> to <code>hash_sponge</code> as the output length, and the squeeze computes <code>output_blocks = (output_len_bits + rate*8 - 1) / (rate*8)</code> and <code>output_len_bytes = (output_len_bits + 7) / 8</code> in signed <code>int</code> (<code>MEGASCON-512-XOF/CryptHash_AlgorithmInstance.c:166–168</code>, <code>CryptHash</code> at <code>:187–190</code>; the same lines in <code>MEGASCON-384-XOF</code>). With rates of 128 and 160 bytes, every positive request above <code>INT_MAX − 1,023</code> bits (<code>MEGASCON-512-XOF</code>) or <code>INT_MAX − 1,279</code> bits (<code>MEGASCON-384-XOF</code>) overflows the signed addition. The overflow is undefined; in the harness build (<code>-fwrapv</code>), at <code>-O0</code>, and in GCC 15 and Clang 21 <code>-O2</code> builds it wraps negative, the squeeze loop executes zero iterations, and <code>CryptHash</code> returns <code>0</code>. The specification defines both XOFs for an arbitrary output bit-size <code>ℓ</code> (Eq. (3) and Table 1, physical p. 4; Algorithm 1, physical p. 5), and a 256 MiB output buffer is an ordinary allocation, so an honest caller can make this request.</p>
+<p>Hashing <code>"abc"</code> into a <code>0xA5</code>-filled buffer, requests of <code>INT_MAX − 1,022</code> (<code>2,147,482,625</code>) and <code>INT_MAX</code> (<code>2,147,483,647</code>) bits on <code>MEGASCON-512-XOF</code> and <code>INT_MAX − 1,278</code> (<code>2,147,482,369</code>) and <code>INT_MAX</code> bits on <code>MEGASCON-384-XOF</code> returned <code>0</code> and changed no byte, while one bit shorter (<code>2,147,482,624</code> and <code>2,147,482,368</code> bits) the entire ~268 MB stream was written. Under GCC 15 <code>-O3</code> without <code>-fwrapv</code>, <code>MEGASCON-512-XOF</code> wrote 256 bytes at <code>INT_MAX − 1,022</code> and none at <code>INT_MAX</code>, while <code>MEGASCON-384-XOF</code> wrote the full stream at <code>INT_MAX − 1,278</code> and none at <code>INT_MAX</code>. The caller receives success and whatever its output buffer already held.</p>
+<p>Fix: Reject non-positive output lengths and compute <code>output_blocks</code> and <code>output_len_bytes</code> in <code>size_t</code> or <code>uint64_t</code> (or reject requests above a supported maximum).</p>
+<h3 id="reproducing_6">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh hash-18/reproduce_xof_int_overflow.sh
+NGCC_LONG=1 sh hash-18/reproduce_xof_int_overflow.sh
+</code></pre>
+<p>The witness builds both reference XOF instances with the harness flags and at <code>-O0</code>, requires <code>rc = 0</code> with no byte written at the first failing length and at <code>INT_MAX</code>, checks a 4,096-bit control, and requires the full stream one bit shorter (<code>NGCC_LONG=1</code> adds the ~256 MiB boundary control for <code>-O0</code>). It needs about 260 MB of memory and takes about 11 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

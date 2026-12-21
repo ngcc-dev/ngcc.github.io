@@ -192,3 +192,33 @@ sh sign-02/reproduce_stale_sampler.sh
 ```
 
 The first witness checks the `void` seed derivation in all six trees, wraps `malloc` to fail the derivation's copy once per faulty call, and requires the recovered s0 to equal the key's. The second builds each reference level with the Makefile flags and fails one y1-sampler or key-generation sampler allocation; it requires exact public s0 differences from faulted signatures and working keys with equal secret polynomials from faulted key generation, with clean unfaulted controls. It takes about 15 seconds.
+
+## sign-02-7: BiT-256's 13-bit mask sampler truncates every `8i+4` coefficient of `y_2` to 12 bits and overlaps 7 bits with `8i+5`
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: BiT-256 reference and AVX2 implementations; BiT-128 and BiT-512 are unaffected
+Discovery: Trivial
+Exploitation: None demonstrated beyond `sign-02-2`; every BiT-256 signature loses 1,397.89 bits of `y_2` mask entropy, breaks the `RejectSample` target-independence assumption of Lemma 2 on 1/8 of `y_2` coordinates (TVD 0.3333 from target; secret-dependent TVD 2.005e-4 even without a shared sign), and halves the nonzero rate of public signature hints on every `8i+4` lane
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #332](https://github.com/ngcc-dev/ngcc-harness/issues/332)
+
+Table 9 (physical p. 34) and Figure 5 line 8 (p. 19) specify BiT-256's `y_2` mask as three degree-512 polynomials drawn independently from the triangular distribution `T_{8192}` (`γ_{1,2} = 2^13`), defined as the difference of two uniform 13-bit integers (§1.2 footnote 4, p. 9). Figure 5 line 18 runs `RejectSample(z_2, 8192, e·c, 58)` (Figure 3, p. 13), and Lemma 2's Game 2 ⇝ Game 3 step (pp. 25, 27) claims `ε_3 = 0` on the premise that `RejectSample` maps the `T_{8192}` bimodal source exactly to the secret-independent target `T_{\hat{G}_{8192,58}}`.
+
+In `Reference_Implementation/BiT-256/sample.c:45–87`, `poly_sample_triangular_13bit` unpacks eight 13-bit values per 13-byte (104-bit) half-chunk `lo[0..12]` (and `hi[0..12]`), but starts `a1` at `lo[2] >> 5` (bit 21) instead of `lo[1] >> 5` (bit 13). This completely skips bits 13–20 (8 bits per half-chunk, 3,072 XOF bits per signature) and shifts `a1..a3` eight bits forward. `a4 = (lo[7] >> 4) | (lo[8] << 4)` then reads only 12 bits (bits 60–71), permanently clearing bit 12 and confining every `y_2[8i+4]` coefficient (192 of 1,536 per signature) to `T_{4096}` (`[-4095, 4095]`). `a5 = (lo[8] >> 1) | (lo[9] << 7)` jumps back to bit 65 (`5·13`), re-reading bits 65–71 (`lo[8]` bits 1–7) already consumed as the top 7 bits of `a4`. Consequently `(y_2[8i+4] - 32·y_2[8i+5]) mod 4096 ∈ [-31, 31]` holds identically. The AVX2 tree (`BiT-256-avx2/sample.c:433–462`, `consts.c:827–830`) explicitly notes the non-contiguous scalar layout and deliberately reproduces both defects (`0x0FFF` lane-4 mask and repeated byte `8` in `unpack13_shuf`) to match the scalar KATs.
+
+The pair `(y_2[8i+4], y_2[8i+5])` is a bijection onto `T_{128} × T_{32} × T_{64}`, reducing its joint entropy from 27.4427 to 20.1620 bits (1.0000 bit from truncation and 6.2807 bits of mutual information), or 1,397.89 bits lost per signature. In `check_reject_sample_z2` (`gamma1 = 8192`, `beta2 = 58`), every `|z_2[8i+4]| ≤ 4095 + 58 = 4153 < 8134 = fast_accept_hi`, so upper-tail rejection never runs and the `|z_2| < 58` ratio fails to cancel `T_{4096}`: the accepted `z_2[8i+4]` has statistical distance `0.3333` from `T_{\hat{G}_{8192,58}}` and retains secret dependence (`P_acc(|(ec)_j|=0) = 0.9999000` vs `P_acc(58) = 1.0000000`, `TVD = 2.005 × 10^-4`, vs `0` for `T_{8192}`).
+
+Both unmodified BiT-256 trees gave bit-identical outputs over 32,000 blocks: `max|y_2[8i+4]| = 4064` with `0/32,000 ≥ 4096` (vs ~25% on all other lanes), `32,000/32,000` modular overlap (vs `510/32,000` on lanes 2–3), and complete invariance to flipping bits 13–20; a contiguous 13-bit control on the same XOF bytes reached `8136` (`7,983 ≥ 4096`) and `513/32,000` overlap. The defect is directly visible in public signatures: across 500 verifying BiT-256 signatures (REF and AVX2 identical), public hint `h` had `P(h ≠ 0) = 0.2592`, `P(|h| ≥ 2) = 0.00688` and `E[h^2] = 0.2801` on lane 4 vs `0.4864`, `0.03662` and `0.6204` on lanes 0–3 and 5–7. BiT-128 and BiT-512 controls were uniform across all eight lanes. No separate key recovery from this bias was attempted.
+
+Fix: Unpack all eight 13-bit lanes contiguously at bit offsets `13k` (`k = 0..7`) in `BiT-256/sample.c` (correcting `a1..a4` and `b1..b4`) and update `unpack13_shuf`, the lane shifts, and lane 4's mask (`0x1FFF`) in `BiT-256-avx2/{consts.c,sample.c}`. Because this changes `y_2` on every signature, the BiT-256 KATs must be regenerated.
+
+### Reproducing
+
+```sh
+sh sign-02/reproduce_bit256_triangular13.sh
+```
+
+The script checks the source lines in both BiT-256 trees, tests `poly_sample_triangular_13bit` over 32,000 blocks against a contiguous 13-bit control and skipped-bit flips, measures public hint statistics over 500 signatures (REF and AVX2) against BiT-128 and BiT-512 controls, and checks the exact entropy and rejection-sampling divergence. About 12 seconds.

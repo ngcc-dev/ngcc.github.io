@@ -448,3 +448,33 @@ sh sign-01/reproduce_avx2_stack_tails.sh
 ```
 
 The script builds the three AVX2 sets with recoverable AddressSanitizer (set III halts at its first report), signs and verifies in separate processes, and requires the reports above and a valid signature. It takes about 10 seconds.
+
+## sign-01-16: `reject_uniform` advances by 13 bytes instead of 11 in its tail loop, breaking cross-implementation interoperability
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Aigis-Sig+ I, II and III: Reference and AArch64 implementations under both `-DUSE_ICCS` and `-DUSE_SHA3`, and AVX2 under `-DUSE_ICCS` (9 of 12 trees under `-DUSE_ICCS`, 6 of 12 under `-DUSE_SHA3`); AVX2 under `-DUSE_SHA3` and all three NEON trees are unaffected
+Discovery: Trivial
+Exploitation: About 1 in 24,372 matrix polynomials (1 in 6,093, 1,524 and 436 key pairs at sets I, II and III) diverges from Algorithm 22, so Reference and AVX2 `-DUSE_SHA3` builds reject each other's honest signatures on those keys; the matrix distribution remains uniform, and the negative-length `memcpy`/`memmove` overrun has probability about 2^-130 (USE_ICCS) or 2^-126 (USE_SHA3) per polynomial
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #331](https://github.com/ngcc-dev/ngcc-harness/issues/331)
+
+Algorithm 22 (`Parse`, physical p. 28) and Algorithm 23 (`ExpandA`, p. 29) expand each matrix polynomial from contiguous 11-byte chunks (four 22-bit candidates `< q = 4,171,777`). In the second `while (ctr < n && pos + 11 <= buflen)` tail loop of `reject_uniform` (`Reference_Implementation/Aigis-Sig+-*/poly.c:299–343`; identical in `Additional_Implementation/aarch64/.../poly.c`; and in `Optimized_Implementation/avx2/.../sample.c:820–864` under the `#else` branch of `#ifdef USE_SHA3`, compiled under `-DUSE_ICCS`), the code unpacks `t[0..3]` from `buf[pos..pos+10]`, then redundantly re-unpacks `t[0]` using two `pos++` increments (`:317–320`, AVX2 `:838–841`) before executing `pos += 11;` (`:322`, `:843`). Each tail-loop iteration therefore advances `pos` by 13 bytes instead of 11.
+
+The redundant `t[0]` unpack reproduces the same 22-bit value and does not duplicate any coefficient. Whenever `ctr < 512` still holds after one tail iteration, the next read skips two fresh, unused XOF bytes (`buf[pos+11..12]`), so every matrix coefficient remains independent and exactly uniform over `[0, q-1]` (zero distribution bias; verified across 832,000 polynomials). The output nevertheless diverges from Algorithm 22 at an exact rate of `4.103 × 10^-5` per polynomial (1 in 24,372), or 1 in 6,093, 1,524 and 436 key pairs at sets I, II and III (empirically 14/416,000 under `-DUSE_ICCS` and 20/416,000 under `-DUSE_SHA3`, vs 0/416,000 for AVX2 `-DUSE_SHA3`).
+
+Under `-DUSE_SHA3`, the AVX2 tree uses `uniform_x4` / `rej_uniform_avx2` (`sample.c:319–441, 654–715`), which advances by 11 bytes cleanly. Reference and AVX2 `-DUSE_SHA3` builds therefore disagree on public keys and reject each other's honest signatures on diverging seeds (confirmed end to end at all three sets, e.g. DRBG seeds 14177, 322 and 495, while seed 0 produces identical keys and signatures that cross-verify). Under `-DUSE_ICCS`, Reference, AArch64 and AVX2 share the defect and agree with each other while diverging from Algorithm 22 and from the NEON tree's `reject_uniform_ref`.
+
+If the tail loop runs at `pos == buflen - 11` or `buflen - 12` without reaching `ctr == 512`, `reject_uniform` returns `pos = buflen + 2` or `buflen + 1`, making `len = len - pos` negative (`-2` or `-1`) before `memcpy`/`memmove` in `poly_uniform` (confirmed synthetically on an all-`0xFF` buffer). Exact dynamic programming shows that under a uniform XOF this requires ~17 rejections in a ~20-candidate tail and occurs with probability `2^-130.35` per polynomial under `-DUSE_ICCS` and `2^-126.23` under `-DUSE_SHA3` (`2^-120.42` across 56 polynomials at set III), so it is unreachable in practice.
+
+Fix: Remove the four redundant `t[0] = buf[pos++]; …` lines in `reject_uniform` across all six Reference and AArch64 `poly.c` files and all three AVX2 `sample.c` files.
+
+### Reproducing
+
+```sh
+sh sign-01/reproduce_reject_uniform_pos13.sh
+```
+
+The script checks all twelve trees by source, builds Reference and AVX2 shared libraries for all three sets under both `-DUSE_ICCS` and `-DUSE_SHA3`, verifies matrix divergence and end-to-end `-DUSE_SHA3` cross-verification failure on pinned seeds against seed-0 controls, checks the synthetic negative-length return on `reject_uniform`, and computes the exact divergence and overrun probabilities. About 45 seconds.

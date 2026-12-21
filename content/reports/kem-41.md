@@ -98,24 +98,28 @@ The witness compiles each frozen reference tree with GCC `-O2` and no allocation
 Severity: Low
 Status: Confirmed
 Layer: Side-channel
-Affected: ZEN_128, ZEN_256 and ZEN_512; reference and AVX2 implementations
+Affected: All 24 submitted ZEN software trees (ZEN_128, ZEN_256 and ZEN_512 across reference, x86AVX2, ARMv7, ARMv8, Cortex-M3, Cortex-M4 `ref/` and `m4/`, and FPGA software): all 24 index `qinv` in keygen; 15 perform the `t2[idx]` decoder store (reference, x86AVX2, ARMv7, Cortex-M3, FPGA software); 3 (Cortex-M4 `ref/`) index `f2` loads by the wrap-parity syndrome bit; ARMv8 `pke.S` and Cortex-M4 `m4/pke.c` store both decoder halves at fixed offsets
 Discovery: Moderate
-Exploitation: Local address trace of one comparison bit per coefficient group on every decapsulation; no key recovery demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: Local address trace of one comparison bit (15 trees) or one wrap-parity syndrome bit (Cortex-M4 `ref/`) per coefficient group on every decapsulation, plus secret-indexed `qinv` table loads during key generation across all 24 trees; no timing/power measurement or key recovery demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; platform-tree extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-15
-`pke_dec` computes its simple decoding with masks, but uses the last comparison to choose where to write: `idx = (i & (-mask)) | ((i + ZEN_N4) & (~(-mask)))` followed by `t2[idx] = t1[i] & 1` (`pke.c:185–186` in reference ZEN_128; the other levels and the AVX2 tree have the same statements). The comparison is between distances computed from the ciphertext and the private key, so the address of each store is a secret-dependent choice between two locations a quarter of the ring apart.
+Follow-up source: [GitHub issue #316](https://github.com/ngcc-dev/ngcc-harness/issues/316)
 
-An address-trace observer learns one comparison bit per group for every ciphertext it submits, before the validity decision. Key generation also reads an inverse table at an index formed from secret values (`ntt.c:341`). The specification describes the implementation as constant-time and validated with a dynamic tool. No oracle or recovery was built.
+`pke_dec` computes its simple decoding with masks, but in 15 of the 24 software trees uses the last comparison to choose where to write: `idx = (i & (-mask)) | ((i + ZEN_N4) & (~(-mask)))` followed by `t2[idx] = t1[i] & 1` (`pke.c:185–186` in reference ZEN_128; `:186,186,185` in reference and ARMv7; `:250` in x86AVX2; `:187,187,186` in Cortex-M3 and FPGA software). The comparison is between distances computed from the ciphertext and the private key, so the address of each store is a secret-dependent choice between two locations a quarter of the ring apart.
 
-Constant-time fix (easy, hence Low): write both slots with masked values.
+Extended on 2026-12-21: checking all 18 deferred platform trees confirmed the same `t2[idx]` store in ARMv7, Cortex-M3 and FPGA software, and two further sites across the remaining trees. In the three Cortex-M4 `ref/` trees (`ARM CortexM-4/ZEN_<n>/crypto_kem/ZEN-<n>/ref/pke.c:195–201`, `:196–202`, `:194–200`), `pke_dec` masks `idx0 = i & mask1` and `idx1 = (i + ZEN_N4) & mask1` from the per-group wrap-parity syndrome bit `t1[i]` (Algorithm 2 `δ_i`, physical p. 10; §3.3 `W_i`, p. 13) and loads `f2[(j + ZEN_N2 - idx0) & (ZEN_N2 - 1)]` and `f2[(j + ZEN_N2 - idx1) & (ZEN_N2 - 1)]`—identical addresses when `δ_i = 0` and addresses `ZEN_N4` elements apart when `δ_i = 1`—which Valgrind memcheck flags under both GCC and Clang. By contrast, ARMv8 (`pke.S:556–561`, `:565–570`, `:580–585`) and Cortex-M4 `m4/` (`pke.c:168–171`, `:167–170`, `:165–168`) write both decoder halves at fixed offsets.
+
+All 24 software trees also read a modular-inverse table (`qinv` / `qinv_r2` / `qinv_asm_769`) at an index derived from the secret polynomial `f` during key generation: in C at `ntt.c:{341,441,440}` (reference, FPGA software), `{578,619,636}` (ARMv7) and `{342,441,440}` (Cortex-M4 `ref/`); via AVX2 gathers at `x86AVX2/ZEN_<n>/poly.c:{165&169, 834&837&1029&1032, 522&525}`; and in hand-written assembly at `ARM CortexM-3/ZEN_<n>/mul.S:{578,808,1460}`, `ARM CortexM-4/ZEN_<n>/crypto_kem/ZEN-<n>/m4/fastbasemul.S:{479,666,612}`, and `ARMv8/ZEN_<n>/ntt.S:{899–918,1621–1636,5038–5052}`. The specification describes the implementation as constant-time and validated with TIMECOP (physical pp. 24–25). No oracle, measurement, or recovery was built.
+
+Constant-time fix (local, hence Low): write both decoder slots with masked values (removing secret-indexed `f2` loads in Cortex-M4 `ref/`), and replace every `qinv` table lookup—including the nine ARM/Thumb assembly sites—with an addition chain modulo `q = 769`.
 
 ### Reproducing
 
 ```sh
-sed -n '183,186p' kem-41/Implementations/Reference_Implementation/ZEN_128/pke.c
+sh kem-41/reproduce_platform_sidechannels.sh
 ```
 
-This is a source witness.
+The script verifies every cited source line across all 24 trees and runs Valgrind memcheck on the portable FPGA-software and Cortex-M4 `ref/` builds (together with the `kem-41-9` wrapper checks below). It takes about 95 seconds.
 
 ## kem-41-4: A weak-key failure search over 2^80 ZEN-512 public keys is estimated at 2^354
 
@@ -272,28 +276,32 @@ The script checks the cited lines and builds the reference (with GCC and, if pre
 Severity: Low
 Status: Confirmed
 Layer: Side-channel
-Affected: ZEN_128, ZEN_256 and ZEN_512 x86AVX2 implementations, and reference ZEN_256 and ZEN_512, built with Clang and the Makefile flags; GCC builds and reference ZEN_128 are not affected
+Affected: All three x86AVX2 trees, reference ZEN_256 and ZEN_512, and all 18 platform wrappers (ARMv7, ARMv8, Cortex-M3, Cortex-M4 `ref/` and `m4/`, and FPGA software at ZEN_128/256/512) when compiled with Clang (notably FPGA software's own shipped Makefile sets `CC = clang -O3`); GCC builds and reference ZEN_128 at `-O2` are not affected
 Discovery: Moderate
-Exploitation: A local cache or address-trace observer learns whether each decapsulated ciphertext was rejected; no key recovery demonstrated
+Exploitation: A local cache or address-trace observer learns whether each decapsulated ciphertext was rejected; no timing/cache measurement or key recovery demonstrated
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-06
 Original source: [GitHub issue #120](https://github.com/ngcc-dev/ngcc-harness/issues/120)
+Follow-up source: [GitHub issue #316](https://github.com/ngcc-dev/ngcc-harness/issues/316)
 
-`kem_dec` ORs the differences between the received and re-encrypted ciphertexts into a validity bit `mask` (`KEM_AlgorithmInstance.c:170` in reference ZEN_128, `:161` in x86AVX2 ZEN_128) and selects each output byte with `ss[i] = (ssp[i] & (-mask)) | (kr[i] & (~(-mask)))` (`:174`, `:165`). The specification states that conditional operations use masks and that TIMECOP finds no secret-dependent conditional jumps or moves (physical pp. 24–25).
+`kem_dec` ORs the differences between the received and re-encrypted ciphertexts into a validity bit `mask` (`KEM_AlgorithmInstance.c:170` in reference ZEN_128, `:161` in x86AVX2 ZEN_128, and the corresponding lines in all 18 platform wrappers) and selects each output byte with `ss[i] = (ssp[i] & (-mask)) | (kr[i] & (~(-mask)))` (`:174` / `:165`; `:174,173,169` in ARMv7, `:153` in ARMv8, `:143` in Cortex-M3 and FPGA software, `:158,158,159` in Cortex-M4 `ref/`, `:158,158,160` in Cortex-M4 `m4/`), with no value barrier in any of the 24 trees. The specification states that conditional operations use masks and that TIMECOP finds no secret-dependent conditional jumps or moves (physical pp. 24–25).
 
 Clang 21.1.8 recognises the loop as a copy from one of two buffers. In the x86AVX2 builds with the Makefile flags (`-O3 … -flto`) it emits a `cmove` of the source pointer followed by `vmovups` from that pointer; in reference ZEN_256 and ZEN_512 at `-O2` it does the same with `movaps`. With the secret key marked undefined, Valgrind's memcheck reports "Use of uninitialised value of size 8" at the select line in these five builds, and in none of the GCC builds. At the load, a valid and a tampered ciphertext read addresses 2,720, 2,048 and 6,144 bytes apart in the x86AVX2 builds and 64 bytes apart in the reference builds, so in different cache lines. The instruction sequence is otherwise the same.
 
+Extended on 2026-12-21: all 18 deferred platform wrappers exhibit the same Clang lowering. In the three FPGA software trees, whose shipped Makefiles default to `CC = clang` with `-O3`, Clang emits `cmoveq` followed by `vmovups`, and Valgrind memcheck reports the same validity-dependent load at `KEM_AlgorithmInstance.c:143` across all three levels, while GCC `-O3` and a value-barrier Clang build are clean. Cross-compiling the remaining 15 platform wrappers with Clang 21.1.8 at `-O3` emits a conditional pointer select followed by loads on every target (`moveq` + `ldr` on ARMv7, Cortex-M3 and Cortex-M4 `ref/`/`m4/`; `csel` + `ldr`/`ldp` on ARMv8, with `-O2` hitting 0/2/4 on ARMv8 and 16/1/1 on ARMv7). Adding `__asm__ volatile("" : "+r"(mask));` removes the pointer select on all 18 platform wrappers. The ARMv7, ARMv8 and Cortex-M4 Makefiles default to GCC (`arm-linux-gnueabihf-gcc`, `gcc`, `arm-none-eabi-gcc`), while Cortex-M3 ships no Makefile.
+
 The validity bit is the plaintext-checking input of chosen-ciphertext side-channel attacks on FO-transformed KEMs, although a party that encapsulated to the key can usually also learn it from whether the derived key is later used. No timing or cache signal was measured.
 
-Fix: add a value barrier after the mask is formed, for example `__asm__("" : "+r"(mask));`.
+Fix: add a value barrier after the mask is formed, for example `__asm__ volatile("" : "+r"(mask));`, in all 24 wrappers.
 
 ### Reproducing
 
 ```sh
 sh kem-41/reproduce_key_select_address.sh
+sh kem-41/reproduce_platform_sidechannels.sh
 ```
 
-The script checks the mask and select lines in the six x86 trees and builds x86AVX2 ZEN_128 and reference ZEN_256 with their Makefile flags under Clang and GCC. It requires the address report at the select line for Clang only, the `kem-41-3` decoder report in every build, and a clean Clang copy with the barrier. It takes about 15 seconds; `NGCC_LONG=1` covers all six trees in about 45 seconds.
+`reproduce_key_select_address.sh` checks the mask and select lines in the six x86 trees and runs the Valgrind memcheck witness on the x86 reference and AVX2 trees (~15 seconds; `NGCC_LONG=1` ~45 seconds). `reproduce_platform_sidechannels.sh` adds the 24-tree source audit, cross-target Clang disassembly with barrier controls across all 18 platform wrappers, and Valgrind memcheck on the FPGA-software and Cortex-M4 `ref/` trees (~95 seconds).
 
 ## kem-41-10: The Cortex-M4 ZEN-256 code derives K and ρ from a 1024-bit hash output, so its sessions with other ZEN-256 code never agree
 
@@ -348,3 +356,65 @@ sh kem-41/reproduce_short_inputs.sh
 ```
 
 The witness checks all 24 wrappers by source and builds the six portable trees outside the repository. It requires a clean full-length round trip and the three over-reads at each level, and takes about 7 seconds.
+
+## kem-41-12: AVX2 `check_poly_inv_Zq` sums horizontally across SOA slices, misclassifying both invertible and non-invertible keys
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: x86AVX2 ZEN_128, ZEN_256 and ZEN_512; the reference and other platform trees use contiguous NTT residue blocks and are not affected
+Discovery: Moderate
+Exploitation: `check_poly_inv_Zq` rejects invertible polynomials (divergent `kem_keygen_derand`) and accepts non-invertible ones (broken key pairs with 0/100 decryption success), with natural keygen hit rate about 2^-31.35 per misclassification mode at ZEN_128 (2^-69.7 at ZEN_256, 2^-146.4 at ZEN_512; about twice that combined); no attacker-controlled trigger
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #328](https://github.com/ngcc-dev/ngcc-harness/issues/328)
+
+Algorithm 3 (physical p. 11) requires key generation to reject any sampled `f` or `g` with a zero residue block in `R_{n,769} ≅ ∏_{j=0}^{127} Z_769[x]/(x^{d_res} - ζ_j)` (§2.2, p. 7; `d_res ∈ {4, 8, 16}`). In the three x86AVX2 trees, `poly_ntt_mq` stores each group of 16 residue blocks in a 16-wide Structure-of-Arrays (SOA) layout whose coefficients lie in separate 16-element vectors (`poly_baseinv_ntt` loads offsets `{0,16,32,48}` per 64 elements in ZEN_128 `poly.c:40–43`, `{0,16,32,48,128,144,160,176}` and `{64,80,96,112,192,208,224,240}` per 256 elements in ZEN_256 `:752–759,947–954`, and all 16 slices per 256 elements in ZEN_512 `:399–414`). However, `check_poly_inv_Zq` (`poly.c:189–229` in ZEN_128, `:1148–1198` in ZEN_256, `:652–716` in ZEN_512) applies `_mm256_madd_epi16` and `_mm256_hadd_epi32` horizontally *within* each single slice, testing whether 4, 8 or 16 contiguous elements from distinct residue blocks sum to zero instead of whether all `d_res` coefficients of one block are zero.
+
+Because `poly_ntt_mq` outputs residues in `[0, 768]`, this fails in both directions across all three parameter sets:
+- **False rejection:** invertible polynomials with 4/8/16 consecutive zeros in one slice—such as `1` and `x`—return `1` in x86AVX2 while the reference returns `0` and `poly_baseinv_ntt` computes an exact inverse (`f * f_inv == 1 mod q`).
+- **False acceptance:** a non-invertible polynomial whose residue block 0 is all zero returns `0` in x86AVX2 while the reference returns `1` (`1/128` zero blocks) and `poly_baseinv_ntt` produces an invalid inverse (`128` nonzero product terms; `f * h != g` at all `n` coefficients).
+
+For each level we constructed a small ternary polynomial `f` (`||f||_inf = 1`) that passes `check_poly_inv_Z2`, is rejected by the reference `check_poly_inv_Zq`, and is accepted by x86AVX2 `check_poly_inv_Zq`. Key pairs formed from it succeeded on 0 of 100 honest PKE round trips across ZEN_128, ZEN_256 and ZEN_512, whereas a control differing by `+2` in `f[0]` (same mod-2 parity, nonzero block 0) succeeded on 100 of 100. An SOA-aware check that ANDs `_mm256_cmpeq_epi16(slice, zero)` across each block's 4/8/16 slices agreed with the reference on every test case.
+
+Because `check_poly_inv_Zq` only sees internally sampled keygen polynomials, an adversary cannot trigger it, and under random sampling each misclassification mode (false rejection or false acceptance) occurs at rate about `128 · 769^(-d_res)` (`2^-31.35` at ZEN_128, `2^-69.7` at ZEN_256, `2^-146.4` at ZEN_512), about `256 · 769^(-d_res)` combined (`2^-30.35`, `2^-68.7`, `2^-145.4`).
+
+Fix: compare each SOA slice against zero with `_mm256_cmpeq_epi16`, bitwise-AND the masks across the 4, 8 or 16 slices belonging to the same residue block (matching the exact offsets of `poly_baseinv_ntt`), and OR across chunks.
+
+### Reproducing
+
+```sh
+sh kem-41/reproduce_avx2_inv_check.sh
+```
+
+The script checks the cited lines and builds the three x86AVX2 and reference trees outside the source tree. Across ZEN_128, ZEN_256 and ZEN_512 it verifies bidirectional divergence on `1`, `x` and a small ternary non-invertible `f`, an SOA-aware fixed control, and 0/100 vs 100/100 PKE round trips. It takes about 18 seconds.
+
+## kem-41-13: Cortex-M4 `SimpleDecoding` XORs `f2` on every zero-wrap slot, breaking odd-wrap error correction and collapsing the DFR
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: All six ARM Cortex-M4 trees (`ZEN_128`, `ZEN_256` and `ZEN_512`, both `ref/` and `m4/`); the reference, x86AVX2, ARMv7, ARMv8, Cortex-M3 and FPGA-software trees are not affected
+Discovery: Moderate
+Exploitation: Every ciphertext with an odd number of q-wraps (including single-wrap errors `k = 1` that `SimpleDecoding` is designed to correct) decodes to `m ^ f2` instead of `m`, causing `kem_dec` to fail silently to `K'`; in the specification's uniform-message model, honest single-wrap DFR collapses to 2^-66.87 (ZEN-128, well within 2^80 queries without boosting), 2^-92.58 (ZEN-256) and 2^-95.96 (ZEN-512); no key recovery attempted
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; `m4/pke.c` host execution and single-wrap DFR calculation by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #335](https://github.com/ngcc-dev/ngcc-harness/issues/335)
+
+Algorithm 2 (`SimpleDecoding`, physical p. 10; §3.3, pp. 13–14) computes the wrap parity `δ_i = (a_i ⊕ a_{i+n/4} ⊕ a_{i+n/2} ⊕ a_{i+3n/4}) mod 2` for each quarter-cycle group `i ∈ [0, n/4)` and adds `0` when `δ_i = 0`, or `x^i f_inv` / `x^{i+n/4} f_inv` when `δ_i = 1`. In all three Cortex-M4 `ref/pke.c` files (`ZEN_128:195–201`, `ZEN_256:196–202`, `ZEN_512:194–200`), `pke_dec` zeroes `idx0 = i & mask1` and `idx1 = (i + ZEN_N4) & mask1` when `t1[i] == 0`, then overwrites `mask1 = (c0 <= c1)` and XORs `(f2[(j + ZEN_N2 - idx0) & (ZEN_N2 - 1)] & (-mask1)) | (f2[(j + ZEN_N2 - idx1) & (ZEN_N2 - 1)] & (~(-mask1)))` into `t2[j]` without masking by `t1[i]`. Every `δ_i = 0` slot therefore unconditionally XORs `f2[j]` (`1 · f_2(x)`). All three `m4/pke.c` files mirror the exact same bug with `t1[0] ^= (int16_t)(delta ^ 1u);` (`ZEN_128:169`, `ZEN_256:168`, `ZEN_512:166`).
+
+Across `k` nonzero wrap slots, the spurious term is `(n/4 - k) f_2 ≡ (k mod 2) f_2 (mod 2)` since `n/4 ∈ {128, 256, 512}` is even. Even wrap counts (`k = 0, 2, …`) cancel, so zero-wrap KATs pass, whereas every odd wrap count (`k = 1, 3, …`) flips the recovered message from `m` to `m ^ f2` (`sk + ZEN_F_NTT_PACK`), causing FO re-encryption to mismatch and `kem_dec` to return `K'` with status `0`.
+
+We ran the unmodified Cortex-M4 `ref/pke.c` trees and the unmodified `m4/pke.c` files (compiled on x86-64 with portable C equivalents for the ARM assembly NTT and radix-16 multiplication routines) against the reference implementation across all three levels. On honest zero-wrap ciphertexts (`k = 0`) and on two-wrap perturbed ciphertexts (`k = 2`), all six trees recovered `m`. On one-wrap (`k = 1`) and three-wrap (`k = 3`) ciphertexts that the reference decoded cleanly to `m`, all six Cortex-M4 trees decoded to `m ^ f2` byte for byte; masking the `ref/pke.c` XOR by `0u - (unsigned int)(uint16_t)t1[i]` and removing `t1[0] ^= (int16_t)(delta ^ 1u);` in `m4/pke.c` restored exact recovery of `m` for every `k`.
+
+Because every single-wrap ciphertext (`k = 1`) fails decapsulation on Cortex-M4, the second encoding layer's single-wrap error correction is eliminated. Evaluating the exact per-coordinate distribution from §5.3's uniform-message model gives `Pr[|Z_{r,j}| ≥ 385] = 2^-75.87` (ZEN-128), `2^-102.58` (ZEN-256) and `2^-106.96` (ZEN-512), collapsing the honest single-wrap DFR to `2^-66.87`, `2^-92.58` and `2^-95.96` against Table 2's claimed `2^-128.3`, `2^-175.1` and `2^-179.6` (physical p. 24). For ZEN-128 this exceeds the `2^-80` query budget even without failure boosting, and whether a ciphertext triggers a single wrap depends on the secret key. No failure-based key recovery was attempted.
+
+Fix: in Cortex-M4 `ref/pke.c`, mask the `f2` XOR contribution by `0u - (unsigned int)(uint16_t)t1[i]` (and remove the secret-indexed `f2` load per `kem-41-3`); in `m4/pke.c`, delete `t1[0] ^= (int16_t)(delta ^ 1u);`.
+
+### Reproducing
+
+```sh
+sh kem-41/reproduce_m4_simpledecoding_f2.sh
+```
+
+The script checks all six Cortex-M4 `pke.c` files, compiles and runs unmodified `ref/pke.c` (x3), unmodified `m4/pke.c` (x3, with portable C shims for the ARM assembly kernels) and 1-line fixed controls against the reference on exact wrap counts `k = 0, 1, 2, 3`, and computes the exact single-wrap honest DFR for all three levels. It takes about 26 seconds.

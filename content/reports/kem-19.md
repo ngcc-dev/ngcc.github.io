@@ -276,3 +276,35 @@ python3 kem-19/reproduce_cpa_hybrid_gap.py
 ```
 
 The certificate checks Theorem 4.3, Games G4 and G5, Definition 2.8 and Algorithm 11 in the frozen specification and the shared secret in the reference encryption, then enumerates a toy instance. It is not a Lore attack and runs in under a second.
+
+## kem-19-11: `gen_matrix_ntt` reuses `q_poly` XOF bytes to sample `t_poly`, coupling the CRT components of every public matrix `A`
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: Lore-L1 to -L4, SM3 and SHAKE; reference, AVX and NEON implementations (all 24 trees by source; all 16 reference and AVX trees run, including the 4-way AVX2 SHAKE path)
+Discovery: Moderate
+Exploitation: None demonstrated against key recovery or IND-CPA; a linear-time distinguisher on `A = (q_poly, t_poly)` breaks Theorem 4.3's Game `G_1 -> G_2` PRG transition with advantage essentially 1 (losing 51 to 3,607 bits of matrix entropy across L1–L4, with more than half of joint `(q, t_lo, t_hi)` states impossible at L3–L4), leaving every key and ciphertext outside the uniform-`A` CRT-MLWR hypothesis of Definition 2.8
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #334](https://github.com/ngcc-dev/ngcc-harness/issues/334)
+
+Definition 2.8 (physical p. 11) and Theorem 4.3 (pp. 24–25) require `expandA(seed_A)` to produce a public matrix `A` indistinguishable from uniform over `R_{tq}^{k×k} ≅ R_q^{k×k} × R_t^{k×k}`. In every submitted tree, `gen_matrix_ntt` (`polyvec.c:231,250–265` in the reference, SM3-AVX and SM3-NEON trees; `:223–245,266–302` in `NEON/Lore-SHAKE-NEON`, whose 2-way path always falls back to scalar) allocates a five-block XOF buffer `buf` (`5 × 168 = 840` bytes), squeezes five blocks `B_0…B_4`, and calls `rej_uniform_q`. Because `rej_uniform_q` consumes two bytes per accepted coefficient (`poly.c:724–740` in Ref-SM3), filling `LORE_N = 512` (L1–L3) or `768` (L4) coefficients requires at least 1,024 or 1,536 bytes (7 or 10 blocks), so 100% of matrix entries enter `while (ctr_q < LORE_N)`. Each iteration overwrites only the first 168 bytes (`buf[0..167]`), leaving `B_1…B_4` untouched in `buf[168..839]`. Immediately afterwards, `gen_matrix_ntt` passes `buf` (840 bytes) straight to `rej_uniform_t` without squeezing fresh output. The 4-way AVX2 path in `AVX/Lore-SHAKE-AVX` (`polyvec.c:380–442`) explicitly mirrors this wrap-around so that AVX2 matches the reference KATs.
+
+Because `rej_uniform_t` accepts every byte for `t ∈ {2, 4}`, it consumes `buf[0..LORE_N-1]`: 16 bytes of `B_6` plus 344 stale bytes of `B_1…B_3` (`360/512 = 70.3%`, 180 coupled pairs per polynomial) at L1–L3, and 24 bytes of `B_9` plus 600 stale bytes of `B_1…B_4` (`624/768 = 81.3%`, 312 coupled pairs) at L4, in the ~99% of polynomials with no `0xFFFF` rejection. For each reused two-byte word `(b_lo, b_hi)`, `barrett_reduce((int16_t)(b_lo | (b_hi << 8)))` reduces to `(b_lo - b_hi) mod 257` for `b_hi < 128` and `(b_lo - b_hi - 1) mod 257` for `b_hi >= 128`, while `rej_uniform_t` emits `(b_lo mod t, b_hi mod t)`. Writing `delta = ((t_lo - t_hi) - q_mod257) mod t`:
+- at `t = 2` (L1, L2), `delta = 0` holds for `49,279 / 65,535` (75.20%) of coupled words instead of 50%, and deterministically for `q ∈ {127, 128, 129}` (`TVD = 0.252`, `0.284` bits mutual information per word: 51.2 and 204.8 bits lost per matrix);
+- at `t = 4` (L3, L4), `delta = 0` holds for 75.20% and `delta = 2` is strictly impossible (`0 / 65,535`), leaving 2,080 of 4,112 `(q, t_lo, t_hi)` states with probability zero (`TVD = 0.564`, `1.285` bits mutual information per word: 2,081.2 and 3,607.4 bits lost per matrix).
+
+Across all 16 reference and AVX trees (100 seeds each, with `LORE_USE_AVX2_SHAKE` enabled for AVX-SHAKE), `gen_matrix_ntt` matched a fresh-XOF `t_poly` control in 0 of 100 matrices and the stale-buffer model in 100 of 100, with Reference and AVX matching bit for bit. At L3–L4, `delta = 2` occurred 0 times across 876,036 coupled pairs (against ~25.0% in fresh-XOF controls), `q ∈ {127, 128, 129}` had `delta = 0` in 100% of occurrences across all 16 trees, and a public distinguisher `B_1` seeing only `(q_poly, t_poly)` flagged 100 of 100 candidate matrices and 0 of 100 fresh-XOF controls on every tree.
+
+Because `A` is public and the coupling links NTT-domain `A mod q` to coefficient-domain `A mod t` non-linearly, we know of no concrete lattice attack that exploits it. The submitted `expandA` nevertheless fails Theorem 4.3's Game `G_1 -> G_2` PRG hypothesis completely and leaves every matrix outside Definition 2.8's uniform-`A` CRT-MLWR assumption, hence Medium.
+
+Fix: Squeeze fresh XOF output (or use a separate domain-separated XOF stream) for `t_poly` in both scalar and SIMD paths of all 24 trees, size `NBLOCKS` for `LORE_N = 512 / 768`, and regenerate the KATs.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_gen_matrix_reuse.sh
+```
+
+The witness checks all 24 trees in source, builds and runs all 16 reference and AVX trees (100 seeds each) against fresh-XOF and stale-reuse models, verifies Reference/AVX bit-identity, measures the `(q_poly, t_poly)` correlation and single-matrix distinguisher `B_1`, and computes exact per-word and per-matrix mutual information. It takes about 10 seconds.

@@ -326,3 +326,59 @@ NGCC_LONG=1 sh sign-05/reproduce_sign_race.sh
 ```
 
 The witness checks the shared cache in all 28 trees and builds sm4th_d3_128f_loose with the Makefile flags (`NGCC_LONG=1` adds the optimized tree). It runs a one-thread control, two-key rounds ending in a signature under pk_B, and sign-and-verify rounds with the attacker's verifier replay. It takes about 15 seconds, or 25 with `NGCC_LONG=1`.
+
+## sign-05-12: A failed H3 output allocation zeroes the VOLE root key and IV, exposing the signing key from one valid signature
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: All 14 SM4th, uBlockith and Vistrutith parameter sets, reference and optimized implementations (source); end-to-end key recovery and forgery run on all seven fast sets in both trees
+Discovery: Moderate
+Exploitation: If one fixed-size 32-, 64- or 96-byte output allocation in `random_oracle.c` fails during `H3_final`, `sig_sign` returns 0 with a signature accepted by `sig_verify` whose all-zero `iv_pre` flags the fault; from that single signature and the public key, anyone recomputes the VOLE mask, recovers the exact long-term secret key, and signs any message; no way to force the failure is shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #338](https://github.com/ngcc-dev/ngcc-harness/issues/338)
+
+Signing derives `(r, iv^pre) ← H3(sk2 ∥ µ ∥ ρ)` and `iv ← H4(iv^pre)`, runs `VOLECommit(r, iv, ℓ̂)`, and publishes `iv^pre` and `d = w ⊕ u[0, ℓ)` (SM4th.Sign lines 4–7 and 17, physical PDF p. 60; uBlockith p. 71; Vistrutith p. 92). Verification never calls `H3`; it computes `iv ← H4(iv^pre)` from the signature (pp. 63, 72–73, 93). In all 28 trees, `hash_r_iv` calls `H3_final` (`sm4th_d3_128f_loose/sig_impl.c:31–48`), which calls `new_hash_final` and then squeezes `root_key` and `iv_pre` without checking status (`random_oracle.c:381–387`, `:341–347` in SM4th-EM, `:393–399` in uBlockith and Vistrutith). When `new_hash_final`'s `realloc(ctx->output, out_bytes_len)` returns NULL (`:147–156`, `:112–121`, `:109–118`), it leaves `ctx->output` NULL and `ctx->output_bytes_len` zero and returns `void`. `new_hash_squeeze` then sees zero remaining bytes and fills both `root_key` and `iv_pre` with zeros (`:168–183`).
+
+The allocation sits in the candidate's own `random_oracle.c` and asks for a fixed 32 bytes (loose SM4th), 64 bytes (tight SM4th and uBlockith) or 96 bytes (Vistrutith). Because `vole_commit(0, H4(0))` is public and `d = w ⊕ u`, one faulted signature exposes the first `λ/8` bytes of the extended witness `w`, which hold `K0..K3 = MK ⊕ FK` in non-EM SM4th (`sm4_witness.c:219–228`) and the raw secret `owf_key` directly in SM4th-EM, uBlockith, uBlockith-EM and Vistrutith. Distinct from `sign-05-8` (`new_hash_update` dropping long messages in `hash_mu`), this failure occurs on short messages and permanently exposes the long-term secret key, hence High even though the allocation is fixed-size and not attacker-triggered.
+
+Built with the submitted Makefile flags (`-DNDEBUG -O3`, plus `-flto=auto` on SM4th and `-march=native` on optimized) and `realloc` wrapped to fail only that single `H3_final` output allocation on an 11-byte message, all seven fast sets in both the reference and optimized trees (14 of 14 builds) returned status 0 with a signature accepted by an unfaulted `sig_verify` and carrying an all-zero `iv_pre`. From `(pk, sig)` alone, recomputing `vole_commit(0, H4(iv_pre))` recovered the exact secret key byte for byte, and the unmodified `sig_sign` produced a fresh-message signature that `sig_verify` accepted (while rejecting a one-bit message flip). On every unfaulted control, `iv_pre` was nonzero, the same recovery produced a wrong key, and its signature was rejected.
+
+Fix: Make `new_hash_final` and every `H*_final` return a status (or write into caller-supplied fixed stack buffers without `realloc`), propagate failure through `hash_r_iv` and `sig_sign`, wipe partial buffers, and return an error instead of zeroing outputs.
+
+### Reproducing
+
+```sh
+sh sign-05/reproduce_h3_zero_rootkey.sh
+NGCC_LONG=1 sh sign-05/reproduce_h3_zero_rootkey.sh
+```
+
+The script checks `new_hash_final`, `new_hash_squeeze`, `H3_final` and `hash_r_iv` in all 28 trees, then runs end-to-end 1-signature exact secret-key recovery, fresh-message forgery and unfaulted controls on the seven fast reference sets (~15 s); `NGCC_LONG=1` adds the seven fast optimized sets (~25 s).
+
+## sign-05-13: Signing with an invalid EM secret key zeroes and frees an uninitialized stack pointer
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All six EM parameter sets (SM4th-EM-d2-128s/f-loose/tight and uBlockith-EM-d3-256s/f), reference and optimized implementations (12 trees); run on the three fast sets in both trees; the 16 non-EM trees share the cleanup pattern without a reachable early return
+Discovery: Trivial
+Exploitation: Passing a caller-corrupted secret key whose key part has bits 0 and 1 both set makes `sig_sign` run `explicit_bzero` and `free` on an uninitialized stack pointer, crashing the process (`SIGSEGV` or `SIGABRT`); keys from `sig_keygen` never have both bits set, and no disclosure or control-flow hijack is shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-21
+Original source: [GitHub issue #321](https://github.com/ngcc-dev/ngcc-harness/issues/321)
+
+Key generation for the EM sets enforces `k[0] ∧ k[1] = 0` (SM4th.KeyGen lines 3–5, physical PDF p. 60; uBlockith.KeyGen lines 1–3, p. 71; `sig_keygen` in `*_AlgorithmInstance.c:55–58`). In all 12 EM trees, `<inst>_sign_with_randomness` declares `unpacked_sk` uninitialized on the stack (`sm4th_em_d2_128f_loose.c:104`, `ublockith_em_d3_256f.c:86`), calls `<inst>_unpack_private_key(&unpacked_sk, sk)`, and on any nonzero return calls `<inst>_clear_unpacked_private_key(&unpacked_sk)` (`:107`, `:89`). `<inst>_unpack_private_key`, however, rejects any key with `(SK_KEY(sk)[0] & 3) == 3` and returns `1` (`:60–62`, `:46–48`) before initializing or allocating `unpacked_sk->witness` (`:76`, `:57`). `<inst>_clear_unpacked_private_key` then tests `if (key->witness)` on the uninitialized pointer and calls `explicit_bzero(key->witness, witness_bytes)` and `free(key->witness)` (`:144–148`, `:134–138`).
+
+Built with the submitted Makefile flags (`-DNDEBUG -O3`), all three fast EM sets in both the reference and optimized trees (6 of 6 builds) signed and verified honest keys from `sig_keygen` cleanly even after filling the stack with `0x5a`. Mutating `sk[sklen/2] |= 3` after that stack fill killed every build in `sig_sign` with `SIGSEGV` (exit 139). At `ublockith_em_d3_256f`, calling `sig_sign` with `sk[32] |= 3` immediately after `sig_keygen` with no artificial stack poisoning also crashed both trees (`SIGABRT` / `free(): double free detected in tcache 2` in reference, `SIGSEGV` in optimized) because `sig_keygen` left a stale pointer in that stack slot.
+
+Fix: Zero-initialize `unpacked_sk = {0}` in `<inst>_sign_with_randomness` across all 28 trees (and set `unpacked_sk->witness = NULL` at entry to `<inst>_unpack_private_key`).
+
+### Reproducing
+
+```sh
+sh sign-05/reproduce_em_uninit_witness.sh
+NGCC_LONG=1 sh sign-05/reproduce_em_uninit_witness.sh
+```
+
+The script checks the pattern in all 12 EM trees and runs the valid-key control, poisoned-stack invalid-key crash and (for `ublockith_em_d3_256f`) unpoisoned post-keygen crash on the three fast reference EM sets; `NGCC_LONG=1` adds the three optimized trees.

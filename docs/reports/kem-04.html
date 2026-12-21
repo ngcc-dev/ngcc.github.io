@@ -205,6 +205,29 @@ sed -n '11,72p' kem-04/Implementations/Reference_Implementation/bag_piglet128/sr
 <pre><code class="language-sh">sh kem-04/reproduce_nth_root_hang.sh
 </code></pre>
 <p>The script checks both functions in all eight trees. It builds each tree with <code>kem-04/reproduce_nth_root_hang.c</code>; the optimized trees use the CMake <code>-O3 -mpclmul</code>. It decapsulates an honest and a crafted ciphertext in child processes with a 3-second limit (<code>LIMIT=</code> changes it) and records the divisor degree of the running division. A patched <code>ffi_elt.c</code> in the temporary directory is the control. It takes about 35 seconds.</p>
+<h2 class="issue-heading" id="kem-04-9-message_random2-indexes-its-tail-mask-by-param_k-clearing-five-bits-of-every-encapsulated-plaintext">kem-04-9: message_random2 indexes its tail mask by PARAM_K, clearing five bits of every encapsulated plaintext</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>BAG-Piglet-128, -256, -384 and -512; reference and optimized implementations (byte-identical <code>src/ffi/ffi_vec.c</code> and <code>src/common/ccakem.c</code> in all eight trees)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Five bits of the first plaintext coordinate are fixed to zero in every encapsulation, shrinking the plaintext space from 141, 316, 412 and 524 bits to 136, 311, 407 and 519 bits; all four remain above their classical security targets and no attack follows</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-21</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/319">GitHub issue #319</a></p>
+<p>Algorithm 2 (physical p. 7) samples the encapsulated plaintext <code>m</code> uniformly from <code>F_{2^m}^k</code>. <code>ccakem_encaps</code> calls <code>message_random2(message, PARAM_K)</code> (<code>src/common/ccakem.c:107</code>), where <code>PARAM_K</code> is the vector dimension (3 for BAG-Piglet-128; 4 for -256, -384 and -512), whereas the packed buffer has <code>CPAPKE_PT_SIZE = (PARAM_M * PARAM_K + 7) / 8</code> bytes (18, 40, 52 and 66 bytes; <code>src/scheme/parameters.h:13–14,28,48</code>). <code>message_random2</code> packs the random vector via <code>ffi_vec_to_string_compact</code>, which already clears the buffer with <code>memset</code> and writes exactly <code>PARAM_K * PARAM_M</code> bits (<code>src/ffi/ffi_vec.c:271–278,444–456</code>), and then executes <code>o[size - 1] &amp;= 0x07</code> (<code>:276</code>).</p>
+<p>Using the coordinate count <code>size = PARAM_K</code> as a byte index unconditionally clears bits 3–7 of <code>message[2]</code> at BAG-Piglet-128 (bits 19–23 of <code>m_0</code>) and of <code>message[3]</code> at -256, -384 and -512 (bits 27–31 of <code>m_0</code>). Even on the final byte, <code>0x07</code> would mismatch the actual <code>5</code> (128) or <code>4</code> (256/384/512) used tail bits.</p>
+<p>The effective plaintext space shrinks by 5 bits, from <code>2^141</code>, <code>2^316</code>, <code>2^412</code> and <code>2^524</code> to <code>2^136</code>, <code>2^311</code>, <code>2^407</code> and <code>2^519</code> (note that BAG-Piglet-128's coded <code>PARAM_M = 47</code> matches Table 2 rather than Table 1's swapped <code>m = 43</code>). All four stay 7 to 55 bits above their classical targets (128, 256, 384 and 512 bits) and meet §2.2's <code>2^{km} &gt;= 2^lambda</code> rule (physical p. 10); the three higher levels also stay above their quantum targets, while at 128 bits the raw square root (70.5 → 68.0) omits the full PKE-encryption Grover oracle cost. Every masked plaintext remains a valid <code>F_{2^m}^k</code> element and decapsulates normally; the underlying rank-decoding problems and Theorem 3.1 are unaffected, and SFO Lemmas 3.1–3.2 (pp. 14–15) lose 5 bits in <code>|M|</code>.</p>
+<p>In all eight unmodified trees (reference <code>-O2</code> and optimized <code>-O3 -mpclmul</code>), 256 direct calls to <code>message_random2</code> and 16 end-to-end <code>kem_enc</code>/<code>kem_dec</code>/PKE-decrypt runs never set any of the five bits <code>(msg[PARAM_K - 1] &amp; 0xF8)</code>, observing exactly 136/141, 311/316, 407/412 and 519/524 active bits while neighboring bytes were nonzero in 243–252 of 256 direct trials and 16 of 16 KEM trials. Removing <code>o[size - 1] &amp;= 0x07</code> in temporary copies restored all 141, 316, 412 and 524 bits (246–248/256 direct, 16/16 KEM) while keeping all unused tail-padding bits at zero.</p>
+<p>Fix: Remove <code>o[size - 1] &amp;= 0x07;</code> from <code>message_random2</code> in <code>src/ffi/ffi_vec.c</code> across all eight trees. (Because <code>message_random2</code> alters encapsulated plaintexts, KAT outputs will change.)</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-04/reproduce_message_mask_bug.sh
+</code></pre>
+<p>The script verifies the cited lines across all eight trees, builds <code>kem-04/reproduce_message_mask_bug.c</code> for all eight unmodified trees and four patched reference controls, and checks direct bit coverage, tail padding and end-to-end KEM/PKE decryption. It takes about 25 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
