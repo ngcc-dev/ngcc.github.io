@@ -161,3 +161,33 @@ sh kem-21/reproduce_hash_alloc_failure.sh
 ```
 
 For each of the ten trees, the witness fails the final KDF allocation in `kem_enc` and `kem_dec`, and the first allocation of `kem_enc` after an encapsulation to Mallory. Controls without the failure, and with the stack scrubbed between sessions, must not give Mallory the key. It takes about 30 seconds.
+
+## kem-21-7: `API_PKC/Native_Implementation` selects the FO shared secret with `ok ? kr : z` instead of `cmov`
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: kem-21/API_PKC/Native_Implementation/Reference_Implementation_KEM/kem.c and kem-21/API_PKC/Native_Implementation/AVX_Implementation_KEM/kem.c across all five parameter sets (VIPER_LEVEL 128, 192, 256, 384, 512); all twenty trees under Implementations/ and API_PKC/API_PKC/Implementations/ use cmov() and are not affected
+Discovery: Trivial
+Exploitation: GCC -O0 emits a direct conditional branch on ciphertext validity ok, while all 40 optimized builds (Reference and AVX × 5 levels × GCC 15.2 and Clang 21.1 × -O2 and -O3) lower ok ? kr : z to cmovne selecting between stack kr and caller-buffer sk-resident z followed by vector loads from the selected address; Valgrind Memcheck confirms the exact 1-error secret-dependent address leak in end-to-end crypto_kem_dec (vs 0 errors in cmov()-based Implementations/ controls even with -O3 -flto); no timing measurement or key recovery is demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (first noted in the 2026-11-15 constant-time review; all-22-tree audit, all-level/Clang disassembly and Valgrind Memcheck verification); independently reported with GCC disassembly by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-22
+Original source: [GitHub issue #363](https://github.com/ngcc-dev/ngcc-harness/issues/363)
+
+First noted at the source-audit level in `kem-21/constant_time.md` (2026-11-15) and promoted here after multi-compiler disassembly and Valgrind Memcheck verification (matching `kem-41-9` and `kex-03-18`). Both byte-identical `kem-21/API_PKC/Native_Implementation/Reference_Implementation_KEM/kem.c` and `kem-21/API_PKC/Native_Implementation/AVX_Implementation_KEM/kem.c` include `verify.h` (`:8`) and ship `verify.c` defining `cmov()`, yet perform the Fujisaki–Okamoto implicit-rejection key selection with `memcpy(kdfin, ok ? kr : z, VIPER_SSBYTES);` (`kem.c:61`) across all five parameter sets (`VIPER_LEVEL = 128, 192, 256, 384, 512`, for both `VIPER_USE_E8_CODEC = 0` and `1`). By contrast, all twenty trees under `kem-21/Implementations/{Reference,Optimized}_Implementation/MAMBA-Viper-*` and `kem-21/API_PKC/API_PKC/Implementations/{Reference,Optimized}_Implementation/MAMBA-Viper-*` execute `memcpy(kdfin, z, VIPER_SSBYTES); cmov(kdfin, kr, VIPER_SSBYTES, (unsigned char)(ok != 0));` at `kem.c:61–62`.
+
+This contradicts the specification's Section 1 (physical p. 4, stating that all implementations are structurally constant-time) and Section 8.10 (physical p. 27, stating that FO decapsulation performs key selection without branching on ciphertext validity and implements the selection by a mask or conditional move).
+
+Disassembly confirms the leak across compilers and optimization levels: GCC 15.2 at `-O0` emits a direct conditional jump (`je`) on `ok` across all five levels, and all 40 optimized builds (`{Native Reference, Native AVX} × {128, 192, 256, 384, 512} × {GCC 15.2, Clang 21.1.8} × {-O2, -O3}`) lower `ok ? kr : z` to `cmovne` selecting a source pointer (stack-resident `kr` versus caller-buffer `sk`-resident `z`) followed by vector loads (`movdqu`/`movups` or `vmovdqu`/`vmovups`/`vmovdqu8`) from the selected address. The `Implementations/` controls instead call `cmov()`, which lowers to branchless `pxor`/`pand`/`pxor` masking.
+
+Under Valgrind Memcheck (`ctgrind`), both isolated tainted `ok` (`--wrap=viper_reencrypt_check` across Reference `-O0/-O2/-O3` and AVX `-O3 -march=x86-64 -mavx2` under GCC 15.2 and Clang 21.1.8) and end-to-end unmodified `crypto_kem_dec` with `sk` marked undefined (`VIPER_LEVEL=384, VIPER_USE_E8_CODEC=0`, matching the Native Makefile's default `VIPER_USE_E8_CODEC=0` at `η = 1`) report `0` errors untainted and exactly `1` error (`Conditional jump or move depends on uninitialised value(s)` at `-O0`; `Use of uninitialised value of size 8` at `-O2/-O3`) at `crypto_kem_dec (kem.c:61)`. The `Implementations/` Reference (`-O2`) and Optimized (`-O3 -flto`) `cmov()` controls and a patched Native Reference copy using `cmov()` all report `0` errors (with byte-identical valid and rejected shared secrets). No timing measurement or key recovery is demonstrated, so the finding is Low.
+
+Fix: replace `kem.c:61` in both `API_PKC/Native_Implementation` trees with `memcpy(kdfin, z, VIPER_SSBYTES); cmov(kdfin, kr, VIPER_SSBYTES, (unsigned char)(ok != 0));`, matching the `Implementations/` trees.
+
+### Reproducing
+
+```sh
+sh kem-21/reproduce_native_kem_cmov.sh
+```
+
+The script audits `kem.c:61` across all 22 trees (2 affected Native trees and 20 clean `cmov` trees), verifies disassembly across all 5 GCC `-O0` builds and all 40 optimized Native builds (`{Ref, AVX} × 5 levels × {-O2, -O3} × {GCC, Clang}` when an x86 Clang is available) against `Implementations/` controls, and—when Valgrind is installed—runs Memcheck on Native Reference (`-O0` isolated `ok`-taint; `-O2` end-to-end `sk`-taint, untainted and patched controls), Native AVX (`-O3 -mavx2` end-to-end), and `Implementations/` Reference (`-O2`) and Optimized (`-O3 -flto`) controls. It takes about 13 seconds.

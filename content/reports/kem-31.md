@@ -217,3 +217,31 @@ python3 kem-31/reproduce_degree_range.py
 ```
 
 The script checks both algorithms and the three code paths, then generates 32, 24 and 16 keys at NGCC-1, -2 and -3 with the submitted library and reads `q` from each secret key. Every `q` is odd and below 2^(a−4). Under the specified range, all of them would fall there with probability about 2^-64, 2^-48 and 2^-32 respectively.
+
+## kem-31-9: Unsynchronized global kernel-point array `K[83]` crashes or breaks concurrent KEM calls
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Reference (Implementations/Implementations) and Optimized (Implementations/Optimized_Implementation) QIMEN-PIKE across all three parameter sets (NGCC-1, NGCC-2, NGCC-3) during concurrent kem_keygen, kem_enc, or kem_dec calls; single-threaded calls are not affected
+Discovery: Trivial
+Exploitation: Under mutex-serialised get_random_number without sanitizers, concurrent NGCC-1 calls abort with SIGABRT in 100% of default builds (20/20 Reference -O2 and 10/10 Reference/Optimized -O3 kem_dec, 8/8 kem_enc, 6/6 kem_keygen) and fail with rc=-1 or unusable keys under -DNDEBUG (0/200 Reference and 0/100 Optimized valid kem_dec ok, 0/16 kem_enc decapsulating, 5/6 kem_keygen all-zero pk); zero invalid ciphertexts were accepted and zero cross-thread secret leaks were observed in the tested runs
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; Optimized/-DNDEBUG/kem_enc/kem_keygen verification and _Thread_local control by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #366](https://github.com/ngcc-dev/ngcc-harness/issues/366)
+
+`src/ec/ref/ecx/kps.c:6` declares the file-scope global `ec_point_t K[83];` (`src/ec/ref/include/isog.h:18`: `extern ec_point_t K[83];`), byte-identical in `Implementations/Implementations` (Reference) and `Implementations/Optimized_Implementation` and linked into all three parameter sets (`NGCC-1`, `NGCC-2`, `NGCC-3`). `kps_t` (`kps.c:52–66`) populates `K`, while `xisog_t` (`xisog.c:11–55`) and `xeval_t` (`xeval.c:29–50`) read `K` back during odd-degree isogeny evaluation. All three public APIs reach this path through `ec_eval_odd` (`isog_chains.c:90,105`): `kem_keygen` via `keygen` (`pike_compressed.c:197`), `kem_enc` via `encrypt` (`:612,761`), and `kem_dec` via Fujisaki–Okamoto re-encryption in `encrypt` (`:612,761`, which does not touch `drng_algorithm`). Both trees also have additional unsynchronized state in `static spint R = 0;` inside `modcmv` and `modcsw` (`modarith_p479.c:502,519`, `modarith_p765.c:635,652`, `modarith_p1534.c:1004,1021`), a blinding word that cancels arithmetically in single-threaded execution.
+
+In unsanitized `NGCC-1` audit runs with `get_random_number` mutex-serialised, single-threaded controls (Reference `-O2`, Optimized `-O3 -mbmi2 -madx`, and Reference `-O3 -DNDEBUG`) passed `10/10` valid decapsulations with `0` invalid accepts. In default assertion-enabled builds, concurrent calls aborted with `SIGABRT` in `20/20` Reference `-O2`, `10/10` Reference `-O3`, and `10/10` Optimized `-O3` `kem_dec` runs (`biextension.c:1448`, `test_point_order_twof`), `8/8` `kem_enc` runs (`biextension.c:1448`), and `6/6` `kem_keygen` runs (`theta_isogenies.c:1642`/`1487`). Under `-DNDEBUG`, `0/200` Reference and `0/100` Optimized valid concurrent `kem_dec` calls succeeded (`rc = -1`), with `0` wrong shared secrets, `0` cross-thread leaks, and `0/150` invalid ciphertexts accepted; `0/16` concurrent `kem_enc` ciphertexts decapsulated; and `5/6` concurrent `kem_keygen` pairs emitted unusable all-zero public keys. With `K[83]` and `R` declared `_Thread_local`, `40/40` concurrent `kem_dec` calls succeeded (`0/20` invalid accepts), `8/8` `kem_enc` ciphertexts decapsulated, `8/8` `kem_keygen` keys passed self-check, `0` crashes occurred, and ThreadSanitizer reported `0` warnings (versus 1,675 warnings naming `K` and `R` in the unpatched build).
+
+No invalid ciphertext acceptance or cross-thread secret leak was observed in the tested runs; the ICCS API does not promise thread safety and single-threaded calls are unaffected, so the severity is Low (parallel to `kex-08-7` and `sign-26-12`).
+
+Fix: Allocate `K` on the stack inside `ec_eval_odd` and pass it explicitly to `kps_t`, `xisog_t`, and `xeval_t` (or declare `K` and `R` as `_Thread_local`).
+
+### Reproducing
+
+```sh
+sh kem-31/reproduce_kps_global_race.sh
+```
+
+The default witness verifies `kps.c:6`, `isog.h:18`, the `ec_eval_odd` call sites, and `modarith_p{479,765,1534}.c` in both Reference and Optimized trees, then builds `NGCC-1` Reference at `-O2` (default assert build, `-DNDEBUG` build, and a `_Thread_local K[83]` + `_Thread_local R` control with assertions enabled) without sanitizers and with `get_random_number` mutex-serialised. It checks single-threaded controls (`4/4` valid ok, `2/2` invalid rejected), confirms `5/5` concurrent `kem_dec` subprocesses abort with `SIGABRT` (`test_point_order_twof`) in the default build, confirms concurrent `kem_dec` (2 valid + 1 invalid threads: 30 valid and 15 invalid calls) fails valid decapsulations with `0` wrong shared secrets, `0` invalid accepts, and `0` cross-thread leaks under `-DNDEBUG`, and confirms the `_Thread_local` control passes `30/30` valid and rejects `15/15` invalid calls with `0` crashes. It needs `gcc` and GMP and takes about 12–16 seconds.

@@ -188,3 +188,41 @@ sh kem-10/reproduce_zero_coins.sh
 ```
 
 The witness wraps `malloc` to fail exactly the targeted allocation and runs each case with an unfaulted control.
+
+## kem-10-8: `rbc_mat_set_random_from_support` branches and indexes matrix cells on secret seeds across keygen, decapsulation, and encryption
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: All six submitted C-Multi-UR-AG trees ({Reference,Optimized}_Implementation/CMultiURAG-{128,256,512}), across kem_keygen, kem_enc, and kem_dec (secret-key expansion and FO re-encryption)
+Discovery: Trivial
+Exploitation: Valgrind Memcheck flags secret-dependent branches and secret-indexed o[r][c] memory accesses in isolated secret-key expansion (6,156 Reference / 6,140 Optimized errors) and encryption (11,639 / 11,612 errors, vs 0 untainted); across 1,000 seeds, rbc_elt_add calls inside rbc_mat_set_random_from_support vary by 240–589 with 91–137/1,000 placement collisions (0/1,000 extra DRBG refills), giving +3,879 Callgrind Ir and +770 cycles (91.6% paired win rate) in Reference -O2 (+66 cycles in Optimized -O3 -flto) on CMultiURAG-128; no key recovery is demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (first noted in the 2026-11-15 constant-time review; full call-graph, secret-indexed access, Callgrind and timing verification); independently reported with Valgrind and disassembly confirmation by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-22
+Original source: [GitHub issue #359](https://github.com/ngcc-dev/ngcc-harness/issues/359)
+
+This channel was first noted at the source-audit level in `kem-10/constant_time.md` on 2026-11-15, is distinct from the decoder pivot-indexing finding (`kem-10-2`), and is promoted here with dynamic verification across all six submitted trees. `rbc_mat.c`, `cmultiurag.c`, `parsing.c`, and `kem.c` are byte-identical (`cmp`) between `Reference_Implementation` and `Optimized_Implementation` at all three parameter sets (`rbc-79`, `rbc-127`, `rbc-181`), with identical line numbers.
+
+With `copy_flag = 1`, `rbc_mat_set_random_from_support` (`src/rbc-{79,127,181}/rbc_mat.c:130–209`) samples random matrix positions and linear-combination bits from a secret-seeded SM3-DRBG using secret-dependent branches and secret-indexed memory accesses:
+- Rejection branch `if (position >= cutoff) continue;` (`:154`) and conditional buffer refill `if (j + 1 >= random1_size)` (`:151–153`).
+- Secret-indexed load and collision branch `if (rbc_elt_is_zero(o[r][c]))` (`:158`) followed by secret-indexed store `rbc_elt_set(o[r][c], support[i])` (`:159`), indexing across `385`, `675`, and `1,273` matrix cells for `(X, Y)` at the 128-, 256-, and 512-bit levels.
+- Occupancy check `if (rbc_elt_is_zero(o[r][c]))` (`:172`) and secret-bit branch `if (random2[k] & 0x1) rbc_elt_add(...)` (`:174`), spanning `6,032`, `13,300`, and `30,264` bits for `(X, Y)` and `11,421`, `18,139`, and `44,576` bits for `(E, R1, R2)` across the three parameter sets.
+
+Secret seeds reach `rbc_mat_set_random_from_support` in every KEM operation, including five calls per `kem_dec`: `kem_keygen` → `cmultiurag_pke_keygen` (`src/cmultiurag.c:70–71`); `kem_dec` → `cmultiurag_pke_decrypt` (`:244`) → `cmultiurag_secret_key_from_string` (`src/parsing.c:60–61`); and `kem_enc` plus `kem_dec` FO re-encryption (`src/kem.c:126,219`) → `cmultiurag_pke_encrypt` (`src/cmultiurag.c:160–162`). This contradicts the constant-time claim in `kem-10-spec.md` §5 (physical p. 15).
+
+Measured dynamically with GCC 15.2.0 and Valgrind 3.26.0 (full-audit measurements across all three levels, Reference `-O2` and Optimized `-O3` / `-O3 -flto`):
+- **Disassembly** (Makefile flags without `-flto`): `rbc_mat_set_random_from_support` retains `47` conditional branches in Reference `-O2` and `39` in Optimized `-O3` at all three parameter sets.
+- **Valgrind Memcheck** (`CMultiURAG-128`, Reference and Optimized): `0` errors on untainted controls; `6,156` (Ref) / `6,140` (Opt) errors in isolated `cmultiurag_secret_key_from_string` with `sk_seed` tainted (reporting both `Conditional jump or move` at `rbc_mat.c:154,158,172,174` and `Use of uninitialised value of size 8` on secret-indexed `o[r][c]` at `:158–159`); `11,639` / `11,612` errors in isolated `cmultiurag_pke_encrypt` with `theta` tainted; and `68,647` / `68,242` errors in full `kem_dec`.
+- **Work variation over 1,000 `sk_seed`s** (16-bit little-endian index `id = 0..999`, zero-padded, `--wrap` counters): `rbc_elt_add` calls inside `rbc_mat_set_random_from_support` span `[2,903 (id=349), 3,143 (id=294)]` (`Δ = 240`; `2,959..3,199` including support generation) with `137/1,000` placement collisions at `CMultiURAG-128`; `[6,450 (id=458), 6,872 (id=264)]` (`Δ = 422`, `122/1,000` collisions) at `CMultiURAG-256`; and `[14,862 (id=934), 15,451 (id=264)]` (`Δ = 589`, `91/1,000` collisions) at `CMultiURAG-512`, with `0/1,000` extra DRBG refills at all three levels.
+- **Callgrind `Ir`** (`CMultiURAG-128` `cmultiurag_secret_key_from_string`, `id=349` vs `id=294`, repeat control `0`): `+3,879 Ir` (`396,679 → 400,558`, all `+3,879` inside `rbc_mat_set_random_from_support`) in Reference `-O2`, and `+3,878 Ir` (`360,953 → 364,831`) in Optimized `-O3`.
+- **Local RDTSC timing** (`cmultiurag_secret_key_from_string`, 2,000 interleaved pairs): `CMultiURAG-128` Reference `-O2` `+770` cycles (`+0.90%`, `91.6%` paired win rate vs A/A `0` cycles, `48.5%` in the witness run; `+770` cycles / `92.2%` in the audit sweep); Optimized `-O3 -flto` `+66` cycles (`+0.10%`, `60.7%` vs A/A `-44` cycles, `36.2%`); `CMultiURAG-512` Optimized `-O3 -flto` (`id=934` vs `id=264`) `+418` cycles (`+0.17%`, `60.3%` vs A/A `+22` cycles, `50.1%`). No key recovery is demonstrated.
+
+Fix: Replace the variable-iteration rejection/collision placement loop and secret-indexed `o[r][c]` loads/stores with constant-time oblivious placement (for example, a fixed-draw Fisher–Yates shuffle or oblivious sort over all cells) and replace the `if (random2[k] & 0x1)` branch with masked `rbc_elt_add`. Because changing the sampling map alters `(X, Y)` and `(E, R1, R2)` for a given seed, KATs must be regenerated.
+
+### Reproducing
+
+```sh
+sh kem-10/reproduce_rbc_mat_support_timing.sh
+```
+
+The default witness checks the cited source lines and Reference/Optimized byte-identity across all six trees, counts conditional branches in `CMultiURAG-128` `rbc_mat_set_random_from_support` disassembly, verifies the exact 1,000-seed `--wrap` work variation (`[2,903, 3,143]`, `Δ = 240`, `137/1,000` collisions, `0/1,000` extra refills), prints paired cycle timing for `id=349` vs `id=294` with an A/A control, and—when `valgrind` and `<valgrind/memcheck.h>` are installed—verifies `0` untainted errors versus `6,156` tainted Memcheck errors hitting `rbc_mat.c:154,158,159,172,174`. It takes about 8 seconds. The 256/512 sweeps, `cmultiurag_pke_encrypt` / full `kem_dec` Valgrind runs, Callgrind `Ir`, and Optimized `-O3 -flto` timings above are from the separate full audit run.

@@ -147,3 +147,45 @@ sh kem-30/reproduce_xof_status.sh
 ```
 
 The script checks the cited lines and builds the ten x86 trees with the default backend and `malloc` wrapped; it fails one allocation in each of key generation, encapsulation and decapsulation and compares with an unfaulted control. It takes about 30 seconds.
+
+## kem-30-6: Optimized x86 PolarLAC-Light and PolarLAC-512 ship wrong `llr_table` constants, causing decoder divergence from Reference and ARM
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized_Implementation/x86/POLARLAC-Light/poly.c and Optimized_Implementation/x86/POLARLAC-512/poly.c (and the code-identical embedded copy in CreTAKE kex-03-25); Reference_Implementation/x86, Optimized_Implementation/x86/POLARLAC-{128,256,512-Star}, and all ten Optimized_Implementation/ARM/{SHAKE,SM3} trees are not affected
+Discovery: Moderate
+Exploitation: Min-sum polar decoding is invariant to the 0.5x global scale factor in PolarLAC-512, but wrapped-Gaussian peak flattening near c=±64 (0.16% in Light, 1.31% in 512) causes live Decode_m and PKE_Decrypt divergence from Reference/ARM on identical ciphertexts (22/1,000 Light PKE_Decrypt, 10/10,000 Light Decode_m, 44/1,000 PolarLAC-512 Decode_m, and 141/1,000 PolarLAC-512 PKE_Decrypt on uniform [-125,125] vectors, plus bidirectional Gaussian boundary pass/fail flip witnesses; 0 mismatches when only llr_table is patched); an independent-coordinate density-evolution model predicts an honest DFR shift below 0.001 bits (without establishing the real joint-distribution failure rate), and no security or correctness-target violation is established
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; all-28-file audit, wrapped-Gaussian fit, min-sum homogeneity and peak-cusp analysis, Patched-Opt causal control, Gaussian boundary pass/fail witnesses and density-evolution DFR check by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #364](https://github.com/ngcc-dev/ngcc-harness/issues/364)
+
+Auditing all 20 submitted `poly.c` files in `kem-30` (together with the 8 embedded PolarLAC `poly.c` copies in CreTAKE `kex-03`, 28 files in total) shows that exactly two `kem-30` files ship mismatched `llr_table` constants: `Optimized_Implementation/x86/POLARLAC-Light/poly.c:19` (indexed in `Decode_m` at `:629`, the same secret-indexed lookup noted as a cache channel in `kem-30-2`) and `Optimized_Implementation/x86/POLARLAC-512/poly.c:18` (lookup `:548`). In both files, 256 of the 257 table entries differ from `Reference_Implementation/x86/POLARLAC-{Light,512}/poly.c` (`:28/:347` and `:25/:369`), with only the zero entry at index 128 matching. All 18 other `kem-30` `poly.c` files—all five Reference x86 trees, Optimized x86 `POLARLAC-{128,256,512-Star}`, and all ten Optimized ARM `{SHAKE,SM3}` trees—and all 20 `polar.c` constant arrays match Reference identically (`0` diffs).
+
+Fitting every table across all 28 files against the exact wrapped-Gaussian log-likelihood ratio `round(S · ln(P_wrap(c | 0) / P_wrap(c | 1)))` (`μ = 65` for `q = 257`, `μ = 193` for `q = 769`; maximum relative error `2.22 × 10^-16`, within IEEE-754 double rounding) establishes the provenance of both mismatches:
+
+- **`POLARLAC-Light` (x86 Optimized):** `llr_table` is byte-for-byte identical to `POLARLAC-128`'s table (`σ = 14.3400`, scale `2^55`, peak `llr_table[64] = 36028797018963932 = 2^55 − 36`) instead of Reference/ARM `POLARLAC-Light` (`σ = 13.6200`, scale `2^55`, peak `36028797018963964 = 2^55 − 4`).
+- **`POLARLAC-512` (x86 Optimized):** `llr_table` corresponds to `σ = 18.4281` with scale `2^52` (peak `4503599627370476 = 2^52 − 20`) instead of Reference/ARM `POLARLAC-512` (`σ = 13.3800`, scale `2^53`, peak `9007199254740983 = 2^53 − 9`). The same mismatched table appears in CreTAKE's code-identical embedded copy (`kex-03-25`).
+
+Because `polar.c` implements min-sum Fast-SSC decoding (`f(a,b) = sign(a)sign(b)min(|a|,|b|)`, `g(a,b,u) = (-1)^u a + b`; spec §2.4 physical p. 9), which is strictly positively homogeneous, the `0.5×` global scale factor in `POLARLAC-512` has zero effect on decoding decisions. Divergence nevertheless occurs because wrapped-Gaussian folding near `c = ±64` flattens the peak relative to the linear slope near `c = 0` by `0.16%` in `POLARLAC-Light` and `1.31%` in `POLARLAC-512`, breaking proportionality across coordinates and changing min-sum comparison outcomes.
+
+Testing `Decode_m` directly and `PKE_Decrypt` with `sk = 0, c1 = 0` bypasses the NTT, sampling, and serialization incompatibility of `kem-30-3`, proving this decoder defect persists independently of `kem-30-3`. On deterministic uniform `[-125, 125]` vectors:
+
+- `POLARLAC-Light` diverges `22/1,000` in `PKE_Decrypt` (`0/1,000` and `10/10,000` in direct `Decode_m`);
+- `POLARLAC-512` diverges `44/1,000` in `Decode_m` and `141/1,000` in `PKE_Decrypt`;
+- **Causal control (`Patched-Opt`):** replacing only `llr_table` in Optimized `poly.c` with Reference's array reduces every divergence to `0/1,000` (`0/10,000` on the extended Light `Decode_m` sweep);
+- **Clean control:** unmodified `POLARLAC-128` gives `0/1,000` on both `Decode_m` and `PKE_Decrypt` (and `POLARLAC-256` and `POLARLAC-512-Star` likewise ship Reference-identical tables).
+
+To witness genuine pass/fail disagreement rather than pure-noise decoding failures, we tested 20,000 deterministic zero-message codewords with Gaussian noise near the decoding threshold in `PKE_Decrypt` (`sk = 0, c1 = 0`). Unmodified `POLARLAC-Light` at `σ = 39` (`14,076/20,000` Reference passes) produced `46` divergences including `1` Ref-ok/Opt-fail and `12` Opt-ok/Ref-fail flips; unmodified `POLARLAC-512` at `σ = 38` (`6,570/20,000` Reference passes) produced `1,865` divergences including `1` Ref-ok/Opt-fail and `2` Opt-ok/Ref-fail flips; `Patched-Opt` gave `0/20,000` divergences on both.
+
+Separately from these measured boundary sweeps, an independent-coordinate discrete density-evolution model predicts an honest DFR shift below `0.001` bits across `POLARLAC-Light` and `POLARLAC-512` (spec §5.5 Table 3, physical p. 22 claims `2^-159` and `2^-324`). That independent-coordinate model does not establish the real joint-distribution failure rate of the shipped scheme, so it does not prove that no correctness target is violated, but it gives no indication of a correctness-target break; the finding is therefore filed as Low for cross-implementation decoder non-equivalence.
+
+Fix: Copy the `llr_table` arrays from `Reference_Implementation/x86/POLARLAC-{Light,512}/poly.c` into `Optimized_Implementation/x86/POLARLAC-{Light,512}/poly.c` (and into the embedded copy in `kex-03-25`).
+
+### Reproducing
+
+```sh
+sh kem-30/reproduce_opt_llr_table.sh
+```
+
+The script audits all 20 `kem-30` `poly.c` and `polar.c` files and verifies the wrapped-Gaussian fits and peak-flattening ratios, then builds a C differential harness for `POLARLAC-Light` (`Ref`, `Opt`, `Patched-Opt`), `POLARLAC-512` (`Ref`, `Opt`, `Patched-Opt`), and `POLARLAC-128` (`Ref`, `Opt` clean control) to reproduce the uniform `[-125, 125]` `Decode_m`/`PKE_Decrypt` divergences, the 20,000-trial Gaussian boundary pass/fail flips, and the `0`-mismatch `Patched-Opt` and `POLARLAC-128` controls. About 9 seconds.
