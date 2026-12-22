@@ -251,6 +251,133 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 <pre><code class="language-sh">sh sign-28/reproduce_ref_aes_tables.sh
 </code></pre>
 <p>The script checks the cited source lines across all 12 SYDO trees, builds Reference <code>sydo_160f</code>, <code>sydo_256f</code>, <code>sydo_512f</code> and Optimized <code>sydo_160f</code> in a temporary directory, and runs Valgrind Memcheck taint on isolated Path 1 (<code>sydo_ref_rsd_compute_y</code>), Path 2 (<code>sydo_ref_sign_from_seed</code>), and the Reference 512 and Optimized AES-NI controls. It exits 77 if <code>valgrind</code> or <code>&lt;valgrind/memcheck.h&gt;</code> is unavailable.</p>
+<h2 class="issue-heading" id="sign-28-11-section-6265-inherits-faest-v2-proof-errors-drops-g_6-prp-terms-and-q_sig-and-leaves-sydo-160-qrom-bounds-vacuous-at-280-queries">sign-28-11: Section 6.2–6.5 inherits FAEST v2 proof errors, drops G_6 PRP terms and Q_sig, and leaves SYDO-160 QROM bounds vacuous at 2^80 queries</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>All six SYDO parameter sets in sign-28-spec.pdf §6.2–§6.5 (SYDO-{160,256,512}{s,f}), which claim EUF-CMA up to Q_sig &lt;= 2^80</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Proof gap with no concrete below-target forgery or key-recovery attack shown from these reductions alone (degree-4 grinding shortfall is filed separately as sign-28-1). Under SYDO's claimed Q_sig = 2^80 budget, replacing Lemma 21 / Theorem 38's broken linear QROM unpredictability with repaired FAEST v3 Lemma 10.52 makes SYDO-160s/f vacuous (&gt;1, floor 6<em>sqrt(3) = 10.39, value 26.15/24.74 at t=1), restoring omitted signer queries (tau+4)</em>Q_sig into Corollary 39's 10*Q^2/2^lambda also exceeds 1 on SYDO-160 (2^11.66/2^12.49), and restoring Theorem 36's dropped G_6 multi-hiding PRP terms removes 88.9–91.0 bits in ROM and 44.5–45.5 bits in QROM across all six sets</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (SYDO specification audit and concrete bound recomputation, applying the FAEST v2/v3 proof analysis from Anthropic's crypto-notes)</td></tr>
+<tr><th>Date</th><td>2026-12-22</td></tr>
+</table></div>
+
+<p>SYDO claims ROM and QROM EUF-CMA security up to <code>Q_sig &lt;= 2^80</code> signing queries across all six submitted parameter sets <code>SYDO-{160,256,512}{s,f}</code> (<code>sign-28-spec.pdf</code>, 65 physical pages, printed = physical − 2; explicit <code>Q_sig &lt;= 2^80</code> claims in §5.1.2, phys p. 34 / printed p. 32, and §7.2.1, phys p. 57 / printed p. 55; parameter table in Table 5.3, phys p. 36 / printed p. 34). Sections 6.2–6.5 reproduce and adapt the FAEST v2 / FAESTer security proofs (<code>[BBB+25a, BBB+25b]</code>, References, phys p. 59 / printed p. 57). Applying the FAEST v2/v3 proof audit documented in <a href="https://github.com/anthropics/crypto-notes/blob/main/notes/000006-faest/faest-v3-security/tex/spec-issues.tex">anthropics/crypto-notes</a> to <code>sign-28-spec.pdf</code> §6.2–§6.5 reveals seven distinct proof defects—six inherited from FAEST v2 (<code>I2</code>, <code>I3</code>, <code>I4</code>, <code>I7</code>, <code>I8</code>, <code>I11</code>) compounded by SYDO-specific transcription and omission errors, plus a degree-4 RBR off-by-one:</p>
+<ol>
+<li><strong>Multi-hiding hybrid mismatch and undefined <code>N_0</code> (<code>I2</code>; Lemma 20, phys pp. 42–43 / printed pp. 40–41; Algs. 8, 11, 15, 20, phys pp. 19, 21, 24, 27 / printed pp. 17, 19, 22, 25)</strong>: In Lemma 20's experiment <code>G_1^*</code>, the adversary still receives the genuine <code>com^j</code> and <code>decom_{I^j}</code> from <code>VOLE.Commit</code> while only <code>(u^j, c_1^j, ..., c_{τ-1}^j)</code> are replaced with uniform strings, whereas the <code>[BBB+25a]</code> final hybrid replaces <code>PRG</code> outputs with uniform blocks. Because <code>PRG</code> (Alg. 8) and <code>BAVC.LeafCommit</code> (Alg. 15) encrypt distinct counter blocks under the same key—via Rijndael-192 truncated to 160 bits at <code>λ = 160</code>, Rijndael-256 at <code>λ = 256</code>, and the BLAKE2s-512 internal block cipher at <code>λ = 512</code>—blocks collide with probability <code>0</code> under the full-block ciphers in <code>G_1^*</code> versus <code>2^{-λ}</code> in the uniform hybrid (and with non-uniform collision bias after 192-to-160 truncation). Lemma 20 also copies <code>[BBB+25a]</code>'s separate PRP hops <code>AdvPRP^{BAVC.LeafCommit}[N_0]</code> and <code>AdvPRP^{PRG_{ℓ̂}}[1]</code> even though <code>BAVC.Commit</code> (Alg. 11) and <code>VOLE.BuildVOLE</code> (Alg. 20) call <code>PRG</code> under the same leaf key <code>sd_{i,j}</code> (with different tweaks <code>i + L - 1</code> vs. <code>i + 2^{31}</code>), and both Lemma 20 (phys p. 43 / printed p. 41) and <code>Game G_6</code> (phys p. 52 / printed p. 50) reference <code>N_0</code> without ever defining it in <code>sign-28-spec.pdf</code>.</li>
+<li><strong>Delegated QROM soundness flaw and omitted <code>Cor. 39</code> factors and <code>Q_sig</code> (<code>I3</code>; Def. 33, phys p. 50 / printed p. 48; Lemma 37, phys p. 54 / printed p. 52; Cor. 39, phys p. 55 / printed p. 53)</strong>: Section 6.5 delegates passive-prefix RBR soundness (Def. 33) and compressed-oracle extraction to <code>[BBB+25a]</code>, inheriting the <code>Hash_4</code> Case 1 flaw in FAEST v2's passive-prefix proof. Independently, Corollary 39 (phys p. 55 / printed p. 53) drops the <code>(τ + 1)</code> multiplier from <code>10 Q^3 2^{-2λ}</code>, drops the constraint-degree factor <code>d = 4</code> (and <code>τ</code> factor) from <code>10 Q^2 2^{-λ}</code>, and defines <code>Q = Q_0 + Q_1 + Q_{2,0} + Q_{2,1} + Q_{2,2} + Q_{2,3} + Q_4 + 3τ + 19</code> with no <code>Q_sig</code> term—omitting the simulated signer's own random-oracle queries (at least <code>(τ + 4) Q_sig</code> from <code>τ + 1</code> calls to <code>Hash_1</code> plus <code>Hash_2^1, Hash_2^2, Hash_2^3</code>, even before counting <code>Hash_2^0</code>, <code>Hash_4</code>, and grinding retries). Merely restoring <code>Q &gt;= (τ + 4) Q_sig</code> into Corollary 39's printed <code>10 Q^2 2^{-λ}</code> term already exceeds <code>1</code> at <code>Q_sig = 2^{80}</code> on <code>SYDO-160s</code> (<code>10 · 18^2 = 3,240 = 2^{11.66}</code>) and <code>SYDO-160f</code> (<code>10 · 24^2 = 5,760 = 2^{12.49}</code>).</li>
+<li><strong>Unproved <code>G_9 -&gt; EUF-KO</code> oracle-programming handwave and missing <code>2 Q_sig</code> in <code>Thm. 38</code> (<code>I4</code>; Thm. 36, phys p. 53 / printed p. 51; Thm. 38, phys pp. 54–55 / printed pp. 52–53)</strong>: Both Theorem 36 and Theorem 38 terminate their hybrid chain at <code>G_9</code> and dismiss the programmed-oracle EUF-KO transition without proof, omitting collisions between a forged transcript and programmed signing queries (<code>Hash_2^0</code> collisions and <code>Hash_2^1/Hash_2^2</code> outputs hitting programmed <code>Hash_2^2/Hash_2^3</code> entries). Additionally, Theorem 38 (phys p. 54 / printed p. 52) prints the <code>3/2 · sqrt(...)</code> QROM reprogramming terms for <code>Hash_2^2</code> and <code>Hash_2^3</code> without the factor <code>2 Q_sig</code>, which Corollary 39 (phys p. 55 / printed p. 53) silently restores as <code>3 Q_sig · sqrt(...)</code>.</li>
+<li><strong>Reversed <code>G_3</code> inequality and dropped <code>G_6</code> multi-hiding PRP terms (<code>I7</code>; Thm. 36, phys pp. 51–53 / printed pp. 49–51)</strong>: <code>Game G_3</code> (phys p. 52 / printed p. 50) prints a reversed inequality, <code>Pr[G_3 = 1] &lt;= e^{...} · (Pr[G_1 = 1] + ...)</code>, instead of bounding <code>Pr[G_2 = 1]</code> in terms of <code>Pr[G_3 = 1]</code>. Worse, when combining the games on phys p. 53 / printed p. 51, Theorem 36 keeps <code>G_6</code>'s ∞-divergence exponent inside <code>ρ</code> (which indeed satisfies <code>ρ &lt;= 2</code> across all six sets, with exponent at most <code>3.81 × 10^{-19}</code> even at <code>N_0 = N</code> and <code>Q_sig = 2^{80}</code>), but drops <code>G_6</code>'s entire additive multi-hiding PRP term <code>Q_sig τ (⌈log(L)⌉ · AdvPRP^{PRG_{2λ}}[1] + AdvPRP^{BAVC.LeafCommit}[N_0] + AdvPRP^{PRG_{ℓ̂}}[1])</code>. Restoring <code>2 Q_sig τ (D + 2)</code> (with <code>D = ⌈log_2(L)⌉</code>, <code>L = τ N</code>, and <code>ρ &lt;= 2</code>) removes <strong>88.9–91.0 bits in ROM</strong> and <strong>44.5–45.5 bits in QROM</strong> at <code>Q_sig = 2^{80}</code> (leaving only <code>71.1/70.8</code>, <code>166.3/166.1</code>, and <code>421.2/421.0</code> bits in ROM across the six sets), and <strong>72.9–75.0 bits in ROM</strong> (<code>36.4–37.5</code> bits in QROM) at <code>Q_sig = 2^{64}</code>.</li>
+<li><strong>Broken QROM unpredictability makes <code>SYDO-160</code> vacuous under repaired Lemma 10.52 (<code>I8</code>; Lemma 21, phys p. 43 / printed p. 41; Thm. 38 &amp; Cor. 39, phys pp. 54–55 / printed pp. 52–53)</strong>: Lemma 21 gives the stage-2 adversary the full tuple <code>C = (com, decom, c_1, ..., c_{τ-1}, u, V)</code>, where <code>decom</code> includes <code>node_0 = root = r</code> (Alg. 11 lines 2, 11), and Theorem 38 / Corollary 39 import FAEST v2's unproved linear-in-<code>AdvPRP</code> QROM unpredictability bound. Replacing it with repaired FAEST v3 Lemma 10.52 (<code>2 Q_sig · 3 sqrt(D · AdvPRP^{PRG_{2λ}}[1] + AdvPRP^{BAVC.LeafCommit}[1] + 3 sqrt(Q_1)/2^λ + ...)</code>) makes <strong><code>SYDO-160s</code> and <code>SYDO-160f</code> vacuous (<code>&gt; 1</code>) at <code>Q_sig = 2^{80}</code></strong>: even with <code>Q_1 = 1</code> and <code>AdvPRP = 0</code>, the floor is <code>6 sqrt(3) = 10.392 &gt; 1</code>; at <code>t = 1</code> (<code>AdvPRP = t^2/2^λ = 1/2^λ</code>, <code>Q_1 = 1</code>), the term evaluates to <code>6 sqrt(D + 4) = 26.153</code> (<code>SYDO-160s</code>, <code>D = 15</code>) and <code>24.739</code> (<code>SYDO-160f</code>, <code>D = 13</code>). Even at <code>Q_sig = 2^{64}</code>, counting the signer's own <code>Hash_1</code> queries (<code>Q_1 &gt;= (τ + 1) Q_sig</code>) keeps <code>SYDO-160s/f</code> vacuous (<code>20.45</code> and <code>22.25</code>). The pre-IV reprogramming escape hatch <code>3 Q_sig sqrt((t + Q_sig)/2^{n_{iv}})</code> is likewise vacuous on <code>SYDO-160</code> (<code>n_{iv} = 160</code>) from <code>Q_sig &gt;= 2^{52.28}</code>. On the higher sets at <code>Q_sig = 2^{80}</code>, solving <code>6 Q_sig sqrt((D + 1) t^2 / 2^λ) = 1</code> reduces provable quantum security to <strong>43.4 / 43.5 bits</strong> (<code>SYDO-256s/f</code>, vs. 128-bit target) and <strong>171.3 / 171.5 bits</strong> (<code>SYDO-512s/f</code>, vs. 256-bit target).</li>
+<li><strong>Uniform <code>iv</code> versus <code>Hash_4(iv_pre)</code> mismatch (<code>I11</code>; Def. 16, phys p. 40 / printed p. 38; Lemmas 20–21, phys pp. 42–43 / printed pp. 40–41; Alg. 2 line 10, phys p. 16 / printed p. 14; Thms. 36 &amp; 38, phys pp. 51–55 / printed pp. 49–53)</strong>: Definition 16 and Lemmas 20–21 sample <code>iv</code> uniformly from <code>{0, 1}^λ</code>, whereas Algorithm 2 sets <code>iv &lt;- Hash_4(iv_pre)</code> and <code>Game G_2</code> samples <code>iv_pre</code> uniformly without reprogramming <code>Hash_4</code> or charging a <code>Q_4</code> term (and Algorithm 2 line 12 hashes <code>iv_pre</code> into <code>chall_1</code> while <code>Game G_3</code> on phys p. 51 / printed p. 49 writes <code>iv</code>). This proof-level mismatch is distinct from <code>sign-28-3</code>, where the shipped implementations omit <code>Hash_4</code> altogether.</li>
+<li><strong>Degree-4 RBR soundness off-by-one (Lemma 34, phys p. 50 / printed p. 48; Cor. 35, phys p. 51 / printed p. 49; Thm. 25, phys p. 45 / printed p. 43)</strong>: Lemma 34 states RBR soundness error <code>(d - 1)/2^λ = 3/2^λ</code> for SYDO's <code>d = 4</code> RSD polynomial checks, propagated into Corollary 35 and Theorem 25. A degree-<code>d</code> polynomial over <code>F_{2^λ}</code> has up to <code>d</code> roots (<code>d/2^λ = 4/2^λ</code>), consistent with §5.2's <code>log_2(d) = 2</code>-bit requirement and <code>sign-28-1</code>.</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;"><code>λ</code></th>
+<th style="text-align: right;"><code>τ</code></th>
+<th style="text-align: right;"><code>L = τN</code></th>
+<th style="text-align: right;"><code>D</code></th>
+<th style="text-align: center;"><code>G_6</code> loss <code>2^64</code> (ROM / QROM)</th>
+<th style="text-align: center;"><code>G_6</code> loss <code>2^80</code> (ROM / QROM)</th>
+<th style="text-align: right;"><code>G_6</code> rem. ROM <code>2^80</code></th>
+<th style="text-align: center;">Lem. 10.52 <code>2^80</code> (<code>t=1</code> / q-bits)</th>
+<th style="text-align: right;">Lem. 10.52 <code>2^64</code> (<code>Q_1=(τ+1)Q_sig</code>)</th>
+<th style="text-align: right;">Cor. 39 <code>10Q^2/2^λ</code> <code>2^80</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SYDO-160s</code></td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">28,672</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: center;">72.89 / 36.45</td>
+<td style="text-align: center;">88.89 / 44.45</td>
+<td style="text-align: right;">71.11</td>
+<td style="text-align: center;"><strong>26.15 (&gt;1)</strong> / vacuous</td>
+<td style="text-align: right;"><strong>20.45 (&gt;1)</strong></td>
+<td style="text-align: right;"><strong>2^11.66 (&gt;1)</strong></td>
+</tr>
+<tr>
+<td><code>SYDO-160f</code></td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">5,120</td>
+<td style="text-align: right;">13</td>
+<td style="text-align: center;">73.23 / 36.61</td>
+<td style="text-align: center;">89.23 / 44.61</td>
+<td style="text-align: right;">70.77</td>
+<td style="text-align: center;"><strong>24.74 (&gt;1)</strong> / vacuous</td>
+<td style="text-align: right;"><strong>22.25 (&gt;1)</strong></td>
+<td style="text-align: right;"><strong>2^12.49 (&gt;1)</strong></td>
+</tr>
+<tr>
+<td><code>SYDO-256s</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">23</td>
+<td style="text-align: right;">47,104</td>
+<td style="text-align: right;">16</td>
+<td style="text-align: center;">73.69 / 36.85</td>
+<td style="text-align: center;">89.69 / 44.85</td>
+<td style="text-align: right;">166.31</td>
+<td style="text-align: center;">9.53e-14 / <strong>43.37</strong></td>
+<td style="text-align: right;">8.17e-14</td>
+<td style="text-align: right;">2^-83.17</td>
+</tr>
+<tr>
+<td><code>SYDO-256f</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">32</td>
+<td style="text-align: right;">8,192</td>
+<td style="text-align: right;">13</td>
+<td style="text-align: center;">73.91 / 36.95</td>
+<td style="text-align: center;">89.91 / 44.95</td>
+<td style="text-align: right;">166.09</td>
+<td style="text-align: center;">8.79e-14 / <strong>43.51</strong></td>
+<td style="text-align: right;">8.85e-14</td>
+<td style="text-align: right;">2^-82.34</td>
+</tr>
+<tr>
+<td><code>SYDO-512s</code></td>
+<td style="text-align: right;">512</td>
+<td style="text-align: right;">46</td>
+<td style="text-align: right;">94,208</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: center;">74.77 / 37.39</td>
+<td style="text-align: center;">90.77 / 45.39</td>
+<td style="text-align: right;">421.23</td>
+<td style="text-align: center;">2.87e-52 / <strong>171.33</strong></td>
+<td style="text-align: right;">2.84e-52</td>
+<td style="text-align: right;">2^-337.39</td>
+</tr>
+<tr>
+<td><code>SYDO-512f</code></td>
+<td style="text-align: right;">512</td>
+<td style="text-align: right;">64</td>
+<td style="text-align: right;">16,384</td>
+<td style="text-align: right;">14</td>
+<td style="text-align: center;">75.00 / 37.50</td>
+<td style="text-align: center;">91.00 / 45.50</td>
+<td style="text-align: right;">421.00</td>
+<td style="text-align: center;">2.66e-52 / <strong>171.46</strong></td>
+<td style="text-align: right;">3.08e-52</td>
+<td style="text-align: right;">2^-336.50</td>
+</tr>
+</tbody>
+</table></div>
+<p>This finding has zero overlap with <code>sign-28-1</code> through <code>sign-28-10</code> (in particular, it is separate from <code>sign-28-1</code>'s concrete two-bit grinding shortfall and <code>sign-28-3</code>'s implementation omission of <code>Hash_4</code>). No new concrete forgery or key-recovery attack is demonstrated from these proof gaps alone.</p>
+<p>Fix: Replace the copied FAEST v2 proofs in §6.2–§6.5 with repaired multi-user / QROM reductions (including the multi-hiding <code>G_6</code> terms, <code>Q_sig</code> in <code>Q</code>, <code>Hash_4</code> reprogramming, and <code>d/2^λ = 4/2^λ</code> RBR soundness), fix the reversed <code>G_3</code> inequality and <code>Thm. 38</code> missing <code>2 Q_sig</code>, and either lower the claimed <code>Q_sig</code> bound or widen <code>λ</code> and <code>n_{iv}</code> for <code>SYDO-160</code> so the concrete QROM bounds remain non-vacuous.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 -B sign-28/reproduce_faest_proof_gaps.py
+</code></pre>
+<p>The script parses and cross-checks all six parameter sets directly from both <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> under <code>sign-28/Implementations/</code>, verifies <code>ρ &lt;= 2</code>, recomputes every table value (<code>I7</code> <code>G_6</code> loss, <code>I8</code> repaired Lemma 10.52 vacuity and effective quantum bits, pre-IV threshold, Corollary 39 <code>Q^2</code> vacuity with <code>(τ + 4) Q_sig</code>, and the degree-4 RBR <code>3/2^λ</code> vs. <code>4/2^λ</code> discrepancy), and asserts all vacuity and loss bounds without reading the specification PDF.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

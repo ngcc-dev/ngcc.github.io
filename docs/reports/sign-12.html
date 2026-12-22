@@ -297,6 +297,159 @@ Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list
 NGCC_LONG=1 sh sign-12/reproduce_h3_stale_rootkey.sh
 </code></pre>
 <p>The witness fails the first allocation of H3's first <code>pseudohash</code> call. A Clang Galas-160F calibration process prints the root key; a second process with a fresh key and layout must yield k from its faulted signature, and an unfaulted control must not; a GCC build is probed for its pointer residue. About 10 seconds; <code>NGCC_LONG=1</code> adds 160S and the 256F and 512F probes (under 2 minutes).</p>
+<h2 class="issue-heading" id="sign-12-11-delegating-section-94-to-faest-v2faester-leaves-deterministic-galas-without-a-qrom-proof-with-vacuous-bounds-at-280-queries-for-galas-160-and-160-bit-ivs">sign-12-11: Delegating Section 9.4 to FAEST v2/FAESTer leaves deterministic Galas without a QROM proof, with vacuous bounds at 2^80 queries for Galas-160 and 160-bit IVs</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>All eight Galas parameter sets in sign-12-spec.pdf §1.1, §4.2.2, §7.2, and §9.2–§9.4 (Galas-{160,256,384,512}{S,F}), claiming ROM and QROM EUF-CMA up to Q_sig &lt;= 2^80</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Proof gap with no concrete below-target forgery or key-recovery attack shown from this gap alone. Normative Galas is strictly deterministic (no randomizer rho), so the cited FAEST v2/FAESTer QROM EUF-CMA proof (which models H_3 as a PRF keyed by fresh rho) does not apply to any parameter set; moreover, substituting Galas's claimed Q_sig = 2^80 budget and fixed n_iv = 160 into the cited FAEST framework makes repaired Lemma 10.52 and Corollary 10.54 vacuous (&gt;1) for Galas-160S/F and makes the pre-IV reprogramming bound vacuous (&gt;1) for all eight sets from Q_sig &gt;= 2^52.3</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (Galas specification/code audit and concrete bound evaluation, applying the FAEST v2/v3 proof analysis from Anthropic's crypto-notes)</td></tr>
+<tr><th>Date</th><td>2026-12-22</td></tr>
+</table></div>
+
+<p>Galas claims ROM and QROM EUF-CMA security up to <code>Q_sig &lt;= 2^80</code> distinct messages per public key across all eight parameter sets <code>Galas-{160,256,384,512}{S,F}</code>, with a fixed <code>n_{iv} = 160</code>-bit <code>iv_pre</code> and <code>iv</code> in every instance (<code>sign-12-spec.pdf</code>, 51 physical pages, printed = physical − 3; §1.1, phys p. 4 / printed p. 1; Table 1, phys p. 5 / printed p. 2; §4.2.2, phys p. 14 / printed p. 11; Table 9, phys p. 32 / printed p. 29). Sections 9.2 and 9.4 (phys pp. 35–37 / printed pp. 32–34) decline to reprove the VOLEitH/Fiat–Shamir framework and instead delegate EUF-CMA security to FAEST v2 <code>[BBB+25a]</code> and FAESTer <code>[BBB+25b]</code> (References, phys p. 48 / printed p. 45), giving only a schematic Theorem 1 (phys p. 36 / printed p. 33) with an unexpanded placeholder <code>Err_{FS/VOLE}(λ, Q_·)</code>. Applying the FAEST v2/v3 proof audit from <a href="https://github.com/anthropics/crypto-notes/blob/main/notes/000006-faest/faest-v3-security/tex/spec-issues.tex">anthropics/crypto-notes</a> to Galas's specification and submitted source trees exposes four compounding proof gaps:</p>
+<ol>
+<li><strong>Strict determinism invalidates the cited QROM EUF-CMA proof across all eight sets (<code>I13</code>; §7.2, phys p. 29 / printed p. 26; Alg. 21 line 4, phys p. 30 / printed p. 27; Table 5, phys p. 13 / printed p. 10)</strong>: Section 7.2 explicitly mandates strictly deterministic signing with no randomizer <code>ρ</code> and no randomized mode, and Algorithm 21 line 4 / Table 5 compute <code>(K_root, iv_pre) &lt;- H_seed(k, µ)</code> from <code>(k, µ)</code> alone. All eight byte-identical <code>Reference_Implementation</code> trees follow this rule in <code>ngcc/SIG_AlgorithmInstance.c:174–183,297</code> (<code>hash_r_iv_pre</code> hashes only <code>sk_k</code> and <code>mu</code>), and the <code>Optimized_Implementation</code> driver <code>test_sign.cpp:50–51</code> calls <code>faest_sign(..., nullptr, 0)</code>. (The unadapted FAEST benchmark wrapper <code>Optimized_Implementation/Galas-*/api.hpp:58–60</code> still passes <code>rand_bytes</code> into <code>faest_sign</code>, contradicting normative §7.2, whereas the normative NGCC <code>sig_sign</code> API and optimized sign test are strictly deterministic.) Both <code>[BBB+25a]</code> and <code>[BBB+25b]</code> (and FAEST v3 Theorem 10.53) prove QROM EUF-CMA by modeling <code>H_3</code> as a PRF keyed by a fresh per-signature randomizer <code>ρ</code>; <code>[BBB+25b]</code> Corollary 52 for deterministic signing holds in the classical ROM only, not the QROM. Thus <strong>no Galas parameter set has a QROM EUF-CMA proof under the cited framework</strong>.</li>
+<li><strong>Inherited FAEST v2/v3 flaws and vacuous QROM bounds at <code>Q_sig = 2^80</code> (<code>I2</code>, <code>I3</code>, <code>I4</code>, <code>I7</code>, <code>I8</code>, <code>I11</code>)</strong>: Delegating <code>Err_{FS/VOLE}</code> to <code>[BBB+25a, BBB+25b]</code> inherits FAEST v2's <code>I2</code>, <code>I3</code>, <code>I4</code>, <code>I7</code>, <code>I8</code>, and <code>I11</code> (<code>Alg. 21</code> line 5 sets <code>iv &lt;- H_iv(iv_pre)</code> whereas the cited hiding/unpredictability lemmas assume uniform <code>iv</code> without a <code>Q_4</code> term). Evaluating Galas's Table 9 parameters (verified in <code>galas/instances.c</code>, <code>galas/instances.h:22</code>, <code>galas/random_oracle.h:21</code>, and <code>parameters.hpp:29,341–355</code>, all with <code>GALAS_IV_SIZE = SIG_IV_BYTES = 20</code>) at <code>Q_sig = 2^{80}</code> yields:
+   - <strong>Repaired FAEST v3 Lemma 10.52 (<code>I8</code>)</strong>: Vacuous (<code>&gt; 1</code>) on <code>Galas-160S</code> (<code>D = 15</code>: <code>6 sqrt(19) = 26.15</code> at <code>t = 1, Q_1 = 1</code>) and <code>Galas-160F</code> (<code>D = 12</code>: <code>6 sqrt(16) = 24.00</code> at <code>t = 1, Q_1 = 1</code>), with an unconditional floor (<code>AdvPRP = 0, Q_1 = 1</code>) of <code>6 sqrt(3) = 10.39 &gt; 1</code>. Even at <code>Q_sig = 2^{64}</code>, counting the signer's own <code>H_com</code> (<code>H_1</code>) queries <code>Q_1 &gt;= (τ + 1) Q_sig</code> leaves <code>Galas-160S/F</code> vacuous (<code>20.45</code> and <code>22.25</code>). On the larger sets at <code>Q_sig = 2^{80}</code>, solving <code>6 Q_sig sqrt((D + 1) t^2 / 2^λ) = 1</code> reduces provable quantum security to <strong>43.3–43.5 bits</strong> (<code>Galas-256S/F</code>, vs. 128-bit target), <strong>107.3–107.5 bits</strong> (<code>Galas-384S/F</code>, vs. 192-bit target), and <strong>171.3–171.5 bits</strong> (<code>Galas-512S/F</code>, vs. 256-bit target).
+   - <strong>Fixed <code>n_{iv} = 160</code> pre-IV reprogramming escape hatch (all eight sets)</strong>: Because every Galas parameter set fixes <code>n_{iv} = 160</code> bits, the alternative pre-IV reprogramming bound <code>3 Q_sig sqrt((t + Q_sig) / 2^{160})</code> becomes <strong>vacuous (<code>&gt; 1</code>) across all eight sets</strong> from <code>Q_sig &gt;= 2^{52.28}</code> (<code>2^{52.3}</code>), reaching <code>2^{17.58}</code> at <code>Q_sig = 2^{64}</code> and <code>2^{41.58}</code> at <code>Q_sig = 2^{80}</code>.
+   - <strong>FAEST Corollary 10.54 QROM soundness term</strong>: Including the simulated signer's own RO queries <code>Q &gt;= (τ + 4) Q_sig</code> in <code>10 (τ + 3) Q^2 / 2^λ</code> at <code>Q_sig = 2^{80}</code> is likewise <strong>vacuous (<code>&gt; 1</code>)</strong> for <code>Galas-160S</code> (<code>55,080 = 2^{15.75}</code>) and <code>Galas-160F</code> (<code>132,480 = 2^{17.02}</code>).
+   - <strong>Cited single-key PRP hybrid (<code>I7</code>)</strong>: Under the cited FAEST single-key multi-hiding hybrid, <code>2 Q_sig τ (D + 1)</code> loses <strong>88.8–90.9 bits in ROM</strong> (<code>44.4–45.5</code> bits in QROM; <code>44.40–45.45</code>) at <code>Q_sig = 2^{80}</code>. Note fairly that unlike AES-based FAEST, Galas instantiates its tree/VOLE PRGs and leaf hashing with NGCC <code>pseudoXOF</code> (<code>§4.2.4</code>; <code>prg::shake</code> / <code>leaf_hash::shake</code> in <code>parameters.hpp</code>), so a dedicated multi-user XOF/RO proof could avoid the <code>I7</code> single-key PRP loss—however, <code>sign-12-spec.pdf</code> provides no such proof and delegates directly to <code>[BBB+25a, BBB+25b]</code>.</li>
+<li><strong>Missing PRG assumption for the false-instance switch and <code>I10</code> restricted-key clause (§9.3–§9.5, phys pp. 36–37 / printed pp. 33–34)</strong>: Section 9.3 assumes only one-wayness (<code>Gala relation hardness</code>: infeasibility of recovering an accepting witness for <code>(x, y)</code>), not pseudorandomness of <code>(x, Gala_k(x))</code> under <code>Good(k, x) = 1</code>. Yet Section 9.4 invokes FAEST's Katz–Wang false-instance switch without stating or justifying a PRG/indistinguishability assumption. In addition, <code>Good(k, x) = 1</code> restricts <code>k</code> to the <code>1/4</code> subspace <code>k[0] = k[1] = 1</code> (§9.5), inheriting FAEST's <code>I10</code> restricted-key-space accounting gap (complementing <code>sign-12-8</code>'s concrete 2-bit exhaustive-search break).</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;"><code>λ</code></th>
+<th style="text-align: right;"><code>τ</code></th>
+<th style="text-align: right;"><code>L</code></th>
+<th style="text-align: right;"><code>D</code></th>
+<th style="text-align: right;"><code>n_{iv}</code></th>
+<th style="text-align: center;">Lem. 10.52 <code>2^80</code> (<code>t=1</code> / q-bits)</th>
+<th style="text-align: right;">Lem. 10.52 <code>2^64</code> (<code>Q_1=(τ+1)Q_sig</code>)</th>
+<th style="text-align: right;">Cor. 10.54 <code>2^80</code></th>
+<th style="text-align: right;">Pre-IV <code>2^80</code></th>
+<th style="text-align: center;">Cited <code>I7</code> <code>2^80</code> (ROM / QROM)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Galas-160S</code></td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">27,648</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: center;"><strong>26.15 (&gt;1)</strong> / vacuous</td>
+<td style="text-align: right;"><strong>20.45 (&gt;1)</strong></td>
+<td style="text-align: right;"><strong>2^15.75 (&gt;1)</strong></td>
+<td style="text-align: right;"><strong>2^41.58 (&gt;1)</strong></td>
+<td style="text-align: center;">88.81 / 44.40</td>
+</tr>
+<tr>
+<td><code>Galas-160F</code></td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">4,096</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: center;"><strong>24.00 (&gt;1)</strong> / vacuous</td>
+<td style="text-align: right;"><strong>22.25 (&gt;1)</strong></td>
+<td style="text-align: right;"><strong>2^17.02 (&gt;1)</strong></td>
+<td style="text-align: right;"><strong>2^41.58 (&gt;1)</strong></td>
+<td style="text-align: center;">89.02 / 44.51</td>
+</tr>
+<tr>
+<td><code>Galas-256S</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">21</td>
+<td style="text-align: right;">79,872</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: center;">9.77e-14 / <strong>43.33</strong></td>
+<td style="text-align: right;">8.00e-14</td>
+<td style="text-align: right;">2^-78.81</td>
+<td style="text-align: right;"><strong>2^41.58 (&gt;1)</strong></td>
+<td style="text-align: center;">89.56 / 44.78</td>
+</tr>
+<tr>
+<td><code>Galas-256F</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">35</td>
+<td style="text-align: right;">4,416</td>
+<td style="text-align: right;">13</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: center;">8.79e-14 / <strong>43.51</strong></td>
+<td style="text-align: right;">9.04e-14</td>
+<td style="text-align: right;">2^-76.86</td>
+<td style="text-align: right;"><strong>2^41.58 (&gt;1)</strong></td>
+<td style="text-align: center;">89.94 / 44.97</td>
+</tr>
+<tr>
+<td><code>Galas-384S</code></td>
+<td style="text-align: right;">384</td>
+<td style="text-align: right;">32</td>
+<td style="text-align: right;">118,784</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: center;">5.30e-33 / <strong>107.33</strong></td>
+<td style="text-align: right;">4.80e-33</td>
+<td style="text-align: right;">2^-205.21</td>
+<td style="text-align: right;"><strong>2^41.58 (&gt;1)</strong></td>
+<td style="text-align: center;">90.17 / 45.08</td>
+</tr>
+<tr>
+<td><code>Galas-384F</code></td>
+<td style="text-align: right;">384</td>
+<td style="text-align: right;">48</td>
+<td style="text-align: right;">11,520</td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: center;">4.90e-33 / <strong>107.46</strong></td>
+<td style="text-align: right;">5.30e-33</td>
+<td style="text-align: right;">2^-203.60</td>
+<td style="text-align: right;"><strong>2^41.58 (&gt;1)</strong></td>
+<td style="text-align: center;">90.49 / 45.25</td>
+</tr>
+<tr>
+<td><code>Galas-512S</code></td>
+<td style="text-align: right;">512</td>
+<td style="text-align: right;">42</td>
+<td style="text-align: right;">172,032</td>
+<td style="text-align: right;">18</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: center;">2.94e-52 / <strong>171.29</strong></td>
+<td style="text-align: right;">2.78e-52</td>
+<td style="text-align: right;">2^-332.14</td>
+<td style="text-align: right;"><strong>2^41.58 (&gt;1)</strong></td>
+<td style="text-align: center;">90.64 / 45.32</td>
+</tr>
+<tr>
+<td><code>Galas-512F</code></td>
+<td style="text-align: right;">512</td>
+<td style="text-align: right;">64</td>
+<td style="text-align: right;">15,616</td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: center;">2.66e-52 / <strong>171.46</strong></td>
+<td style="text-align: right;">3.08e-52</td>
+<td style="text-align: right;">2^-330.44</td>
+<td style="text-align: right;"><strong>2^41.58 (&gt;1)</strong></td>
+<td style="text-align: center;">90.91 / 45.45</td>
+</tr>
+</tbody>
+</table></div>
+<p>This finding has zero overlap with <code>sign-12-1</code> through <code>sign-12-10</code> (distinct from <code>sign-12-8</code>'s concrete <code>2^{λ-2}</code> key-search break and <code>sign-12-9</code>'s degree-3 grinding break). No new concrete forgery or key-recovery attack is demonstrated from these proof gaps alone.</p>
+<p>Fix: Either add a per-signature randomizer <code>ρ</code> and supply a self-contained repaired QROM reduction for <code>pseudoXOF</code>-based VOLEitH (with an explicit PRG assumption on <code>Gala</code> under <code>Good(k, x) = 1</code>), or restrict the formal proof claim to the classical ROM and replace <code>n_{iv} = 160</code> and the <code>Q_sig &lt;= 2^{80}</code> / <code>Galas-160</code> parameters so every concrete bound stays non-vacuous.</p>
+<h3 id="reproducing_10">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 -B sign-12/reproduce_faest_proof_gaps.py
+</code></pre>
+<p>The script verifies strictly deterministic <code>hash_r_iv_pre</code> (no <code>ρ</code>) across all eight Reference <code>ngcc/SIG_AlgorithmInstance.c</code> trees and Optimized <code>test_sign.cpp</code> (recording the <code>api.hpp</code> wrapper discrepancy), confirms fixed 20-byte (160-bit) IVs and Table 9 parameters across all 16 trees, recomputes every I8 / pre-IV / Corollary 10.54 / I7 table entry, and asserts all vacuity bounds without reading the specification PDF.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
