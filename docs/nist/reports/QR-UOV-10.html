@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: QR-UOV-10</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>QR-UOV-10</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Exported core signing API <code>qruov_sign</code> (<code>qruov.h:81</code>) across <code>Reference_Implementation/ref</code>, <code>Optimized_Implementation/opt</code>, and <code>Optimized_Implementation/avx2</code> and all 15 parameter sets (6 main <code>q = 127</code> sets and 9 Appendix B <code>q = 31</code> / <code>q = 7</code> sets, both AES and SHAKE options); the NIST wrapper <code>crypto_sign</code> (<code>sign.c:30</code>) and <code>QR-UOV-spec.pdf</code> Algorithm 2 (p. 18) are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>End-to-end key recovery and fresh-message forgery demonstrated on <code>1q127L3-shake</code> against unmodified <code>Optimized_Implementation/avx2</code> via 14,040 fresh-randomness calls to <code>qruov_sign</code> across 26 attacker-chosen <code>seed_pk'</code> values (zero randomness reuse), recovering 100% of <code>S'</code> (<code>2,808 / 2,808</code> bytes) and forging a fresh message accepted (<code>rc == 0</code>) by unmodified <code>crypto_sign_open</code>; requires direct caller access to the lower-level <code>qruov_sign</code> C API with attacker-controlled <code>seed_pk</code> and is not reachable through NIST <code>crypto_sign</code></td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (cross-candidate audit inspired by the mismatched-public-key FAEST analysis in Anthropic crypto-notes 000006-faest)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py QR-UOV-10</code><br><small>source: <code>nist/QR-UOV/reproduce_qruov_10.py</code> · SHA-256 <code class="digest">969c2c80<wbr>1f5d19ec<wbr>66236e91<wbr>15de8d21<wbr>c2dc40d3<wbr>7cafa0c8<wbr>468bb8fc<wbr>b2addfcb</code></small><br><small>3-tree qruov.h/qruov_common.c/qruov.c/sign.c and QR-UOV-spec.pdf Alg. 2 pin, cross-tree mismatched-seed_pk byte-identity check, live 1q127L3-shake 14,040-call fresh-randomness P_3&#x27; recovery, F_127[x]/(x^3-x-1) left-kernel reduction, 100% S&#x27; recovery, and unmodified crypto_sign_open fresh-message forgery with repaired seed_pk-validation and honest crypto_sign controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/qruov_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/QR_UOV%20-%20Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="qr-uov-10-informational-exported-qruov_sign-accepts-an-unvalidated-caller-supplied-seed_pk-enabling-full-s-recovery-under-fresh-randomness">QR-UOV-10 — Informational: Exported qruov_sign accepts an unvalidated caller-supplied seed_pk, enabling full S' recovery under fresh randomness</h1>
+<h2 id="defect">Defect</h2>
+<p>Across all three submitted Round 3 C trees (<code>Reference_Implementation/ref</code>,
+<code>Optimized_Implementation/opt</code>, and <code>Optimized_Implementation/avx2</code>) and all 15
+parameter sets, the public header
+<code>qruov.h:81</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/qruov.h#L81</code>)
+(byte-identical across all three trees) exports the core signing function with
+<code>seed_pk</code> and <code>seed_sk</code> as separate arguments:</p>
+<pre><code class="language-c">int qruov_sign(const SEED_PK seed_pk, const SEED_SK seed_sk,
+               const SEED_SK seed_y, const SEED_SK seed_r,
+               const SEED_SK seed_sol, const uint8_t msg[],
+               size_t msg_len, SALT sig_r, SIG_S sig_s);
+</code></pre>
+<p>In both signing implementations —
+<code>qruov_common.c:137-163</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/qruov_common.c#L137</code>)
+(<code>qruov_common_sign_scalar</code>, invoked by <code>ref/qruov.c:79</code> and <code>opt/qruov.c:182</code>)
+and
+<code>avx2/qruov.c:216-238</code> (<code>QR-UOV/submission/QR_UOV - Round3/Optimized_Implementation/avx2/qruov.c#L216</code>)
+(<code>avx2</code> <code>qruov_sign</code>) — the function expands <code>S'</code> from <code>seed_sk</code> via
+<code>prepare_sd_from_seed(sd, seed_sk)</code> and passes the caller-supplied <code>seed_pk</code>
+directly into <code>sign_build_system</code> and <code>qruov_common_sign_solve_oil</code> without
+ever verifying that <code>seed_pk == prepare_seed_pk_from_seed(seed_sk)</code>.</p>
+<p>By contrast, <code>QR-UOV-spec.pdf</code> Algorithm 2 (<code>Sign(M, sk)</code>, p. 18, lines 1–2)
+takes only <code>(M, sk)</code> and derives <code>(S', seed_pk) &lt;- Expand_sk(seed_sk)</code>
+internally, and the NIST API wrapper <code>crypto_sign</code> in
+<code>sign.c:21-47</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/sign.c#L21</code>)
+(byte-identical across <code>ref</code>, <code>opt</code>, and <code>avx2</code>) always calls
+<code>prepare_seed_pk_from_seed(seed_pk, seed_sk)</code> at line 30 before invoking
+<code>qruov_sign</code>. Neither the specification nor NIST <code>crypto_sign</code> is affected.</p>
+<h3 id="algebraic-key-recovery-under-fresh-randomness">Algebraic key recovery under fresh randomness</h3>
+<p>This is a cross-candidate analogue of the mismatched-public-key signing misuse
+attack on FAEST documented in
+<a href="https://github.com/anthropics/crypto-notes/tree/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000006-faest"><code>anthropics/crypto-notes</code> (<code>000006-faest</code>)</a>.
+If a downstream caller or wrapper invokes <code>qruov_sign</code> with attacker-chosen
+<code>seed_pk'</code> values while holding the victim's <code>seed_sk</code> fixed — <strong>even when
+every single call uses fresh, independent randomness <code>(seed_y, seed_r,
+seed_sol)</code></strong> — the attacker recovers the entire secret oil matrix <code>S'</code> in four
+polynomial-time steps without ever observing <code>seed_sk</code>:</p>
+<ol>
+<li><strong>Linear recovery of alternate public key <code>P_3'</code> per wrong <code>seed_pk'</code>.</strong>
+   On input <code>(seed_pk', seed_sk)</code>, <code>qruov_sign</code> expands <code>(P_1'^(eq), P_2'^(eq))</code>
+   from <code>seed_pk'</code>, sets <code>s = +/- (v, o)</code> with <code>v = y - S' o</code>, and solves the
+   central equations so that for every <code>eq in {0, ..., m - 1}</code>,
+   <code>(v^T P_1'^(eq) v + 2 v^T P_2'^(eq) o + o^T P_3'^(eq) o)[perm(0)] = t'_eq</code>
+   over <code>F_q</code>, where
+   <code>P_3'^(eq) = -S'^T P_1'^(eq) S' + S'^T P_2'^(eq) + P_2'^(eq)^T S'</code>
+   is the exact alternate public-key matrix for <code>(seed_pk', seed_sk)</code> (sign
+   canonicalization <code>+/- s</code> leaves every homogeneous degree-2 term unchanged).
+   Each <code>P_3'^(eq)</code> has <code>D = L * M * (M + 1) / 2</code> scalar unknowns over <code>F_q</code>.
+   Collecting <code>Q &gt;= D</code> signatures under one fixed <code>seed_pk'</code> produces one
+   shared <code>Q x D</code> linear system over <code>F_q</code> (rows built from <code>o</code> alone via
+   <code>sigmap_sym_features</code>, identical across all <code>m</code> equations) with <code>m</code>
+   right-hand-side columns <code>t'_eq - (v^T P_1'^(eq) v + 2 v^T P_2'^(eq) o)[perm(0)]</code>.
+   One Gaussian elimination recovers all <code>m</code> matrices <code>P_3'^(eq)</code> simultaneously.</li>
+<li><strong>Stacking diagonal equations across <code>K</code> public seeds.</strong>
+   Combine the victim's real public key (<code>k = 0</code>, zero queries) with <code>K - 1</code>
+   attacker-chosen wrong <code>seed_pk'</code> values, where
+   <code>K = ceil(V(V + 3) / (2m))</code> so that <code>K * m &gt;= V(V + 1)/2 + V</code>. Let
+   <code>A = F_q[x]/(f) ~= F_{q^L}</code> be the QR-UOV extension field and let
+   <code>s_a in A^V</code> (<code>a = 0, ..., M - 1</code>) denote column <code>a</code> of <code>S'</code>. Indexing all
+   <code>R = K * m</code> equations by <code>r = k * m + eq</code>, the <code>(a, a)</code> diagonal entry of
+   each <code>P_3'^(r)</code> satisfies
+   <code>(P_3'^(r))_{a, a} = -s_a^T P_1'^(r) s_a + 2 (P_2'^(r))_a^T s_a</code>
+   over <code>A</code>.</li>
+<li><strong>One-shot quadratic annihilation via a shared left kernel <code>N</code>.</strong>
+   Expanding <code>-s_a^T P_1'^(r) s_a</code> over upper-triangular pairs <code>0 &lt;= i &lt;= j &lt; V</code>
+   gives a linear combination of the <code>D_q = V(V + 1) / 2</code> quadratic monomials
+   <code>(s_{a,i}^2, 2 s_{a,i} s_{a,j})</code> whose coefficients are literally the public
+   upper triangle of <code>P_1'^(r)</code>. Stacking all <code>R = K * m</code> rows forms a single
+   shared <code>R x D_q</code> public matrix <code>M_quad</code> over <code>A</code> (independent of <code>a</code> and
+   computable solely from the <code>K</code> public seeds). Computing a left-kernel basis
+   <code>N</code> (<code>N * M_quad = 0</code>, of dimension <code>d_ker = K * m - D_q &gt;= V</code>) <strong>once</strong> over
+   <code>A</code> annihilates every quadratic term in all <code>M</code> columns simultaneously.</li>
+<li><strong>Decoupled linear recovery of all <code>M</code> columns of <code>S'</code> and forgery.</strong>
+   Multiplying the diagonal equations on the left by <code>N</code> yields, for each
+   column <code>a in {0, ..., M - 1}</code> independently, a small <code>d_ker x V</code> linear
+   system over <code>A</code>:
+   <code>(N * L_a) s_a = 2^-1 * (N * y_a)</code>,
+   where row <code>r</code> of <code>L_a</code> is column <code>a</code> of <code>P_2'^(r)</code> and <code>y_a[r] = (P_3'^(r))_{a,a}</code>
+   (<code>2</code> is invertible in odd characteristic <code>q in {127, 31, 7}</code>). Solving these
+   <code>M</code> independent systems recovers 100% of <code>S'</code>. Because QR-UOV signing
+   requires only <code>(seed_pk, S')</code> (as also witnessed in <a href="QR-UOV-7.html">QR-UOV-7</a>),
+   the attacker immediately signs arbitrary fresh messages under the victim's
+   real <code>pk</code> that pass unmodified <code>crypto_sign_open</code>.</li>
+</ol>
+<h3 id="query-complexity-across-submitted-parameter-sets">Query complexity across submitted parameter sets</h3>
+<p>Using the decoupled diagonal method (<code>K = ceil(V(V + 3) / (2m))</code>, <code>K - 1</code> wrong
+<code>seed_pk'</code> values, minimum <code>D = L * M * (M + 1) / 2</code> signatures per wrong
+<code>seed_pk'</code>), full <code>S'</code> recovery across all six main <code>q = 127</code> parameter sets
+requires between <code>5,250</code> (<code>2^12.36</code>) and <code>94,500</code> (<code>2^16.53</code>) mismatched
+<code>qruov_sign</code> calls:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;">Cat</th>
+<th><code>(V, M, m, L)</code></th>
+<th style="text-align: right;"><code>D = L M(M+1)/2</code></th>
+<th style="text-align: right;"><code>D_q = V(V+1)/2</code></th>
+<th style="text-align: right;"><code>K</code> (<code>K - 1</code> wrong)</th>
+<th style="text-align: right;"><code>d_ker</code></th>
+<th style="text-align: right;">Min queries <code>(K - 1) D</code></th>
+<th style="text-align: right;"><code>log2</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>1q127L3</code></td>
+<td style="text-align: right;">I</td>
+<td><code>(52, 18, 54, 3)</code></td>
+<td style="text-align: right;"><code>513</code></td>
+<td style="text-align: right;"><code>1,378</code></td>
+<td style="text-align: right;"><code>27</code> (<code>26</code>)</td>
+<td style="text-align: right;"><code>80</code></td>
+<td style="text-align: right;"><code>13,338</code></td>
+<td style="text-align: right;"><code>13.70</code></td>
+</tr>
+<tr>
+<td><code>1q127L10</code></td>
+<td style="text-align: right;">I</td>
+<td><code>(54, 6, 60, 10)</code></td>
+<td style="text-align: right;"><code>210</code></td>
+<td style="text-align: right;"><code>1,485</code></td>
+<td style="text-align: right;"><code>26</code> (<code>25</code>)</td>
+<td style="text-align: right;"><code>75</code></td>
+<td style="text-align: right;"><code>5,250</code></td>
+<td style="text-align: right;"><code>12.36</code></td>
+</tr>
+<tr>
+<td><code>3q127L3</code></td>
+<td style="text-align: right;">III</td>
+<td><code>(76, 26, 78, 3)</code></td>
+<td style="text-align: right;"><code>1,053</code></td>
+<td style="text-align: right;"><code>2,926</code></td>
+<td style="text-align: right;"><code>39</code> (<code>38</code>)</td>
+<td style="text-align: right;"><code>116</code></td>
+<td style="text-align: right;"><code>40,014</code></td>
+<td style="text-align: right;"><code>15.29</code></td>
+</tr>
+<tr>
+<td><code>3q127L10</code></td>
+<td style="text-align: right;">III</td>
+<td><code>(82, 9, 90, 10)</code></td>
+<td style="text-align: right;"><code>450</code></td>
+<td style="text-align: right;"><code>3,403</code></td>
+<td style="text-align: right;"><code>39</code> (<code>38</code>)</td>
+<td style="text-align: right;"><code>107</code></td>
+<td style="text-align: right;"><code>17,100</code></td>
+<td style="text-align: right;"><code>14.06</code></td>
+</tr>
+<tr>
+<td><code>5q127L3</code></td>
+<td style="text-align: right;">V</td>
+<td><code>(102, 35, 105, 3)</code></td>
+<td style="text-align: right;"><code>1,890</code></td>
+<td style="text-align: right;"><code>5,253</code></td>
+<td style="text-align: right;"><code>51</code> (<code>50</code>)</td>
+<td style="text-align: right;"><code>102</code></td>
+<td style="text-align: right;"><code>94,500</code></td>
+<td style="text-align: right;"><code>16.53</code></td>
+</tr>
+<tr>
+<td><code>5q127L10</code></td>
+<td style="text-align: right;">V</td>
+<td><code>(104, 11, 110, 10)</code></td>
+<td style="text-align: right;"><code>660</code></td>
+<td style="text-align: right;"><code>5,460</code></td>
+<td style="text-align: right;"><code>51</code> (<code>50</code>)</td>
+<td style="text-align: right;"><code>150</code></td>
+<td style="text-align: right;"><code>33,000</code></td>
+<td style="text-align: right;"><code>15.01</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>The same formula applies to all nine Appendix B parameter sets (<code>q = 31</code> and
+<code>q = 7</code>, tabulated in full by the reproducer JSON), with minimum query counts
+ranging from <code>7,280</code> (<code>1q31L10</code>, <code>K = 27</code>, <code>D = 280</code>) to <code>115,596</code> (<code>5q31L3</code>,
+<code>K = 53</code>, <code>D = 2,223</code>) and <code>15,400</code>–<code>112,100</code> across <code>1q7L10</code>–<code>5q7L10</code>.
+(Remark: because <code>N</code> also annihilates the symmetrized quadratic terms in
+off-diagonal entries <code>(P_3'^(r))_{a,b}</code> for <code>a &lt; b</code>, solving a coupled linear
+system across all <code>M</code> columns can reduce <code>K</code> by at most <code>1</code> whenever
+<code>D_q &lt; (K - 1) m &lt; D_q + V</code> — for instance <code>K = 26</code> / <code>12,825</code> minimum queries
+on <code>1q127L3</code> — whereas the decoupled diagonal method solves each column
+independently in <code>O(V^3)</code> ring operations.)</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <code>QR-UOV-spec.pdf</code> plus <code>qruov.h</code>,
+<code>qruov_common.c</code>, <code>qruov_common.h</code>, <code>sign.c</code>, <code>qrop.c</code>, <code>qruov.c</code>,
+<code>qruov_param.h</code>, <code>qruov_tau.h</code>, and <code>prg.c</code> across all three trees (<code>ref</code>,
+<code>opt</code>, <code>avx2</code>), verifies all source and specification clauses, and builds all
+C witnesses inside a temporary directory (<code>14 / 14</code> checks PASS in <code>6.95 s</code>
+total on a 28-core x86-64 host):</p>
+<ul>
+<li><strong>Cross-tree parity (<code>ref</code>, <code>opt</code>, <code>avx2</code> on <code>1q127L3-shake</code>):</strong> all three
+  unmodified trees accept a mismatched <code>seed_pk' != prepare_seed_pk_from_seed(seed_sk)</code>
+  in <code>qruov_sign</code> (<code>rc == 0</code>), produce byte-identical signatures (<code>SHA-256</code>
+  prefix <code>42a3ca89053ba272</code>), verify under the alternate <code>(seed_pk', pk_p3')</code>
+  (<code>1</code>), and fail verification under the victim's real <code>pk</code> (<code>0</code>).</li>
+<li><strong>Live end-to-end key recovery and fresh-message forgery on <code>1q127L3-shake</code>
+  (unmodified <code>Optimized_Implementation/avx2</code>, <code>16</code> threads, <code>3.01 s</code> total C
+  runtime):</strong></li>
+<li><em>Fresh-randomness oracle collection (<code>1.18 s</code>, combined with Stage 1):</em>
+    <code>26</code> attacker-chosen wrong <code>seed_pk'</code> values x <code>540</code> calls = <code>14,040</code> calls
+    to unmodified <code>qruov_sign</code> (strictly isolated behind an oracle holding
+    <code>victim_sk</code>; attacker code never reads <code>victim_sk</code> or <code>sd</code>), with <code>0</code>
+    duplicate <code>seed_y</code>, <code>0</code> duplicate <code>seed_r</code>, <code>0</code> duplicate <code>seed_sol</code>, <code>0</code>
+    duplicate salts <code>sig_r</code>, and <code>0</code> rank retries.</li>
+<li><em>Stage 1 (<code>P_3'</code> linear recovery):</em> <code>26 / 26</code> <code>540 x 513</code> systems over
+    <code>F_127</code> achieve full rank <code>513</code> with <code>0</code> residual errors across all
+    overdetermined rows; post-hoc evaluation confirms <code>720,252 / 720,252</code>
+    (<code>100%</code>) recovered <code>P_3'</code> coefficients match <code>qruov_keygen(seed_pk',
+    victim_sk)</code> bit-for-bit.</li>
+<li><em>Stage 2 (shared left kernel over <code>F_127[x]/(x^3 - x - 1)</code>, <code>1.17 s</code>):</em>
+    stacking <code>1</code> real <code>pk</code> + <code>26</code> recovered <code>P_3'</code> keys (<code>R = 1,458</code> rows,
+    <code>D_q = 1,378</code> columns) gives <code>rank(M_quad) = 1,378</code> and left-kernel
+    dimension <code>d_ker = 80</code>, with <code>0</code> errors across all <code>80 x 1,378</code> entries of
+    <code>N * M_quad</code>.</li>
+<li><em>Stage 3 (<code>S'</code> column recovery, <code>0.60 s</code>):</em> <code>18 / 18</code> decoupled <code>80 x 52</code>
+    linear systems over <code>F_127[x]/(x^3 - x - 1)</code> achieve full rank <code>52</code> with
+    <code>0</code> residual errors across all <code>504</code> overdetermined check equations;
+    post-hoc evaluation confirms <code>2,808 / 2,808</code> bytes (<code>100%</code>) of recovered
+    <code>S'</code> match <code>prepare_sd_from_seed(victim_sk)</code>.</li>
+<li><em>Stage 4 (fresh-message forgery and negative control, <code>0.004 s</code>):</em> signing
+    a fresh never-queried message using only <code>(real_pk[0:16], recovered_S')</code>
+    (zero <code>seed_sk</code>) succeeds (<code>rc == 0</code>) and is accepted (<code>rc == 0</code>, exact
+    message match) by unmodified <code>crypto_sign_open(..., real_pk)</code>. Corrupting
+    one coefficient of <code>recovered_S'</code> before signing causes <code>crypto_sign_open</code>
+    to reject (<code>rc == -1</code>).</li>
+<li><strong>Controls:</strong></li>
+<li><em>Honest NIST <code>crypto_sign</code> and Specification Algorithm 2 control:</em>
+    <code>sign.c:30</code> (byte-identical across <code>ref</code>, <code>opt</code>, <code>avx2</code>) always executes
+    <code>prepare_seed_pk_from_seed(seed_pk, seed_sk)</code> before invoking <code>qruov_sign</code>;
+    <code>QR-UOV-spec.pdf</code> Algorithm 2 (p. 18, lines 1–2) derives <code>seed_pk</code>
+    internally from <code>seed_sk</code>; live <code>crypto_sign</code> + <code>crypto_sign_open</code> passes
+    (<code>rc == 0</code>) across all three trees.</li>
+<li><em>Repaired <code>qruov_sign</code> validation control:</em> inserting a constant-time
+    <code>prepare_seed_pk_from_seed</code> equality guard at the entry of <code>qruov_sign</code> in
+    temporary copies of <code>ref</code>, <code>opt</code>, and <code>avx2</code> preserves honest <code>(seed_pk,
+    seed_sk)</code> execution (<code>rc == 0</code>, byte-identical signatures) while rejecting
+    <code>26 / 26</code> mismatched <code>seed_pk'</code> calls (<code>rc == -1</code>, <code>0</code> signatures released)
+    across all three trees.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation. Under the project classification
+policy, a defect that requires inputs an honest party never produces through
+the specified NIST API stays Informational: <code>QR-UOV-spec.pdf</code> Algorithm 2
+derives <code>seed_pk</code> internally from <code>seed_sk</code>, and <code>crypto_sign</code> (<code>sign.c:30</code>)
+enforces that invariant unconditionally, so neither single-key EUF-CMA nor any
+caller of the NIST <code>crypto_sign_*</code> API is affected. The issue is confined to
+the lower-level exported <code>qruov_sign</code> C API, analogous in scope to
+<a href="SNOVA-9.html">SNOVA-9</a> and <a href="UOV-12.html">UOV-12</a>. Unlike
+<a href="QR-UOV-3.html">QR-UOV-3</a>, however, exploiting a mismatched-<code>seed_pk</code> misuse of
+<code>qruov_sign</code> requires <strong>no randomness reuse</strong>, so any downstream application,
+HSM wrapper, or batch-signing integration that calls <code>qruov_sign</code> directly with
+an externally supplied <code>seed_pk</code> suffers complete <code>S'</code> recovery even with a
+perfect RNG. (<code>qruov_keygen</code> at <code>qruov.h:80</code> takes the same separate
+<code>(seed_pk, seed_sk)</code> arguments, though mismatched seeds there only emit an
+alternate public key rather than acting as a signing oracle on an existing key.)</p>
+<h2 id="remediation">Remediation</h2>
+<p>Either remove the separate <code>seed_pk</code> argument from <code>qruov_sign</code> and derive
+<code>seed_pk</code> internally from <code>seed_sk</code> via <code>prepare_seed_pk_from_seed</code> (matching
+Algorithm 2 of <code>QR-UOV-spec.pdf</code>), or validate the caller-supplied <code>seed_pk</code> at
+the entry of <code>qruov_sign</code> (and <code>qruov_common_sign_scalar</code>) against
+<code>prepare_seed_pk_from_seed(expected_seed_pk, seed_sk)</code> in constant time and
+return <code>-1</code> immediately on mismatch (wiping <code>expected_seed_pk</code>).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 QR-UOV/reproduce_qruov_10.py
+</code></pre>
+<p>Requires Python 3, <code>gcc</code>, OpenSSL development headers (<code>-lcrypto</code>), and
+<code>pdftotext</code>. Automatically exercises unmodified <code>Optimized_Implementation/avx2</code>
+on x86-64 hosts with AVX2/BMI2/AES-NI support and falls back to unmodified
+<code>Reference_Implementation/ref</code> otherwise. Builds strictly inside a temporary
+directory and leaves all submitted source trees untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py QR-UOV-10
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

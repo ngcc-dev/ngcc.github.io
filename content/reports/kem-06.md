@@ -291,3 +291,37 @@ sh kem-06/reproduce_rbc_vec_support_timing.sh
 ```
 
 The default witness checks the cited source lines and Reference/Optimized byte-identity across all six trees, counts conditional branches in `BRA-256` `rbc_vec_set_random_from_support` disassembly, verifies the exact `--wrap` refill sweeps (`0/1,000` BRA-128 control; `270/1,000` BRA-256 secret keys `5:730, 6:253, 7:17`; `153/500` BRA-256 fixed-key FO re-encryptions `18:347, 19:128, 20:25`), verifies a positive paired cycle timing delta on `BRA-256` `bra_secret_key_from_string` (`id=1` vs `id=16`, 1,000 pairs + A/A control) in Reference `-O2` and (when AVX2+PCLMUL are present) Optimized `-O3 -flto`, and—when `valgrind` and `<valgrind/memcheck.h>` are installed—verifies `0` untainted errors versus `1,620` tainted Memcheck errors hitting `rbc_vec.c:184,268,269,287,290`. It takes about 21 seconds. The BRA-512 sweep, `bra_pke_encrypt` / full `kem_dec` Valgrind runs, Callgrind `Ir`, and full fixed-key Optimized `kem_dec` timing above are from the separate full audit run.
+
+## kem-06-11: `bra_pke_encrypt()` samples `(r1, r2, e)` instead of Algorithm 4's tuple order `(r1, e, r2)`
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All six submitted BRA trees ({Reference,Optimized}_Implementation/BRA-{128,256,512}); sibling C-Multi-UR-AG exhibits the analogous mismatch in kem-10-9
+Discovery: Trivial
+Exploitation: Pure deterministic FO interoperability defect with no standalone security break (note that the specification leaves the byte-level RBC sampler abstract, specifying only the Algorithm 4 tuple order on the shared seedexpander); encrypting with Algorithm 4's (r1, e, r2) order produces ciphertexts that PKE-decrypt cleanly to m (60/60 across all six Reference and Optimized builds) yet are rejected 100% of the time (0/60 shared-secret match, outputting K_bar) by unmodified bra_decaps FO re-encryption (vs 60/60 match for the code's (r1, r2, e) order)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; full bra_decaps FO-rejection, PKE-decrypt preservation, AVX2 Optimized verification and sibling C-Multi-UR-AG discovery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #381](https://github.com/ngcc-dev/ngcc-harness/issues/381)
+
+In `kem-06-spec.pdf` (physical and printed page numbers match), Algorithm 4 (`BRA.PKE.Enc(pk, m; θ)`, p. 14, line 2) specifies sampling the encryption noise in the order `(r_1, e, r_2) ←_θ S^{(n,n,n)}_{(w_{r_1}, w_e, w_{r_2})}`—with asymmetric weights `(5, 8, 5)` in BRA-128, `(6, 8, 6)` in BRA-256, and `(7, 8, 8)` in BRA-512 (Table 2, p. 16). Section 3.1 (p. 9) defines the 64-byte-seeded `seedexpander` used to derive encryption randomness deterministically, and Algorithms 8–9 (`BRA.KEM.Encaps` and `BRA.KEM.Decaps`, p. 15) apply a salted Fujisaki–Okamoto (FO) transform that derives `θ = G(pk, m, salt)`, re-encrypts `ct ← BRA.PKE.Enc(pk, m; θ)` during decapsulation, and returns the implicit-rejection key `K_bar = H(pk, σ, ct, salt)` on any ciphertext mismatch.
+
+As a specification caveat, `kem-06-spec.pdf` leaves the byte-level RBC sampling algorithms (`rbc_vspace_set_random_full_rank` and `rbc_qre_set_random_from_support`) abstract inside the PDF (cf. `kem-06-5`, which already notes the external SM3-DRBG dependency), specifying only the tuple and weight order `(r_1, e, r_2)` drawn from the shared `seedexpander`.
+
+Across all six submitted BRA trees (`{Reference,Optimized}_Implementation/BRA-{128,256,512}`), `src/bra.c` and `src/kem.c` are byte-identical (`cmp`). Inside `bra_pke_encrypt()` (`src/bra.c:176–194`), after drawing a full-rank support `support_re` of dimension `w_{r1} + w_{r2} + w_e` from `&seedexpander` (`:179–180`), the code splits `support_re` in order `(support_r1, support_r2, support_e)` (`:182–190`) and calls `rbc_qre_set_random_from_support()` sequentially on the single stateful `seedexpander` in order **`(r1, r2, e)`** (`:192–194`) rather than Algorithm 4's `(r1, e, r2)`. Because both `bra_encaps` (`src/kem.c:129`) and `bra_decaps` FO re-encryption (`src/kem.c:225`) invoke `bra_pke_encrypt()`, the shipped builds are internally self-consistent, but any independent implementation following Algorithm 4's tuple order `(r1, e, r2)` on the same RBC sampler derives different `(r2, e)` from `&seedexpander` and fails FO verification against the submitted library. Sibling C-Multi-UR-AG exhibits the analogous tuple-order mismatch in `kem-10-9`.
+
+Verified dynamically across all six Reference (`-O2`) and Optimized (`-O3` with the shipped AVX2/PCLMUL/SSE4.2/AES flags) builds, with 10 deterministic trials per build (60 trials total):
+- **Baseline & `(r1, r2, e)` control**: unmodified `bra_keygen` / `bra_encaps` / `bra_decaps` match `60/60`; an external encryptor using the code's `(r1, r2, e)` order produces `60/60` ciphertexts byte-identical to unmodified `bra_pke_encrypt()`, recovers exact `m` via `bra_pke_decrypt()` in `60/60`, and matches the encapsulated shared secret `K` in unmodified `bra_decaps()` in `60/60` trials, with identical trial digests between Reference and Optimized at every parameter set (`Ref == Opt`).
+- **Algorithm 4 `(r1, e, r2)` order**: produces ciphertexts differing from unmodified `bra_pke_encrypt()` in both `u` and `v` in `60/60` trials, PKE-decrypts cleanly via unmodified `bra_pke_decrypt()` to the exact plaintext `m` in `60/60` trials (confirming valid weights and direct-sum support), yet yields **`0/60` (`0%`) shared-secret match** in unmodified `bra_decaps()`, which outputs the exact implicit-rejection key `K_bar` in `60/60` trials.
+
+This is a pure deterministic FO interoperability defect with no standalone cryptographic or security break.
+
+Fix: Reorder `src/bra.c:182–194` to split `support_re` and sample `(r1, e, r2)` matching Algorithm 4 (and document the exact byte-level sampler in the specification and regenerate KATs), or update Algorithm 4 to `(r_1, r_2, e)` to match the submitted code and KATs.
+
+### Reproducing
+
+```sh
+sh kem-06/reproduce_bra_encrypt_order.sh
+```
+
+The witness checks `src/bra.c` (`:182–194`) and `src/kem.c` byte-identity across all six trees, then builds all six Reference and Optimized implementations (when AVX2+PCLMUL are available; all three Reference builds otherwise) and runs 10 deterministic trials per build (60 trials total), verifying baseline round-trips (`60/60`), `(r1, r2, e)` control byte-identity and `bra_decaps` acceptance (`60/60`), Algorithm 4 `(r1, e, r2)` ciphertext divergence (`60/60` in both `u` and `v`), clean `bra_pke_decrypt` recovery (`60/60`), `0/60` `bra_decaps` shared-secret match with `60/60` exact `K_bar` implicit rejection, and `Ref == Opt` digest equality at every security level. It takes about 11 seconds.

@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-5</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Theorem 5.1 for all 18 parameter sets; at Category 1 the boundary lies below the 2^143 gate comparison</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Concrete proof-bound boundary in public random-oracle and ideal-cipher queries; no forgery or key recovery</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; Theorem 5.1 Eq. 14 com1 counting error and stale v2 proof leftovers reported by Bhabani Sankar Das (@007bsd) and independently verified by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-5</code><br><small>source: <code>nist/MQOM/reproduce_mqom_5.py</code> · SHA-256 <code class="digest">5721238b<wbr>0c5b9f3f<wbr>c0112ed7<wbr>4441ad18<wbr>9f0a90c5<wbr>71a6062b<wbr>dde272fe<wbr>75bba600</code></small><br><small>exact-rational evaluation of the printed Theorem 5.1 bound and corrected Eq. 14 (tau+2) Bad-list coefficient with parameters read from all 18 submitted headers, 36-directory sign.c check, and pdftotext lookup on physical pages 17, 43, 74-77, and 91</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Theorem 5.1 for all 18 parameter sets; at Category 1 the boundary lies below the 2^143 gate comparison</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Concrete proof-bound boundary in public random-oracle and ideal-cipher queries; no forgery or key recovery</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; Theorem 5.1 Eq. 14 com1 counting error and stale v2 proof leftovers reported by Bhabani Sankar Das (@007bsd) and independently verified by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; missing Theorem 5.1 SeedCommit-collision term 2 Q_IC^2 / 2^(2 lambda) identified by Anthropic crypto-notes (000008-threshold-mpc-in-the-head) and independently verified across all 18 parameter sets by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-5</code><br><small>source: <code>nist/MQOM/reproduce_mqom_5.py</code> · SHA-256 <code class="digest">4e79b869<wbr>448048bf<wbr>6137c1f7<wbr>959233a3<wbr>42d322df<wbr>1af7cc60<wbr>19a90e8a<wbr>af0c22ce</code></small><br><small>exact-rational evaluation of the printed Theorem 5.1 bound, corrected Eq. 14 (tau+2) Bad-list coefficient, and missing 2 Q_IC^2 / 2^(2 lambda) SeedCommit-collision term (both Q_RO=Q_IC and IC-dominated Q_RO=1, Q_IC=2^(lambda-1)) across all 18 submitted headers, 36-directory sign.c check, and pdftotext lookup on physical pages 17, 43, 74-77, and 91</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="mqom-5-low-theorem-51s-concrete-euf-ko-bound-reaches-one-5-to-75-bits-below-2lambda-oracle-queries">MQOM-5 — Low: Theorem 5.1's concrete EUF-KO bound reaches one 5 to 7.5 bits below 2^lambda oracle queries</h1>
 <h2 id="bound">Bound</h2>
@@ -116,21 +116,74 @@ p.43, indices <code>0..8</code>) and Algorithm 3 (physical p.26):</p>
    <code>sign.c:175-185</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L175-L185</code>));
    this is harmless because <code>pk</code> is already bound in <code>Hash_2</code>.</li>
 </ol>
+<h2 id="missing-2-q_ic2-22-lambda-seedcommit-collision-term">Missing <code>2 Q_IC^2 / 2^(2 lambda)</code> <code>SeedCommit</code>-collision term</h2>
+<p>Anthropic's public analysis
+(<a href="https://github.com/anthropics/crypto-notes">anthropics/crypto-notes</a>,
+<code>000008-threshold-mpc-in-the-head</code>, <code>tex/app-simulators.tex</code> §A.7) identifies a
+second missing quadratic term in Theorem 5.1. On physical p.76 (printed p.72),
+for each query <code>q_7 = (e, salt, ls_com[e], Delta_x)</code> to <code>Hash_7</code>, the reduction
+builds its candidate-witness table <code>Tx[q_7]</code> by looking up a seed <code>lseed[e][i]</code>
+in <code>Q_Enc</code> satisfying
+<code>ls_com[e][i] = SeedCommit(TweakSalt(salt, 0, e), TweakSalt(salt, 1, e), lseed[e][i])</code>
+and setting <code>Tx[q_7] := Delta_x + sum_i xbar_i</code>. For that extracted witness to
+be uniquely well-defined, <code>SeedCommit</code> must be injective across all queried
+seeds under each commitment key pair
+<code>(TweakSalt(salt, 0, e), TweakSalt(salt, 1, e))</code>.</p>
+<p>Equations (15)–(16) (physical p.76) bound only collisions between fresh
+ideal-cipher outputs and <code>Hash_7</code>'s <code>Bad^[tw_salt]</code> list
+(<code>4N Q_RO Q_IC / 2^(2 lambda)</code>), and neither Theorem 5.1 (physical p.74),
+Eqs. (15)–(16) (physical p.76), nor Eq. (19) (physical p.77) includes any
+<code>Q_IC^2</code> term bounding collisions between two ideal-cipher queries themselves.
+Under Theorem 5.1's hypothesis <code>Q_IC &lt;= 2^(lambda - 1)</code> — with both keys of
+each pair lazily sampled together on every forward or inverse query as physical
+p.75 already does, and with the linear orthomorphism <code>psi</code> bijective — each
+query fixes at most one new two-block commitment whose blocks match any given
+earlier commitment with probability at most <code>(2^lambda - 2^(lambda - 1))^-2 = 4 / 2^(2 lambda)</code>,
+adding at most
+<code>binom(Q_IC, 2) * 4 / 2^(2 lambda) &lt;= 2 Q_IC^2 / 2^(2 lambda)</code> to the bound.</p>
+<p>Exact-rational evaluation across all 18 submitted parameter headers shows:</p>
+<ul>
+<li><strong>Balanced queries (<code>Q_RO = Q_IC</code>):</strong> on the diagonal <code>Q_RO = Q_IC</code>, adding
+  <code>2 Q_IC^2 / 2^(2 lambda)</code> alongside <code>(tau + 2) Q_RO^2 / 2^(2 lambda)</code> acts as
+  <code>(tau + 4) Q^2 / 2^(2 lambda)</code>. On the full Theorem 5.1 bound this shifts the
+  crossing earlier by an extra <code>0.00004</code> (<code>cat1_gf2_shorter_ot</code>) to <code>0.00133</code>
+  bits (<code>cat1_gf16_fast_ot</code>) beyond <code>tau + 2</code> (bringing the combined shift from
+  the printed bound to <code>0.00024</code>–<code>0.02458</code> bits). On the without-<code>(4N+1)</code>
+  control it shifts the crossing from <code>2^(lambda − 2.273)</code>..<code>2^(lambda − 2.897)</code>
+  to <code>2^(lambda − 2.349)</code> (<code>tau = 10</code>) through <code>2^(lambda − 2.927)</code>
+  (<code>tau = 36</code>) — lowering Category 1 without-<code>(4N+1)</code> gates to
+  <code>2^140.438</code>–<code>2^140.651</code> (Category 3: <code>2^204.240</code>–<code>2^204.464</code>; Category 5:
+  <code>2^269.073</code>–<code>2^269.320</code>), or to <code>2^(lambda − 1.888)</code> if added alone to the
+  printed coefficient <code>3</code>.</li>
+<li><strong>IC-dominated adversary (<code>Q_RO = 1</code>, <code>Q_IC = 2^(lambda − 1)</code>):</strong> at Theorem
+  5.1's own hypothesis boundary, the <code>(4N+1) Q_RO Q_IC / 2^(2 lambda)</code> term is
+  negligible (<code>O(N / 2^lambda)</code>) and the printed Theorem 5.1 bound evaluates to
+  <code>2/3 + 1/128 + O(2^-lambda) = 259/384 + O(2^-lambda) ≈ 0.6745 &lt; 1</code> for all 18
+  parameter sets. The missing <code>2 Q_IC^2 / 2^(2 lambda)</code> term equals <strong><code>1/2</code>
+  (<code>0.5</code>)</strong> independently of <code>Q_RO</code>, pushing the bound strictly above one to
+  <code>451/384 + O(2^-lambda) ≈ 1.1745 &gt; 1</code> (crossing one at
+  <code>Q_IC ≈ 2^(lambda − 1.1643)</code>) across all 18 parameter sets even at <code>Q_RO = 1</code>.</li>
+</ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Proof gap: a candidate-specific concrete boundary and invalid counting
-step in the submitted theorem inside the category target, with no attack. The
-queries are public random-oracle and ideal-cipher queries of a key-only
-adversary, not signing queries. The comparison assumes <code>Q_RO = Q_IC</code>, omits
-<code>epsilon_mq</code>, and prices a query like one AES call (2^15 gates at Categories 1
-and 3, 2^16 at Category 5; the specification gives "2^15 or 2^16" without
-assigning levels). Without the <code>(4N+1)</code> term, the printed bound still reaches
-one at <code>2^(lambda−1.71)</code> queries (about <code>2^141.3</code> gates at Category 1), or
+<p>Low / Proof gap: a candidate-specific concrete boundary, an invalid counting
+step, and an omitted <code>SeedCommit</code>-collision term in the submitted theorem
+inside the category target, with no attack. The queries are public
+random-oracle and ideal-cipher queries of a key-only adversary, not signing
+queries. The diagonal comparison assumes <code>Q_RO = Q_IC</code>, omits <code>epsilon_mq</code>, and
+prices a query like one AES call (2^15 gates at Categories 1 and 3, 2^16 at
+Category 5; the specification gives "2^15 or 2^16" without assigning levels).
+Without the <code>(4N+1)</code> term, the printed bound still reaches one at
+<code>2^(lambda−1.71)</code> queries (about <code>2^141.3</code> gates at Category 1), or
 <code>2^(lambda−2.27)</code> to <code>2^(lambda−2.90)</code> queries (<code>~2^140.5</code>–<code>2^140.7</code> gates at
-Category 1) once Eq. (14)'s <code>3</code> is corrected to <code>tau + 2</code>, and the hypothesis
-on <code>Q_IC</code> alone caps the theorem below <code>2^143</code>; the <code>(4N+1)</code> term adds 3.3 to
-5.8 bits of loss over the printed bound. The theorem is EUF-KO only;
-<a href="MQOM-3.html">MQOM-3</a> covers the separate PGOW-MQ gap. Correcting Eq. (14) and
-the oracle indices is a proof-only edit requiring no change to the scheme,
+Category 1) once Eq. (14)'s <code>3</code> is corrected to <code>tau + 2</code>, and
+<code>2^(lambda−2.35)</code> to <code>2^(lambda−2.93)</code> queries (<code>~2^140.4</code>–<code>2^140.7</code> gates at
+Category 1) once <code>2 Q_IC^2 / 2^(2 lambda)</code> is also included; off the diagonal,
+<code>2 Q_IC^2 / 2^(2 lambda)</code> pushes the bound to <code>~1.1745 &gt; 1</code> at <code>Q_RO = 1</code> and
+<code>Q_IC = 2^(lambda−1)</code>. The hypothesis on <code>Q_IC</code> alone caps the theorem below
+<code>2^143</code>; the <code>(4N+1)</code> term adds 3.3 to 5.8 bits of loss over the printed bound.
+The theorem is EUF-KO only; <a href="MQOM-3.html">MQOM-3</a> covers the separate PGOW-MQ
+gap. Correcting Eq. (14), adding <code>2 Q_IC^2 / 2^(2 lambda)</code>, and fixing the
+oracle indices are proof-only edits requiring no change to the scheme,
 parameters, or code.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 MQOM/reproduce_mqom_5.py

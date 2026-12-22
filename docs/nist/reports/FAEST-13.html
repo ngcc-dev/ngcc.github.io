@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-13</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-13</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Section 10 ROM and QROM security proofs in <code>FAEST-spec.pdf</code> across all twelve On-Ramp Round 3 FAEST and FAEST-EM parameter sets (distinct from <code>FAEST-2</code>, which covers the <code>Q_sig = 2^64</code> hybrid and QROM square-root losses <code>I7</code>–<code>I8</code>); live witnesses executed on unmodified <code>Reference_Implementation/faest_128f</code> and <code>Reference_Implementation/faest_em_128f</code></td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Invalid proof steps in Section 10 ROM/QROM reductions (<code>I1</code>–<code>I4</code>), single-signature <code>Q_sig = 1</code> FAEST-EM classical ROM shortfall (<code>t &lt;= 2^84.3 / 2^127.0 / 2^169.7</code>, <code>I9</code>), and vacuous naive PRF-to-PRG reduction for the restricted key space (<code>I10</code>); live <code>G_8</code>-vs-<code>G_9</code> distinguisher witness on unmodified C signatures and <code>sd = 0</code> leaf-hash invariance witness; no forgery or key-recovery attack</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Cloudflare Research (vole-mole PRs #56 and #57 for I1 G_8-&gt;G_9); Anthropic crypto-notes (000006-faest for full I1–I4, I9, I10, and I14 analysis and repairs); independent verification against the pinned Round 3 specification and reference implementation by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-13</code><br><small>source: <code>nist/FAEST/reproduce_faest_13.py</code> · SHA-256 <code class="digest">f4cc0f7c<wbr>ef747687<wbr>b76033e4<wbr>8b9a17b6<wbr>e6ab3025<wbr>0580756c<wbr>d16153a1<wbr>190d2d99</code></small><br><small>pinned FAEST-spec.pdf Section 10 pdftotext anchors, live Proposition prop:g9 H_5 hidden-label distinguisher on unmodified faest_128f and faest_em_128f signatures using shipped tables_128f.h (10/10 masks vs 0/10 G_9 and wrong-key controls), live sd=0 leaf_hash uhash-invariance witness across 128/192/256 bits, exact Q_sig=1 ROM bound evaluation across all 12 sets, and exact I2/I4/I10 checks</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-13-low-invalid-proof-steps-i1i4-single-signature-faest-em-rom-cap-i9-and-restricted-key-space-prg-gap-i10-in-section-10">FAEST-13 — Low: Invalid proof steps (I1–I4), single-signature FAEST-EM ROM cap (I9), and restricted key-space PRG gap (I10) in Section 10</h1>
+<h2 id="scope-and-relation-to-faest-2">Scope and relation to FAEST-2</h2>
+<p><a href="FAEST-2.html">FAEST-2</a> records the multi-signature (<code>Q_sig = 2^64</code>) per-signature
+hybrid loss and QROM square-root commitment-unpredictability loss (<code>I7</code>–<code>I8</code>) in
+Theorem 10.42 and Corollary 10.54 of <code>FAEST-spec.pdf</code>. Independently of those
+<code>Q_sig</code>-scaling losses, independent formal audits by Cloudflare Research
+(<a href="https://github.com/cloudflareresearch/vole-mole">vole-mole</a>,
+<a href="https://github.com/cloudflareresearch/vole-mole/pull/56">PR #56</a>,
+<a href="https://github.com/cloudflareresearch/vole-mole/pull/57">PR #57</a>) and
+Anthropic (<a href="https://github.com/anthropics/crypto-notes">crypto-notes</a>,
+<code>000006-faest</code>) identified four invalid proof steps (<code>I1</code>–<code>I4</code>), a
+single-signature (<code>Q_sig = 1</code>) classical ROM binding cap on all six FAEST-EM
+parameter sets (<code>I9</code>), and a restricted key-space PRG reduction gap (<code>I10</code>) in
+Section 10 of <code>FAEST-spec.pdf</code>. None of these issues yields a forgery or
+key-recovery attack against FAEST or FAEST-EM, and each of <code>I1</code>–<code>I4</code>, <code>I9</code>, and
+<code>I10</code> has a known proof repair; however, as printed in the pinned Round 3
+specification, the corresponding reduction steps do not hold or lose 43–86 bits
+even at <code>Q_sig = 1</code>.</p>
+<h2 id="proof-gaps">Proof gaps</h2>
+<h3 id="1-hidden-gate-label-gap-i1-theorem-1042-g_8-g_9-g_11-pp-118120-theorem-1053-case-3-p-138">1. Hidden gate-label gap (<code>I1</code> — Theorem 10.42 <code>G_8 -&gt; G_9</code>, <code>G_11</code> pp. 118–120; Theorem 10.53 case 3 p. 138)</h3>
+<p>In Theorem 10.42, game <code>G_6</code> reprograms <code>H_5</code> at the hidden gate labels
+<code>L_e^{gamma_e XOR 1} = L'_e XOR u[0..lambda)</code>. Game <code>G_9</code> (p. 118) then samples
+<code>d</code> uniformly at random instead of computing <code>d := w XOR u</code>, claiming:</p>
+<blockquote>
+<p><em>"This does not change the distribution of <code>d</code> because <code>u</code> is uniform since
+<code>G_6</code>, hence this game is perfectly indistinguishable from the previous one."</em></p>
+</blockquote>
+<p>While the marginal distribution of <code>d</code> is uniform, its <strong>joint</strong> distribution
+with <code>H_5</code> changes because <code>w[0..lambda) = k</code>, so <code>u[0..lambda) = d[0..lambda)
+XOR k</code>. Consequently, games <code>G_9</code>–<code>G_11</code> admit two readings, and both leave a
+broken step:</p>
+<ul>
+<li><strong>Reading (a) (<code>d</code> sampled independently of <code>u</code>):</strong> <code>G_8</code> and <code>G_9</code> are not
+  indistinguishable. Given <code>k</code>, a distinguisher <code>D</code> (Proposition <code>prop:g9</code> of
+  <a href="https://github.com/anthropics/crypto-notes">crypto-notes</a> and
+  <a href="https://github.com/cloudflareresearch/vole-mole/pull/56">vole-mole PR #56</a>)
+  reconstructs the public gate labels <code>L'_e</code> from a signature, queries <code>H_5</code> at
+  both <code>L'_e</code> and <code>L'_e XOR d[0..lambda) XOR k</code>, forms the 10-mask vectors
+  <code>z_m[e] = c_mult[m, e] XOR H_5(iv, e, L'_e)[m] XOR H_5(iv, e, L'_e XOR
+  d[0..lambda) XOR k)[m]</code>, and tests whether every <code>z_m</code> (<code>m in [0..10)</code>) lies
+  in the column space <code>col(F)</code> of the CRT matrix <code>F in F_2^{n_mult x lambda}</code>.
+  On real signatures and in <code>G_8</code>, <code>z_m = F * u_bar_m in col(F)</code> for all 10
+  masks (<code>Pr[D = 1] = 1</code>). Under reading (a) in <code>G_9</code>, <code>u[0..lambda)</code> is
+  independent of <code>(d, k)</code>, so <code>Pr[D = 1] &lt;= 2^-lambda + 2^(-10 * (n_mult -
+  lambda)) &lt;= 2^-lambda + 2^-1840</code> (since <code>n_mult - lambda &gt;= 184</code> across all
+  twelve parameter sets; on <code>128f</code>, <code>rank(F) = 127</code>, giving <code>312 - 127 = 185</code>
+  parity checks per mask). Because Theorem 10.42 uses no one-wayness property
+  of the OWF, instantiating it with a leaky OWF directly violates the printed
+  inequality on p. 120 for the constructed reduction adversary <code>A'</code>.</li>
+<li><strong>Reading (b) (<code>d</code> uniform and <code>u := d XOR w</code>):</strong> <code>G_8</code> and <code>G_9</code> coincide,
+  but the programmed <code>H_5</code> points <code>L'_e XOR d[0..lambda) XOR k</code> depend on <code>k</code>.
+  Game <code>G_11</code>'s <code>abort_5</code> check is then not <em>"verifiable from the queries
+  alone"</em> (p. 120), and the statistical bound <code>(8(Q_5 + n_mult) + 1) / 2^lambda</code>
+  (p. 119) fails: an adversary holding <code>k</code> triggers <code>abort_5</code> with probability
+  <code>1</code>.</li>
+<li><strong>QROM counterpart (Theorem 10.53 case 3, p. 138; <a href="https://github.com/cloudflareresearch/vole-mole/pull/57">vole-mole PR #57</a>):</strong>
+  case 3 asserts that after reprogramming, the offset <code>u^j</code> stays within
+  <code>(3/2) * sqrt((Q_5 + n_mult * Q_sig) / 2^(128 + lambda))</code> total variation
+  distance of uniform. The adaptive reprogramming lemma only bounds queries
+  made <em>before</em> reprogramming; afterwards, the same <code>col(F)</code> predicate
+  (substituting candidate <code>u[0..lambda)</code> for <code>d[0..lambda) XOR k</code>) recognizes
+  <code>u^j</code> and allows Grover search in <code>O(n_mult * 2^(lambda/2))</code> quantum queries.
+  Repairing the ROM proof leaves <code>H_5</code> unprogrammed and treats any hidden-label
+  hit as a key recovery; repairing the QROM proof via reversible key-isolation
+  adds a linear factor <code>~2 * (lambda + 2)</code> to <code>Adv^EUFKO</code> (about 4 bits at
+  <code>Q_sig = 1</code>).</li>
+</ul>
+<h3 id="2-ideal-hiding-game-mismatch-i2-lemma-1024-pp-9091-95-lemma-1051-p-134">2. Ideal hiding game mismatch (<code>I2</code> — Lemma 10.24 pp. 90–91, 95; Lemma 10.51 p. 134)</h3>
+<p>In Lemma 10.24's ideal game <code>G_1*</code> (<code>b* = 1</code>, pp. 90–91), the oracle replaces
+only <code>(c_i, u, u_bar_m, c_mult)</code> with uniform values and still computes <code>com</code>
+and <code>decom_I</code> from the real seed <code>r</code>, so distinct AES-CTR blocks under one key
+never collide (<code>Pr[block_0 == block_1] = 0</code>). In the proof's final game <code>G_5</code>,
+revealed node keys and hidden leaf commitments are replaced by independent
+uniform strings, where two 128-bit blocks under one key collide with exact
+probability <code>2^-128</code> — directly affecting FAEST-EM hidden leaf commitments (all
+six EM parameter sets) and <code>lambda = 256</code> revealed node keys. This contradicts
+the claim on p. 95 that <em>"the only difference between the ideal <code>G_1*</code> and the
+last game is the preimage-boundedness abort condition."</em> Returning from <code>G_5</code>
+to <code>G_1*</code> cannot use Corollary 10.10 because sampling with replacement has
+infinite max-divergence from sampling without replacement (<code>D_inf(G_5 || G_1*)
+= +inf</code>), while an additive PRP/PRF switching step adds
+<code>~ Q * tau * ceil(log2 L) * beta^2 * 2^-128</code> (<code>&gt;= 2^-120.6</code> even at <code>Q = 1</code>),
+exceeding <code>2^-lambda</code> for every <code>lambda in {192, 256}</code> set. Redefining <code>G_1*</code>
+with uniform revealed keys and uniform hidden leaf commitments repairs both
+Lemma 10.24 and Lemma 10.51 with the printed bound.</p>
+<h3 id="3-qrom-witness-completion-errors-i3-lemmas-1048-1049-cases-1-2-4-pp-129131">3. QROM witness-completion errors (<code>I3</code> — Lemmas 10.48 &amp; 10.49 cases 1, 2, 4, pp. 129–131)</h3>
+<p>Lemma 10.49 bounds quantum Fiat-Shamir soundness by bounding
+<code>Pr_u[P'(D[x -&gt; u])]</code> for each random oracle query <code>x</code>. Case 1 (p. 131) claims
+<code>Pr_u[P'(D[x -&gt; u])] &lt;= 0</code> for <code>H_4</code> (<code>H_hat_{-3}</code>), Case 2 omits witness
+completion for <code>H_0</code> (<code>H_hat_{-2}</code>), and Case 4 omits longer-witness completion
+for <code>H_2^0</code>. In fact, valid leaf openings depend on both <code>iv = H_4(iv_pre || mu)</code>
+and <code>uhash = H_0(iv)</code>:</p>
+<ul>
+<li>For <code>H_4</code> (Case 1), a database <code>D</code> holding <code>H_2^0(pk || msg) = mu</code>,
+  <code>H_0(iv*)</code>, an <code>H_1</code>-tree of leaf commitments valid under <code>iv*</code>, and a bad
+  <code>H_2^1</code> challenge for that tree is completed to a witness whenever <code>u = iv*</code>.
+  Packing one such tree per <code>iv*</code> gives completion probability at least
+  <code>floor(k / (tau + 3)) * 2^-128 &gt; 0</code>, contradicting <code>&lt;= 0</code>. Simply adding the
+  missing term to Lemma 10.49 contributes <code>~10 * Q^3 / (tau * 2^128)</code>, which
+  reaches <code>1</code> around <code>Q = 2^42.7</code>–<code>2^43.2</code> across all twelve parameter sets.</li>
+<li>For <code>H_0</code> (Case 2), Figure 5.3 (p. 27) and
+  <code>bavc.c:46-66</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/bavc.c#L46</code>) /
+  <code>universal_hashing.c:503-548</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/universal_hashing.c#L503</code>)
+  compute <code>com = sd * uhash + x_1</code> in <code>F_{2^(3*lambda)}</code>. Any leaf with
+  <code>sd = 0^lambda</code> produces <code>com = x_1</code> independently of <code>uhash = H_0(iv)</code>, so a
+  tree whose opened leaves have <code>sd = 0</code> is valid under <em>every</em> <code>uhash</code> and
+  completes a witness on <code>H_0(iv)</code> with probability <code>1</code>.</li>
+</ul>
+<p>Conditioning on the full tables of <code>(H_0, H_4, H_2^0, H_5)</code> and applying
+Lemma 10.44 only to <code>(H_1, H_2^1, H_2^2, H_2^3)</code> repairs the proof without
+exceeding the printed bound.</p>
+<h3 id="4-qrom-theorem-1053-reprogrammed-point-cases-i4-pp-138139">4. QROM Theorem 10.53 reprogrammed-point cases (<code>I4</code> — pp. 138–139)</h3>
+<p>Theorem 10.53's analysis of forgeries hitting reprogrammed points has two
+errors:</p>
+<ul>
+<li><strong>Case 1 (pp. 138–139):</strong> the event that the forgery message produces the
+  same <code>mu = H_2^0(pk || msg)</code> as a signing query is bounded as a multi-target
+  preimage search by <code>Q_sig * (Q_{2,0} + Q_{2,1} + 3)^2 / 2^(2*lambda)</code>. Because
+  the forger chooses both messages and <code>H_2^0</code> is never reprogrammed, this is a
+  <strong>collision</strong> event. With <code>Q_sig = 1</code> and <code>Q_{2,0} = 2^(2*lambda/3)</code> queries,
+  quantum collision search succeeds with probability <code>Omega(1)</code>, while the
+  printed preimage bound evaluates to <code>~2^(-2*lambda/3)</code> (<code>2^-85.3</code>, <code>2^-128.0</code>,
+  <code>2^-170.7</code> for <code>lambda = 128, 192, 256</code>).</li>
+<li><strong>Omitted <code>H_2^3</code> case (p. 138):</strong> the case list enumerates only <code>H_2^0</code>,
+  <code>H_2^1</code>, <code>H_2^2</code>, and <code>H_5</code>, omitting a fresh <code>H_2^2</code> query that outputs an
+  earlier simulated <code>chall_2</code> (<code>3*lambda + 64</code> bits) and sends <code>FAEST.Verify</code>
+  to a programmed <code>H_2^3</code> point.</li>
+</ul>
+<p>Adding the collision term <code>20 * (Q_{2,0} + Q_sig + 3)^3 / 2^(2*lambda)</code> and the
+<code>H_2^3</code> preimage term <code>20 * Q_sig * (Q_{2,2} + 2)^2 / 2^(3*lambda + 64)</code>
+repairs the proof (changing Corollary 10.54 only by a constant factor).</p>
+<h3 id="5-single-signature-q_sig-1-faest-em-rom-cap-i9-lemma-1019-pp-84-90-theorem-1030-pp-101102">5. Single-signature (<code>Q_sig = 1</code>) FAEST-EM ROM cap (<code>I9</code> — Lemma 10.19 pp. 84, 90; Theorem 10.30 pp. 101–102)</h3>
+<p>Completely independently of <a href="FAEST-2.html">FAEST-2</a>'s <code>Q_sig = 2^64</code> hybrid loss,
+Lemma 10.19 and Theorem 10.30 charge the almost-injectivity advantage
+<code>Adv^Inj[L]</code> of <code>PRG_{2*lambda}</code> once for <em>every</em> commitment attempt <code>Q_C</code>:
+<code>Q_C * max_t Adv^Inj_{B_t}[L]</code>. Under the generic advantage
+<code>t^2 / 2^(2*lambda) + L / 2^lambda</code> (Remark 10.14), this introduces a cubic
+term <code>(t + 1) * t^2 / 2^(2*lambda)</code> that caps the printed classical ROM bound
+(Theorem 10.42 + Theorem 10.30) at roughly <code>2*lambda / 3</code> even when only <strong>one</strong>
+signature (<code>Q_sig = 1</code>) is issued:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;"><code>lambda</code></th>
+<th style="text-align: right;">Printed ROM <code>log2 t</code> (<code>Q_sig = 1</code>)</th>
+<th style="text-align: right;">Shortfall below <code>lambda</code></th>
+<th style="text-align: right;">Repaired (<code>1 * Adv^Inj[L]</code>) <code>log2 t</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>faest_em_128s</code> / <code>faest_em_128f</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;"><strong>84.33</strong> / <strong>84.33</strong></td>
+<td style="text-align: right;">43.67 bits</td>
+<td style="text-align: right;">118.88 / 118.70</td>
+</tr>
+<tr>
+<td><code>faest_em_192s</code> / <code>faest_em_192f</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;"><strong>127.00</strong> / <strong>127.00</strong></td>
+<td style="text-align: right;">65.00 bits</td>
+<td style="text-align: right;">182.46 / 182.23</td>
+</tr>
+<tr>
+<td><code>faest_em_256s</code> / <code>faest_em_256f</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;"><strong>169.67</strong> / <strong>169.67</strong></td>
+<td style="text-align: right;">86.33 bits</td>
+<td style="text-align: right;">246.13 / 245.92</td>
+</tr>
+<tr>
+<td><code>faest_128s</code> / <code>faest_128f</code> (control)</td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">118.43 / 118.13</td>
+<td style="text-align: right;">9.57 / 9.87 bits</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><code>faest_192s</code> / <code>faest_192f</code> (control)</td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">182.53 / 182.25</td>
+<td style="text-align: right;">9.47 / 9.75 bits</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><code>faest_256s</code> / <code>faest_256f</code> (control)</td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">245.62 / 245.29</td>
+<td style="text-align: right;">10.38 / 10.71 bits</td>
+<td style="text-align: right;">—</td>
+</tr>
+</tbody>
+</table></div>
+<p>Treating ambiguous leaves as unopenable in the extractor replaces
+<code>Q_C * Adv^Inj[L]</code> by a single <code>Adv^Inj[L]</code> (as in QROM Lemma 10.50), restoring
+all six FAEST-EM sets to within ~10 bits of <code>lambda</code> at <code>Q_sig = 1</code>.</p>
+<h3 id="6-restricted-key-space-prg-reduction-gap-i10-102-p-73-1024-p-77-theorem-1030-g_1-pp-102103">6. Restricted key-space PRG reduction gap (<code>I10</code> — §10.2 p. 73; §10.2.4 p. 77; Theorem 10.30 <code>G_1</code> pp. 102–103)</h3>
+<p>Theorem 10.30 hops from <code>G_0</code> to <code>G_1</code> via single-sample <code>Adv^PRG_OWF</code>, and
+§10.2 (p. 73) asserts that AES PRF security <em>"implies the PRG security we
+require."</em> Two concrete gaps arise:</p>
+<ul>
+<li><strong>Restricted key space <code>|K| = (3/4) * 2^lambda</code>:</strong> standard PRF/PRP security
+  is defined for a uniform key <code>k &lt;- {0, 1}^lambda</code>, giving the mixture
+  <code>p_unif = (3/4) * p_K + (1/4) * p_{Kbar}</code>. Bounding <code>p_K &lt;= (4/3) * p_unif</code>
+  and substituting <code>Pr[G_1 = 1] &lt;= (|K|/|Y|) * p_K + delta</code> yields
+  <code>p_K &lt;= (4/3) * ((|K|/|Y|) * p_K + delta + eps)</code>. Whenever <code>|Y| = 2^lambda</code>
+  (all <code>lambda in {128, 256}</code> sets and all six FAEST-EM sets), <code>|K|/|Y| = 3/4</code>
+  and <code>(4/3) * (3/4) = 1</code>, cancelling <code>p_K</code> identically and producing a vacuous
+  inequality (<code>0 &lt;= (4/3) * (delta + eps)</code>). Only <code>FAEST-192</code> (<code>|K|/|Y| =
+  (3/4) * 2^-64</code>) avoids this cancellation.</li>
+<li><strong>Two-block PRP collision floor (<code>beta = 2</code>):</strong> for <code>FAEST-192</code> and
+  <code>FAEST-256</code>, <code>y = (AES_k(x), AES_k(x XOR 1))</code> consists of two AES outputs
+  under one key on distinct blocks, so <code>Pr_real[y_0 == y_1] = 0</code> whereas
+  <code>Pr_unif[y_0 == y_1] = 2^-128</code>. A zero-query distinguisher testing <code>y_0 ==
+  y_1</code> therefore achieves <code>Adv^PRG &gt;= 2^-128</code>, flooring Theorem 10.30's
+  <code>EUF-KO</code> bound at <code>&gt;= 2^-128</code> (<code>FAEST-192</code>) and <code>&gt;= 2^-126</code> (<code>FAEST-256</code>),
+  and Theorem 10.42's <code>2 * Adv^EUFKO</code> <code>EUF-CMA</code> bound at <code>&gt;= 2^-127</code>
+  (<code>FAEST-192</code>) and <code>&gt;= 2^-125</code> (<code>FAEST-256</code>). Sampling <code>y</code> conditioned on
+  <code>y_0 != y_1</code> removes this floor.</li>
+</ul>
+<h3 id="7-supporting-literature-context-on-owf-reduced-round-margins-i14-1025-p-77">7. Supporting literature context on OWF reduced-round margins (<code>I14</code> — §10.2.5 p. 77)</h3>
+<p>As literature context (not a break of full-round AES or Rijndael-EM), §10.2.5
+(p. 77) cites 4-round single-pair key recovery on AES and states that for
+EM-AES there are <em>"also not shortcut attacks on variants with less rounds."</em>
+Subsequent single-pair cryptanalysis in the FAEST OWF setting
+(<a href="https://eprint.iacr.org/2025/792">ePrint 2025/792</a> and
+<a href="https://eprint.iacr.org/2026/598">ePrint 2026/598</a>) reaches <code>7/10</code> rounds
+(<code>2^112</code>, leaving a 3-round margin on FAEST-EM-128), <code>8/12</code> rounds (<code>2^176</code>),
+and <code>9/14</code> rounds (<code>2^248</code>) of Rijndael-EM, as well as <code>5/10</code> (<code>2^120</code>), <code>7/12</code>
+(<code>2^184</code>), and <code>8/14</code> (<code>2^248</code>) rounds of AES.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>FAEST/reproduce_faest_13.py</code> pins <code>FAEST-spec.pdf</code> and core
+<code>Reference_Implementation</code> sources (<code>bavc.c</code>, <code>vole.c</code>, <code>universal_hashing.c</code>,
+<code>random_oracle.c</code>, <code>tables/tables_128f.h</code> — verified identical across all 12
+parameter sets), checks every quoted specification page via <code>pdftotext</code>, runs
+all exact algebraic and high-precision bound recomputations, and builds live
+witnesses against <strong>unmodified</strong> <code>Reference_Implementation/faest_128f</code> and
+<code>Reference_Implementation/faest_em_128f</code> in a temporary directory:</p>
+<ul>
+<li><strong>Live <code>I1</code> witness on unmodified Round 3 C signatures:</strong> reconstructing
+  <code>L'_e</code> from public <code>(pk, msg, sig)</code> only (cross-checking C <code>H_5</code> against
+  Python <code>SHAKE128</code>) and testing membership in <code>col(F)</code> using the actual
+  shipped <code>tables/tables_128f.h</code> (<code>312 x 128</code>, exact <code>rank(F) = 127</code>,
+  identical <code>inf^3</code> rows <code>F[1] == F[3] == 2^127</code>):</li>
+<li>Real unmodified signatures + true <code>k</code>: <strong><code>10/10</code> masks in <code>col(F)</code> on <code>5/5</code>
+    signatures</strong> (<code>[10, 10, 10, 10, 10]</code>) and <strong><code>5/5</code></strong> passes on the 2-gate
+    <code>inf^3</code> pair <code>(1, 3)</code> for <strong>both</strong> <code>faest_128f</code> and <code>faest_em_128f</code>.</li>
+<li><code>G_9</code>-style control (replacing <code>d[0..128)</code> with independent uniform
+    <code>d_rand</code>): <strong><code>0/10</code> masks in <code>col(F)</code> on <code>5/5</code> signatures</strong>
+    (<code>[0, 0, 0, 0, 0]</code>) for both <code>faest_128f</code> and <code>faest_em_128f</code>.</li>
+<li>Wrong-key controls: <strong><code>0/10</code> masks on <code>20/20</code> random wrong keys <code>k' != k</code></strong>
+    (both sets); 2-gate <code>(1, 3)</code> test on <code>10,000</code> random wrong keys passes
+    <code>11/10,000</code> (<code>faest_128f</code>) and <code>17/10,000</code> (<code>faest_em_128f</code>, expected
+    <code>9.77</code>), with <code>0/128</code> 1-bit neighbors of <code>k</code> passing on both sets.</li>
+<li><strong>Live <code>I3</code> algebraic witness on unmodified <code>leaf_hash_{128,192,256}</code> and
+  <code>H_0</code>:</strong> a leaf with <code>sd = 0^lambda</code> produces <code>com == x_1</code> across
+  <strong><code>100/100</code></strong> distinct <code>uhash = H_0(iv)</code> values at all three security levels
+  (<code>128</code>, <code>192</code>, <code>256</code>), whereas the <code>sd != 0</code> control differs from <code>x_1</code> on
+  <strong><code>100/100</code></strong> evaluations and yields <code>100/100</code> pairwise distinct commitments.</li>
+<li><strong>Exact <code>I2</code>, <code>I4</code>, <code>I9</code>, and <code>I10</code> checks:</strong> all <code>31/31</code> assertions pass in
+  pure standard-library Python + <code>gcc</code>/<code>pdftotext</code> (<code>&lt; 5</code> seconds).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Proof gap / Design under
+<a href="../classification.html">classification policy</a>: candidate-specific
+invalid proof steps (<code>I1</code>–<code>I4</code>), a concrete single-signature ROM shortfall
+(<code>I9</code>), and a vacuous concrete reduction step (<code>I10</code>), with no cryptanalytic
+break of FAEST or FAEST-EM. As documented in
+<a href="https://github.com/anthropics/crypto-notes">crypto-notes</a> and
+<a href="https://github.com/cloudflareresearch/vole-mole">vole-mole</a>, each proof gap
+can be closed by updating the Section 10 security proofs without changing the
+FAEST wire format or parameters.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_13.py
+</code></pre>
+<p>Requires Python 3 (stdlib only), <code>gcc</code>, OpenSSL development headers
+(<code>-lcrypto</code>), and <code>pdftotext</code>. Builds strictly inside a temporary directory and
+leaves the submitted source tree untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-13
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

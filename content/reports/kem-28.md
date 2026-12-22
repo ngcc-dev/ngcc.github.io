@@ -157,3 +157,35 @@ sh kem-28/reproduce_cbd1_order.sh
 ```
 
 The witness checks the cited lines and Algorithm 6's text, then for each level of the reference and (with AVX2) optimized trees measures the bit map, runs the control rebuild against `kem_enc`, and decapsulates the Algorithm 6 ciphertexts. It takes about 7 seconds.
+
+## kem-28-7: Optimized `OAEP-NTRU-2592` `poly_basemul_asm` branches on secret polynomial ranges via `ACCUM_OUT_OF_CENTER`
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Optimized_Implementation/OAEP-NTRU-2592 (asm/basemul_full.s poly_basemul_asm, called in kem_keygen, kem_enc, and kem_dec); Optimized OAEP-NTRU-{648,1296}, Reference_Implementation, and Additional_Implementation are not affected
+Discovery: Moderate
+Exploitation: Across 108 unrolled 24-coefficient blocks, poly_basemul_asm branches via vptest/jne to a +51-instruction slow path whenever any operand coefficient exceeds 14,256 in magnitude (Valgrind Memcheck flags 108/216 errors at the 4 jne sites vs 0 on 648/1296/Reference controls). In kem_dec, chosen ciphertexts cannot create a general secret-key predicate because ACCUM_OUT_OF_CENTER ORs both operands (99.9987% of honest keys take 216/216 slow blocks even at ct=0; a 1-block flip on a ~1.29e-5 rare key is unmeasurable in full kem_dec RDTSC, t_trim=-0.20). However, in kem_keygen, uncentered c2 outputs from poly_baseinv_finalize_asm trigger the slow path on 19.98% of blocks (9–34/108) on every honest key generation (+352 ticks / +6.9%, t=+9.77 in isolated poly_basemul_asm RDTSC); keygen is one-shot, no key recovery is shown, and deleting the fast path removes the leak with identical KATs and a slight speedup
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; active kem_keygen 19.98% trigger discovery (baseinv_full.s c2), chosen-ciphertext impossibility check, Callgrind/RDTSC measurements and branchless patched control by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #374](https://github.com/ngcc-dev/ngcc-harness/issues/374)
+
+In `kem-28-spec.pdf` (48 physical pages), §1 (pp. 2–3), §6.1 (p. 30), and §6.3 (pp. 32–33) argue that OAEP† is easier to protect against side-channel attacks than the Fujisaki–Okamoto transform, while §5.2 Table 4 (pp. 28–29) makes no explicit constant-time claim for the AVX2 assembly. Across all nine submitted trees (`{Reference,Additional,Optimized}_Implementation/OAEP-NTRU-{648,1296,2592}`), only `Optimized_Implementation/OAEP-NTRU-2592/asm/basemul_full.s` contains a data-dependent branch in polynomial base multiplication; Optimized `648` and `1296`, `Reference_Implementation`, and `Additional_Implementation` have none.
+
+In `Optimized_Implementation/OAEP-NTRU-2592/asm/basemul_full.s` (compiled cleanly with `-DOAEP2592_ASM_NTT`), `BASEMUL8_BLOCK` is unrolled four times across a 27-iteration loop (`108` blocks of `24` coefficients). Each block tests all 48 loaded operand coefficients against `±14,256` via `ACCUM_OUT_OF_CENTER` (`:32–37`), executes `vptest %ymm10, %ymm10; jnz .Lbasemul_slow_\@` (`:111–119`), and diverts from a `101`-instruction fast path to a `152`-instruction slow path using `CENTER32_WIDE` (`:27–30`), adding exactly `+51` instructions per slow block (`Ir = 19,088 + 51 · n_slow` verified under Callgrind). `KEM_AlgorithmInstance.c` invokes `poly_basemul` at four sites:
+
+- **`kem_keygen` (`KEM_AlgorithmInstance.c:112`, active honest trigger).** In `asm/baseinv_full.s`, `poly_baseinv_finalize_asm` computes `c2` into `%ymm6` (`:252`), applies `CENTER32` to `c0` (`%ymm5`, `:257`) and `c1` (`%ymm8`, `:262`), and stores `%ymm6` without centering (`:264`). Consequently `2.748%` of `finv` `c2` coefficients exceed `14,256`. Across a 1,000-keygen audit, this activated the slow path on `21,576/108,000` blocks (`19.98%`, range `9–34/108`, mean `21.58/108`, every honest keygen affected), producing a `+352`-tick (`+6.9%`, `t = +9.77`) timing gap in isolated `poly_basemul_asm` RDTSC on real `(g, finv)` pairs (`10` vs `34` slow blocks).
+- **`kem_dec` (`KEM_AlgorithmInstance.c:226, 236`).** Secret polynomials `p_f` and `p_hinv` unpack unsigned in `[0, 28,512]` (`50.03% > 14,256`). Because `ACCUM_OUT_OF_CENTER` ORs both operands, a chosen ciphertext cannot suppress an out-of-center secret-key block: across 1,000 real keys, `216,000/216,000` blocks took the slow path even at `ct = 0` and on crafted sparse or non-canonical ciphertexts. Only `~1.29 × 10^-5` of keys have an all-centered secret block where a chosen ciphertext can flip one block, which was unmeasurable in full `kem_dec` RDTSC (`t_trim = -0.20` over `N = 10,000`).
+- **`kem_enc` (`KEM_AlgorithmInstance.c:179`).** Secret `p_s` is always centered in `[-14,256, 14,256]` (`0/108,000` slow blocks from `p_s`; `100%` slow from honest public keys `p_h`).
+
+Under Valgrind Memcheck (`-O2 -mavx2 -mno-avx512f -DOAEP2592_ASM_NTT`), unmodified `OAEP-NTRU-2592` reports `0` errors untainted, `108` errors at the four `jne` PCs on `kem_dec` (honest `ct`) and `keygen_basemul`, and `216` errors on `kem_dec(ct = 0)`, versus `0` errors across all modes on Optimized `1296`, Optimized `648`, Reference `2592`, and a branchless-patched Optimized `2592`. Deleting `ACCUM_OUT_OF_CENTER`, the `vptest`/`jnz` check, and the fast path makes `poly_basemul_asm` run at a constant `21,680 Ir` (saving `2,916 Ir/call` vs the unpatched `24,596 Ir` slow path), yields byte-identical KATs, and eliminates the leak. Because keygen is one-shot and no key recovery is shown, this is rated Low.
+
+Fix: Remove `ACCUM_OUT_OF_CENTER`, the `vptest`/`jnz` branch, and the fast path from `Optimized_Implementation/OAEP-NTRU-2592/asm/basemul_full.s` so `.Lbasemul_slow` executes unconditionally (preserving all KATs with zero Valgrind taint errors and a slight speedup on the common slow path).
+
+### Reproducing
+
+```sh
+sh kem-28/reproduce_2592_basemul_branch.sh
+```
+
+The witness audits all nine submitted trees, disassembles `poly_basemul_asm` via `objdump -d` (`4` `vptest`+`jne` branches in unmodified `2592` vs `0` in branchless-patched `2592` and Optimized `1296`), runs 100 honest `kem_keygen`/`kem_enc`/`kem_dec` (+ `ct = 0`) trials via `-Wl,--wrap=poly_basemul_asm` (`2,150/10,800 = 19.91%` out-of-center `kem_keygen` blocks, range `13–30/108`, all `2,358` offending coefficients in `finv` `c2`, `0` from `p_s` in `kem_enc`, `21,600/21,600` in `kem_dec`, byte-identical KAT digest `c89f4c287d93368e` against patched `2592`), and when `valgrind` is present confirms `0` untainted, `216` `kem_dec(ct=0)`, and `108` `keygen_basemul` errors at the exact four `jne` addresses versus `0` on patched `2592` and `1296` controls. About 3 seconds.

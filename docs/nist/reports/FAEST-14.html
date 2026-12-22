@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-14</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-14</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td><code>FAEST-spec.pdf</code> (Section 2.2, Figure 7.12, Section 8.1/Figure 8.2, Appendix B.3/B.8) for all twelve On-Ramp Round 3 FAEST and FAEST-EM parameter sets (<code>faest_128f</code> executed; submitted C/C++ packages ship precomputed <code>tables/tables_*.h</code> and <code>Reference_Implementation/table_generator/vole_mult_tables.py</code> and are internally consistent)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability failures (0/8 bidirectional cross-verification under an Appendix B.6-valid alternate CRT table; 0/8 verifier acceptance and 0/200 <code>bavc_open</code> acceptance under §2.2 contiguous BAVC leaf order), 8/8 QuickSilver zero-constraint invariant failures (<code>639/640</code> encryption constraints with non-zero top coefficient) under literal Fig. 7.12 <code>DegLift</code> prose, and 0/8 deterministic KAT byte matches under §8.1 <code>H_3(x || k || mu || rho)</code> encoding; signing the same <code>(pk, msg, rho)</code> under two distinct Appendix B.6-valid CRT tables opens the same BAVC tree under two distinct challenges (17/17 differing repetitions); no forgery or key recovery against the internally consistent submitted packages</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Anthropic crypto-notes (000006-faest, AMBIGUITIES.md); independent verification, Appendix B.6 basis check, and clean-checkout interoperability witnesses by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-14</code><br><small>source: <code>nist/FAEST/reproduce_faest_14.py</code> · SHA-256 <code class="digest">5f43b324<wbr>f046b3a7<wbr>cf4a1e9d<wbr>4a56d17a<wbr>2a8e42f8<wbr>fd924206<wbr>6302c165<wbr>8d98c546</code></small><br><small>pinned FAEST-spec.pdf pdftotext anchors and 12-dir Reference / 24-dir AVX2+AArch64 source checks, complete 15,360-pair Appendix B.6 bilinearity check on shipped and gate-swapped tables_128f.h, and clean-checkout faest_128f runtime interoperability witnesses across all four literal-spec variants with unmodified controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-14-low-specification-underspecification-and-prose-vs-pseudocode-mismatches-break-literal-spec-interoperability-and-kat-reproducibility">FAEST-14 — Low: Specification underspecification and prose-vs-pseudocode mismatches break literal-spec interoperability and KAT reproducibility</h1>
+<h2 id="inconsistencies">Inconsistencies</h2>
+<p>An independent from-specification implementation study in Anthropic
+<a href="https://github.com/anthropics/crypto-notes">crypto-notes</a> (<code>000006-faest</code>,
+<code>AMBIGUITIES.md</code>) identified points where <code>FAEST-spec.pdf</code> contradicts itself
+or leaves normative choices underdetermined. Four verified specification-level
+issues directly break literal-specification interoperability, QuickSilver
+constraint invariants, or deterministic KAT reproducibility against the
+submitted C/C++ implementations:</p>
+<ol>
+<li><strong>Fig. 7.12 <code>ZK.AddRoundKeyBytes</code> <code>DegLift</code> prose vs. <code>Add</code> pseudocode (p. 54 vs. Fig. 7.3 p. 48 &amp; Fig. 7.1 p. 45).</strong>
+   The prose describing <code>ZK.AddRoundKeyBytes</code> (p. 54) states that it <em>"lifts
+   this degree-1 VOLE commitment to a byte to a degree-7 commitment and adds it
+   to the state byte."</em> However, the only lifting operation defined in Section
+   7 is <code>DegLift</code> (Fig. 7.3, p. 48), whose signer routine explicitly assumes a
+   zero commitment (<code>where z = 0</code>) and <strong>zeroes the top coefficient</strong>:
+   <code>Signer.DegLift(&lt;z&gt;^d_e; f) := (0, ..., 0, z_0, ..., z_{d-1}, 0)</code>. By
+   contrast, Fig. 7.12 line 3 invokes <code>Add</code> (Fig. 7.1, p. 45:
+   <code>rho_z(X) &lt;- X^{d-d_1} rho_x(X) + X^{d-d_2} rho_y(X)</code>), which <strong>preserves</strong>
+   the round-key byte's top coefficient <code>k_1 X^7</code>. The submitted C reference
+   code
+   (<code>faest_aes_128.c:474-485</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_aes_128.c#L474</code>))
+   follows Fig. 7.12 line 3 (<code>Add</code>), adding <code>k_deg[1]</code> to <code>in_deg[7]</code> and
+   <code>k_deg[0]</code> to <code>in_deg[6]</code>. Applying literal <code>Signer.DegLift</code> to the
+   non-zero round-key byte violates Fig. 7.3's <code>z = 0</code> precondition, breaks the
+   QuickSilver commitment relation <code>rho_o(Delta) == gamma_o</code> by <code>k_1 Delta^7</code>,
+   and leaves a non-zero top coefficient <code>tmp[7] = k_1 != 0</code> on the resulting
+   encryption constraint <code>z = b - o</code> (<code>FAEST-spec.pdf</code> Fig. 7.18 p. 61),
+   causing any spec-faithful prover that enforces <code>z = 0</code> to abort.</li>
+<li><strong>Appendix B.3 / B.8 CRT table non-uniqueness (pp. 145–149; §6.2 p. 37).</strong>
+   Appendix B (p. 145) states that its derivation rules allow <em>"regenerating or
+   auditing the tables from scratch using only the parameters
+   <code>(lambda, tau, w_grind)</code>"</em>, and Remark B.1 (p. 149) states that <em>"One aspect
+   that cannot change is the ordering of the AND gates"</em>, fixing <em>"within a
+   place, the gate order of the recursive construction."</em> Yet Appendix B.3
+   (pp. 146–147) leaves multiple gate-order and basis choices unspecified:
+   - the degree-<code>m</code> irreducible <code>Q(x) in F_4[x]</code> for the <code>F_4</code>-tower
+     construction (<code>m in {3, 4}</code> for degrees 6 and 8),
+   - the <code>F_2</code>-basis isomorphism <code>F_2[y]/q(y) -&gt; F_4[x]/Q(x)</code> (choice of root
+     <code>rho</code> among <code>d</code> Galois conjugates),
+   - the choice of <em>"one degree-2 place of the projective line"</em> <code>Q_2</code> at
+     <code>m = 4</code> (degree 8),
+   - the order of evaluation points and the 3-gate order within each
+     <code>F_4</code>-multiplication,
+   - dynamic-programming tie-breakers among equal-cost formulas in <code>full_cost</code>
+     and <code>short_cost</code> (affecting degrees 6 and 8, and degree 7 for <code>256f</code> /
+     <code>EM-256f</code>), and
+   - integer-vs-tuple lexicographic ordering of irreducible coefficient vectors.</li>
+</ol>
+<p>In the submission, these choices are fixed only by the code of
+   <code>vole_mult_tables.py:470-675</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/table_generator/vole_mult_tables.py#L470</code>)
+   and the shipped <code>tables/tables_*.h</code> headers. Notably, §6.2 (p. 37),
+   Appendix B (p. 145), and Remark B.1 (p. 149) do point implementers to the
+   shipped <code>tables</code> folder and <code>vole_mult_tables.py</code> as an offline verification
+   reference; nevertheless, the specification text alone (including Appendix
+   B.6's complete bilinearity verification) admits many distinct valid tables
+   that do not interoperate. Moreover, as noted in <code>AMBIGUITIES.md</code>, if a
+   signer key with repeated or deterministic <code>rho</code> ever signs the same
+   <code>(pk, msg)</code> under two different Appendix B.6-valid tables, both signatures
+   expand the exact same BAVC tree <code>(r, iv)</code> (identical <code>iv_pre</code> and
+   <code>c_1..c_{tau-1}</code>) but produce different <code>c_mult</code>, <code>chall_3</code>, and <code>decom_I</code>,
+   opening one committed tree under two distinct challenges.
+3. <strong>Fig. 8.2 <code>H_3(sk || mu || rho)</code> vs. §8.1 <code>sk</code> encoding (pp. 64–65).</strong>
+   Figure 8.1 (p. 64) defines <code>sk := k</code>, whereas the immediately accompanying
+   §8.1 prose <em>"Representation of keys"</em> (p. 64) encodes the secret key as
+   <code>sk = (x || k)</code>. Figure 8.2 line 2 (p. 65) then writes
+   <code>(r, iv_pre) := H_3(sk || mu || rho)</code> without specifying whether <code>sk</code> is <code>k</code>
+   or <code>x || k</code>. Both <code>Reference_Implementation</code>
+   (<code>faest_impl.c:172-188</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L172</code>),
+   identical across all 12 sets) and <code>Additional_Implementations/{avx2,aarch64}</code>
+   (<code>faest.inc:56-65</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest.inc#L56</code>),
+   identical across all 12 sets) hash <code>k</code> only (<code>owf_key</code> / <code>sk.sk</code>). Hashing
+   <code>x || k</code> breaks deterministic KAT reproducibility (<code>0/8</code> byte matches) even
+   though emitted signatures still verify (<code>FAEST.Verify</code> never calls <code>H_3</code>).
+4. <strong>Overview §2.2 (p. 7) vs. normative Fig. 5.2 (p. 27) BAVC leaf order.</strong>
+   Section 2.2 (p. 7) describes partitioning the <code>L</code> BAVC tree leaves <em>"into
+   <code>tau</code> consecutive blocks of size <code>N</code>, so that the <code>j</code>-th entry of the <code>i</code>-th
+   committed vector is the leaf at index <code>i * N + j</code>."</em> By contrast, normative
+   Figure 5.2 (<code>BAVC.PosInTree</code>, p. 27) and
+   <code>bavc.c:97-105</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/bavc.c#L97</code>)
+   interleave leaves across the <code>tau</code> repetitions
+   (<code>L - 1 + tau * j + i</code> for <code>j &lt; 2^(k-1)</code>). Normative Fig. 5.2 itself is
+   unambiguous, and the overview contradiction is not merely cosmetic: placing
+   each repetition in a contiguous <code>2^{d_i}</code> leaf block eliminates all
+   cross-repetition path overlap in the GGM tree, forcing the opening size to
+   equal <code>|S| = sum d_i = lambda - w_grind</code> identically on every challenge —
+   strictly above <code>T_open</code> across all twelve parameter sets (<code>120 &gt; 108</code> on
+   <code>faest_128f</code>).</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>FAEST/reproduce_faest_14.py</code> pins <code>FAEST-spec.pdf</code>, <code>Reference_Implementation</code>
+(<code>faest_aes_128.c</code>, <code>tables/tables_128f.h</code>, <code>faest_impl.c</code>, <code>bavc.c</code> —
+identical across all 12 sets), <code>table_generator/vole_mult_tables.py</code>, and
+<code>Additional_Implementations/{avx2,aarch64}/*/faest.inc</code>, verifies every quoted
+specification passage via <code>pdftotext</code>, runs complete Appendix B.6 verification,
+and compiles unmodified <code>faest_128f</code> alongside four single-file temporary
+variants in <code>tempfile.TemporaryDirectory()</code>:</p>
+<ul>
+<li><strong>Unmodified control (<code>faest_128f</code>):</strong> <code>8/8</code> deterministic (<code>rho = 0^128</code>)
+  signatures verify under <code>faest_128f_verify</code> and <code>crypto_sign_open</code>, with
+  <code>0/640</code> encryption constraints having non-zero <code>tmp[7]</code> and <code>134/200</code> random
+  challenges passing <code>bavc_open</code>.</li>
+<li><strong>Item 1 (<code>DegLift</code> prose edit to <code>faest_aes_128.c</code>):</strong> zeroing <code>k_deg[1]</code>
+  in <code>out_deg[7]</code> per Fig. 7.3 <code>Signer.DegLift</code> produces non-zero <code>tmp[7]</code> on
+  <strong><code>639/640</code></strong> encryption constraint bytes across <strong><code>8/8</code></strong> signatures (vs.
+  <code>0/640</code> unmodified), causing <code>8/8</code> signing aborts in any spec-faithful prover
+  that enforces Fig. 7.3's <code>z = 0</code> precondition or Fig. 7.18's <code>z_7 = 0</code>
+  postcondition. (Because <code>faest_aes_128.c</code> omits a <code>tmp[7] == 0</code> check and
+  <code>zk_hash_128_7_update</code> hashes only degrees <code>0..6</code>, an unchecked C build
+  silently masks the violated <code>tmp[7]</code> and still passes <code>8/8</code> under
+  <code>faest_128f_verify</code>.)</li>
+<li><strong>Item 2 (Appendix B.6-valid alternate CRT table on <code>faest_128f</code>):</strong>
+  swapping gates <code>288</code> and <code>289</code> inside the degree-8 <code>F_4</code>-tower place
+  (<code>[288..312)</code>) of <code>tables/tables_128f.h</code>:</li>
+<li>Complete Appendix B.6 verification: both shipped and gate-swapped tables
+    pass <code>M_tree == prod(M_i)</code>, <code>W_crt</code> (<code>120/120</code> columns), and <strong>all
+    <code>128 * 120 = 15,360</code> basis pairs <code>(x^i, e_j)</code> (<code>15,360 / 15,360</code> = 100%)</strong>,
+    while a 1-bit-corrupted control fails (<code>15,300 / 15,360</code>).</li>
+<li>Interoperability: the alternate-table <code>faest_128f</code> build self-verifies
+    <strong><code>8/8</code></strong>, yet cross-verification fails <strong><code>0/8</code></strong> in <strong>both directions</strong>
+    (alternate signatures under unmodified <code>faest_128f_verify</code>/<code>crypto_sign_open</code>:
+    <code>0/8</code>; unmodified signatures under alternate verifier: <code>0/8</code>).</li>
+<li>Repeated-<code>rho</code> witness (<code>rho = 0^128</code> on <code>(pk_0, msg_0)</code>): the two
+    valid-under-respective-tables signatures share byte-identical <code>iv_pre</code> and
+    all <code>1,920</code> bytes of <code>c_1..c_{16}</code> (identical BAVC tree <code>(r, iv)</code>), while
+    emitting distinct <code>c_mult</code>, <code>chall_3</code>, and <code>decom_I</code> whose opened challenge
+    indices differ in <strong><code>17/17</code></strong> repetitions.</li>
+<li><strong>Item 3 (<code>H_3(x || k || mu || rho)</code> edit to <code>faest_impl.c</code>):</strong> <strong><code>0/8</code></strong>
+  deterministic signatures match unmodified <code>faest_128f</code> byte for byte
+  (<code>8/8</code> <code>iv_pre</code> match independent Python <code>H_3(x || k || mu || 0^128)[16:32]</code>,
+  vs. <code>8/8</code> matching <code>H_3(k || mu || 0^128)[16:32]</code> unmodified), while <strong><code>8/8</code></strong>
+  still verify under unmodified <code>faest_128f_verify</code> and <code>crypto_sign_open</code>.</li>
+<li><strong>Item 4 (contiguous <code>pos_in_tree</code> edit to <code>bavc.c</code>):</strong> a verifier using
+  §2.2's contiguous leaf indexing rejects <strong><code>8/8</code></strong> unmodified <code>faest_128f</code>
+  signatures (<code>0/8</code> accepted under both <code>faest_128f_verify</code> and
+  <code>crypto_sign_open</code>), and <code>bavc_open</code> succeeds on <strong><code>0/200</code></strong> random
+  challenges (vs. <code>134/200</code> unmodified) because contiguous power-of-2 leaf
+  blocks force <code>|S| = 120 &gt; T_open = 108</code> identically (<code>nDelta &gt; T_open</code> holds
+  across all <code>12/12</code> parameter sets).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design under
+<a href="../classification.html">classification policy</a>, matching prior
+specification-versus-code interoperability findings such as
+<a href="SDitH-5.html">SDitH-5</a> and <a href="QR-UOV-8.html">QR-UOV-8</a>. No
+forgery or key-recovery attack is claimed against the submitted C and C++
+packages, which ship precomputed <code>tables/tables_*.h</code> and
+<code>vole_mult_tables.py</code> and are internally consistent across all twelve parameter
+sets. Runtime witnesses were executed on <code>faest_128f</code>; the inspected source
+templates (<code>faest_aes_128.c</code>, <code>faest_impl.c</code>, <code>bavc.c</code>, <code>faest.inc</code>) are
+byte-identical across all twelve parameter sets.</p>
+<h2 id="remediation">Remediation</h2>
+<ul>
+<li>In Section 7.6 (p. 54), replace the <code>ZK.AddRoundKeyBytes</code> <em>"lifts this
+  degree-1 VOLE commitment ... to a degree-7 commitment"</em> prose with an
+  explicit reference to Fig. 7.1 <code>Add</code> (preserving the top coefficient <code>k_1 X^7</code>
+  rather than calling <code>DegLift</code>).</li>
+<li>In Appendix B.3 and Remark B.1 (pp. 146–149), either normatively pin every
+  <code>F_4</code>-tower polynomial <code>Q(x)</code>, quadratic place <code>Q_2</code>, isomorphism root <code>rho</code>,
+  gate order, DP tie-breaker, and lexicographic convention, or designate the
+  shipped table constants (or their cryptographic hashes) as the normative wire
+  definition rather than claiming <code>(lambda, tau, w_grind)</code> alone fixes them.</li>
+<li>In Section 8.2 / Figure 8.2 (p. 65), write <code>H_3(k || mu || rho)</code> explicitly
+  (distinguishing the <code>lambda</code>-bit key <code>k</code> from the encoded <code>(x || k)</code> secret
+  key byte string of §8.1).</li>
+<li>In Section 2.2 (p. 7), update the overview's contiguous <code>i * N + j</code> leaf
+  indexing description to match normative Fig. 5.2's interleaved layout (which
+  is required for <code>|S| &lt;= T_open</code>).</li>
+</ul>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_14.py
+</code></pre>
+<p>Requires Python 3 (stdlib only), <code>gcc</code>, OpenSSL development headers
+(<code>-lcrypto</code>), and <code>pdftotext</code>. Builds strictly inside a temporary directory and
+leaves the submitted source tree untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-14
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

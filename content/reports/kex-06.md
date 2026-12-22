@@ -101,3 +101,29 @@ python3 kex-06/reproduce_reconciliation_bound.py
 ```
 
 The script checks the submitted dimensions and prints the unavoidable lower bound on the proof's additive term.
+
+## kex-06-4: `poly_uniform()` unpacks contiguous 13-bit chunks instead of Section 8.5's 16-bit little-endian masked words
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All ten submitted MAMBA-NIKE trees ({Reference,Optimized}_Implementation/MAMBA-NIKE-{128,192,256,384,512})
+Discovery: Trivial
+Exploitation: Pure deterministic interoperability defect with zero statistical bias or security loss (q = 8192 = 2^13 makes both unpackings exactly uniform); poly_uniform() consumes 13*N/8 SHAKE-128 bytes instead of 2*N bytes, matching a[0] while diverging on ~1,023/1,024 or ~2,047/2,048 coefficients and producing 0/200 (0%) bidirectional KEX shared-secret agreement against a Section 8.5-compliant peer (vs 200/200 self-agreement)
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (first noted qualitatively in kex-06/pseudocode.md; Ref/Opt equivalence check, independent SHAKE-128 verification and 200-session bidirectional KEX test across all 10 trees); independently reported with runtime verification by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-22
+Original source: [GitHub issue #371](https://github.com/ngcc-dev/ngcc-harness/issues/371)
+
+Section 8.5 of `kex-06-spec.pdf` (34 pp., physical = printed; p. 22) specifies that SHAKE-128 expands the 32-byte public seed `ρ` into `a ∈ R_q` by reading *"16-bit little-endian words and masked modulo q"*, using the same rule for the public dithers, and Section 8.11 (p. 24) mandates deterministic Reference/KAT matching. Every submitted parameter set uses `PARAM_Q = 8192 = 2^13`, with `N = 1024` for MAMBA-NIKE-128/-192/-256 and `N = 2048` for MAMBA-NIKE-384/-512. Across all ten submitted trees, however, `poly_uniform()` takes its `#if PARAM_Q == 8192` branch (`poly.c:48–75` in the five byte-identical Reference trees; `poly.c:51–78` in the five byte-identical Optimized trees) and unpacks contiguous 13-bit LSB-first chunks (`acc & 0x1FFF; acc >>= 13; bits_in_acc -= 13`). It therefore consumes `13·N/8` SHAKE-128 bytes — 1,664 bytes (10 rate-168 blocks) for `N = 1024` and 3,328 bytes (20 blocks) for `N = 2048` — rather than Section 8.5's `2·N` bytes: 2,048 bytes (13 blocks) and 4,096 bytes (25 blocks). As a clean control in the same trees, `poly_dither()` (`nike.c:108–132`) reads 16-bit little-endian words (`pos += 2`), matching Section 8.5 (13 and 25 blocks). This deviation was first noted qualitatively in `kex-06/pseudocode.md`.
+
+Because `q = 2^13` divides `2^16` and every 13-bit slice of an unbiased SHAKE-128 stream is uniform on `{0, …, 8191}`, both unpackings yield the exact uniform distribution over `R_q` with zero statistical bias or security loss. The defect is purely deterministic interoperability: coefficient `a[0]` always matches (both read the low 13 bits of the first two bytes), while `a[1..N-1]` diverge with probability `8191/8192` per coefficient. Across all ten trees (20 deterministic trials per tree, 200 sessions total), Reference and Optimized transcripts agree byte-for-byte on all five parameter sets; unmodified `poly_uniform()` has 0 coefficient differences against independent Python `hashlib.shake_128` 13-bit unpacking and squeezes 10/20 SHAKE-128 blocks, while `poly_dither()` has 0 differences against independent 16-bit little-endian masked words (13/25 blocks). Against Section 8.5's 16-bit little-endian masked words, `a[0]` matches 20/20 per tree (200/200 total), while coefficients diverge on a mean of `1022.95/1024` (`20,459/20,480` per tree) for MAMBA-NIKE-128/-192/-256 and `2046.80/2048` (`40,936/40,960` per tree) for MAMBA-NIKE-384/-512. In end-to-end KEX via `KEX_AlgorithmInstance.c`, `impl <-> impl`, `indep_13bit + §8.5_dither <-> impl`, and `§8.5 <-> §8.5` all agree 200/200 (100%), whereas pairing an unmodified peer with a Section 8.5 peer yields **0/200 (0%)** shared-secret agreement in both directions (`§8.5(A) <-> impl(B)` and `impl(A) <-> §8.5(B)`).
+
+Fix: Either replace `poly.c:48–75` (Reference) and `:51–78` (Optimized) with 16-bit little-endian masked reads matching Section 8.5 (and regenerate the KATs), or update Section 8.5 to document contiguous 13-bit LSB-first unpacking.
+
+### Reproducing
+
+```sh
+sh kex-06/reproduce_poly_uniform_13bit.sh
+```
+
+The script checks `poly.c`, `nike.c` and `params.h` across all ten trees, builds all five Reference and five Optimized trees directly from `kex-06/Implementations/` into a temporary directory, compares `poly_uniform()` and `poly_dither()` against independent Python `hashlib.shake_128` (both 13-bit contiguous and Section 8.5 16-bit little-endian), checks Reference/Optimized transcript equivalence, and runs 200 bidirectional KEX sessions (20 per tree) verifying all controls (`200/200`) and both cross-interoperability directions (`0/200`). It takes about 4 seconds.

@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-15</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-15</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Section 4.3 prose recommendation on custom presignature masking (physical p.67 / printed p.63) across all 18 On-Ramp Round 3 parameter sets (Categories 1, 3, and 5; correlated-tree and one-tree). Algorithm 44 (physical p.68 / printed p.64) and all 36 shipped C directories (sign_pre.c:199-222) mask presig_id by default and are not vulnerable.</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Offline birthday forgery complexity 50 to 112 bits below 2^lambda AES calls (58 to 122 bits below 2^lambda hash calls) from a single honest FinalizeSign query with zero presignature reuse against any custom implementation following Section 4.3's mseed-only masking advice; verified by live reduced-challenge-space (256-state) CT and OT forgery witnesses passing unmodified Verify_default and Verify_memopt, alongside unmodified full-scale CT and OT controls confirming shipped code masks presig_id</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Anthropic crypto-notes (000008-threshold-mpc-in-the-head); extension across Categories 3 and 5, 36-directory sign_pre.c audit, and live reduced-challenge birthday-forgery witness by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-15</code><br><small>source: <code>nist/MQOM/reproduce_mqom_15.py</code> · SHA-256 <code class="digest">8543ab1d<wbr>78c589d7<wbr>a3c9bd5d<wbr>028ee76a<wbr>ba84ee83<wbr>5b04a056<wbr>703e9fb9<wbr>e6887b2a</code></small><br><small>pinned MQOM-spec.pdf §4.3/Algorithm 44 pdftotext check, 36-directory sign_pre.c and 18-header pin, exact 18-set birthday complexity (Ryser+CRT exact Level-1 OT shares plus BAVC DP and 2M-trial Monte Carlo across all 9 OT sets), unmodified CT/OT masked-presig_id controls, and live 256-state reduced-challenge CT and OT forgery witnesses passing unmodified Verify_default and Verify_memopt</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-15-medium-section-43s-mseed-only-presignature-masking-remark-permits-offline-birthday-forgery-50112-bits-below-target-in-aes-calls">MQOM-15 — Medium: Section 4.3's mseed-only presignature masking remark permits offline birthday forgery 50–112 bits below target in AES calls</h1>
+<h2 id="defect">Defect</h2>
+<p>MQOM v3 specification §4.3 (<em>"Precomputation"</em>, physical p.67 / printed p.63)
+explains how pre-signatures <code>(presig_id, salt, alpha_1, ckey)</code> are masked for
+storage in untrusted memory and explicitly states that an implementer may
+replace Algorithm 44's masking mechanism with one that masks only <code>mseed</code>:</p>
+<blockquote>
+<p><em>"In Algorithm 44, we describe one possible masking mechanism, although an
+implementer may securely replace it with another one, since the masking
+procedure does not affect the resulting signature. ... If linkability is not
+a concern, it is sufficient to mask only the master seed <code>mseed</code> contained in
+<code>key</code>, since all the other components of the pre-signature will eventually be
+revealed as part of the final signature."</em></p>
+</blockquote>
+<p>As identified in Anthropic's public analysis
+(<a href="https://github.com/anthropics/crypto-notes">anthropics/crypto-notes</a>,
+<code>000008-threshold-mpc-in-the-head</code>, <code>tex/sec-schemes.tex</code> §4.1 and
+<code>code/proofs/constants.py</code>), that security claim is false. Although
+<code>presig_id = Hash_2(pk, com_1, com_2)</code> is eventually derivable from a finished
+signature, in honest signing it is revealed only <strong>after</strong> the message is fixed.
+Leaving <code>presig_id</code> unmasked in untrusted memory exposes it <strong>before</strong> the
+message to be signed under that pre-signature is chosen, enabling an offline
+birthday forgery from a <strong>single</strong> honest <code>FinalizeSign</code> call (with zero
+pre-signature reuse):</p>
+<ol>
+<li><strong>Offline birthday search:</strong> reading only the <code>2 lambda</code>-bit <code>presig_id</code>
+   from untrusted storage, the attacker evaluates candidate messages <code>M</code>:
+   - <code>msg_hash = Hash_3(M)</code> (<code>1</code> hash call),
+   - <code>sig_id = Hash_4(presig_id, msg_hash)</code> (<code>1</code> hash call),
+   - <code>(i^*, nonce) = SampleChallenge(sig_id)</code> (<code>1</code> <code>XOF_5</code> call, expected
+     <code>2^w / s</code> AES grinding calls, and expected <code>1 / s</code> <code>XOF_6</code> calls, where
+     <code>s = 1</code> in CT and <code>s = p_adm</code> is the admissible-opening share in OT).</li>
+</ol>
+<p>The attacker repeats until finding two distinct messages <code>M_1 != M_2</code> that
+   map to the <strong>identical</strong> hidden-leaf index vector <code>i^*</code> in <code>[N]^tau</code> (their
+   digests <code>sig_id_1 != sig_id_2</code> and grinding counters <code>nonce_1 != nonce_2</code>
+   need not match). Standard cycle-finding or parallel collision search
+   (distinguished points) performs this search with negligible memory.
+2. <strong>Single honest finalization:</strong> the attacker requests <strong>one</strong> honest
+   <code>FinalizeSign(sk, presig, M_1)</code> call on that pre-signature (which consumes
+   and wipes <code>presig</code>), receiving
+   <code>sig_1 = (sig_id_1, salt, nonce_1, opening_{i^*})</code>.
+3. <strong>Forgery on <code>M_2</code>:</strong> the attacker outputs
+   <code>sig_2 = (sig_id_2, salt, nonce_2, opening_{i^*})</code>, replacing only the
+   <code>2 lambda</code>-bit <code>sig_id</code> and 4-byte <code>nonce</code>. In every MQOM verifier
+   (<code>Verify_default</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign.c#L219-L355</code>),
+   <code>Verify_memopt</code>, <code>StreamedVerify</code>, and <code>Reference_Implementation_Python</code>),
+   <code>DeriveChallenge(sig_id_2, nonce_2)</code> validates the grinding check and
+   outputs the exact same <code>i^*</code>; <code>BLC_Eval</code>, <code>RecomputePAlpha</code>, <code>Hash_1</code>, and
+   <code>Hash_2</code> depend solely on <code>(pk, salt, i^*, opening_{i^*})</code> and therefore
+   reconstruct the identical <code>(com_1, com_2, presig_id)</code>; and
+   <code>Hash_4(presig_id, Hash_3(M_2))</code> equals <code>sig_id_2</code>, so verification succeeds
+   on the never-signed message <code>M_2</code>.</p>
+<p><strong>Scope qualification (shipped implementation is safe):</strong> Algorithm 44
+(physical p.68 / printed p.64) masks the full serialized payload
+<code>data = Serialize(presig_id, salt, alpha_1, ckey)</code> with
+<code>mask = XOF(sk || rnd, 3*lambda + |alpha_1| + |ckey|)</code>, and all 36 shipped C
+directories (<code>18 Reference_Implementation</code> and <code>18 Optimized_Implementation</code>,
+<code>sign_pre.c:199-222</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_pre.c#L199-L222</code>))
+implement Algorithm 44 faithfully, masking all <code>MQOM3_PRESIG_DATA_SIZE</code> bytes
+past <code>rnd</code> including <code>presig_id</code>. Shipped MQOM builds are therefore not
+vulnerable; the finding is specific to §4.3's false explicit guidance for
+custom masking.</p>
+<h2 id="exact-complexity-across-all-18-parameter-sets">Exact complexity across all 18 parameter sets</h2>
+<p>Let <code>s</code> be the fraction of index vectors <code>i^*</code> in <code>[N]^tau</code> accepted by
+<code>BLC_IsValidChallenge</code> (<code>s = 1</code> for all nine correlated-tree sets; <code>s = p_adm</code>
+for the nine one-tree sets subject to sibling-path budget <code>T_open</code>). Because
+there are <code>s * N^tau</code> admissible vectors <code>i^*</code>, an offline birthday search
+over messages requires:</p>
+<ul>
+<li>Expected messages: <code>M_exp = sqrt((pi / 2) * N^tau * s)</code></li>
+<li>Expected hash calls (<code>Hash_3</code>, <code>Hash_4</code>, <code>XOF_5</code>, and <code>1 / s</code> <code>XOF_6</code> calls
+  per message): <code>H_exp = M_exp * (3 + 1 / s)</code></li>
+<li>Expected AES grinding calls (<code>2^w / s</code> per message):
+  <code>A_exp = M_exp * 2^w / s = sqrt((pi / 2) * N^tau / s) * 2^w</code></li>
+</ul>
+<p>For all three Category 1 OT sets (<code>tau in {10, 12, 17}</code>), <code>reproduce_mqom_15.py</code>
+computes <code>s</code> as an exact rational via column-major Ryser inclusion-exclusion
+and CRT, matching the exact integer numerators in <code>anthropics/crypto-notes</code>
+(<code>000008/code/proofs/openings.out</code>) verbatim:
+<code>26181663387871275832925740579268354758622 / 256^17</code> (<code>cat1_gf16_fast_ot</code>),
+<code>1743028987260112929251894205276324216832 / 2048^12</code> (<code>cat1_gf16_short_ot</code>),
+and <code>13097976312275595599226242789692694016 / 8192^10</code> (<code>cat1_gf2_shorter_ot</code>).
+Across all nine OT sets (Categories 1, 3, and 5, with <code>tau</code> up to <code>36</code>),
+<code>reproduce_mqom_15.py</code> cross-checks exact BAVC tree dynamic programming under
+the uniform <code>tau</code>-subset distribution (<code>s_dp</code>, a tight deterministic lower
+bound within <code>0.004</code>–<code>0.092</code> bits on <code>log2(A_exp)</code>) against 2,000,000-trial
+deterministic column-major <code>LargeGGMIsValidOpeningSet</code> (<code>idx[e] = tau * i*[e] + e</code>)
+Monte Carlo (<code>s_mc</code>, standard error <code>&lt;= 0.013</code> bits on <code>log2(M_exp)</code> and
+<code>log2(A_exp)</code>); all nine sets agree with each parameter header's
+<code>MQOM3_PARAM_GRIND_WTOT</code> within <code>0.15</code> bits.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;"><code>lambda</code></th>
+<th style="text-align: right;"><code>tau</code></th>
+<th style="text-align: right;"><code>N</code></th>
+<th style="text-align: right;"><code>w</code></th>
+<th style="text-align: right;"><code>T_open</code></th>
+<th style="text-align: right;"><code>s = p_adm</code></th>
+<th style="text-align: right;"><code>log2(M_exp)</code></th>
+<th style="text-align: right;"><code>log2(Hash)</code></th>
+<th style="text-align: right;"><code>log2(AES)</code></th>
+<th style="text-align: right;">AES shortfall (<code>lambda - log2(AES)</code>)</th>
+<th style="text-align: right;">Hash shortfall (<code>lambda - log2(Hash)</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mqom3_cat1_gf16_fast_ct</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">9</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><code>1.000000</code></td>
+<td style="text-align: right;"><code>68.33</code></td>
+<td style="text-align: right;"><code>70.33</code></td>
+<td style="text-align: right;"><code>77.33</code></td>
+<td style="text-align: right;"><code>50.67</code></td>
+<td style="text-align: right;"><code>57.67</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat1_gf16_fast_ot</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">9</td>
+<td style="text-align: right;">119</td>
+<td style="text-align: right;"><code>0.300551</code></td>
+<td style="text-align: right;"><code>67.46</code></td>
+<td style="text-align: right;"><code>70.12</code></td>
+<td style="text-align: right;"><code>78.19</code></td>
+<td style="text-align: right;"><code>49.81</code></td>
+<td style="text-align: right;"><code>57.88</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat1_gf16_short_ct</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">2048</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><code>1.000000</code></td>
+<td style="text-align: right;"><code>66.33</code></td>
+<td style="text-align: right;"><code>68.33</code></td>
+<td style="text-align: right;"><code>74.33</code></td>
+<td style="text-align: right;"><code>53.67</code></td>
+<td style="text-align: right;"><code>59.67</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat1_gf16_short_ot</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">2048</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">120</td>
+<td style="text-align: right;"><code>0.320144</code></td>
+<td style="text-align: right;"><code>65.50</code></td>
+<td style="text-align: right;"><code>68.12</code></td>
+<td style="text-align: right;"><code>75.15</code></td>
+<td style="text-align: right;"><code>52.85</code></td>
+<td style="text-align: right;"><code>59.88</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat1_gf2_shorter_ct</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">18</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><code>1.000000</code></td>
+<td style="text-align: right;"><code>60.33</code></td>
+<td style="text-align: right;"><code>62.33</code></td>
+<td style="text-align: right;"><code>78.33</code></td>
+<td style="text-align: right;"><code>49.67</code></td>
+<td style="text-align: right;"><code>65.67</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat1_gf2_shorter_ot</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">8192</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">110</td>
+<td style="text-align: right;"><code>0.009623</code></td>
+<td style="text-align: right;"><code>61.98</code></td>
+<td style="text-align: right;"><code>68.72</code></td>
+<td style="text-align: right;"><code>76.68</code></td>
+<td style="text-align: right;"><code>51.32</code></td>
+<td style="text-align: right;"><code>59.28</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat3_gf16_fast_ct</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><code>1.000000</code></td>
+<td style="text-align: right;"><code>104.33</code></td>
+<td style="text-align: right;"><code>106.33</code></td>
+<td style="text-align: right;"><code>114.33</code></td>
+<td style="text-align: right;"><code>77.67</code></td>
+<td style="text-align: right;"><code>85.67</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat3_gf16_fast_ot</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">186</td>
+<td style="text-align: right;"><code>0.513640</code></td>
+<td style="text-align: right;"><code>103.85</code></td>
+<td style="text-align: right;"><code>106.15</code></td>
+<td style="text-align: right;"><code>114.81</code></td>
+<td style="text-align: right;"><code>77.19</code></td>
+<td style="text-align: right;"><code>85.85</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat3_gf16_short_ct</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">18</td>
+<td style="text-align: right;">2048</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><code>1.000000</code></td>
+<td style="text-align: right;"><code>99.33</code></td>
+<td style="text-align: right;"><code>101.33</code></td>
+<td style="text-align: right;"><code>111.33</code></td>
+<td style="text-align: right;"><code>80.67</code></td>
+<td style="text-align: right;"><code>90.67</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat3_gf16_short_ot</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">2048</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">175</td>
+<td style="text-align: right;"><code>0.003938</code></td>
+<td style="text-align: right;"><code>100.83</code></td>
+<td style="text-align: right;"><code>108.84</code></td>
+<td style="text-align: right;"><code>110.82</code></td>
+<td style="text-align: right;"><code>81.18</code></td>
+<td style="text-align: right;"><code>83.16</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat3_gf2_shorter_ct</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">16</td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">16</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><code>1.000000</code></td>
+<td style="text-align: right;"><code>96.33</code></td>
+<td style="text-align: right;"><code>98.33</code></td>
+<td style="text-align: right;"><code>112.33</code></td>
+<td style="text-align: right;"><code>79.67</code></td>
+<td style="text-align: right;"><code>93.67</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat3_gf2_shorter_ot</code></td>
+<td style="text-align: right;">192</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">170</td>
+<td style="text-align: right;"><code>0.001498</code></td>
+<td style="text-align: right;"><code>97.63</code></td>
+<td style="text-align: right;"><code>107.02</code></td>
+<td style="text-align: right;"><code>112.02</code></td>
+<td style="text-align: right;"><code>79.98</code></td>
+<td style="text-align: right;"><code>84.98</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat5_gf16_fast_ct</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">35</td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><code>1.000000</code></td>
+<td style="text-align: right;"><code>140.33</code></td>
+<td style="text-align: right;"><code>142.33</code></td>
+<td style="text-align: right;"><code>151.33</code></td>
+<td style="text-align: right;"><code>104.67</code></td>
+<td style="text-align: right;"><code>113.67</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat5_gf16_fast_ot</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">36</td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">235</td>
+<td style="text-align: right;"><code>0.004497</code></td>
+<td style="text-align: right;"><code>140.43</code></td>
+<td style="text-align: right;"><code>148.24</code></td>
+<td style="text-align: right;"><code>152.22</code></td>
+<td style="text-align: right;"><code>103.78</code></td>
+<td style="text-align: right;"><code>107.76</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat5_gf16_short_ct</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">2048</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><code>1.000000</code></td>
+<td style="text-align: right;"><code>137.83</code></td>
+<td style="text-align: right;"><code>139.83</code></td>
+<td style="text-align: right;"><code>143.83</code></td>
+<td style="text-align: right;"><code>112.17</code></td>
+<td style="text-align: right;"><code>116.17</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat5_gf16_short_ot</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">2048</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">238</td>
+<td style="text-align: right;"><code>0.016643</code></td>
+<td style="text-align: right;"><code>134.87</code></td>
+<td style="text-align: right;"><code>140.85</code></td>
+<td style="text-align: right;"><code>146.78</code></td>
+<td style="text-align: right;"><code>109.22</code></td>
+<td style="text-align: right;"><code>115.15</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat5_gf2_shorter_ct</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">22</td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><code>1.000000</code></td>
+<td style="text-align: right;"><code>132.33</code></td>
+<td style="text-align: right;"><code>134.33</code></td>
+<td style="text-align: right;"><code>146.33</code></td>
+<td style="text-align: right;"><code>109.67</code></td>
+<td style="text-align: right;"><code>121.67</code></td>
+</tr>
+<tr>
+<td><code>mqom3_cat5_gf2_shorter_ot</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: right;">22</td>
+<td style="text-align: right;">4096</td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">241</td>
+<td style="text-align: right;"><code>0.249874</code></td>
+<td style="text-align: right;"><code>131.33</code></td>
+<td style="text-align: right;"><code>134.13</code></td>
+<td style="text-align: right;"><code>147.33</code></td>
+<td style="text-align: right;"><code>108.67</code></td>
+<td style="text-align: right;"><code>121.87</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Summary of shortfalls below each NIST target (<code>2^lambda</code> AES calls / hash calls):</p>
+<ul>
+<li><strong>Category 1 (<code>lambda = 128</code>):</strong> <code>2^60.33</code>–<code>2^68.33</code> messages,
+  <code>2^62.33</code>–<code>2^70.33</code> hash calls (<code>57.7</code>–<code>65.7</code> bits below <code>2^128</code>), and
+  <code>2^74.33</code>–<code>2^78.33</code> AES calls (<strong><code>49.7</code>–<code>53.7</code> bits below <code>2^128</code></strong>), matching
+  <code>anthropics/crypto-notes</code> (<code>000008</code>, <code>constants.py</code>) to <code>0.1</code> bit across all
+  six Level-1 sets.</li>
+<li><strong>Category 3 (<code>lambda = 192</code>):</strong> <code>2^96.33</code>–<code>2^104.33</code> messages,
+  <code>2^98.33</code>–<code>2^108.84</code> hash calls (<code>83.2</code>–<code>93.7</code> bits below <code>2^192</code>), and
+  <code>2^110.82</code>–<code>2^114.81</code> AES calls (<strong><code>77.2</code>–<code>81.2</code> bits below <code>2^192</code></strong>).</li>
+<li><strong>Category 5 (<code>lambda = 256</code>):</strong> <code>2^131.33</code>–<code>2^140.43</code> messages,
+  <code>2^134.13</code>–<code>2^148.24</code> hash calls (<code>107.8</code>–<code>121.9</code> bits below <code>2^256</code>), and
+  <code>2^143.83</code>–<code>2^152.22</code> AES calls (<strong><code>103.8</code>–<code>112.2</code> bits below <code>2^256</code></strong>).</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer <span class="citation-path"><code>reproduce_mqom_15.py</code></span> pins
+<code>MQOM-spec.pdf</code>, five shared C sources (<code>sign_pre.c</code>, <code>sign_pre.h</code>, <code>sign.c</code>,
+<code>sample_challenge_sign.h</code>, <code>sample_challenge_verify.h</code>), and all 18
+<code>mqom3_parameters_*.h</code> headers across all 36 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories; verifies the verbatim §4.3 prose and
+Algorithm 44 via <code>pdftotext</code>; computes the full 18-set table above; and runs
+four live C builds in a temporary directory:</p>
+<ul>
+<li><strong>Unmodified full-scale CT and OT controls (<code>mqom3_cat1_gf16_fast_ct</code> and
+  <code>mqom3_cat1_gf16_fast_ot</code>, zero source edits):</strong> confirms shipped
+  <code>Sign_Prepare</code> masks <code>presig_id</code> (<code>presig[32:64] != plaintext presig_id</code>, and
+  unmasking with <code>XOF(sk || rnd)</code> recovers the exact <code>presig_id</code> verified by
+  <code>Hash_4(presig_id, Hash_3(M_1)) == sig_1[0:32]</code>), and confirms that splicing
+  <code>(sig_id_2, nonce_2)</code> from a distinct non-colliding <code>M_2</code> into <code>sig_1</code> fails
+  both unmodified <code>Verify_default</code> (<code>-1</code>) and <code>Verify_memopt</code> (<code>-1</code>).</li>
+<li><strong>Reduced-challenge-space (<code>256</code>-state) structural forgery witnesses
+  (<code>mqom3_cat1_gf16_fast_ct</code> and <code>mqom3_cat1_gf16_fast_ot</code>):</strong> temporary copies
+  that restrict <strong>only</strong> the <code>i^*</code> projection in <code>sample_challenge_sign.h</code> and
+  <code>sample_challenge_verify.h</code> to a <code>256</code>-state subset (<code>i^*[0], i^*[1] in 0..15</code>,
+  <code>i^*[2..16] = 0</code>) while keeping <code>Sign_Prepare</code>, <code>Sign_Finalize</code>,
+  <code>BLC_Commit_compact</code>, <code>BLC_Open_compact</code>, <code>BLC_Eval</code>, <code>Verify_default</code>,
+  <code>Verify_memopt</code>, <code>Hash_1..Hash_4</code>, <code>XOF_5</code>, <code>XOF_6</code>, and full <code>w = 9</code> AES
+  grinding completely unmodified. Given <strong>only</strong> the unmasked 32-byte
+  <code>presig_id</code> (simulating §4.3's <code>mseed</code>-only masking advice):</li>
+<li>On <code>mqom3_cat1_gf16_fast_ct</code>, the offline birthday search finds a collision
+    after <code>14</code> candidate messages (<code>mqom15-candidate-3</code> and
+    <code>mqom15-candidate-13</code>, <code>i^*[0..1] = [1, 7]</code>, distinct <code>sig_id</code> and distinct
+    grinding nonces <code>180 != 10</code>). One honest <code>crypto_sign_finalize</code> call on
+    <code>M_1</code> consumes and wipes <code>presig</code>; replacing only <code>(sig_id, nonce)</code> with
+    <code>(sig_id_2, nonce_2)</code> produces a forged signature on never-signed <code>M_2</code>
+    accepted (<code>0</code>) by both <code>Verify_default</code> and <code>Verify_memopt</code> (rejected on
+    <code>M_1</code> with <code>-1</code>, and a non-colliding splice <code>M_3 = mqom15-candidate-14</code>
+    rejected by both verifiers with <code>-1</code>).</li>
+<li>On <code>mqom3_cat1_gf16_fast_ot</code>, the offline birthday search finds a collision
+    after <code>11</code> candidate messages (<code>mqom15-candidate-8</code> and
+    <code>mqom15-candidate-10</code>, <code>i^*[0..1] = [5, 7]</code>, distinct nonces <code>396 != 172</code>).
+    One honest <code>crypto_sign_finalize</code> call on <code>M_1</code> consumes and wipes
+    <code>presig</code>; splicing only <code>(sig_id, nonce)</code> passes both <code>Verify_default</code> and
+    <code>Verify_memopt</code> (<code>0</code>) on never-signed <code>M_2</code>, while non-colliding
+    <code>M_3 = mqom15-candidate-11</code> is rejected (<code>-1</code>).</li>
+</ul>
+<p>These reduced-challenge builds are structural witnesses demonstrating the exact
+algebraic splicing mechanism on real MQOM keys and unmodified signing/verifier
+code; full-scale forgery costs follow the 18-set table above.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Medium / Confirmed / Design under the
+<a href="../classification.html">classification policy</a>. Section 4.3 explicitly
+states that an implementer <em>"may securely replace"</em> Algorithm 44's masking
+mechanism and that masking <code>mseed</code> alone <em>"is sufficient"</em> when linkability is
+not a concern, yet adopting that guidance drops EUF-CMA security <code>50</code>–<code>112</code>
+bits below <code>2^lambda</code> AES calls (<code>58</code>–<code>122</code> bits below <code>2^lambda</code> hash calls)
+across all 18 parameter sets from a single signing query with no pre-signature
+reuse whenever an attacker reads stored pre-signatures from untrusted memory
+before choosing the message to finalize. The rating is <code>Medium</code> rather than
+<code>Critical</code> or <code>High</code> because Algorithm 44 and all 36 shipped C directories mask
+<code>presig_id</code> by default and are unaffected, and no full-scale <code>2^74</code>–<code>2^152</code>
+search was executed (parallel to <a href="SDitH-2.html">SDitH-2</a>, which is rated
+<code>Medium</code> for a specification-only forgery defect leaving shipped C code intact,
+and below <a href="SNOVA-1.html">SNOVA-1</a>'s <code>High</code> rating for full-scale key
+recovery against shipped alternative code). A <code>Low</code> rating would understate a
+broken explicit security claim in the specification.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Revise specification §4.3 (physical p.67 / printed p.63) to remove the claim
+that masking <code>mseed</code> alone suffices when linkability is not a concern, and
+state explicitly that any replacement pre-signature masking mechanism must mask
+both <code>mseed</code> and the <code>2 lambda</code>-bit <code>presig_id</code> (<code>32 / 48 / 64</code> bytes at
+Categories 1 / 3 / 5) whenever pre-signatures are stored in untrusted memory
+before message selection. Because <code>presig_id = Hash_2(pk, com_1, com_2)</code> binds
+all leaf commitments and leaf commitments are not persisted in the
+pre-signature, masking <code>(mseed, presig_id)</code> eliminates the offline birthday
+search completely; keeping Algorithm 44's full-payload masking remains the
+recommended default.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_15.py
+</code></pre>
+<p>Requires Python 3, a C compiler, <code>make</code>, and <code>pdftotext</code>. Builds strictly in a
+temporary directory and leaves <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-15
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

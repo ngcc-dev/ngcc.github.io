@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-15</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-15</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Figures 8.2–8.3 (pp. 65, 67) and all twelve parameter sets across Reference_Implementation (<code>faest_impl.c</code>) and Additional_Implementations/{avx2,aarch64} (<code>vector_com.inc</code>, <code>faest.inc</code>); live end-to-end key-recovery witnesses executed on <code>faest_128f</code> and <code>faest_em_128f</code></td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Signer-side second-counter witness on <code>faest_128f</code> and <code>faest_em_128f</code>: emitting a second deterministic signature (<code>rho = 0</code>) with the second admissible grinding counter <code>ctr_2 &gt; ctr_1</code> yields two distinct valid signatures accepted by unmodified <code>faest_&lt;set&gt;_verify</code> and <code>crypto_sign_open</code> with identical <code>iv_pre</code> and commitment prefix, enabling public key recovery (<code>17 / 17</code> repetitions) and fresh-message forgery with zero <code>sk</code> access; a fresh nonzero <code>rho_2</code> control yields distinct <code>iv_pre</code>, <code>0</code> compatible openings, <code>0</code> recovered keys, and no forgery; honest sequential signers always emit <code>ctr_1</code></td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Anthropic crypto-notes (000006-faest); independent verification and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-15</code><br><small>source: <code>nist/FAEST/reproduce_faest_15.py</code> · SHA-256 <code class="digest">c0e1c6d9<wbr>91039327<wbr>2e9e4f99<wbr>eb39235e<wbr>fd30d4bb<wbr>d9cbade0<wbr>d5d04824<wbr>7657330d</code></small><br><small>pinned FAEST-spec.pdf Fig. 8.2/8.3 and 12-dir Reference / 24-dir AVX2+AArch64 counter-scan checks, plus clean-checkout process-isolated faest_128f and faest_em_128f deterministic second-counter key-recovery and fresh-message forgery witnesses with fresh-rho controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-15-informational-verifiers-accept-non-minimal-grinding-counters-so-a-deterministic-second-counter-signature-exposes-the-signing-key">FAEST-15 — Informational: Verifiers accept non-minimal grinding counters, so a deterministic second-counter signature exposes the signing key</h1>
+<h2 id="defect">Defect</h2>
+<p>In the On-Ramp Round 3 FAEST specification (<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf"><code>FAEST-spec.pdf</code></a>,
+Section 8.2, Figure 8.2, p. 65), <code>FAEST.Sign</code> specifies an optional
+deterministic mode (<code>rho := 0^lambda</code>) and searches for a grinding counter in
+ascending order (<code>ctr = 0, 1, ...</code>) until <code>chall_3 = H_2^3(chall_2 || a_0 ||
+... || a_{d_zk-1} || ctr)</code> has <code>w_grind</code> trailing zero bits and <code>BAVC.Open</code>
+succeeds within <code>T_open</code> tree nodes. All shipped signers follow this ascending
+scan and return the <strong>least</strong> admissible counter <code>ctr_1</code>:</p>
+<ul>
+<li><strong>Reference implementation (all 12 parameter sets):</strong> <code>faest_sign</code>
+  (<code>faest_impl.c:463-486</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L463</code>))
+  increments <code>ctr</code> from <code>0</code> and breaks on the first counter passing
+  <code>check_challenge_3</code>, <code>decode_all_chall_3</code>, and <code>bavc_open</code>.</li>
+<li><strong>AVX2 and AArch64 implementations (all 24 directories):</strong> the vectorized
+  grinding loop in
+  <code>vector_com.inc:1008-1063</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/vector_com.inc#L1008</code>)
+  evaluates counters in ascending batches of four (<code>1012-1026</code>), scans lanes
+  <code>i = 0..3</code> in ascending order (<code>1028-1062</code>), and returns the first admissible
+  counter <code>*counter_out = counter - 4 + i</code>.</li>
+</ul>
+<p>However, the normative verification algorithm <code>FAEST.Verify</code> (Figure 8.3,
+p. 67) and both shipped C/C++ verifiers
+(<code>faest_impl.c:496-577</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L496</code>)
+and
+<code>faest.inc:234-404</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest.inc#L234</code>))
+accept <strong>any</strong> admissible counter <code>ctr</code>. They hash the counter supplied in the
+signature once and check <code>chall'_3 == chall_3</code>, without verifying that no
+smaller counter <code>ctr' &lt; ctr</code> was admissible (enforcing minimality would force
+every verifier to repeat the signer's grinding search).</p>
+<p>This creates a sharp operational footgun for deterministic signing (or any
+repeated-<code>rho</code> signing), as reported in
+<a href="https://github.com/anthropics/crypto-notes">Anthropic crypto-notes (<code>000006-faest</code>)</a>:
+if a deterministic signer ever emits two valid signatures <code>sig_1</code> and <code>sig_2</code>
+on the same <code>(pk, msg)</code> using two distinct admissible counters <code>ctr_1 != ctr_2</code>
+— for example, via a multi-threaded parallel grinding implementation that
+returns whichever worker thread finishes first rather than the minimum
+admissible counter, or a transient fault skipping <code>ctr_1</code> — then:</p>
+<ol>
+<li>Both signatures derive the identical <code>(r, iv_pre) = H_3(k || mu || rho)</code> and
+   <code>iv = H_4(iv_pre || mu)</code>, hence the identical BAVC commitment tree <code>com</code>,
+   VOLE corrections <code>(c_1, ..., c_{tau-1}, c_mult)</code>, VOLE consistency hash
+   <code>u_tilde</code>, masked extended witness <code>d = w XOR u</code>, and QuickSilver proof
+   <code>(a_1, ..., a_6)</code>.</li>
+<li>Both <code>sig_1</code> and <code>sig_2</code> verify under unmodified <code>FAEST.Verify</code> and
+   <code>crypto_sign_open</code>, but open the same BAVC tree at two distinct challenges
+   <code>chall_3^(1) != chall_3^(2)</code>.</li>
+<li>In every repetition <code>i in {0 .. tau - 1}</code> where the decoded leaf indices
+   differ (<code>Delta_i^(1) != Delta_i^(2)</code>), <code>sig_2</code>'s BAVC opening reveals the
+   exact leaf seed that <code>sig_1</code> kept hidden (and vice versa). With all <code>N_i</code>
+   leaves of repetition <code>i</code> known, any public observer holding only
+   <code>(pk, msg, sig_1, sig_2)</code> evaluates <code>ConvertToVOLE</code> on repetition <code>i</code>, XORs
+   <code>c_{i-1}</code> when <code>i &gt; 0</code> to reconstruct the VOLE mask <code>u</code>, computes
+   <code>k = (d XOR u)[0..lambda/8)</code>, and confirms <code>OWF(k, x) == y</code> publicly.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>FAEST/reproduce_faest_15.py</code> pins the SHA-256 digests of <code>FAEST-spec.pdf</code>,
+<code>faest_impl.c</code>, <code>bavc.c</code>, and <code>vole.c</code> across all 12 <code>Reference_Implementation</code>
+directories, and <code>vector_com.inc</code> and <code>faest.inc</code> across all 24
+<code>Additional_Implementations/{avx2,aarch64}</code> directories; verifies the Figure
+8.2 and Figure 8.3 anchors in <code>FAEST-spec.pdf</code> via <code>pdftotext</code>; confirms that
+all 12 reference and 24 AVX2/AArch64 signers scan counters ascending while
+verifiers check <code>ctr</code> only once; and runs strictly process-isolated end-to-end
+witnesses on <code>faest_128f</code> and <code>faest_em_128f</code> in a temporary directory
+(building unmodified sources with submitted <code>Makefile</code> flags <code>-O3 -std=gnu11
+-march=native -DNDEBUG -DHAVE_OPENSSL</code> for <code>sig_1</code>, verification, public key
+recovery, and forgery, plus a separate temporary 2-line second-counter copy of
+<code>faest_impl.c</code> that skips only the first admissible counter <code>ctr_1</code> to emit
+<code>sig_2</code>, deleting the secret key bundle before invoking the attacker process):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;"><code>ctr_1</code> (unmodified)</th>
+<th style="text-align: right;"><code>ctr_2</code> (det., <code>rho = 0</code>)</th>
+<th>Both pass unmodified <code>verify</code> &amp; <code>open</code></th>
+<th>Identical <code>iv_pre</code> &amp; prefix before <code>decom_I</code></th>
+<th style="text-align: right;">Shared-leaf clashes</th>
+<th>Compatible hidden leaves &amp; exact <code>k</code> recoveries</th>
+<th>Fresh-message forgery (<code>verify</code> / <code>open</code>)</th>
+<th>Fresh-<code>rho</code> control (<code>ctr_2_fresh</code>, <code>iv_pre</code> eq, hidden leaves, recoveries)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>faest_128f</code></td>
+<td style="text-align: right;"><code>152</code></td>
+<td style="text-align: right;"><code>534</code></td>
+<td>yes (<code>0</code> / <code>0</code>)</td>
+<td>yes</td>
+<td style="text-align: right;"><code>0</code></td>
+<td><code>17 / 17</code> (all identical, exact <code>k</code>)</td>
+<td><code>0</code> / <code>0</code></td>
+<td><code>575</code>, <code>iv_pre</code> distinct, <code>0</code> / <code>0</code></td>
+</tr>
+<tr>
+<td><code>faest_em_128f</code></td>
+<td style="text-align: right;"><code>530</code></td>
+<td style="text-align: right;"><code>551</code></td>
+<td>yes (<code>0</code> / <code>0</code>)</td>
+<td>yes</td>
+<td style="text-align: right;"><code>0</code></td>
+<td><code>17 / 17</code> (all identical, exact <code>k</code>)</td>
+<td><code>0</code> / <code>0</code></td>
+<td><code>755</code>, <code>iv_pre</code> distinct, <code>0</code> / <code>0</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Honest determinism control (both sets):</strong> calling unmodified
+  <code>faest_&lt;set&gt;_sign_with_randomness(..., NULL, 0)</code> twice on the same <code>(sk, msg)</code>
+  outputs byte-identical signatures (<code>ctr_1 = 152</code> for <code>faest_128f</code>, <code>ctr_1 =
+  530</code> for <code>faest_em_128f</code>).</li>
+<li><strong>Process-isolated key recovery and forgery (both sets):</strong> the attacker
+  binary receives only <code>(pk, msg, sig_1, sig_2_det, sig_2_fresh)</code> and never
+  reads <code>sk</code>. From <code>(pk, msg, sig_1, sig_2_det)</code>, it reconstructs the exact
+  16-byte signing key <code>k</code> across all <code>17 / 17</code> repetitions (<code>0</code> leaf clashes),
+  signs a fresh message using only <code>(pk, k)</code> via unmodified
+  <code>faest_&lt;set&gt;_sign</code>, and passes both unmodified <code>faest_&lt;set&gt;_verify == 0</code> and
+  <code>crypto_sign_open == 0</code>.</li>
+<li><strong>Fresh-<code>rho</code> control (both sets):</strong> signing <code>sig_2_fresh</code> with a fresh
+  nonzero 16-byte <code>rho_2</code> still verifies under unmodified <code>verify</code> (<code>0</code>) and
+  <code>crypto_sign_open</code> (<code>0</code>), but yields distinct <code>iv_pre</code>, distinct <code>com</code>, <code>0</code>
+  compatible tree openings, <code>0</code> recovered keys, and no forgery.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Design. Under the project classification policy
+(<a href="../classification.html">classification policy</a>), a behavior that
+requires inputs an honest party following the specification and shipped code
+never produces stays <code>Informational</code>, matching the <a href="MQOM-11.html">MQOM-11</a>
+precedent:</p>
+<ul>
+<li><strong>Honest sequential signers never emit <code>ctr_2</code>:</strong> Figure 8.2 and all 36
+  shipped C/C++ implementation directories (<code>Reference_Implementation</code> and
+  <code>Additional_Implementations/{avx2,aarch64}</code>) deterministically select the
+  least admissible counter <code>ctr_1</code>, and the default NIST <code>crypto_sign</code> /
+  <code>faest_&lt;set&gt;_sign</code> APIs additionally sample a fresh <code>lambda</code>-bit <code>rho</code> on
+  every call (which blocks key recovery even if a non-minimal counter is
+  chosen).</li>
+<li><strong>Third parties cannot construct <code>sig_2</code>:</strong> producing a second valid opening
+  of the committed BAVC tree at <code>ctr_2 != ctr_1</code> requires the secret root seed
+  <code>r</code> / key <code>k</code>; an external adversary doing so from <code>sig_1</code> alone would break
+  EUF-CMA/SUF-CMA.</li>
+<li><strong>Distinct from <a href="FAEST-1.html">FAEST-1</a> (<code>Low</code>):</strong> <code>FAEST-1</code> is triggered by
+  honest sequential deterministic signing across a short/fast profile pair
+  because <code>H_3</code> omits a parameter-set identifier. Here, normal sequential
+  deterministic signing on a single parameter set always emits <code>ctr_1</code>; the
+  exposure occurs only if an implementation non-deterministically selects a
+  non-minimal grinding counter (such as an uncoordinated multi-threaded
+  grinding race) or suffers a counter-skipping fault while reusing <code>rho</code>.</li>
+<li><strong>Scope:</strong> live witnesses were executed on <code>faest_128f</code> and <code>faest_em_128f</code>;
+  the remaining 10 parameter sets share the identical specification and C/C++
+  grinding and verification structure.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p>Document explicitly in specification Section 8.2 (p. 65) that any deterministic
+(<code>rho = 0^lambda</code>) or repeated-<code>rho</code> signer <strong>must</strong> emit the unique least
+admissible grinding counter <code>ctr_1</code> — in particular, any parallelized grinding
+implementation must coordinate across threads to return the minimum admissible
+counter rather than the first thread to finish — and recommend hedged signing
+with fresh per-signature randomness <code>rho</code> (as already used by default in
+<code>faest_&lt;set&gt;_sign</code> and <code>crypto_sign</code>) so separate signing attempts never reuse
+a BAVC tree.</p>
+<h2 id="reproduction">Reproduction</h2>
+<p>Requires Python 3, <code>gcc</code>, OpenSSL <code>libcrypto</code> development headers, and
+<code>pdftotext</code>. Builds strictly in a temporary directory and leaves <code>submission/</code>
+untouched.</p>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_15.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-15
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

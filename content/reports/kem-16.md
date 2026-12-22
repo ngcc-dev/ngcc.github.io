@@ -131,3 +131,29 @@ sh kem-16/reproduce_rejection_status.sh
 ```
 
 The script checks the return statement in the shared core and the call in all twelve wrappers, builds the four reference sets with the CMake reference flags, and decapsulates an honest ciphertext, a second honest ciphertext and the first with one bit flipped. It takes about 7 seconds.
+
+## kem-16-5: `hqc_pke_encrypt()` samples `(r2, e, r1)` instead of Algorithm 4's specified order `(e, r1, r2)`
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All twelve submitted HARE trees ({Reference,Optimized}_Implementation/HARE-{128,256,384,512}/kr and Additional_Implementation/HARE-{128,256,384,512}/kr-arm-sve, all compiling shared _shared/hare_core/ref/hqc.c)
+Discovery: Trivial
+Exploitation: Pure deterministic FO interoperability defect with no standalone security break; ciphertexts produced using Algorithm 4's (e, r1, r2) order on the single stateful ctx_theta stream PKE-decrypt cleanly to the exact message m (80/80 across all eight Reference and Optimized x86 builds) yet are rejected 100% of the time (0/80 shared-secret match, outputting K_bar) by unmodified kem_dec FO re-encryption (vs 80/80 match for the code's (r2, e, r1) order)
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (first noted qualitatively in kem-16/pseudocode.md; all-12-tree shared-source audit, Optimized AVX2 verification, PKE-decrypt preservation and K_bar confirmation); independently reported with Reference verification by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-22
+Original source: [GitHub issue #372](https://github.com/ngcc-dev/ngcc-harness/issues/372)
+
+Algorithm 4 (`PKE.Encrypt(ek_PKE, m, θ)`, `kem-16-spec.pdf`, 22 pp., physical = printed; p. 10, lines 5–8) initializes one stateful XOF stream `ctx_θ ← XOF.Init(θ)` and draws the three fixed-weight error vectors sequentially in the order `e` (line 6, weight `w_e`), `r_1` (line 7, weight `w_r`), and `r_2` (line 8, weight `w_r`). HARE-KEM invokes `PKE.Encrypt` deterministically during both `HARE-KEM.Encaps` (Algorithm 7, p. 10) and Fujisaki–Okamoto re-encryption in `HARE-KEM.Decaps` (Algorithm 8, p. 11). While §3.3 (p. 9) defers byte-level `XOF` and `SampleFixedWeightVec` details to the ICCS/HQC interface, Algorithm 4 normatively fixes the single `ctx_θ` context and `(e, r_1, r_2)` draw order. Across all twelve submitted HARE trees — Reference (`HARE-{128,256,384,512}/kr`), Optimized x86 (`HARE-{128,256,384,512}/kr`), and Additional ARM SVE (`HARE-{128,256,384,512}/kr-arm-sve`) — there is a single `hqc.c` compiled by every target (`_shared/hare_core/ref/hqc.c`, retained for all `CORE_KIND` branches in `cmake/HareAddInstance.cmake`). In `hqc_pke_encrypt()` (`_shared/hare_core/ref/hqc.c:109–117`), after `xof_init(&theta_xof_ctx, theta, SEED_BYTES)` (`:109`), the code instead draws `r2` (`:115`, `PARAM_OMEGA_R`), `e` (`:116`, `PARAM_OMEGA_E`), and `r1` (`:117`, `PARAM_OMEGA_R`). As a clean control in the same file, `hqc_pke_keygen()` (`:47–49`) samples `(y, x)` in the exact order of Algorithm 3 (p. 9). Because `w_e ≠ w_r` on all four parameter sets (`79/145`, `131/224`, `193/361`, `259/449`) and the three draws advance one stateful stream, the two orders produce completely different `(e, r_1, r_2)` triples and ciphertexts. This deviation was first noted qualitatively in `kem-16/pseudocode.md` (`Discrepancies (a)`).
+
+Because the three error vectors are independent draws from a pseudorandom stream and `hqc_pke_encrypt()` is used identically in encapsulation and decapsulation, permuting the draw order causes no standalone security break and the submitted package is internally consistent. However, it breaks deterministic FO interoperability with any Algorithm 4-compliant peer. Across all eight x86 builds (all four Reference and all four Optimized AVX2 parameter sets, 10 deterministic trials per build, 80 trials total), Reference and Optimized outputs match byte-for-byte on all four sets; both baseline `kem_enc` and a `(r2, e, r1)` control produce 80/80 byte-identical ciphertexts accepted by unmodified `kem_dec` (80/80 return 0 with matching shared secret `K`). Ciphertexts produced using Algorithm 4's `(e, r1, r2)` order differ from `kem_enc` on 80/80 trials and PKE-decrypt cleanly via unmodified `hqc_pke_decrypt()` to the exact message `m` on 80/80 trials (and self-agree 80/80 under Algorithm 4 FO re-encryption), yet fail FO re-encryption in unmodified `kem_dec` on 80/80 trials: **0/80 (0%)** match `K`, with 80/80 returning `−1` and outputting the exact implicit-rejection key `K̄ = J(H(ek) ∥ σ ∥ c)`.
+
+Fix: Either reorder `_shared/hare_core/ref/hqc.c:115–117` to sample `e`, `r1`, `r2` matching Algorithm 4 (and regenerate the KATs), or update Algorithm 4 lines 6–8 to specify `(r_2, e, r_1)`.
+
+### Reproducing
+
+```sh
+sh kem-16/reproduce_encrypt_sample_order.sh
+```
+
+The script checks Algorithm 4, all twelve trees' `parameters.h` (`w_e ≠ w_r`), the shared `_shared/hare_core/ref/hqc.c` (`hqc_pke_keygen` control and `hqc_pke_encrypt:109–117`), and `cmake/HareAddInstance.cmake` (when present), then builds all four Reference and four Optimized AVX2 sets directly from `kem-16/Implementations and Test_Vectors/Implementations/` into a temporary directory and runs 10 trials per build (80 total) checking baseline, `(r2, e, r1)` control, `Ref == Opt`, and Algorithm 4 `(e, r1, r2)` PKE-decrypt preservation (`80/80`), FO rejection (`0/80` match), and exact `K̄` confirmation (`80/80`). It takes about 14 seconds.

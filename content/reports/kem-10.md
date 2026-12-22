@@ -226,3 +226,38 @@ sh kem-10/reproduce_rbc_mat_support_timing.sh
 ```
 
 The default witness checks the cited source lines and Reference/Optimized byte-identity across all six trees, counts conditional branches in `CMultiURAG-128` `rbc_mat_set_random_from_support` disassembly, verifies the exact 1,000-seed `--wrap` work variation (`[2,903, 3,143]`, `Δ = 240`, `137/1,000` collisions, `0/1,000` extra refills), prints paired cycle timing for `id=349` vs `id=294` with an A/A control, and—when `valgrind` and `<valgrind/memcheck.h>` are installed—verifies `0` untainted errors versus `6,156` tainted Memcheck errors hitting `rbc_mat.c:154,158,159,172,174`. It takes about 8 seconds. The 256/512 sweeps, `cmultiurag_pke_encrypt` / full `kem_dec` Valgrind runs, Callgrind `Ir`, and Optimized `-O3 -flto` timings above are from the separate full audit run.
+
+## kem-10-9: `cmultiurag_pke_encrypt()` samples `(E, R1, R2)` instead of Algorithm 4's tuple order `(R1, E, R2)`
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All six submitted C-Multi-UR-AG trees ({Reference,Optimized}_Implementation/CMultiURAG-{128,256,512}); sibling BRA is filed as kem-06-11
+Discovery: Trivial
+Exploitation: Pure deterministic FO interoperability defect with no standalone security break (note that the specification leaves the byte-level RBC sampler abstract, specifying only the Algorithm 4 tuple order on the shared seedexpander); encrypting with Algorithm 4's (R1, E, R2) order produces ciphertexts that PKE-decrypt cleanly to m (30/30 across all six Reference and Optimized builds) yet are rejected 100% of the time (0/30 shared-secret match, outputting K_bar) by unmodified cmultiurag_decaps FO re-encryption (vs 30/30 match for the code's (E, R1, R2) order)
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (sibling discovery and 6-tree verification across Reference and Optimized builds); analogous pattern originally reported on sibling BRA by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-22
+Original source: [GitHub issue #381](https://github.com/ngcc-dev/ngcc-harness/issues/381)
+
+In `kem-10-spec.pdf` (physical and printed page numbers match), §3.3 (p. 11) defines `S^{(2n+N_1)×N_2}_{w_2}` as vertically stacked blocks `[X_1; X_2; X_3]` with dimensions `n × N_2`, `N_1 × N_2`, and `n × N_2`, and Algorithm 4 (`C-Multi-UR-AG.PKE.Enc(pk, m; θ)`, p. 12, line 2) specifies `Sample [R_1; E; R_2] ←_θ S^{(2n+N_1)×N_2}_{w_2}`. Section 3.1 (p. 7) specifies the 64-byte-seeded `seedexpander` used to derive encryption randomness deterministically, and Algorithms 8–9 (`KEM.Encaps` and `KEM.Decaps`, p. 13) apply deterministic salted Fujisaki–Okamoto (FO) re-encryption with `θ = G(pk, m, salt)`, returning the implicit-rejection key `K_bar = H(pk, σ, ct, salt)` on any ciphertext mismatch.
+
+As a specification caveat, `kem-10-spec.pdf` leaves the byte-level RBC sampling algorithms (`rbc_vspace_set_random_full_rank` and `rbc_mat_set_random_from_support`) abstract inside the PDF (cf. `kem-10-4`, which already notes the external SM3-DRBG dependency), specifying only the `[R_1; E; R_2]` order on the shared `seedexpander`; here, however, the code contradicts both Algorithm 4 and its own inline source comment.
+
+Across all six submitted C-Multi-UR-AG trees (`{Reference,Optimized}_Implementation/CMultiURAG-{128,256,512}`), `src/cmultiurag.c` and `src/kem.c` are byte-identical (`cmp`). Inside `cmultiurag_pke_encrypt()` (`src/cmultiurag.c:157–162`), line 157 even carries the comment `Generate [R1; E; R2] from S_{w2}`, yet after drawing the shared rank-`w_2` subspace `support_2` (`:159`), lines `:160–162` call `rbc_mat_set_random_from_support()` sequentially on the single stateful `seedexpander` in order **`(E, R1, R2)`** (`E` of size `N_1 × N_2` at `:160`, `R1` of size `n × N_2` at `:161`, `R2` of size `n × N_2` at `:162`; across all three parameter sets `N_1 ∈ {11, 15, 19}` differs from `n ∈ {35, 45, 67}`). Because both `cmultiurag_encaps` (`src/kem.c:126`) and `cmultiurag_decaps` FO re-encryption (`src/kem.c:219`) invoke `cmultiurag_pke_encrypt()`, the shipped builds are internally self-consistent, but any independent implementation following Algorithm 4's `[R_1; E; R_2]` order on the same RBC sampler derives different `(R1, E, R2)` streams and fails FO verification against the submitted library. Sibling BRA exhibits the analogous mismatch in `kem-06-11`.
+
+Verified dynamically across all six Reference (`-O2`) and Optimized (`-O3` with the shipped AVX2/PCLMUL/SSE4.2/AES flags) builds, with 5 deterministic trials per build (30 trials total):
+- **Baseline & `(E, R1, R2)` control**: unmodified `cmultiurag_keygen` / `cmultiurag_encaps` / `cmultiurag_decaps` match `30/30`; an external encryptor using the code's `(E, R1, R2)` order produces `30/30` ciphertexts byte-identical to unmodified `cmultiurag_pke_encrypt()`, recovers exact `m` via `cmultiurag_pke_decrypt()` in `30/30`, and matches the encapsulated shared secret `K` in unmodified `cmultiurag_decaps()` in `30/30` trials, with identical trial digests between Reference and Optimized at every parameter set (`Ref == Opt`).
+- **Algorithm 4 `[R1; E; R2]` (`(R1, E, R2)`) order**: produces ciphertexts differing from unmodified `cmultiurag_pke_encrypt()` in both `U` and `V` in `30/30` trials, PKE-decrypts cleanly via unmodified `cmultiurag_pke_decrypt()` to the exact plaintext `m` in `30/30` trials, yet yields **`0/30` (`0%`) shared-secret match** in unmodified `cmultiurag_decaps()`, which outputs the exact implicit-rejection key `K_bar` in `30/30` trials.
+
+This is a pure deterministic FO interoperability defect with no standalone cryptographic or security break.
+
+Fix: Reorder `src/cmultiurag.c:160–162` to sample `(R1, E, R2)` matching Algorithm 4 and the line-157 comment (and document the exact byte-level sampler in the specification and regenerate KATs), or update Algorithm 4 (and the line-157 comment) to `[E; R_1; R_2]` to match the submitted code and KATs.
+
+### Reproducing
+
+```sh
+sh kem-10/reproduce_cmultiurag_encrypt_order.sh
+NGCC_LONG=1 sh kem-10/reproduce_cmultiurag_encrypt_order.sh
+```
+
+The witness checks `src/cmultiurag.c` (`:157–162`) and `src/kem.c` byte-identity across all six trees, then builds and runs 5 deterministic trials per tree verifying baseline round-trips, `(E, R1, R2)` control byte-identity and `cmultiurag_decaps` acceptance, Algorithm 4 `(R1, E, R2)` ciphertext divergence in both `U` and `V`, clean `cmultiurag_pke_decrypt` recovery, `0%` `cmultiurag_decaps` shared-secret match with `100%` exact `K_bar` implicit rejection, and `Ref == Opt` digest equality. By default it runs five trees (`CMultiURAG-128` Ref/Opt, `CMultiURAG-256` Ref/Opt, and `CMultiURAG-512` Opt; 25 trials, about 10 seconds); `NGCC_LONG=1` adds `CMultiURAG-512` Reference for all six trees (30 trials, about 31 seconds).

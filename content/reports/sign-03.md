@@ -220,3 +220,60 @@ sh sign-03/reproduce_randomizer_alloc.sh
 ```
 
 The witness checks the silent return in all 16 trees. It then builds the 160f and 384f references with a `malloc` wrapper and fails, in turn, the randomizer's buffer, its `pseudoXOF` copy, both message-sized buffers and the digest's `pseudoXOF` copies; about 30 seconds.
+
+## sign-03-9: SM3 tweakable hash and PRF in `CEDRUS+C-160` and `-256` omit Table 1.2's 64-byte `PK.seed` padding and 22-byte compressed `ADRS_c`
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: CEDRUSC-160s, CEDRUSC-160f, CEDRUSC-256s, and CEDRUSC-256f across both Reference_Implementation and Optimized_Implementation (8 of 16 trees); CEDRUSC-384{s,f} and CEDRUSC-512{s,f} match Table 1.3 and are not affected
+Discovery: Trivial
+Exploitation: Pure interoperability and conformance defect with no standalone security break (PK.seed and full 32-byte ADRS with addrType at ADRS[19] remain intact); all five tweakable functions (PRF, F, H_Root, H, T_l) and all eight Optimized x8 lanes mismatch Table 1.2 (0/5 Ref, 0/21 Opt match Table 1.2; 5/5 and 21/21 match unpadded PK.seed || ADRS_32 || M), breaking signature verification against any Table 1.2-compliant implementation
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (first noted qualitatively in sign-03/pseudocode.md; full 16-tree + x8 verification, independent SM3 check, security-domain analysis and sign-04 comparison); independently reported with runtime verification by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-22
+Original source: [GitHub issue #369](https://github.com/ngcc-dev/ngcc-harness/issues/369)
+
+First noted qualitatively in `sign-03/pseudocode.md`, the SM3 tweakable hash and PRF instantiations for `CEDRUS+C-160` (`n = 20`) and `CEDRUS+C-256` (`n = 32`) do not implement specification Table 1.2. In `sign-03-spec.pdf` (53 pp.), §1.5 (pp. 18–20), §1.11 (pp. 36–37), and Table 1.2 (physical p. 39, unnumbered landscape) require `Trunc_n(SM3(PK.seed || toByte(0, 64 - n) || ADRS^c || M))` for `PRF`, `F`, `H_Root`, `H`, and `T_l`, with the 22-byte compressed address `ADRS^c = ADRS[3] || ADRS[8..15] || ADRS[19] || ADRS[20..31]`. Table 1.3 (physical p. 40) specifies unpadded `XOF_SM3(PK.seed || ADRS || M, 8n)` with the full 32-byte `ADRS` for `CEDRUS+C-384` (`n = 48`) and `CEDRUS+C-512` (`n = 64`).
+
+Across all 16 submitted trees, `hash_sm3.c`, `thash_sm3_simple.c`, `address.c`, `address.h`, and `sm3_offsets.h` are byte-identical, and `hash_sm3x8.c` and `thash_sm3_simplex8.c` are byte-identical across all 8 optimized trees. `initialize_hash_function` (`hash_sm3.c:13–16`) is a no-op, and `prf_addr` (`hash_sm3.c:18–37`), `thash` (`thash_sm3_simple.c:13–32`), `prf_addr_lane` (`hash_sm3x8.c:14–37`), and `thash_lane` (`thash_sm3_simplex8.c:15–40`) concatenate `PK.seed` (`SPX_N` bytes), the full 32-byte `ADRS` (`SPX_ADDR_BYTES = 32`), and `M` without `toByte(0, 64 - n)` padding or `ADRS^c` compression, calling `sm3hash(256, ...)` for `SPX_N <= 32` and `pseudoXOF` for `SPX_N > 32`.
+
+Independent verification against a pure-Python GM/T 0004-2012 SM3 implementation (self-checked on Appendix A vectors `"abc"` and `"abcd"*16`) across all 16 trees confirms that all 8 `160`/`256` trees match unpadded `PK.seed || ADRS_32 || M` (`5/5` Ref, `21/21` Opt) and mismatch Table 1.2 (`0/5` Ref, `0/21` Opt); all 8 `384`/`512` control trees match Table 1.3 (`5/5` Ref, `21/21` Opt); the `PRF_MSG` and `H_MSG` controls pass on all 16 trees; and Reference and Optimized outputs are byte-identical on all 8 parameter sets. Because `PK.seed` prefixes block 0 and `ADRS[19]` separates all eight domain roles (`0x00`–`0x07`), multi-target and domain-separation security remain intact (note sibling `sign-04` has the same Table 1.2 omission in `thash_sm3_simple.c` alongside `sign-04-3`); only Table 1.2 interoperability and one-block SM3 midstate reuse are lost.
+
+Fix: Pad `PK.seed` with `toByte(0, 64 - SPX_N)` and compress `ADRS` to 22-byte `ADRS^c` in `hash_sm3.c`, `thash_sm3_simple.c`, `hash_sm3x8.c`, and `thash_sm3_simplex8.c` for `SPX_N <= 32` (and regenerate KATs), or update Table 1.2 and §1.11 to match the submitted code.
+
+### Reproducing
+
+```sh
+sh sign-03/reproduce_sm3_padding_adrs.sh
+```
+
+The witness verifies byte-identity across all 16 trees, self-checks inline GM/T 0004-2012 SM3, and runs lightweight C probes on all 16 trees (`prf_addr`, `thash`, `prf_addrx8`, `thashx8`, `PRF_MSG`, and `H_MSG`), confirming `0/5` (Ref) and `0/21` (Opt) Table 1.2 matches on `160`/`256`, `5/5` and `21/21` Table 1.3 matches on `384`/`512`, and `Ref == Opt`; about 2 seconds.
+
+## sign-03-10: Hypertree layers serialize `ctr_OTS` after `WOTS || AUTH` instead of leading as specified in Figures 1.10 and 1.11
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All sixteen submitted CEDRUS+C trees ({Reference,Optimized}_Implementation/CEDRUSC-{160,256,384,512}{s,f})
+Discovery: Trivial
+Exploitation: Pure wire-format interoperability defect with no standalone security break; every hypertree layer writes WOTS || AUTH || ctr_OTS instead of ctr_OTS || WOTS || AUTH (as specified unanimously by Figures 1.10–1.12, Algorithms 5, 6, 8, 9, and Construction 1), so signatures serialized in specification order are rejected 100% of the time by sig_verify (while submitted order verifies 100% and FORS+C ctr_FTS at offset n matches Figures 1.13–1.14)
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (first noted qualitatively in sign-03/pseudocode.md; Algorithms 5–9 consistency check, H_Root cryptographic offset verification across 160f/256f/512f/512s Ref & Opt and FORS+C control); independently reported with runtime verification by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-22
+Original source: [GitHub issue #375](https://github.com/ngcc-dev/ngcc-harness/issues/375)
+
+First noted qualitatively in `sign-03/pseudocode.md`, every hypertree layer in the submitted code serializes the 4-byte WOTS+C counter `ctr_OTS` at the end of the layer (`WOTS || AUTH || ctr_OTS`) rather than leading (`ctr_OTS || WOTS || AUTH`). In `sign-03-spec.pdf` (physical == printed page numbers), `ctr_OTS` is placed first unanimously across Figure 1.10 (p. 22), Algorithm 5 (`Sign_OTS`, p. 23 line 19 `return ctr || sig`), Algorithm 6 (`pkFromSig_OTS`, p. 24), Figure 1.11 (p. 25), Algorithm 8 (`Sign_XMSS`, p. 26 line 8 `sigma_OTS || Auth`), Algorithm 9 (p. 27), Figure 1.12 (p. 28), Algorithms 10–11 (pp. 29–30), and Construction 1 (p. 43). As a control, `ctr_FTS` is placed right after `R` (offset `n`) per Figures 1.13–1.14 (pp. 29, 34) and Algorithm 18 (p. 36).
+
+Across all 16 submitted trees, `counters.c`, `sign.c`, and `fors.c` are byte-identical, and `merkle.c` is byte-identical within each of the 8 reference and 8 optimized trees. `merkle.c` (`:25` Ref, `:27` Opt) places `WOTS` at `+0` and `AUTH` at `+SPX_WOTS_BYTES`; `save_wots_counter` (`counters.c:14–19`) and `get_wots_counter` (`counters.c:22–29`) place `ctr_OTS` at `+(SPX_WOTS_BYTES + merkle_tree_height * SPX_N)`—after `WOTS || AUTH`, despite misleading comments at `counters.c:21` and `:32`—matching `sign.c:160–165` and `:249–260`. By contrast, `sign.c:134–135` and `:214–219` place `ctr_FTS` at `FORS_COUNTER_OFFSET = SPX_N` (`counters.c:11,37`), matching Figures 1.13–1.14.
+
+Independent runtime verification via `sig_keygen`, `sig_sign`, and `sig_verify`, together with direct cryptographic `H_Root` zero-bit, `WANTED_CHECKSUM`, and Merkle-root reconstruction checks across `CEDRUSC-160f` (Ref & Opt, 17/17 impl vs 0/17 spec), `CEDRUSC-256f` (Ref & Opt, 14/14 vs 0/14), `CEDRUSC-512f` (Ref & Opt, 11/11 vs 0/11), and `CEDRUSC-512s` (Ref, 8/8 vs 0/8), confirms Reference and Optimized signatures are byte-identical, `ctr_FTS` is valid at offset `n`, and reordering all layers—or layer 0 or the top layer alone—to specification `ctr_OTS || WOTS || AUTH` order fails `sig_verify` (`-1`, 100% rejected), while inverting back restores exact verification.
+
+Fix: Write and read `ctr_OTS` at offset `0` of each hypertree layer (`WOTS` at `+4`, `AUTH` at `+4 + SPX_WOTS_BYTES`) in `counters.c`, `merkle.c`, and `sign.c` (and regenerate KATs), or update Figures 1.10–1.12 and Algorithms 5–11 to match the submitted code.
+
+### Reproducing
+
+```sh
+sh sign-03/reproduce_ctr_ots_layout.sh
+NGCC_LONG=1 sh sign-03/reproduce_ctr_ots_layout.sh   # adds 512f Ref/Opt and 512s Ref
+```
+
+The witness checks byte-identity and cited lines across all 16 trees, then builds unmodified Reference and Optimized `CEDRUSC-160f` and `CEDRUSC-256f`, signs 3 messages per set, checks `Ref == Opt`, `ctr_FTS` at offset `n`, cryptographic `H_Root` + checksum + Merkle-root validity at every layer (`17/17` vs `0/17` and `14/14` vs `0/14`), and 100% `sig_verify == -1` rejection under all-layer, layer-0, and top-layer spec reordering; about 3 seconds (about 36 seconds with `NGCC_LONG=1`).
