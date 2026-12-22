@@ -168,3 +168,32 @@ sh hash-17/reproduce_inverse_constants.sh
 ```
 
 The script regenerates the three KAT_2_12 files with the submitted generator and checks them against `hash-17/kat.sha256`. It then compares the shipped build with one that applies RC[0], …, RC[8] in Algorithm 4's loop order, on every vector and on Appendix A. It takes about 6 seconds.
+
+## hash-17-6: Tables 6 and 7 do not match the specification's own formulas, overstating second-preimage margins by about 17 bits
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: MasterCube-512, MasterCube-768 and MasterCube-1024 specification (Tables 6 and 7, physical p. 16); no implementation is affected
+Discovery: Trivial
+Exploitation: None; Table 7 overstates concrete second-preimage margins by 16.59 to 16.89 bits (and Table 6 understates MasterCube-768's preimage formula by 1 bit), but all corrected workloads (2^521.9, 2^777.5 and 2^1032.8) remain 8.8 to 9.9 bits above the 512-, 768- and 1024-bit NGCC targets
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; natural-logarithm root-cause identification by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #355](https://github.com/ngcc-dev/ngcc-harness/issues/355)
+
+Table 1 (physical/printed p. 4) fixes the MasterCube-512, -768 and -1024 sponge parameters as rates `r = 960, 704, 448` bits, capacities `c = 576, 832, 1088` bits (`b = r + c = 1536` bits), and hash sizes `n = 512, 768, 1024` bits. Section 2.3 (p. 9) bounds the input message length at `2^64 - 1` bits, and Table 2 and §3.1 (physical/printed p. 10) state the claimed (second-)preimage security levels (`512, 768, 1024` bits) alongside the transformation-sponge workloads `2^{c-1}` and `2^c / |M|`. Sections 4.3.2 (p. 15) and 4.3.3 (pp. 15–16) repeat the theoretical preimage workload `2^n + 2^{c-1}` and second-preimage workload `2^c / |P|` (requiring `n < c - log_2(|P|)` for `|P| < 2^{c/2}`). Tables 6 and 7 (p. 16) then tabulate concrete numerical entries that disagree with these formulas:
+
+- **Table 6 (preimage workload `2^n + 2^{c-1}`).** Because `c - 1 = 575, 831, 1087` exceeds `n` by `63` bits in every instance, `log_2(2^n + 2^{c-1}) = (c - 1) + log_2(1 + 2^{-63}) ≈ c - 1`, giving `2^575`, `2^831` and `2^1087`. Table 6 prints `2^575`, `2^830` and `2^1087`, understating MasterCube-768 by 1 bit.
+- **Table 7 (second-preimage workload `2^c / |P|`).** At the maximum message length `2^64 - 1` bits, the maximum block count `|P|` is `(2^64 - 1) / r ≈ 1.922 × 10^16, 2.620 × 10^16, 4.118 × 10^16` (whether evaluated as the exact ratio `(2^64 - 1) / r`, its floor or ceiling, or the `pad10*1`-padded count `⌈(2^64 + 1) / r⌉`; all agree in `log_2(|P|)` to better than `10^-15` bits, with `log_2(|P|) = 54.0931, 54.5406, 55.1926 < c / 2`). Exact arbitrary-precision evaluation of `c - log_2(|P|)` gives `2^521.91`, `2^777.46` and `2^1032.81` (`2^521.9`, `2^777.5`, `2^1032.8`), whereas Table 7 prints `2^538.5`, `2^794.2` and `2^1049.7` — overstating the concrete second-preimage margins by `+16.59`, `+16.74` and `+16.89` bits.
+- **Root cause.** Computing `c - ln((2^64 - 1) / r)` with the natural logarithm instead of `log_2` gives `538.5055 → 538.5`, `794.1954 → 794.2` and `1049.7434 → 1049.7`, matching every printed tenth of a bit in Table 7 (omitting `(1 - ln 2) · log_2(|P|) ≈ 0.30685 · log_2(|P|) = 16.59` to `16.89` bits).
+- **Control and impact.** Table 8 (p. 17) is unaffected: `max(2^{n-b}, 2^{-n})` evaluates to `2^{-512}`, `2^{-768}` and `2^{-512}`, matching the printed length-extension bounds exactly. All three corrected Table 7 workloads remain `+9.91`, `+9.46` and `+8.81` bits above the claimed `512`-, `768`- and `1024`-bit targets, so the finding is a specification arithmetic error with no attack against any MasterCube instance or implementation.
+
+Fix: Update Table 6's MasterCube-768 concrete workload from `2^830` to `2^831` and Table 7's concrete second-preimage workloads from `2^538.5`, `2^794.2` and `2^1049.7` to `2^521.9`, `2^777.5` and `2^1032.8` (computed with `log_2(|P|)`).
+
+### Reproducing
+
+```sh
+python3 -B hash-17/reproduce_table67_arithmetic.py
+```
+
+The script checks the printed entries of Tables 1, 6, 7 and 8 and §§2.3, 3.1, 4.3.2–4.3.3 in `hash-17/hash-17-spec.pdf` via `pdftotext` (when available), recomputes Tables 6, 7 and 8 in arbitrary-precision `Decimal` arithmetic, verifies the `c - ln((2^64 - 1) / r)` root cause to 0.1 bits, and confirms that all corrected workloads remain above `n`. It takes under 1 second.

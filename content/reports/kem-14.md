@@ -253,3 +253,66 @@ sh kem-14/reproduce_prime_cbd_oob.sh
 ```
 
 The script verifies the 256/256 unit canary overwrites against `0/1024` controls, triggers GCC AddressSanitizer stack overflows on `fp` (`kem_keygen_avx2`) and `e` (`kem_enc_avx2`, `kem_dec_avx2`) versus a clean bounded-tail control, and (when x86-64 Clang is present) reproduces both the `-fstack-protector-all` stack-smashing crash in `kem_keygen_avx2` and the `64/100` `kem_enc_avx2` -> scalar `kem_dec` failures versus `0/100` on the patched control.
+
+## kem-14-10: DTRU-Prime `avx2_ntt.c` mutates file-scope twiddle vectors without synchronization, corrupting concurrent AVX2 calls
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: performance-optimized/DTRU-Prime internal AVX2 API (kem_*_avx2, pke_*_avx2, poly_radix_ntt_n1087_q1_intrinsic) in shared-library (-O3 -flto -fPIC -shared) and non-LTO (-O3, -O2) builds; resource-optimized/DTRU-Prime contains the same avx2_ntt.c in source only (its kem_*_avx2/pke_*_avx2 forward to scalar); the submitted NGCC KEM_AlgorithmInstance.c wrapper calls scalar and is unaffected, and a single-binary -O3 -flto executable internalizes the globals
+Discovery: Trivial
+Exploitation: Concurrent threads corrupt 19% to 100% of AVX2 NTT and KEM operations (wrong keys or decapsulation failures) in shared-library (-O3 -flto -fPIC -shared) and non-LTO builds; only public twiddle factors occupy the racing globals, with 0 cross-thread key leaks or invalid-ciphertext acceptances across all runs
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; shipped -flto shared-library vs executable analysis, NGCC API reachability and static t audit by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #339](https://github.com/ngcc-dev/ngcc-harness/issues/339)
+
+`Optimized_Implementation/performance-optimized/DTRU-Prime/avx2_ntt.c:8–10` declares three mutable file-scope AVX2 vectors without synchronization: `__m256i qinvzeta_vec;`, `__m256i zetas_vec;`, and `static __m256i t;`. Contrary to the initial report's note that `t` is unused, `t` is actively mutated as a scratch register by the `shuffle8`, `shuffle4`, `shuffle2`, and `shuffle1` macros (`shuffle.h:7–32`) expanded at `avx2_ntt.c:244,281,318,370,392,414`. Across `ntt_stage_biglen`, `invntt_stage_biglen`, `ntt_avx2_intrinsic`, `invntt_avx2_intrinsic`, and `basemul3x3_avx2_intrinsic` (`avx2_ntt.c:173–478`), every NTT, inverse NTT, and base multiplication repeatedly overwrites `qinvzeta_vec` and `zetas_vec` with stage twiddle factors and reads them back into butterflies, invoked from `poly_radix_ntt_n1087_q1_intrinsic` (`:577–589`). In `performance-optimized/DTRU-Prime`, `kem.c:157,190,214,227` (`kem_keygen_avx2`, `kem_enc_avx2`, `kem_dec_avx2`) call `pke_keygen_avx2`, `pke_enc_avx2`, and `pke_dec_avx2`, which invoke `poly_radix_ntt_n1087_q1_intrinsic` at `dtru.c:76,94,111`. The submitted NGCC wrapper `KEM_AlgorithmInstance.c` (`:53, :86, :110, :120`) dispatches exclusively to scalar `pke_*` and is unaffected; `resource-optimized/DTRU-Prime` carries the identical `avx2_ntt.c` in source only, because its `kem_*_avx2` (`kem.c:152–168`) and `pke_*_avx2` (`dtru.c:61–81`) forward directly to scalar.
+
+Because `qinvzeta_vec` and `zetas_vec` have external linkage, a shared-library build with the candidate Makefile's flags (`-O3 -flto -fPIC -shared`) retains memory loads and stores to those globals even under `-flto`, as do non-LTO builds (`-O3`, `-O2`). Without a sanitizer (with `get_random_number` mutex-serialised where used), two concurrent threads produce heavy corruption: under GCC `-O3 -flto -fPIC -shared`, `99.4%` of `poly_radix_ntt_n1087_q1_intrinsic` calls, `22.7%` of `kem_dec_avx2`, `23.6%` of `kem_enc_avx2`, and `23.5%` of `pke_keygen_avx2` are corrupted; under non-LTO GCC `-O3`, `100%` of NTT calls, `18.9%` of `kem_dec_avx2`, and `81.8%` of `kem_enc_avx2` fail; under Clang 21 `-O3 -flto -fPIC -shared`, `43.4%` of NTT calls fail. By contrast, a single-binary GCC `-O3 -flto` executable showed `0/2000` errors because whole-program LTO internalizes the globals into registers. All controls were clean: single-thread unpatched (`0/2000` NTT, `0/4000` KEM), function-local fixed (`0/2000` NTT, `0/2000` KEM), and the NGCC `KEM_AlgorithmInstance.c` API (`0/200`). Only public twiddle factors occupy `qinvzeta_vec` and `zetas_vec` (while `static __m256i t` is register-promoted at `-O3`), and across all concurrent runs there were `0` cross-thread key leaks and `0/2000` invalid-ciphertext acceptances, hence Low.
+
+Fix: move `qinvzeta_vec`, `zetas_vec`, and `t` (inside the `shuffle.h` macros) to function-local scope in both `performance-optimized` and `resource-optimized` `DTRU-Prime`.
+
+### Reproducing
+
+```sh
+sh kem-14/reproduce_prime_avx2_ntt_race.sh
+```
+
+The script audits `avx2_ntt.c`, `shuffle.h`, `dtru.c`, `kem.c`, and `KEM_AlgorithmInstance.c` in both `performance-optimized` and `resource-optimized` `DTRU-Prime`, builds `performance-optimized/DTRU-Prime` as a shared library at `-O3 -march=x86-64 -mavx2 -flto -fPIC -shared` without a sanitizer alongside a function-local patched control, and runs two-thread concurrent `poly_radix_ntt_n1087_q1_intrinsic` and `kem_dec_avx2` checks plus single-thread, cross-thread leak, and invalid-ciphertext controls. It takes about 10 seconds.
+
+## kem-14-11: `DTRU-{Light,1024,1536,2048}` AVX2 base-ring inversion checks all-lane zero via `_mm256_testz_si256`, accepting partially non-invertible keys
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: performance-optimized DTRU-Light, DTRU-1024 and DTRU-2048 (reachable through submitted KEM_AlgorithmInstance.c:kem_keygen), performance-optimized DTRU-1536 (via kem_keygen_avx2/pke_keygen_avx2 only; KEM_AlgorithmInstance.c calls scalar), and resource-optimized DTRU-{Light,1024,1536,2048} (source only; wrappers call scalar); Reference, ARM, DTRU-648, DTRU-768 and DTRU-Prime are not affected
+Discovery: Trivial
+Exploitation: baseinv_avx2 falsely accepts polynomials with 1 to 15 singular CRT slots (out of 16 per AVX2 chunk), producing broken key pairs with 0/100 KEM/PKE round-trip success; modelled under uniform CRT slots, the natural keygen probability is 2^-31.35 (DTRU-Light), 2^-38.44 (DTRU-1536), 2^-87.04 (DTRU-1024) and 2^-181.08 (DTRU-2048) with no attacker-controlled trigger
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; all-four-set end-to-end KEM witnesses, reachability audit and modelled keygen rates by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #349](https://github.com/ngcc-dev/ngcc-harness/issues/349)
+
+Figure 1 `DTRU.PKE.KeyGen` (physical p. 5, lines 3–5) requires resampling `f'` whenever `f = p f' + 1` is not invertible in `R_q`. In `DTRU-Light/inverse_avx2.c:155`, `DTRU-1024/inverse_avx2.c:174`, `DTRU-1536/inverse_avx2.c:146`, and `DTRU-2048/inverse_avx2.c:258`, the recursive AVX2 base-ring inverter processes 16 CRT slots in parallel (`int16_t` lanes of a `__m256i`), computes `det = fqinv_avx2(det)` (mapping `0` to `0` per lane via Fermat's little theorem), and checks invertibility with `int r = _mm256_testz_si256(det, det) ? -1 : 0;`. Because `_mm256_testz_si256(det, det)` (`VPTEST`) returns `1` only when all 256 bits—all 16 lanes simultaneously—are zero, any chunk with `1` to `15` singular slots returns `r = 0`. `baseinv_avx2` then writes `0` into the singular slot(s) of `finv`, and key generation accepts a non-invertible key pair whose public key `h = g · finv` vanishes in those slots instead of satisfying `h · f = g`.
+
+Across all 42 implementation trees (seven parameter sets across Reference, performance-optimized, resource-optimized, and three ARM trees), the bug is reachable through the submitted NGCC `KEM_AlgorithmInstance.c:kem_keygen` in three `performance-optimized` sets: `DTRU-Light` (`KEM_AlgorithmInstance.c:58` -> `pke_keygen` -> `dtru.c:21` `poly_baseinv_avx2`), `DTRU-1024` (`KEM_AlgorithmInstance.c:58` -> `pke_keygen` -> `dtru.c:22` `poly_baseinv_avx`), and `DTRU-2048` (`KEM_AlgorithmInstance.c:58` -> `pke_keygen_avx2` -> `dtru.c:45` `poly_baseinv` -> `poly.c:289` `baseinv_avx2`). In `performance-optimized/DTRU-1536`, `KEM_AlgorithmInstance.c:58` calls scalar `pke_keygen` (`dtru.c:20` scalar `poly_baseinv`), so the bug is reachable only via `kem_keygen_avx2` (`kem.c:165`) and `pke_keygen_avx2` (`dtru.c:85`). The four `resource-optimized` sets ship the same buggy `inverse_avx2.c` in source only, while their `dtru.c` and `poly.c` wrappers dispatch to scalar `poly_baseinv`. `DTRU-648` (`inverse_avx2.c:154–156`) and `DTRU-768` (`inverse_avx2.c:55–58`) are clean controls that check per-lane zero via `_mm256_movemask_epi8(_mm256_cmpeq_epi16(..., zero))`; `Reference_Implementation`, all three ARM trees, and `DTRU-Prime` are unaffected.
+
+Direct verification over every twiddle factor `zeta_j` in `zetas4inv` / `zetas_mul_inv_avx2` confirms that `q ≡ 1 (mod 4)` and every `zeta_j` has maximal 2-adic order in `F_q^*` (order 256 in `F_769^*`, orders 384 and 1152 in `F_3457^*`) and is therefore a quadratic non-residue. By Capelli's theorem, every base polynomial `x^d - zeta_j` (`d ∈ {4, 8, 16}`) is irreducible over `F_q`, so each of the `M = n / d` CRT slots is the field `F_{q^d}` and is singular iff all `d` coordinates vanish. Under a uniform-CRT-slot model, the modelled natural keygen probability of hitting at least one singular slot (and being falsely accepted whenever fewer than 16 slots vanish in one chunk) is `1 - (1 - q^-d)^M ≈ M q^-d`:
+
+| Parameter set | `n` | `q` | Slot degree `d` | CRT slots `M` | Modelled keygen rate (uniform slots) |
+| --- | --- | --- | --- | --- | --- |
+| DTRU-Light | 512 | 769 | 4 | 128 | `2^-31.35` |
+| DTRU-1536 | 1536 | 3457 | 4 | 384 | `2^-38.44` |
+| DTRU-1024 | 1024 | 3457 | 8 | 128 | `2^-87.04` |
+| DTRU-2048 | 2048 | 3457 | 16 | 128 | `2^-181.08` |
+
+In all four `performance-optimized` builds, sweeping `k = 0..16` zeroed slots in chunk 0 of `baseinv_avx2` accepts `k = 0`, rejects `k = 16`, and falsely accepts `15/15` partial-zero lane counts (`k = 1..15`), versus `0/15` when patched. On valid-support keygen coins constructed deterministically via dynamic programming to vanish in exactly one CRT slot while remaining invertible in all other `M - 1` slots, unmodified `pke_keygen*` and `kem_keygen` (and `pke_keygen_avx2`/`kem_*_avx2` for `DTRU-1536`) accept the singular key on attempt 1 and achieve `0/100` PKE and `0/100` KEM round trips, whereas the positive control (valid coins), `Reference_Implementation`, `resource-optimized`, `DTRU-1536`'s scalar NGCC wrapper, and all four patched builds reject the singular coins (retrying on attempt 2 in `kem_keygen`) and achieve `100/100` PKE and `100/100` KEM round trips. Because keygen coins are drawn locally with no attacker-controlled trigger and the modelled natural failure rates are at most `2^-31.35`, the severity is Low.
+
+Fix: replace `_mm256_testz_si256(det, det) ? -1 : 0` with `_mm256_movemask_epi8(_mm256_cmpeq_epi16(det, _mm256_setzero_si256())) ? -1 : 0` in `inverse_avx2.c` for both `performance-optimized` and `resource-optimized` `DTRU-{Light,1024,1536,2048}`.
+
+### Reproducing
+
+```sh
+sh kem-14/reproduce_avx2_baseinv_testz.sh
+```
+
+The script audits the cited lines and reachability across all affected and unaffected control trees, builds all four `performance-optimized` parameter sets alongside patched controls plus `Reference` and `resource-optimized` controls, runs the `k = 0..16` lane sweep (`15/15` false accepts vs `0/15` patched), and drives `pke_keygen*` and `kem_keygen` with deterministic DP-constructed 1-singular-slot keygen coins (`0/100` round trips unmodified vs clean rejection/retry and `100/100` patched and on controls). It takes about 7 seconds.

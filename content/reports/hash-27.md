@@ -14,7 +14,7 @@ Exploitation: Cache side-channel dependent
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-09-23
 
-Every `apply_S` call reads the 256-byte `S_BOX_8` at eight indices from each evolving state word (`CryptHash_AlgorithmInstance.c:167-180` in Vedak-512, `:165-178` in Vedak-768/1024); the table is declared at `:57` in Vedak-512. These accesses select cache lines according to secret message-dependent state. The separate source-level `if (bit)` in message copying is *not* part of this finding: GCC `-O2` makes it branchless. No preimage-recovery exploit is claimed. See [constant_time.md](../constant-time/hash-27.md).
+Every `apply_S` call reads the 256-byte `S_BOX_8` at eight indices from each evolving state word (`CryptHash_AlgorithmInstance.c:167-180` in Vedak-512, `:165-178` in Vedak-768/1024); the table is declared at `:57` in Vedak-512. These accesses select cache lines according to secret message-dependent state. The separate source-level `if (bit)` in `set_bit_msb_first` is *not* part of this finding: GCC `-O2` compiles it to `cmovne`, whereas GCC `-O3` and Clang retain the branch as tracked in `hash-27-4`. No preimage-recovery exploit is claimed. See [constant_time.md](../constant-time/hash-27.md).
 
 Constant-time fix (easy, hence Low): the specified S-box is 4-bit, so use a 16-entry in-register `pshufb` lookup or a bitsliced circuit instead of the merged 256-byte table.
 
@@ -73,3 +73,31 @@ sh hash-27/reproduce_psi_direction.sh
 ```
 
 The script regenerates the three KAT_2_12 files with the submitted generator and checks them against `hash-27/kat.sha256`. It then compares the shipped builds with left-rotating builds on every vector. It takes about 5 seconds.
+
+## hash-27-4: Message-copy branch in `set_bit_msb_first` survives GCC `-O3` and Clang, leaking message bits in timing and instruction count
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: Reference_Implementation of Vedak-512, Vedak-768 and Vedak-1024 when compiled with Clang (-O0 through -O3) or GCC (-O0, -O1, -O3); GCC -O2/-Os and the Optimized (AVX2) and Additional (AVX-512) trees are not affected
+Discovery: Moderate
+Exploitation: Local timing and instruction-count dependence on every bit of the secret message (exact -1 instruction per message 1-bit under GCC -O3 and Clang -O3, and ~253k–284k cycle all-zero vs random timing difference across 4,096-byte messages, isolated from hash-27-1's S-box via a branchless control); no message recovery demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; exact single-call Callgrind slope (-1/bit) and S-box-isolated timing controls by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #354](https://github.com/ngcc-dev/ngcc-harness/issues/354)
+
+`vedak_hash_bits` copies every input bit into the padded buffer via `set_bit_msb_first`, which branches on `if (bit)` (`Reference_Implementation/Vedak-512/CryptHash_AlgorithmInstance.c:160–165`, called from the message-copy loop at `:275–277` via `CryptHash` at `:312–320`; two lines earlier in `Vedak-768` and `Vedak-1024` at `:158–163`, `:273–275`, `:310–318`). The `Vedak/` submission ships no Makefiles, so callers choose their own compiler and optimization flags. The `Optimized_Implementation` (AVX2) and `Additional_Implementation` (AVX-512) trees stream messages with `memcpy` and byte masks and do not contain `set_bit_msb_first`.
+
+Compiler behavior splits cleanly: GCC `-O2` and `-Os` lower `if (bit)` to a branchless `cmovne` (`cj=0` under Valgrind Memcheck), whereas GCC `-O0`, `-O1`, `-O3` and Clang `-O0`, `-O1`, `-O2`, `-Os`, `-O3` emit a conditional jump (`bt; jae`, `cj=1` at `set_bit_msb_first`). Under Valgrind Callgrind on a single `CryptHash` call over 4,096-bit messages of Hamming weight `w`, instruction counts follow exact linear laws: GCC `-O3` executes `409,260 - 1·w` (`405,163` at `w = 4,096`) and Clang 21 `-O3` executes `422,198 - 1·w`, while GCC `-O2` is constant (`422,490`), Clang 21 `-O2` is constant (`398,211`) due to 2-vs-2 instruction symmetry across the two arms even though it still branches, and a branchless-mask control is constant across all four builds.
+
+Local `__rdtscp` cycle measurements on 4,096-byte messages isolate the branch channel from `hash-27-1`'s `S_BOX_8` lookups: all-zero vs random messages differ by `-280k` / `-253k` / `-263k` cycles (`t = -1,380` / `-1,185` / `-1,064`), all-zero vs all-ones by `+6,315` / `+2,511` cycles, and `p=0.125` vs `p=0.875` by `+3,224` / `+6,968` / `+8,347` cycles. All of these signals vanish (`|t| < 2.3`) in branchless-mask controls that keep `S_BOX_8` intact, as well as in the Optimized AVX2 implementation. See [constant_time.md](../constant-time/hash-27.md).
+
+Fix: replace the branch in `set_bit_msb_first` with `buf[bit_index >> 3] = (u8)((buf[bit_index >> 3] & (u8)~mask) | ((u8)(-(bit & 1)) & mask));`, or copy byte-aligned prefixes with `memcpy`.
+
+### Reproducing
+
+```sh
+sh hash-27/reproduce_set_bit_branch_timing.sh
+```
+
+The witness checks the cited source lines across all three reference instances and the AVX2 control, builds reference `Vedak-512` with GCC `-O3`, GCC `-O2` (control), a branchless-patched GCC `-O3` control (with `S_BOX_8` intact), and Clang `-O3`/`-O2` when available, requires Valgrind Memcheck `cj=1` at `set_bit_msb_first` vs `cj=0` on the controls and the exact `-1` instruction/bit Callgrind slope under `-O3` vs zero slope on the controls, and prints a local cycle timing summary for information. It needs Valgrind.

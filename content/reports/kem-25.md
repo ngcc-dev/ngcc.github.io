@@ -324,3 +324,33 @@ NGCC_LONG=1 sh kem-25/reproduce_pt2noise_parity.sh
 ```
 
 The script checks the ten samplers in the twelve reference trees, runs the layout probe, and links the submitted code with a parity-last copy. By default it runs NEV-C1-c, -R1, -D1 and -C3 with 20 round trips per pairing in about 10 seconds; `NGCC_LONG=1` runs all twelve sets with 100.
+
+## kem-25-10: `hashkdf.c` discards `pseudohash` and `pseudoXOF` allocation failures, returning stale or previous session keys from `kem_enc`
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 48 NEV trees (Reference, AVX2, AArch64 and NEON across all 12 parameter sets); shared-secret reuse in kem_enc affects the eight SEED_BYTES=32 and SEED_BYTES=64 sets (NEV-{C2-c,R2,D2,C2,C3-c,R3,D3,C3}), whereas the four SEED_BYTES=16 sets use allocation-free sm3hash for Hash2
+Discovery: Moderate
+Exploitation: Failing a fixed-size (20 to 3,138 B) allocation inside contest helper auxfunc.c during kem_enc lets the call return 0 with the previous caller's session key or uninitialized stack residue while honest decapsulation rejects (rc=1); no third party can compute the key from public data (matching kem-14-7 and kem-19-9)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; SEED_BYTES=16 allocation-free scope check and fresh-process/keygen controls by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #341](https://github.com/ngcc-dev/ngcc-harness/issues/341)
+
+In `symmetrics/hashkdf.c:58–119` (identical modulo line endings across all 48 NEV trees), the `USE_ICCS` wrappers `kdf128`, `kdf256`, `kdf512`, `hash128`, `hash512` and `hash1024` are `void` functions that discard the integer status returned by the contest-supplied helpers `pseudoXOF` and `pseudohash`. In `symmetrics/auxfunc.c`, those helpers allocate fixed-size heap buffers in `hmac` (`:204`), `pseudohash_512` (`:229,246`), `pseudohash_1024` (`:358,375`) and `pseudoXOF` (`:486,493`), returning `MEMORY_ALLOCATION_FAILED` (`-2`) or `HASH_FAILED` (`-3`) without writing their output buffer if any allocation fails. `kem_cca_enc` (`cca.c:21–31`) declares uninitialized stack arrays `kr[2 * SEED_BYTES]` and `buf[2 * SEED_BYTES]`, calls `Hash(buf + SEED_BYTES, pk, KEM_CCA_PK_BYTES)` and `Hash2(kr, buf, 2 * SEED_BYTES)`, encrypts with `kr + SEED_BYTES`, copies `kr[0..SEED_BYTES-1]` into `ss`, and unconditionally returns `0`. `kem_cca_keygen` (`cca.c:12–19`) and `kem_cca_dec` (`cca.c:33–52`) likewise call `Hash` and `Hash2` without status checks, and `kat_test/KEM_AlgorithmInstance.c:42–67` forwards `kem_keygen`, `kem_enc` and `kem_dec` directly.
+
+Across all 48 NEV trees, candidate-owned NEV library code performs zero dynamic allocations; every failing allocation sits inside the contest provisional helper `symmetrics/auxfunc.c` (with only `auxfunc.c`, contest `kat_test/drng.c`, and driver `kat_test/KAT_KEM.c` calling `malloc`/`calloc`) at fixed per-parameter sizes from 20 B (`Hash(seed)` in `SEED_BYTES=16` key generation) to 3,138 B (`Hash(pk)` HMAC `temp1` in `NEV-D3`). In `api.h`, `Hash2` maps to `hash512 -> pseudohash(512, ...)` for the four `SEED_BYTES=32` sets (`NEV-{C2-c,R2,D2,C2}`; `Hash2` allocations of 66 and 130 B) and to `hash1024 -> pseudohash(1024, ...)` for the four `SEED_BYTES=64` sets (`NEV-{C3-c,R3,D3,C3}`; `Hash2` allocations of 96, 130 and 194 B). By contrast, for the four `SEED_BYTES=16` sets (`NEV-{C1-c,R1,D1,C1}`), `Hash2` maps to `hash256 -> sm3hash(256, ...)`, which performs 0 heap allocations: even when `Hash(pk)` (`hash128 -> pseudoXOF`, 619–772 B and 47 B) fails in `kem_enc`, `Hash2` still hashes the fresh randomness in `buf[0..15]` into `kr`, so `NEV-{C1-c,R1,D1,C1}` do not reuse `ss` or leak stack residue on `Hash(pk)` OOM.
+
+Built with the shipped Makefile flags (`-O3 -march=native -fomit-frame-pointer -std=c99`, plus `-Wno-incompatible-pointer-types -mavx2 ...` for AVX2) and `-Wl,--wrap=malloc` failing a single `auxfunc.c` `Hash2` allocation, all eight `SEED_BYTES=32` and `SEED_BYTES=64` Reference sets (`NEV-{C2-c,R2,D2,C2,C3-c,R3,D3,C3}`) and AVX2 `NEV-R2` produced identical results: following an honest encapsulation, a faulted `kem_enc` returned `rc_e=0` with the previous caller's exact session key (`reused=1`), honest `kem_dec` rejected the resulting ciphertext (`rc_d=1, dec_eq=0`), and spraying `0xA5` onto the stack before a faulted `kem_enc` yielded an all-`0xA5` shared secret (`a5=1`). In fresh processes without a prior encapsulation (`NEV-R2` and `NEV-R3`), faulted `kem_enc` returned distinct ASLR-dependent stack bytes (`rc_e=0, rc_d=1`), never a fixed or public-data-computable key. Failing `Hash2` inside `kem_dec` produced explicit rejection on `0/10` accepts (`rc_d=1` on every trial across all eight sets), and failing `auxfunc.c` allocations in `kem_keygen` produced distinct per-seed keys (`kg_same=0`, no fixed or public keys). On all four `SEED_BYTES=16` Reference sets (`NEV-{C1-c,R1,D1,C1}`), `Hash2` made zero heap allocations and failing `Hash(pk)` gave `rc_e=0, rc_d=1, reused=0, dec_eq=0, a5=0`. Unfaulted controls round-tripped cleanly with matching keys across all 12 Reference sets and AVX2 `NEV-R2`.
+
+Because every failing allocation is a fixed-size buffer inside the contest provisional helper `auxfunc.c` (with zero candidate-owned dynamic allocations) and the stale key can only be known to a previous caller in the same process—never computed by a third party from public data—the finding is rated Low, matching `kem-14-7` and `kem-19-9`.
+
+Fix: Propagate non-zero return codes from `pseudohash` and `pseudoXOF` through `symmetrics/hashkdf.c` (`kdf*`, `hash*`) into `cca.c`, `owpke.c`, `sample.c` and `cpa.c`; zeroize `kr` and `ss` on error and return a non-zero error code from `kem_keygen`, `kem_enc` and `kem_dec` (or replace the allocating `auxfunc.c` wrappers with allocation-free SM3 helpers).
+
+### Reproducing
+
+```sh
+sh kem-25/reproduce_hashkdf_oom.sh
+```
+
+The witness checks `hashkdf.c`, `auxfunc.c`, `cca.c` and `KEM_AlgorithmInstance.c` across all 48 NEV trees, then builds Reference `NEV-R2` (`SEED_BYTES=32`), `NEV-R3` (`SEED_BYTES=64`) and `NEV-R1` (`SEED_BYTES=16` control) in a temporary directory with `-Wl,--wrap=malloc`. It verifies `rc_e=0`, `ss_eq_prev=1`, `0xA5` stack spray, fresh-process distinct stack keys and `rc_d=1` rejection on `NEV-R2`/`NEV-R3`, against unfaulted controls and `hash2_allocs=0, reused=0` on `NEV-R1`. It takes about 4 seconds.

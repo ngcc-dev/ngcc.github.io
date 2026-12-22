@@ -305,3 +305,29 @@ sh sign-29/reproduce_hash2_int_size.sh
 ```
 
 The witness's last check builds Tins128 with AddressSanitizer and requires both over-reads for 16-byte keys declared at 16 bytes. The whole script takes about 10 seconds.
+
+## sign-29-13: `CommitPoly` and `bavc_rec` ignore `calloc` failures, returning success with uninitialized stack residue in invalid signatures
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 9 submitted Tins trees (Reference_Implementation, Optimized_Implementation and Additional_Implementation across Tins128, Tins256 and Tins512)
+Discovery: Trivial
+Exploitation: Failing fixed-size candidate-owned allocations (0.79 to 24.6 MB) in bavc_commit.c lets sig_sign return 0 with uninitialized stack residue in aux and h_sh, but every faulted signature fails unfaulted verification and exposes no witness bytes (alpha, beta); bavc_rec allocation failures in sig_verify only reject signatures
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #344](https://github.com/ngcc-dev/ngcc-harness/issues/344)
+
+Across all nine submitted Tins trees, `CommitPoly` and `bavc_rec` in `bavc_commit.c` have `void` return types and silently `return;` when their candidate-owned fixed-size heap allocations fail (`0.79` to `24.6` MB for `seeds`, `tree`, `coms`, and `Tins512`'s `msg1`, plus `8.1` to `31.8` MB for `seed_expander`). Specifically, `CommitPoly` allocates `seeds = calloc(TAU, sizeof(node[N]))` and `seed_expander = calloc(TAU, sizeof(DRNG_ctx[N]))` (`malloc` in `Tins512_add`) and returns early without populating `aux`, `base`, `delta`, or `h_sh` (`bavc_commit.c:315–316,327–331` in Ref/Opt `Tins256`, `:316–317,328–332` in Ref/Opt `Tins128`, `:337–338,349–353` in Ref/Opt `Tins512`, and `:356–357,368–372`, `:380–381,393–397`, `:396–397,408–412` in `Tins128/256/512_add`). In `Tins512`, `bavc_commit` also silently returns on `msg1 = malloc(N_LEAVES * COMMIT_SIZE + 1)` failure (`bavc_commit.c:156–159` in Ref/Opt, `:182–185` in `Tins512_add`). Because `SIG_TINS*.c` calls `CommitPoly` with no error check (`SIG_TINS256.c:262`, `SIG_TINS128.c:266`/`243`, `SIG_TINS512.c:263`), `sig_sign` continues through `ComputePoly`, `OpenRandomEva`, and signature serialization and returns `0`. Likewise, `bavc_rec` silently returns on `tree` or `coms` allocation failure (`bavc_commit.c:239–240,266–270` in Ref/Opt `Tins256`, and analogous lines in all nine trees, plus `revealed` and `msg1` in `Tins512`), leaving `H_com` and `seeds` unpopulated while `ComputeEva` proceeds.
+
+In Reference `Tins256` with `-Wl,--wrap=calloc`, failing either `seeds` or `seed_expander` in `CommitPoly` makes `sig_sign` return `0` (`rsg = 0`). Because `SIG_TINS256.c` zeroes `base` and `delta` before calling `CommitPoly`, `ComputePoly` produces `0/1584` nonzero `p_mid` bytes, while uninitialized stack residue in `aux` and `h_sh` is serialized into the signature (with a `0xA5`-painted stack, `aux` carries `780` `0xA5` stack bytes under a partial stack paint, or `396/1596` packed and `1548/1632` decompressed `0xA5` bytes under a 256-KiB stack paint in the witness). Every faulted signature is rejected by unfaulted `sig_verify` (`1`), and even on an unpainted stack immediately after `sig_keygen`, `0` bytes of the signing witness `(alpha, beta)` leak into the signature. Failing `tree` or `coms` inside `bavc_rec` during `sig_verify` only rejects honest, wrong-message, and crafted signatures (`1`/`1`). Because no forgery and no witness exposure occur under allocation failure, the finding is rated Low.
+
+Fix: Change `CommitPoly`, `bavc_commit`, and `bavc_rec` to return `int` error codes on allocation failure, propagate non-zero errors out of `sig_sign` and `ComputeEva`/`sig_verify`, and clear stack buffers on failure.
+
+### Reproducing
+
+```sh
+sh sign-29/reproduce_bavc_calloc_oom.sh
+```
+
+The script verifies all nine Tins trees in source, builds Reference `Tins256` in a temporary directory with `-Wl,--wrap=calloc`, confirms the unfaulted control, reproduces `CommitPoly` `seeds` and `seed_expander` OOM returning `0` with `0xA5` stack residue in `aux`, `0/1584` nonzero `p_mid`, `0` witness bytes leaked, and unfaulted `sig_verify` rejection (`1`), and confirms `bavc_rec` OOM rejection.

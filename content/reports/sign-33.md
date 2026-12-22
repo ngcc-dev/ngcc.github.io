@@ -316,3 +316,38 @@ sh sign-33/reproduce_keygen_residue.sh
 ```
 
 The script checks the cited lines in all six trees and the §7.3 text, builds reference VDOO-128 with the CMake flags and compares the static buffer after `sig_keygen` with S⁻¹∘P, with a buffer-clearing copy as the control. It then compiles `vdoo_keypair.c` with and without the four wipes and compares the code at `-O2` and, as a control, at `-O0`. It takes about 10 seconds.
+
+## sign-33-13: `hash_msg` discards `pseudoXOF` allocation failures, letting memory-limited signers and verifiers accept cross-message forgeries on long messages
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: All 6 VDOO trees (vdoo_128, vdoo_256 and vdoo_512, Reference_Implementation and Optimzed_Implementation)
+Discovery: Moderate
+Exploitation: Under a memory limit (RLIMIT_AS) where SIG_AlgorithmInstance.c's message buffer succeeds while contest helper auxfunc.c:pseudoXOF's attacker-sized copy (m_len + 4 bytes) fails, sig_sign returns 0 signing an all-zero digest and a similarly memory-limited sig_verify accepts that signature for any other long message (demonstrated with zero fault injection on 128 MiB messages); single-side failure never breaks an unfaulted counterparty via SIG_AlgorithmInstance.h, and severity is capped at Medium because every silently ignored allocation is inside auxfunc.c
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; single-side negative controls, wrapper malloc check and zero-injection RLIMIT_AS reproduction across all 6 trees by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #343](https://github.com/ngcc-dev/ngcc-harness/issues/343)
+
+In all six VDOO trees, `hash_msg` (`utils.c:13–17`) returns `void` and discards the status of the contest helper `pseudoXOF` (`auxfunc.c:482–530`). On allocation failure at either `cascade_msg_ct = malloc((msg_len_bits + 7) / 8 + 4)` (`auxfunc.c:486`) or `K = malloc((output_len_bits + 255) / 8)` (`:493`), `pseudoXOF` returns `MEMORY_ALLOCATION_FAILED` without writing `output`. Both `crypto_sign` (`api.c:24–25`) and `crypto_sign_open` (`api.c:45–46`) zero-initialize `unsigned char digest[HASH_LEN] = {0}` immediately before calling `hash_msg`, so a failed outer `pseudoXOF` leaves `digest` all-zero and proceeds into `vdoo_sign` (`vdoo_sign.c:263–301`, inner `hash_msg` at `:281`) or `vdoo_verify` (`vdoo_verif.c:82–101`, inner `hash_msg` at `:92`) without signaling an error.
+
+Under the ignored-allocation-failure policy: (1) every silently ignored allocation sits exclusively inside the contest helper `auxfunc.c:pseudoXOF` — VDOO's own `SIG_AlgorithmInstance.c:45–47,73–75` checks both `malloc` calls and returns `-1` cleanly, and `vdoo_keypair.c` allocates nothing — strictly capping severity at Medium; (2) the outer `hash_msg` passes the raw message to `pseudoXOF`, making `auxfunc.c:486` attacker-sized (`m_len + 4` bytes, correcting the issue's fixed-size note, while `K` at `:493` is fixed 63 B), whereas the inner `hash_msg` hashes the 48-byte `digest || salt` with fixed sizes (52 B at `:486` and 66, 126 or 226 B at `:493` at VDOO-128, -256 and -512); and (3) unlike `sign-09-5` and `sign-05-8`, a single-side failure alone never breaks an unfaulted counterparty through `SIG_AlgorithmInstance.h` (signer-only outer OOM signs `0^32`, which an unfaulted verifier rejects `-1`; verifier-only outer OOM checks `0^32`, which rejects `-1` an honest signature; and inner OOM through `sig_verify` is preceded by outer `hash_msg`, clobbering the stack frame). Cross-message forgery through `SIG_AlgorithmInstance.h` requires both endpoints to fail outer `pseudoXOF`, which triggers deterministically with zero fault injection under `RLIMIT_AS` on attacker-chosen long messages whenever `m` plus `SIG_AlgorithmInstance.c`'s `sm` copy fit while `pseudoXOF`'s `m_len + 4` copy does not. Separately, direct internal callers of `vdoo_verify` (`vdoo_verif.c:82–101`) leave `unsigned char correct[VDOO_M_BYTE]` uninitialized on the stack (`:85`), retaining the previous message's `correct` target across back-to-back calls on an inner 52-byte OOM.
+
+Across all 6 of 6 trees (reference `-O2` and optimized `-O3 -mavx2` `vdoo_128`, `vdoo_256` and `vdoo_512`) with `-Wl,--wrap=malloc` and 40-byte distinct messages `m1`, `m2`:
+- Failing `SIG_AlgorithmInstance.c`'s `sm` allocation (125, 356 and 511 B) returned `-1` cleanly in both `sig_sign` and `sig_verify`.
+- Failing only outer `pseudoXOF` (44 B) in `sig_sign(m1)` returned `0`, while an unfaulted `sig_verify` returned `-1` on both `m1` and `m2`; failing only outer `pseudoXOF` in `sig_verify` returned `-1` on an honest signature for both `m1` and `m2`.
+- Failing outer `pseudoXOF` on both sides (either the 44-byte `cascade_msg_ct` or the 63-byte `K`) made `sig_verify` accept (`0`) `m1`'s signature on `m2`.
+- Failing inner `pseudoXOF` (52 B) after an honest `sig_verify(m1)` returned `-1` through `sig_verify(m2)`, whereas back-to-back direct internal `vdoo_verify` calls retained stale `correct` and returned `0` on `m2`'s digest (versus `-1` unfaulted).
+
+In a separate zero-injection binary (no linker wrappers) on 128 MiB distinct messages `m1` (`0x41`-filled) and `m2` (`0x42`-filled) for both reference and optimized `vdoo_128`, a child process capped with `RLIMIT_AS = vsize + 192 MiB` ran `sig_sign(m1)` and returned `0`; the unlimited parent's `sig_verify` rejected that signature on both `m1` and `m2` (`-1`), while a fresh `RLIMIT_AS`-bounded child's `sig_verify(m2)` accepted (`0`) and rejected a 1-bit-flipped signature (`-1`). An honest unlimited 128 MiB signature on `m1` verified unlimited (`0`), rejected `m2` (`-1`), and rejected `m1` under the `RLIMIT_AS`-bounded verifier (`-1`).
+
+Fix: Make `hash_msg` return `pseudoXOF`'s status (or replace `pseudoXOF` with an allocation-free incremental SM3-KDF streaming over the message), check it in `crypto_sign`, `crypto_sign_open`, `vdoo_sign` and `vdoo_verify`, initialize `correct`, and fail closed on any error.
+
+### Reproducing
+
+```sh
+sh sign-33/reproduce_hash_msg_oom.sh
+NGCC_LONG=1 sh sign-33/reproduce_hash_msg_oom.sh
+```
+
+The script checks the cited lines across all six VDOO trees, runs the wrapped-`malloc` controls and dual-OOM forgery across all six trees (reusing the optimized tree's byte-identical key pair for reference `vdoo_256` and `vdoo_512` in default mode; `NGCC_LONG=1` also runs reference `vdoo_256` and `vdoo_512` `sig_keygen` and verifies byte-identity), and runs the zero-injection 128 MiB `RLIMIT_AS` reproduction on reference and optimized `vdoo_128` (~16 seconds).

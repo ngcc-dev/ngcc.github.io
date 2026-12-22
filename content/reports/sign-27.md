@@ -316,3 +316,29 @@ NGCC_LONG=1 sh sign-27/reproduce_aux_reroute.sh
 ```
 
 The script checks the cited lines in all eight trees, builds Level 1 with `sign-27/reproduce_aux_reroute.c` and computes the 3-isogenies in `sign-27/reproduce_aux_reroute.py`. It needs GMP and takes about 5 seconds; `NGCC_LONG=1` adds Levels 2, 5 and 6 and the 200-signature tally (about 80 seconds).
+
+## sign-27-12: `common/generic/fips202.c` discards allocation and `pseudoXOF` failures, returning uninitialized-digest signatures, hanging, or crashing
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 8 SQIsignTriangle trees (Reference_Implementation and Optimized_Implementation across Levels 1, 2, 5 and 6); sig_keygen does not call fips202.c and is unaffected
+Discovery: Trivial
+Exploitation: Failing contest auxfunc.c:pseudoXOF lets sig_sign return 0 with an uninitialized-heap-derived signature rejected by unfaulted verification (sig_verify rejects); failing candidate-owned malloc in xs_squeeze or calloc in xs_new hangs hash_to_challenge_prime_with_pk_j indefinitely; failing message-sized realloc in xs_absorb crashes with SIGSEGV; no forgery or key exposure occurs
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; full SIG_AlgorithmInstance end-to-end verification by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #346](https://github.com/ngcc-dev/ngcc-harness/issues/346)
+
+All eight byte-identical copies of `sqisigntriangle/src/common/generic/fips202.c` emulate the incremental SHAKE256 sponge over contest helper `auxfunc.c:pseudoXOF` using `void`-returning helpers that discard both candidate-owned allocator failures and `pseudoXOF` errors: `xs_new` returns `calloc(1, sizeof(xof_state))` unchecked (`fips202.c:80`); `xs_absorb` overwrites `p->buf = realloc(p->buf, ncap)` without checking for `NULL` before `memcpy(p->buf + p->len, in, inlen)` (`:92,95`); and `xs_squeeze` silently returns on `tmp == NULL` (`:109`) and discards the return code of `pseudoXOF(...)` before copying the uninitialized heap buffer `tmp` into `out` (`:114–116`). The sole scheme caller is `hash_to_challenge_prime_with_pk_j` (`sqisigntriangle/src/verification/ref/lvlx/common.c:42–74`), invoked from `sign.c:77` and `verify.c:66,73`, which loops `while (1)` squeezing bytes until either half is a prime `≡ 3 (mod 4)`.
+
+In full `SIG_AlgorithmInstance` end-to-end testing on Reference `SQIsignTriangle_lvl1`, `sig_keygen` makes `0` calls into `fips202.c` and is unaffected, and the unfaulted control signs (`0`), verifies (`0`), and rejects mutated messages (`-1`). Under `pseudoXOF` OOM, `sig_sign` returns `0` after repeated ignored failures (`82` in initial triage; `28` under the witness seed) with a signature computed against an uninitialized-heap-derived challenge that unfaulted `sig_verify` rejects (`-1`), while `sig_verify` under `pseudoXOF` OOM likewise rejects (`-1`, after `34`/`42` failures). Failing candidate-owned `malloc` in `xs_squeeze` or `calloc` in `xs_new` leaves `chl` static and hangs `hash_to_challenge_prime_with_pk_j` indefinitely until terminated by `alarm()` (`SIGALRM`). Failing message-sized `realloc` in `xs_absorb` on a 300-byte message immediately dereferences `NULL` in `memcpy` and terminates with `SIGSEGV`. Although `xs_absorb` includes a message-sized `realloc` and `xs_new`/`xs_squeeze` are candidate-owned allocations, no forgery or key exposure occurs, so the finding is rated Low.
+
+Fix: Record allocation and `pseudoXOF` failures in `xof_state` (preserving `p->buf` when `realloc` returns `NULL`), return an error status from `shake256_inc_*` and `hash_to_challenge_prime_with_pk_j`, and abort `sig_sign` and `sig_verify` cleanly on any failure.
+
+### Reproducing
+
+```sh
+sh sign-27/reproduce_fips202_oom.sh
+```
+
+The script checks the cited lines in all eight trees, builds Reference `SQIsignTriangle_lvl1` in a temporary directory with `-lgmp -lm`, confirms the unfaulted control and zero `fips202.c` calls in `sig_keygen`, and reproduces the `pseudoXOF` OOM invalid-signature return, `xs_squeeze`/`xs_new` infinite hangs under a 2-second alarm, and `xs_absorb` `SIGSEGV` in child processes. It exits 77 if `-lgmp` is unavailable.

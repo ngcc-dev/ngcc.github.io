@@ -341,3 +341,39 @@ NGCC_LONG=1 sh sign-22/reproduce_first_verify_race.sh
 ```
 
 The witness checks the flag and the table build in all 16 trees, builds reference Rhyme-SM3-128 with its Makefile flags, and runs 200 fresh-process trials each with one, two and eight verifying threads. It takes about 5 seconds; `NGCC_LONG=1` adds Rhyme-SM3-512 and Rhyme-SHAKE-128 (about 20 seconds).
+
+## sign-22-13: A failed `realloc` in `sm3_xof.c` zero-fills XOF output, yielding publicly recoverable `KeyGen(0)` keys and all-zero verification acceptance
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: All 8 Rhyme-SM3 trees (Rhyme-SM3-128, -256, -384 and -512, Reference_Implementation and Optimized_Implementation); Rhyme-SHAKE trees use allocation-free fips202.c and are not affected
+Discovery: Moderate
+Exploitation: Failing a single fixed-size (96 B) candidate-owned realloc inside sig_keygen returns 0 with deterministic KeyGen(0) (publicly recognizable by pk[0..31] == 0^32), from which anyone recovers the exact signing key byte for byte and forges arbitrary fresh messages accepted by an unfaulted verifier; failing the final 32–128 B realloc in sig_verify also makes the verifier accept the public all-zero signature for any key and message
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; end-to-end KeyGen(0) secret-key recovery, unfaulted-verifier forgery across all 8 SM3 trees, and basis-reuse path by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #342](https://github.com/ngcc-dev/ngcc-harness/issues/342)
+
+All eight Rhyme-SM3 trees route `rhyme_shake256_*` and `rhyme_shake128_*` through `rhyme_xof.c:8–21` to `sm3_xof.c`. Unlike the contest's `pseudoXOF`, `sm3_xof.c` calls the allocation-free `sm3hash(256, ...)` (`sm3_bit`) directly and manages its own output cache with `realloc(s->cache, alloc_bytes)` in `xof_generate` (Ref `sm3_xof.c:76–80`, Opt `sm3_xof.c:73–77`). When `realloc` returns `NULL`, `xof_generate` returns `-1`, and `state_squeeze` silently zero-fills the caller's output buffer (`memset(out, 0, outlen); return;`, Ref `sm3_xof.c:120–127`, Opt `sm3_xof.c:140–147`). Because every XOF wrapper returns `void`, `crypto_sign_keypair`, `crypto_sign_signature`, `crypto_sign_verify` (`src/sign.c:238–251,311–321,508–529`), `rhyme_keygen_basis` (`src/keygen/kg_main.c:72`) and the API entry points (`SIG_AlgorithmInstance.c:35–64`) continue on all-zero XOF outputs and return `0`.
+
+Under the ignored-allocation-failure policy: (1) the failing `realloc` is candidate-owned in `sm3_xof.c` (`sm3hash` allocates nothing); (2) every affected allocation has a small, fixed, parameter-bounded size — 96 B (`3 * SEEDBYTES`) for `(seedA, seedB, key)` in `crypto_sign_keypair`, 64 B (`CRHBYTES`) for `buf64` in `rhyme_keygen_basis` and for `mu`/`rhoprime` in `crypto_sign_signature`, and 32, 64, 96 or 128 B (`CTILDEBYTES`) for `c_tilde2` in `crypto_sign_verify` — rather than being message-sized, making this completely distinct from `sign-22-6`'s 8,192-byte XOF input cap (although `sign-22-10`'s 2,944–15,488-byte per-verification cache leak can accumulate memory pressure in a long-running process); and (3) failing the single 96-byte `realloc` in `sig_keygen` permanently exposes the long-term signing key as the publicly computable `KeyGen(0)` constant, so the severity is High (matching `kem-19-8` and `sign-05-12`).
+
+Built with `-O3 -std=c99` (plus `-march=native -mavx2 -DUSE_AVX2_SM3 -Wno-implicit-function-declaration` for the optimized trees, where `sm3.c:9` calls `rhyme_sm3_hash_avx2` without a header declaration) and `-Wl,--wrap=realloc`, all 8 of 8 Rhyme-SM3 trees (reference and optimized `-128`, `-256`, `-384`, `-512`) confirmed four paths:
+
+- **`KeyGen(0)` secret-key recovery and unfaulted-verifier forgery:** failing only the 1st `realloc` (96 B) inside `sig_keygen` (`src/sign.c:243`) returned `0` with `pk[0..31] == 0^32` across distinct DRBG seeds. An independent unfaulted attacker computing `KeyGen(0)` offline from all-zero seeds recovered the exact `(pk, sk)` byte for byte and signed a fresh 24-byte message that an unfaulted `sig_verify` accepted (`0`), while rejecting a 1-bit modified message (`-1`) and rejecting the forgery under an unfaulted victim key (`-1`); unfaulted controls produced distinct keys with nonzero `pk[0..31]`.
+- **Secret-basis reuse `B(0)`:** failing only the 2nd `realloc` (64 B, `src/keygen/kg_main.c:72`) inside `sig_keygen` across two distinct DRBG seeds returned `0` with distinct, nonzero public keys sharing the byte-identical secret basis `B(0)`. Reassembling a secret key from only the first public key, `B(0)` derived independently under the second seed, and an arbitrary PRF key signed a fresh 24-byte message accepted (`0`) by an unfaulted `sig_verify` (modified message `-1`).
+- **Public all-zero signature acceptance in `sig_verify`:** failing only the final `realloc` in `sig_verify` (call #7 / 32 B at 128, #35 / 64 B at 256, #58 / 96 B at 384, #81 / 128 B at 512, `src/sign.c:525`) zero-filled `c_tilde2` and made `sig_verify` accept (`0`) the keyless public all-zero signature `(c_tilde = 0, z1 = 0, z_rest = 0)` on two distinct keys and 24-byte messages, versus `-1` unfaulted.
+- **Short-message `mu` interaction with `sign-22-6`:** failing only the 64-byte `mu` `realloc` in `sig_sign` (`src/sign.c:315`) on a 24-byte message returned `0`; an unfaulted `sig_verify` rejected it on the 24-byte message (`-1`) yet accepted (`0`) it on an unrelated 9,000-byte message because `sign-22-6` also zero-fills `mu` once `|pk| + |m| > 8192`.
+
+In the `Rhyme-SHAKE-128` control (and all 8 SHAKE trees by source), `rhyme_xof.c` wraps allocation-free `src/fips202.c`; runtime execution recorded `0` `realloc` calls in `rhyme_shake256_hash`, `sig_sign` and `sig_verify` (`0` 96-byte `realloc` calls in `sig_keygen`), distinct nonzero keys, and `-1` on the public all-zero signature.
+
+Fix: Stream 32-byte SM3 counter blocks directly into the caller's output buffer in `sm3_xof.c` without a heap cache (or propagate allocation errors out of `xof_generate`, `state_squeeze`, `rhyme_xof.c` and every `SIG_AlgorithmInstance.c` entry point, wiping partial buffers and returning an error instead of zero-filling outputs).
+
+### Reproducing
+
+```sh
+sh sign-22/reproduce_sm3_xof_realloc_oom.sh
+NGCC_LONG=1 sh sign-22/reproduce_sm3_xof_realloc_oom.sh
+```
+
+The script checks the cited source lines across all 8 Rhyme-SM3 trees and all 8 Rhyme-SHAKE control trees, then builds reference `Rhyme-SM3-128`, optimized `Rhyme-SM3-128` (`-DUSE_AVX2_SM3`), reference `Rhyme-SM3-256` and the reference `Rhyme-SHAKE-128` control in a temporary directory with `-Wl,--wrap=realloc` and runs all four paths and controls (~10 seconds). `NGCC_LONG=1` runs all 8 Rhyme-SM3 trees (~70 seconds).

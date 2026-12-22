@@ -242,3 +242,29 @@ sh kex-08/reproduce_lv512_fp2_im.sh
 ```
 
 The script checks the lv512 functions in both trees, the two locals, and the lv128 control. It builds lv512 at the CMake flags and at `-O2`, and lv128, with `kex-08/reproduce_lv512_fp2_im.c`, which replaces only the walk in `niike_SecretAgreement` by its final j-invariant step. It takes about 35 seconds.
+
+## kex-08-9: Reference and Optimized `fp_decode` diverge on non-canonical field inputs `x >= p` in NIIKE-lv128 and NIIKE-lv256
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: NIIKE-lv128 and NIIKE-lv256 Reference_Implementation, Optimized_Implementation, and Additional_Implementation/NIIKE-lv128; NIIKE-lv512 is unaffected
+Discovery: Trivial
+Exploitation: Non-canonical peer keys with coordinates x >= p silently reduce modulo p in Optimized (deriving the honest shared secret for pk+p) while Reference masks each coordinate to 0 (aborting with SIGABRT on single-coordinate +p in default assert builds, or silently returning an all-zero shared secret on all-coordinates +p); honest keys are always canonical and no secret leakage or honest-key security break is demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; NIIKE-lv256, Additional_Implementation and full KEX API verification by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #340](https://github.com/ngcc-dev/ngcc-harness/issues/340)
+
+§2.1.1 (physical p. 8) defines `F_p` elements by their unique canonical representatives `{0, ..., p-1}`, while Algorithm 5 (p. 24) and §9.1.2 (pp. 55–56, passive HKR-CKS-1 over honest keys) do not specify non-canonical input handling. In Reference `NIIKE-lv128/gf/fp.c:865–885`, Reference `NIIKE-lv256/gf/fp.c:1268–1288`, and byte-identical `Additional_Implementation/NIIKE-lv128/gf/fp.c:865–885`, `uint32_t fp_decode(fp_t *d, const void *src)` computes `res = (spint)-modfsb(*d)` (`-1` if `< p`, `0` if `>= p`), masks every limb `(*d)[i] &= res` to `0` on non-canonical inputs, and returns `res`. However, `decode_bundlevertex` (`bundleprotocols_internal.c:36–50`) discards the `fp2_decode` return value, and `kex_derive_ss_a`/`kex_derive_ss_b` (`KEX_AlgorithmInstance.c:142,157`) perform no canonicality check. By contrast, Optimized `NIIKE-lv128/gf/fp.c:214–217` and `NIIKE-lv256/gf/fp.c:214–217` implement `void fp_decode(fp_t *d, const void *src)` by calling `fp_tomont(d, src)` (`fp255.S` / `fp511.S` Montgomery multiplication by `R^2 mod p` with `.reduce_once`), which silently reduces any non-canonical 32- or 64-byte input modulo `p` instead of masking it to `0`. `NIIKE-lv512` is unaffected because both Reference and Optimized use the modarith `fp_decode` (`NIIKE-lv512/gf/fp.c:9085–9105`).
+
+Direct `fp_decode` differential tests on both `NIIKE-lv128` and `NIIKE-lv256` confirm that canonical controls (`0`, `1`, `p-1`) match identically (Reference returns `0xFFFFFFFF`), multiples of `p` (`p`) coincide at `0` (Reference returns `0`), and non-multiples (`p+1`, `2p-1`, `2^k-1`) diverge completely: Reference masks to `0` (`ret = 0`) while Optimized yields `x mod p != 0`. Across all four `NIIKE-lv128` full-API builds (Reference/Optimized × default assert-enabled / `-DNDEBUG`), calling `kex_derive_ss_a` on `honest_pkb` returned `0` with identical honest `ss_b` in all four builds. Adding `p` to coordinate 0 (`pkb_coord0+p`, valid within 256 bits since `p < 2^255`) returned `0` with the exact honest `ss_b` in both Optimized builds, aborted with `SIGABRT` (`bundleprotocols.c:205`) in the default Reference assert build, and returned `0` with a different non-zero secret in Reference `-DNDEBUG`. Adding `p` to all 130 `F_p` coordinates (`pkb_all+p`) still returned `0` with the exact honest `ss_b` in both Optimized builds, whereas both Reference builds — including the default assert-enabled build — masked every coordinate to `0`, satisfied the degenerate `j0 == j1` assert, and silently returned `0` with an all-zero (`00..00`) shared secret. Honest keys are always canonical and no secret leakage or honest-key security break is demonstrated, hence Low.
+
+Fix: Check `x < p` in both Reference and Optimized `fp_decode`, return a validity status through `fp2_decode` and `decode_bundlevertex`, and reject non-canonical peer keys with an error in `kex_derive_ss_a`/`kex_derive_ss_b`.
+
+### Reproducing
+
+```sh
+sh kex-08/reproduce_fp_decode_noncanonical.sh
+```
+
+The witness audits `fp_decode`, `decode_bundlevertex` and `kex_derive_ss_{a,b}` across Reference, Optimized, Additional and `NIIKE-lv512` sources, runs `fp_decode` differential tests on both `NIIKE-lv128` and `NIIKE-lv256`, and runs full `kex_derive_ss_a` across all four `NIIKE-lv128` builds (Reference/Optimized × assert/`-DNDEBUG`) on `honest_pkb`, `pkb_coord0+p` and `pkb_all+p`. It needs `gcc` and x86-64 BMI2/ADX and takes about 20 seconds.

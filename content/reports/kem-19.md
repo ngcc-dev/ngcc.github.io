@@ -308,3 +308,31 @@ sh kem-19/reproduce_gen_matrix_reuse.sh
 ```
 
 The witness checks all 24 trees in source, builds and runs all 16 reference and AVX trees (100 seeds each) against fresh-XOF and stale-reuse models, verifies Reference/AVX bit-identity, measures the `(q_poly, t_poly)` correlation and single-matrix distinguisher `B_1`, and computes exact per-word and per-matrix mutual information. It takes about 10 seconds.
+
+## kem-19-12: `rej_uniform_q` casts `uint16_t` to `int16_t` before `barrett_reduce`, emitting `-1` and biasing matrix `A` modulo 257
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 24 submitted Lore trees (Reference_Implementation, Optimized_Implementation/AVX, and Optimized_Implementation/NEON across Lore-SHAKE and Lore-SM3, Levels 1–4)
+Discovery: Trivial
+Exploitation: Public matrix A shifts all 32,767 accepted inputs in [32768, 65534] down by 1 mod 257, emitting raw -1 on 127 inputs and skewing mod-257 counts to hist[128]=256 and hist[256]=254 (TVD 1.526e-5 per coefficient, < 6e-4 bits entropy loss per matrix); downstream scalar and AVX2 NTT/packing handle -1 without error and Reference/AVX2 remain bit-identical, so the impact is minor specification divergence baked into the submitted KATs
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-22
+Original source: [GitHub issue #350](https://github.com/ngcc-dev/ngcc-harness/issues/350)
+
+§3.5 (physical p. 22) specifies that `expandA` interprets its XOF output as uniform integers in `[0, tq - 1]`, and §4.2 Theorem 4.3 (pp. 24–25) replaces `expandA` output with uniform elements in Game `G_1 -> G_2`. In all 24 submitted trees, `rej_uniform_q` (Reference `poly.c:723–725`, AVX `:743–763`, NEON `:741–742`) reads a 16-bit unsigned word `val`, rejects only `val == 0xFFFF` (accepting `65,535 = 255 × 257` inputs), and calls `barrett_reduce((int16_t)val)` (`reduce.h:20–25`, which computes two folds `t = (t & 0xFF) - (t >> 8)`). For `val ∈ [0, 32767]`, `(int16_t)val = val`, reducing to `val mod 257 ∈ [0, 256]`. For all `32,767` accepted inputs in `[32768, 65534]`, however, the signed cast yields `val - 65536 ≡ val - 1 (mod 257)` because `65536 = 255 × 257 + 1`.
+
+Exhaustively feeding all `65,536` 16-bit inputs `[0, 65535]` into `rej_uniform_q` across Reference and AVX trees confirms `65,535` accepted (`0xFFFF` rejected) with raw outputs in `[-1, 256]`: `raw[-1] = 127`, `raw[256] = 127`, `raw[128] = 256`, and `255` for every other value in `[0, 255]`. Reduced modulo `257`, the histogram is `hist[128] = 256`, `hist[256] = 254`, and `255` for all other residues (versus exact `255` everywhere and zero `-1` outputs for unsigned `val % 257`). Per coefficient, this gives `TVD = 1/65535 ≈ 1.526e-5`, entropy loss `8.633e-8` bits, `R_inf = 256/255 ≈ 1.003922`, and `R_2 = 1 + 2/(255²·257) ≈ 1.000000120`. Across a full `k × k` matrix (`m = 512, 2048, 4608, 6912` coefficients at L1–L4), the entropy loss is `4.42e-5`, `1.77e-4`, `3.98e-4`, and `5.97e-4` bits (`< 6e-4` bits), `R_2^m` is `1.000061`, `1.000245`, `1.000552`, and `1.000828`, and `R_inf^m` is `7.42`, `3.03e3`, `6.80e7`, and `5.61e11`.
+
+Downstream scalar and AVX2 (`-DLORE_USE_AVX2_POLYMUL_NTT`) NTT multiplication (`poly_pointwise_montgomery` + `poly_invntt_tomont`) and `lore_poly_pack_q_split` produce zero difference when `-1` entries are replaced with canonical `256`. Reference and AVX2 builds remain bit-identical on keygen/encaps/decaps, whereas replacing `barrett_reduce((int16_t)val)` with unsigned `val % 257` changes public keys and KATs immediately because roughly half of `A`'s `q`-coefficients shift by `1 mod 257`. This bug has a distinct root cause from `kem-19-11`: `kem-19-11` couples `q_poly` and `t_poly` through XOF buffer reuse in `gen_matrix_ntt`, whereas `kem-19-12` biases `q_poly`'s marginal distribution inside `rej_uniform_q` alone. Because the statistical bias is negligible and `-1` causes no downstream miscomputation, the impact is minor specification divergence baked into the submitted KATs, hence Low.
+
+Fix: Reduce `val` modulo `257` as an unsigned integer in `rej_uniform_q` across all 24 trees (producing uniform outputs in `[0, 256]`) and regenerate the KATs.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_rej_uniform_q_cast.sh
+```
+
+The witness checks `rej_uniform_q` and `barrett_reduce` across all 24 trees, builds and runs exhaustive `[0..65535]` tests on Reference and AVX trees against an unsigned-modulo control, verifies zero difference between `-1` and `256` across scalar and AVX2 NTT plus packing, checks Reference/AVX2 bit-identity versus KAT divergence under unsigned modulo, and computes exact TVD, entropy loss, `R_inf` and `R_2` across L1–L4. It needs `gcc`, `python3` and AVX2, and takes about 3 seconds.
