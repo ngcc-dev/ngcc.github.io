@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-25</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-25</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>quat_qlapoty_initialize_bounds in src/quaternion/ref/lvlx/qlapoty.c:267-271 (and sole caller dim2id2iso_ideal_to_isogeny_qlapoty in dim2id2iso.c:34-41), byte-identical across Reference_Implementation, broadwell, and arm64 for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None against adversarial verifier or chosen-message inputs: direct calls to unmodified <code>quat_qlapoty</code> on constructed valid ~152-bit odd inert <code>O_0</code>-ideals with <code>v_5(gcd(s_0, t_0)) = h</code> compute <code>(2 +/- i)^(2^(h-1))</code> instead of <code>(2 +/- i)^h</code> — still passing <code>3/3</code> at <code>h in {4, 5, 6}</code> with inflated norms (<code>5^8</code>, <code>5^16</code>, <code>5^32</code>) and failing <code>4/4</code> (<code>ret = 0</code>) at the exact threshold <code>h &gt;= 7</code> (<code>h in {7, 8, 9, 10}</code>, triggering fail-closed <code>abort()</code> at <code>dim2id2iso.c:40</code>); unreachable from verification, and on honest KeyGen/Sign ideals (~2 calls per signature: commitment and <code>sign.c:327</code>) hitting <code>h &gt;= 7</code> is an unsteerable random event with heuristic probability <code>O(5^-2h)</code> (<code>~2^-32.5</code> per call at <code>h = 7</code>, unknown constant), with no forgery or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-25</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_25.py</code> · SHA-256 <code class="digest">a97dd5bd<wbr>8f54c643<wbr>1b60274c<wbr>28f91d9e<wbr>633242c9<wbr>e30b7452<wbr>be0e5237<wbr>9b200d1c</code></small><br><small>pinned Alg. 4.147 pdftotext anchor and 3-tree qlapoty.c/dim2id2iso.c pin plus clean-checkout unmodified vs base-mul-fixed p324_3 driver tests on valid ~152-bit inert O_0-ideals for h in {2, 3, 4, 5, 6, 7, 8, 9, 10} (3/3 pass at h=4..6 establishing the h&gt;=7 threshold, 0/4 vs 4/4 quat_qlapoty at h=7..10, and SIGABRT vs rc=0 in dim2id2iso at h=7)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-25-informational-divideminima-in-qlapotyc-squares-fivevec-instead-of-multiplying-by-2-i-aborting-on-high-5-valuation-ideals">SQIsign-25 — Informational: DivideMinima in qlapoty.c squares fivevec instead of multiplying by (2 +/- i), aborting on high 5-valuation ideals</h1>
+<h2 id="defect">Defect</h2>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Algorithm 4.147</a> (<code>DivideMinima</code>, physical page 88) handles
+the narrow-interval branch ($b - a \le \log_2(N)^2$) of Qlapoty norm-equation
+solving when the shortest vector $(s_0, t_0)$ of the 2D kernel lattice $L_i$
+has a common factor $5^h \mid \gcd(s_0, t_0)$ with $5^h &lt; \log_2(N)^4$. Lines
+6 and 8 multiply the reduced shortest vector and ideal generator by
+$(2 + i)^h$ or $(2 - i)^h$ (Gaussian norm $5^h$) so the adjusted vector retains
+norm $\lambda_1 / 5^h$.</p>
+<p>In <code>qlapoty.c:267-271</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/qlapoty.c#L267-L271</code>)
+(byte-identical across <code>Reference_Implementation</code>, <code>broadwell</code>, and <code>arm64</code>,
+shared by all three security levels), <code>quat_qlapoty_initialize_bounds</code> sets
+<code>fivevec</code> to $2 \pm i$ and then executes:</p>
+<pre><code class="language-c">for (uint32_t i = 1; i &lt; f_and_big_interval[0]; i++) {
+    ibz_vec_2_gaussian_mul((ibz_vec_2_t *)&amp;fivevec.coord.v[0],
+                           (ibz_vec_2_t *)&amp;fivevec.coord.v[0],
+                           (ibz_vec_2_t *)&amp;fivevec.coord.v[0]);
+}
+</code></pre>
+<p>Passing <code>fivevec</code> as <strong>both</strong> multiplicands squares it on every iteration
+instead of multiplying by the fixed base $2 \pm i$, computing
+$(2 \pm i)^{2^{h-1}}$ of Gaussian norm $5^{2^{h-1}}$ instead of $(2 \pm i)^h$
+of norm $5^h$:</p>
+<ul>
+<li>At $h = 1$ (0 iterations) and $h = 2$ (1 iteration, $2^{2-1} = 2$), squaring
+  coincidentally agrees with exponentiation.</li>
+<li>At $h = 3, 4, 5, 6$, <code>fivevec</code> becomes $(2 \pm i)^4, (2 \pm i)^8, (2 \pm i)^{16}, (2 \pm i)^{32}$
+  of inflated norms $5^4 = 625$, $5^8 = 390{,}625$, $5^{16} = 152{,}587{,}890{,}625$,
+  and $5^{32}$ (75 bits) instead of $5^3, 5^4, 5^5, 5^6$, yet unmodified
+  <code>quat_qlapoty</code> still succeeds because $r = \mathrm{nrd}(\alpha_0)/N$ remains
+  below $2^e$ (<code>e = 322</code> for <code>p324_3</code>).</li>
+<li>For $h \ge 7$ (well below the loop cutoff in
+  <code>qlapoty.c:247-252</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/qlapoty.c#L247-L252</code>),
+  which checks <code>fivef &lt; log_2(N)^4</code> ($\approx 5.34 \times 10^8$ at ~152-bit <code>N</code>
+  for <code>p324_3</code>, between $5^{12}$ and $5^{13}$) <em>before</em> multiplying <code>fivef</code> by
+  <code>5</code> and incrementing <code>f_and_big_interval[0]</code>, matching Algorithm 4.147 line 2
+  and therefore permitting <strong>$h \le 13$</strong>), $5^{2^{h-1}}$ grows doubly
+  exponentially ($149, 298, 595, 1189$ bits at $h = 7, 8, 9, 10$), multiplying
+  <code>gen</code> and $\alpha_0$ so that $r = \mathrm{nrd}(\alpha_0)/N$ exceeds $2^e$. In
+  <code>quat_qlapoty_loop_two</code>, <code>bound = floor(sqrt(2^e / r))</code> becomes <code>0</code>, the loop
+  exits with <code>found = 0</code>, <code>quat_qlapoty</code> returns <code>0</code>, and its sole caller
+  <code>dim2id2iso_ideal_to_isogeny_qlapoty</code> calls <code>abort()</code> at
+  <code>dim2id2iso.c:40</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/id2iso/ref/lvlx/dim2id2iso.c#L38-L41</code>).</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">SQIsign-spec.pdf</a> (Algorithm
+4.147, physical page 88), <code>qlapoty.c</code>, and <code>dim2id2iso.c</code> across all three
+trees, compiles both unmodified <code>p324_3</code> and a temporary copy with a saved
+<code>fivebase = 2 +/- i</code> base-multiplication fix, and constructs valid ~152-bit odd
+inert $\mathcal{O}_0$-ideals $I = (N, x, y)$ with $5^h \mid N$,
+$v_5(\gcd(s_0, t_0)) = h$, and $b - a \le \log_2(N)^2$ for
+$h \in {2, 3, 4, 5, 6, 7, 8, 9, 10}$:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: right;">$h$</th>
+<th style="text-align: right;">Ideal $N$ bits</th>
+<th>Unmodified <code>norm(fivevec)</code></th>
+<th style="text-align: right;">Unmodified <code>quat_qlapoty</code></th>
+<th>Fixed <code>norm(fivevec)</code></th>
+<th style="text-align: right;">Fixed <code>quat_qlapoty</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;"><code>2</code> (control)</td>
+<td style="text-align: right;">152</td>
+<td><code>25</code> (<code>5^2</code>, 5 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass)</td>
+<td><code>25</code> (<code>5^2</code>, 5 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>3</code></td>
+<td style="text-align: right;">153</td>
+<td><code>625</code> (<code>5^4</code>, 10 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass, wrong norm)</td>
+<td><code>125</code> (<code>5^3</code>, 7 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>4</code></td>
+<td style="text-align: right;">152</td>
+<td><code>390625</code> (<code>5^8</code>, 19 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass, wrong norm)</td>
+<td><code>625</code> (<code>5^4</code>, 10 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>5</code></td>
+<td style="text-align: right;">152</td>
+<td><code>152587890625</code> (<code>5^16</code>, 38 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass, wrong norm)</td>
+<td><code>3125</code> (<code>5^5</code>, 12 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>6</code></td>
+<td style="text-align: right;">152</td>
+<td><code>5^32</code> (75 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass, wrong norm)</td>
+<td><code>15625</code> (<code>5^6</code>, 14 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>7</code></td>
+<td style="text-align: right;">152</td>
+<td><code>5^64</code> (149 bits)</td>
+<td style="text-align: right;"><code>0</code> (fail)</td>
+<td><code>78125</code> (<code>5^7</code>, 17 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass, norm eq ok)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>8</code></td>
+<td style="text-align: right;">153</td>
+<td><code>5^128</code> (298 bits)</td>
+<td style="text-align: right;"><code>0</code> (fail)</td>
+<td><code>390625</code> (<code>5^8</code>, 19 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass, norm eq ok)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>9</code></td>
+<td style="text-align: right;">153</td>
+<td><code>5^256</code> (595 bits)</td>
+<td style="text-align: right;"><code>0</code> (fail)</td>
+<td><code>1953125</code> (<code>5^9</code>, 21 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass, norm eq ok)</td>
+</tr>
+<tr>
+<td style="text-align: right;"><code>10</code></td>
+<td style="text-align: right;">152</td>
+<td><code>5^512</code> (1189 bits)</td>
+<td style="text-align: right;"><code>0</code> (fail)</td>
+<td><code>9765625</code> (<code>5^10</code>, 24 bits)</td>
+<td style="text-align: right;"><code>1</code> (pass, norm eq ok)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Unmodified <code>quat_qlapoty</code> passes at $h = 4, 5, 6$ despite inflated norms and
+fails at $h = 7, 8, 9, 10$, pinpointing the exact failure threshold at
+$h \ge 7$. Calling <code>dim2id2iso_ideal_to_isogeny_qlapoty</code> on the $h = 7$ ideal
+terminates with <code>SIGABRT</code> (<code>rc = -6</code>) in the unmodified build and succeeds
+cleanly (<code>rc = 0</code>, returning <code>1</code>) with the base-multiplication fix.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation: a confirmed arithmetic bug in
+shared production code that aborts <code>IdealToIsogeny</code> on valid high-5-valuation
+inert ideals ($h \ge 7$), retained at <strong>Informational</strong> rather than Low for the
+following reasons:</p>
+<ul>
+<li><code>quat_qlapoty</code> is never invoked during verification (<code>crypto_sign_open</code>);
+  only KeyGen (<code>keygen.c:37</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/keygen.c#L37</code>))
+  and Sign (~2 calls per signature: commitment via
+  <code>sign.c:25</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L25</code>)
+  and auxiliary response ideal at
+  <code>sign.c:327</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L327</code>))
+  call <code>dim2id2iso_ideal_to_isogeny_qlapoty</code>.</li>
+<li>For an internally sampled reduced ideal of norm $N$, reaching the failure
+  threshold $h \ge 7$ requires both $5^h \mid N$ and the shortest vector of
+  $L_i$ to lie in the index-$5^h$ sublattice $L_i \cap (5^h \mathbb{Z})^2$
+  (along with the narrow-interval check $b - a \le \log_2(N)^2$). Heuristically
+  this occurs with probability $O(5^{-2h})$, which is $\approx 2^{-32.5}$ per
+  call at $h = 7$ with an unknown constant (~2 calls per signature).</li>
+<li>Commitment and signing ideals are driven by fresh internal signer randomness
+  (<code>prng_com</code>, <code>prng_res</code>), so a chosen-message attacker cannot steer $N$ or
+  $L_i$ to trigger the crash.</li>
+<li>Failure is fail-closed (<code>abort()</code> at <code>dim2id2iso.c:40</code>) with zero forgery,
+  false acceptance, or secret-key disclosure.</li>
+</ul>
+<p><strong>Remediation (Local):</strong> copy the initial base <code>2 +/- i</code> into a separate
+<code>ibz_vec_2_t fivebase</code> before the loop in <code>qlapoty.c:267-271</code> and multiply
+<code>fivevec</code> by <code>&amp;fivebase</code> (or use standard binary exponentiation for
+$(2 \pm i)^h$).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_25.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-25
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

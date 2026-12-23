@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-16</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-16</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All nine One-Tree (-ot) parameter sets across the 18 OT Reference_Implementation and Optimized_Implementation directories (the affected sources blc/blc_ot_default.c, blc/blc_ot_default.h, common.h, sign.c, and crypto_sign.c are shipped byte-identical across all 36 C directories) on default Sign_default / crypto_sign / crypto_sign_signature paths with default in-tree Rijndael backends (both default BLC_KEEP_ALL_TREES_IN_MEMORY and -DBLC_DEFAULT_NO_KEEP_TREES); the 18 correlated-tree (-ct) directories, SIGN_MEMOPT=1, MEMORY_EFFICIENT_BLC=1, and Sign_Prepare/Sign_Finalize are unaffected (disjoint from MQOM-7)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Environment-fault witness on default One-Tree signing (in-tree Rijndael backends, no external backend needed): when lseed_e allocation fails in OT_BLC_Commit_default, crypto_sign_signature and crypto_sign return 0 with a non-verifying signature (verify == -1) emitting uninitialized heap (key-&gt;ls_com, key-&gt;delta_x) and stack (u1 via alpha1) bytes verbatim — 1,360 / 3,316 B on cat1_gf16_fast_ot (272 B stack under -DBLC_DEFAULT_NO_KEEP_TREES), 680 / 2,492 B on cat1_gf2_shorter_ot, 2,280 / 6,556 B on cat3_gf16_short_ot, and 5,760 / 13,380 B on cat5_gf16_fast_ot (up to 43.0% of signature bytes); no secret key x is exposed directly unless heap/stack residue holds secrets, and a 1-line ret = -1 fix fails closed with zero uninitialized bytes emitted</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-16</code><br><small>source: <code>nist/MQOM/reproduce_mqom_16.py</code> · SHA-256 <code class="digest">57451716<wbr>451deb18<wbr>b989ccfb<wbr>06222379<wbr>777f1aac<wbr>5f37eb47<wbr>493e1512<wbr>2779522e</code></small><br><small>36-directory SHA-256 source pin (blc_ot_default.c/h, common.h, sign.c, crypto_sign.c; active in the 18 OT directories) and 18-site ERR_NULL census plus clean-checkout GCC -Wl,--wrap=malloc Reference_Implementation builds across cat1_gf16_fast_ot (default and -DBLC_DEFAULT_NO_KEEP_TREES), cat1_gf2_shorter_ot, cat3_gf16_short_ot, and cat5_gf16_fast_ot confirming rc=0 non-verifying signatures and exact verbatim uninitialized heap/stack byte emission (1,360 / 272 / 680 / 2,280 / 5,760 B) on both crypto_sign_signature and crypto_sign, healthy controls, and 1-line ret=-1 repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-16-low-default-one-tree-signing-fails-open-on-leaf-seed-allocation-failure-and-emits-uninitialized-heap-and-stack-bytes">MQOM-16 — Low: Default One-Tree signing fails open on leaf-seed allocation failure and emits uninitialized heap and stack bytes</h1>
+<h2 id="defect">Defect</h2>
+<p>In <code>blc/blc_ot_default.c</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/blc/blc_ot_default.c</code>)
+(SHA-256 <code>d0ffdbf9d06439bd51de2d194c9856bbcebec5f4904340cf37cd775e3b1cb602</code>,
+active in the 18 One-Tree <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories and shipped byte-identical across all
+36 C directories), <code>OT_BLC_Commit_default()</code> initializes
+<code>int ret = -1;</code> (line 24), checks its first allocation(s) with <code>ERR_NULL</code>,
+then expands the large GGM tree — overwriting <code>ret</code> with <code>0</code> — before
+allocating the per-execution leaf buffer <code>lseed_e</code> and checking it with
+<code>ERR_NULL</code> at
+<code>blc/blc_ot_default.c:63-74</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/blc/blc_ot_default.c#L63-L74</code>):</p>
+<pre><code class="language-c">    __BENCHMARK_START__(BS_BLC_EXPAND_TREE);
+#ifndef BLC_KEEP_ALL_TREES_IN_MEMORY
+    ret = LargeGGMTree_ExpandLeavesOnly(salt, mseed, lseed_all);
+#else
+    ret = LargeGGMTree_Expand(salt, mseed, key-&gt;node, lseed_all);
+#endif
+    ERR(ret, err);
+    __BENCHMARK_STOP__(BS_BLC_EXPAND_TREE);
+
+    /* Leaf seed buffer for one execution: lseed_e[i] = lseed_all[tau*i + e] */
+    lseed_e = mqom_malloc((size_t)MQOM3_PARAM_NB_EVALS * MQOM3_PARAM_SEED_SIZE);
+    ERR_NULL(lseed_e, err);
+</code></pre>
+<p><code>common.h:252</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/common.h#L252</code>)
+defines <code>#define ERR_NULL(r, e) if(r == NULL) { goto e; }</code> without setting
+<code>ret = -1</code>. Because <code>LargeGGMTree_Expand*()</code> has just set <code>ret = 0</code>, an
+allocation failure on <code>lseed_e</code> (<code>4</code>–<code>128</code> KiB depending on <code>N</code> and <code>lambda</code>)
+jumps to <code>err:</code>, cleanses and frees <code>lseed_all</code>, safely no-ops on <code>lseed_e ==
+NULL</code>, and <strong>returns <code>0</code> (success)</strong> without executing the <code>BLC_ConvertToLine</code>
+or <code>Hash_7</code> loops.</p>
+<p>Control then returns to <code>Sign_default()</code>
+(<code>sign.c:42-194</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/sign.c#L42-L194</code>)),
+where <code>ERR(ret, err)</code> at line 123 sees <code>ret == 0</code> and finishes signing over
+unwritten buffers:</p>
+<ol>
+<li><strong>Zero <code>x0</code> forces <code>alpha1 == u1</code> verbatim (uninitialized stack bytes):</strong> in
+   default builds (<code>SIGN_X0_IN_SIGNATURE == 0</code>), <code>Sign_default()</code>
+   zero-initializes <code>x0_xof_workspace = { 0 }</code> (<code>sign.c:91</code>) and zeroes
+   <code>xof_ctx</code> via <code>xof_clean_ctx()</code> (<code>sign.c:116</code>) before <code>BLC_Commit()</code>.
+   Because <code>OT_BLC_Commit_default()</code> skips <code>BLC_ConvertToLine()</code>, <code>x0</code> remains
+   all zero while <code>u1</code> (<code>sign.c:64</code>, aliased to <code>alpha1</code> at line 67) remains
+   <strong>uninitialized stack memory</strong>. Inside <code>ComputePAlpha_default()</code>
+   (<code>piop/piop_default.c:46-63,124-137</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/piop/piop_default.c#L46-L63</code>)),
+   <code>x0[e] == 0</code> makes <code>t0 = A_i * x0[e] = 0</code>, hence <code>z_0 = 0</code> and
+   <code>z_1 = t_0^T x + t_1^T x0[e] = 0</code>, so <code>alpha1[e] = Gamma * z_1 + u1[e] =
+   u1[e]</code> copies the uninitialized stack buffer <code>u1</code> <strong>verbatim</strong> into the
+   signature's <code>alpha1</code> section (<code>tau * lambda / 8</code> bytes).</li>
+<li><strong>Uninitialized heap <code>key</code> leaks <code>out_ls_com</code> and <code>delta_x</code> verbatim
+   (default <code>BLC_KEEP_ALL_TREES_IN_MEMORY</code>):</strong> at <code>sign.c:42</code>,
+   <code>blc_key_t *key = mqom_malloc(sizeof(*key))</code> allocates <code>279</code> KiB–<code>11.5</code> MiB
+   of uninitialized heap memory (<code>OT_blc_key_default_t</code>,
+   <code>blc/blc_ot_default.h:30-42</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/blc/blc_ot_default.h#L30-L42</code>)).
+   <code>LargeGGMTree_Expand()</code> populates <code>key-&gt;node</code>, so <code>LargeGGMTree_Open()</code> in
+   <code>OT_BLC_Open_default()</code> (<code>blc/blc_ot_default.c:160-165</code>) succeeds, and
+   <code>OT_BLC_Open_default()</code> then copies the unwritten heap fields
+   <code>key-&gt;ls_com[e][i_star[e]]</code> (<code>tau * 2 * lambda / 8</code> bytes) and
+   <code>key-&gt;delta_x[e]</code> (<code>tau * n * log2(|F|) / 8</code> bytes) verbatim into the
+   emitted signature.</li>
+<li><strong><code>-DBLC_DEFAULT_NO_KEEP_TREES</code> variant still fails open and leaks stack
+   memory:</strong> when built with <code>-DBLC_DEFAULT_NO_KEEP_TREES</code> (<code>Makefile:363-364</code>),
+   <code>sign.c:50</code> zero-initializes <code>blc_key_t key_buf = { 0 }</code> on the stack (so
+   <code>delta_x</code> is all zeros) and <code>OT_BLC_Open_default()</code> recomputes
+   <code>ls_com_hidden</code> from <code>LargeGGMTree_ExpandPath()</code>, but <code>u1</code> (<code>sign.c:64</code>)
+   remains uninitialized stack memory and <code>alpha1</code> still leaks <code>tau * lambda /
+   8</code> stack bytes verbatim while returning <code>0</code>.</li>
+</ol>
+<p>Both <code>crypto_sign_signature()</code> and <code>crypto_sign()</code>
+(<code>crypto_sign.c:67-115</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/crypto_sign.c#L67-L115</code>))
+therefore return <code>0</code> with full-length signatures that fail verification
+(<code>crypto_sign_verify == -1</code>, <code>crypto_sign_open == -1</code>) and carry up to <code>43.0%</code>
+raw process heap and stack bytes.</p>
+<p><strong>Disjointness from <a href="MQOM-7.html">MQOM-7</a> and complete <code>ERR_NULL</code> census:</strong>
+Across all <code>18</code> <code>ERR_NULL(...)</code> invocations in the shared C tree, <code>13</code> occur
+before any <code>ret = ...</code> assignment (while <code>ret == -1</code>, failing closed), <code>4</code> are
+in <code>ggm_tree/ggm_tree_small_incr_batch.c:162,176,250,265</code> (<a href="MQOM-7.html">MQOM-7</a>,
+which affects only <code>-ct</code> memopt/presign paths under optional
+<code>RIJNDAEL_EXTERNAL=1</code> with a fallible external key-schedule backend), and
+<strong><code>blc/blc_ot_default.c:73</code></strong> is the <strong>sole</strong> fail-open <code>ERR_NULL</code> site on the
+default NIST <code>crypto_sign</code> / <code>crypto_sign_signature</code> signing path with default
+in-tree Rijndael backends.</p>
+<h2 id="leaked-byte-counts-across-all-nine-one-tree-parameter-sets">Leaked byte counts across all nine One-Tree parameter sets</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;"><code>|sig|</code> (B)</th>
+<th style="text-align: right;"><code>lseed_e</code> (B)</th>
+<th style="text-align: right;"><code>out_ls_com</code> heap (B)</th>
+<th style="text-align: right;"><code>delta_x</code> heap (B)</th>
+<th style="text-align: right;"><code>alpha1</code> stack (B)</th>
+<th style="text-align: right;">Default leak (B / %)</th>
+<th style="text-align: right;"><code>NO_KEEP</code> leak (B)</th>
+<th style="text-align: center;">Tested live</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mqom3_cat1_gf16_fast_ot</code></td>
+<td style="text-align: right;"><code>3,316</code></td>
+<td style="text-align: right;"><code>4,096</code></td>
+<td style="text-align: right;"><code>544</code></td>
+<td style="text-align: right;"><code>544</code></td>
+<td style="text-align: right;"><code>272</code></td>
+<td style="text-align: right;"><code>1,360</code> (<code>41.0%</code>)</td>
+<td style="text-align: right;"><code>272</code></td>
+<td style="text-align: center;">Yes (both)</td>
+</tr>
+<tr>
+<td><code>mqom3_cat1_gf16_short_ot</code></td>
+<td style="text-align: right;"><code>2,932</code></td>
+<td style="text-align: right;"><code>32,768</code></td>
+<td style="text-align: right;"><code>384</code></td>
+<td style="text-align: right;"><code>384</code></td>
+<td style="text-align: right;"><code>192</code></td>
+<td style="text-align: right;"><code>960</code> (<code>32.7%</code>)</td>
+<td style="text-align: right;"><code>192</code></td>
+<td style="text-align: center;">Formula</td>
+</tr>
+<tr>
+<td><code>mqom3_cat1_gf2_shorter_ot</code></td>
+<td style="text-align: right;"><code>2,492</code></td>
+<td style="text-align: right;"><code>131,072</code></td>
+<td style="text-align: right;"><code>320</code></td>
+<td style="text-align: right;"><code>200</code></td>
+<td style="text-align: right;"><code>160</code></td>
+<td style="text-align: right;"><code>680</code> (<code>27.3%</code>)</td>
+<td style="text-align: right;"><code>160</code></td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td><code>mqom3_cat3_gf16_fast_ot</code></td>
+<td style="text-align: right;"><code>7,660</code></td>
+<td style="text-align: right;"><code>6,144</code></td>
+<td style="text-align: right;"><code>1,248</code></td>
+<td style="text-align: right;"><code>1,248</code></td>
+<td style="text-align: right;"><code>624</code></td>
+<td style="text-align: right;"><code>3,120</code> (<code>40.7%</code>)</td>
+<td style="text-align: right;"><code>624</code></td>
+<td style="text-align: center;">Formula</td>
+</tr>
+<tr>
+<td><code>mqom3_cat3_gf16_short_ot</code></td>
+<td style="text-align: right;"><code>6,556</code></td>
+<td style="text-align: right;"><code>49,152</code></td>
+<td style="text-align: right;"><code>912</code></td>
+<td style="text-align: right;"><code>912</code></td>
+<td style="text-align: right;"><code>456</code></td>
+<td style="text-align: right;"><code>2,280</code> (<code>34.8%</code>)</td>
+<td style="text-align: right;"><code>456</code></td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td><code>mqom3_cat3_gf2_shorter_ot</code></td>
+<td style="text-align: right;"><code>5,890</code></td>
+<td style="text-align: right;"><code>98,304</code></td>
+<td style="text-align: right;"><code>816</code></td>
+<td style="text-align: right;"><code>510</code></td>
+<td style="text-align: right;"><code>408</code></td>
+<td style="text-align: right;"><code>1,734</code> (<code>29.4%</code>)</td>
+<td style="text-align: right;"><code>408</code></td>
+<td style="text-align: center;">Formula</td>
+</tr>
+<tr>
+<td><code>mqom3_cat5_gf16_fast_ot</code></td>
+<td style="text-align: right;"><code>13,380</code></td>
+<td style="text-align: right;"><code>8,192</code></td>
+<td style="text-align: right;"><code>2,304</code></td>
+<td style="text-align: right;"><code>2,304</code></td>
+<td style="text-align: right;"><code>1,152</code></td>
+<td style="text-align: right;"><code>5,760</code> (<code>43.0%</code>)</td>
+<td style="text-align: right;"><code>1,152</code></td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td><code>mqom3_cat5_gf16_short_ot</code></td>
+<td style="text-align: right;"><code>11,716</code></td>
+<td style="text-align: right;"><code>65,536</code></td>
+<td style="text-align: right;"><code>1,600</code></td>
+<td style="text-align: right;"><code>1,600</code></td>
+<td style="text-align: right;"><code>800</code></td>
+<td style="text-align: right;"><code>4,000</code> (<code>34.1%</code>)</td>
+<td style="text-align: right;"><code>800</code></td>
+<td style="text-align: center;">Formula</td>
+</tr>
+<tr>
+<td><code>mqom3_cat5_gf2_shorter_ot</code></td>
+<td style="text-align: right;"><code>10,804</code></td>
+<td style="text-align: right;"><code>131,072</code></td>
+<td style="text-align: right;"><code>1,408</code></td>
+<td style="text-align: right;"><code>880</code></td>
+<td style="text-align: right;"><code>704</code></td>
+<td style="text-align: right;"><code>2,992</code> (<code>27.7%</code>)</td>
+<td style="text-align: right;"><code>704</code></td>
+<td style="text-align: center;">Formula</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer <span class="citation-path"><code>reproduce_mqom_16.py</code></span> pins
+<code>blc/blc_ot_default.c</code>, <code>blc/blc_ot_default.h</code>, <code>common.h</code>, <code>sign.c</code>, and
+<code>crypto_sign.c</code> across all <code>36</code> C directories, checks the exact bug-site line
+anchors and full <code>18</code>-site <code>ERR_NULL</code> census, and compiles unmodified
+<code>Reference_Implementation</code> OT builds in a temporary directory with GCC
+(<code>-O2 -DNDEBUG -DFIELDS_REF -DRIJNDAEL_CT64</code>, default in-tree Rijndael) and
+<code>-Wl,--wrap=malloc</code>. The wrapper poisons allocated heap chunks with the 8-byte
+marker <code>"MQOMHEAP"</code>, a pre-call <code>noinline</code> stack frame poisons stack memory
+with <code>0x5C</code>, and only the first <code>malloc(NB_EVALS * SEED_SIZE)</code> (<code>lseed_e</code>)
+allocation returns <code>NULL</code>. All <code>7 / 7</code> test configurations pass:</p>
+<ul>
+<li><strong><code>mqom3_cat1_gf16_fast_ot</code> (default):</strong> healthy control returns <code>0</code> and
+  verifies <code>0</code> on both APIs; under <code>lseed_e</code> OOM (<code>4,096</code> B), both
+  <code>crypto_sign_signature</code> and <code>crypto_sign</code> return <code>0</code> with <code>verify == -1</code> /
+  <code>open == -1</code>, leaking <strong><code>1,360 / 3,316</code> B</strong> verbatim (<code>out_ls_com</code> <code>544</code> B
+  heap + <code>delta_x</code> <code>544</code> B heap + <code>alpha1</code> <code>272</code> B stack).</li>
+<li><strong><code>mqom3_cat1_gf16_fast_ot</code> (<code>-DBLC_DEFAULT_NO_KEEP_TREES</code>):</strong> healthy
+  control returns <code>0</code> / verifies <code>0</code>; under <code>lseed_e</code> OOM, both APIs return <code>0</code>
+  with <code>verify == -1</code> / <code>open == -1</code>, <code>delta_x</code> is <code>544 / 544</code> zero bytes,
+  <code>out_ls_com</code> leaks <code>0</code> heap bytes, and <code>alpha1</code> leaks <strong><code>272 / 3,316</code> B</strong> of
+  stack memory verbatim.</li>
+<li><strong><code>mqom3_cat1_gf2_shorter_ot</code> (default):</strong> healthy control <code>0 / 0</code>; under
+  <code>lseed_e</code> OOM (<code>131,072</code> B), both APIs return <code>0</code> with <code>verify == -1</code> and
+  leak <strong><code>680 / 2,492</code> B</strong> verbatim (<code>320</code> B + <code>200</code> B heap, <code>160</code> B stack).</li>
+<li><strong><code>mqom3_cat3_gf16_short_ot</code> (default):</strong> healthy control <code>0 / 0</code>; under
+  <code>lseed_e</code> OOM (<code>49,152</code> B), both APIs return <code>0</code> with <code>verify == -1</code> and
+  leak <strong><code>2,280 / 6,556</code> B</strong> verbatim (<code>912</code> B + <code>912</code> B heap, <code>456</code> B stack).</li>
+<li><strong><code>mqom3_cat5_gf16_fast_ot</code> (default):</strong> healthy control <code>0 / 0</code>; under
+  <code>lseed_e</code> OOM (<code>8,192</code> B), both APIs return <code>0</code> with <code>verify == -1</code> and
+  leak <strong><code>5,760 / 13,380</code> B</strong> verbatim (<code>2,304</code> B + <code>2,304</code> B heap, <code>1,152</code> B
+  stack).</li>
+<li><strong>Repaired 1-line controls (default and <code>-DBLC_DEFAULT_NO_KEEP_TREES</code> on
+  <code>mqom3_cat1_gf16_fast_ot</code>):</strong> replacing <code>ERR_NULL(lseed_e, err);</code> at
+  <code>blc/blc_ot_default.c:73</code> with <code>if (lseed_e == NULL) { ret = -1; goto err; }</code>
+  preserves healthy signing (<code>0 / 0</code>) while causing both
+  <code>crypto_sign_signature</code> and <code>crypto_sign</code> to return <code>-1</code> under <code>lseed_e</code> OOM,
+  set <code>siglen = 0</code> / <code>smlen = 0</code>, zero all <code>3,316</code> bytes of <code>sig</code>, and leak
+  <code>0</code> heap or stack bytes.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under the classification policy. Triggering
+the defect requires a heap allocation failure (<code>malloc</code> returning <code>NULL</code>)
+precisely on <code>lseed_e</code> after the larger <code>key</code> and <code>lseed_all</code> allocations
+succeed, which is an environment/memory-pressure fault outside the standard
+EUF-CMA attacker model; the emitted signature always fails verification
+(<code>-1</code>) and does not directly expose the MQOM secret key <code>x</code> (though recycled
+process heap chunks or prior stack frames in a multi-tenant or long-lived
+process can carry unrelated secrets into the emitted output if the caller
+transmits the returned <code>rc == 0</code> buffer). This matches the <code>Low</code> environment-fault
+precedent of <a href="MQOM-7.html">MQOM-7</a>, <a href="FAEST-3.html">FAEST-3</a>, and
+<a href="FAEST-7.html">FAEST-7</a>.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Replace <code>ERR_NULL(lseed_e, err);</code> at
+<code>blc/blc_ot_default.c:73</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/blc/blc_ot_default.c#L73</code>)
+with:</p>
+<pre><code class="language-c">if (lseed_e == NULL) { ret = -1; goto err; }
+</code></pre>
+<p>More broadly, eliminate the hazard from <code>common.h:252</code> by defining an
+error-setting macro (e.g., <code>#define ERR_NULL_RET(r, val, e) if ((r) == NULL) { ret = (val); goto e; }</code>)
+and auditing every <code>ERR_NULL</code> call site (including <a href="MQOM-7.html">MQOM-7</a>), or
+pre-allocating <code>lseed_e</code> before <code>LargeGGMTree_Expand*()</code> runs.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_16.py
+</code></pre>
+<p>Requires Python 3 and GCC with GNU/LLD <code>-Wl,--wrap=malloc</code> linker support (no
+OpenSSL dependency). Compiles strictly in a temporary directory and leaves
+<code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-16
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

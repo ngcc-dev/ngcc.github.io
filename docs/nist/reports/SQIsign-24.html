@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-24</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-24</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Section 4.1.4 (Algorithm 4.24 SampleFromInterval), Sections 4.3.2–4.3.4 (Algorithms 4.48, 4.68, 4.73, 4.75, 4.77), Section 4.3.3 (Algorithms 4.52, 4.55, 4.59, 4.63), Section 4.6 (Algorithm 4.148 LoopTwo, Algorithm 3.16 / 4.151), Section 4.7 Table 10, Section 5.2 (p_{500.27} hex literal), and Appendix P Table 20 for p324_3, p500_27, and p664_17; all three submitted C trees and NIST KATs use the corrected formulas and constants</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability and KAT-reproducibility failure: live <code>p324_3</code> signing KAT switches (8 seeds, vs. <code>8/8</code> unmodified control) confirm <code>0/8</code> verifying signatures (aborts, <code>&gt;3 s</code> hangs, and signing failures) under printed <code>Alg. 4.68</code> and <code>Alg. 4.73</code>/<code>4.75</code> and <code>5/8</code> <code>pk</code> KAT / <code>1/8</code> verify under printed <code>Alg. 4.148</code> (<code>-mu*N</code>), while Section 5.2's <code>p_{500.27}</code> 126-<code>'f'</code> hex literal evaluates to a 509-bit composite divisible by <code>13</code> (<code>27*2^504 - 1</code>); pure-Python sampling and algebraic witnesses additionally show biased <code>D_mix</code> sampling (<code>Alg. 4.24</code>, TVD <code>0.06</code>–<code>0.17</code>) and subroutine defects in <code>Alg. 4.48</code>, <code>4.52</code>, <code>4.55</code>, <code>4.59</code> (evaluated directly at <code>t_{01} = 0</code>), <code>4.63</code>, and <code>4.77</code> (not run through C signing), while Table 10, Appendix P Table 20, <code>M_j</code>, and <code>Alg. 3.16</code> prose have no direct interoperability consequence; no forgery, false acceptance, or key recovery against the submitted C implementations</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-24</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_24.py</code> · SHA-256 <code class="digest">6b073d28<wbr>9efa2f7f<wbr>91c24648<wbr>16697a12<wbr>4180662a<wbr>43857ea8<wbr>58bd0022<wbr>ad906bec</code></small><br><small>pinned specification pdftotext anchors and 14-file 3-tree C source/header pin, exact §5.2/Table 10/Table 20/Alg. 4.24 TVD audits, pure-Python algebraic witnesses for Alg. 4.48/4.52/4.55/4.59 (evaluated directly at t_{01}=0)/4.63/4.68/4.73/4.75/4.77, and clean-checkout p324_3 NIST KAT signing switches (8 seeds) for Alg. 4.68, Alg. 4.73, and Alg. 4.148 with 8/8 unmodified control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-24-low-keygen-and-sign-quaternion-lattice-reduction-sampling-and-parameter-table-errata-break-literal-specification-implementations">SQIsign-24 — Low: KeyGen and Sign quaternion, lattice-reduction, sampling, and parameter-table errata break literal-specification implementations</h1>
+<h2 id="defect">Defect</h2>
+<p>A systematic line-by-line audit of <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">SQIsign-spec.pdf</a> against
+the submitted C implementation (shared byte-for-byte across
+<code>Reference_Implementation</code>, <code>Additional_Implementations/broadwell</code>, and
+<code>Additional_Implementations/arm64</code>) identified fifteen specification errata
+across the KeyGen and Sign paths, lattice-reduction subroutines, interval
+sampler, and parameter tables. Every submitted C tree already implements the
+corrected formulas and constants, so the NIST KATs are internally consistent;
+the live-switched KeyGen/Sign errata (<code>Alg. 4.68</code>, <code>Alg. 4.73</code>/<code>4.75</code>,
+<code>Alg. 4.148</code>) and Section 5.2's composite <code>p_{500.27}</code> hex literal break
+independent literal-specification implementations directly, while the
+remaining subroutine errata are confirmed by standalone sampling/algebraic
+witnesses and the table/prose items carry no direct interoperability
+consequence.</p>
+<h3 id="1-random-interval-sampling-414">1. Random interval sampling (§4.1.4)</h3>
+<ul>
+<li><strong>Algorithm 4.24 (<code>SampleFromInterval</code>, physical p. 29):</strong> sets
+  $n \leftarrow \text{ibz_bitsize}(m)$ (omitting the $+64$ excess bits stated
+  in the prose directly above the box) and loops <code>until</code>
+  $x &lt; m \cdot \lceil 2^n / m \rceil$. Because
+  $m \cdot \lceil 2^n / m \rceil \ge 2^n &gt; x$ holds identically for every
+  $n$-bit integer $x \in 0, 2^n)$, the rejection test is a tautology and the
+  algorithm returns $a + (x \bmod m)$ directly. For $m = D_{\mathrm{mix}}$,
+  this yields exact total variation distances of <strong>$0.1667$</strong> (<code>p324_3</code>),
+  <strong>$0.1273$</strong> (<code>p500_27</code>), and <strong>$0.0551$</strong> (<code>p664_17</code>) from uniform, and
+  diverges from KAT streams. Submitted
+  [<code>mp.c:1711-1748</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/lvlx/mp.c#L1711-L1748</code>)
+  samples <code>b-&gt;bitlen + 64</code> bits and rejects when <code>t + bma</code> exceeds <code>numbits</code>
+  (bias $\le 2^{-65}$).</li>
+</ul>
+<h3 id="2-quaternion-and-ideal-arithmetic-432-434">2. Quaternion and ideal arithmetic (§4.3.2, §4.3.4)</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Algorithm (physical page)</th>
+<th>Printed specification</th>
+<th>Submitted C implementation</th>
+<th>Effect of literal spec</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Alg. 4.48</strong> <code>GaussGCD</code> (p. 35)</td>
+<td>Lines 8–9: $\kappa, \rho \leftarrow \text{GaussDiv}(\kappa, \rho)$; <code>return GaussGCD</code>($\kappa, \rho$) — recurses on <code>(quotient, remainder)</code></td>
+<td><code>dim2.c:318-323</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/dim2.c#L318-L323</code>) recurses on <code>(divisor, remainder)</code></td>
+<td>Returns non-divisors of wrong norm (<code>1/200</code> valid vs <code>200/200</code> fixed)</td>
+</tr>
+<tr>
+<td><strong>Alg. 4.68</strong> <code>InertGenToIdealPowTwo</code> (p. 47)</td>
+<td>Line 10: $X \leftarrow t(ys + zy + yz) \bmod 2^e$</td>
+<td><code>ideal.c:255-263</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/ideal.c#L255-L263</code>) computes $s(yt + xz + yz) \bmod 2^e$</td>
+<td><code>0/200</code> valid ideals (<code>200/200</code> fixed); breaks <code>100%</code> of signatures (<code>0/8</code> verifying)</td>
+</tr>
+<tr>
+<td><strong>Alg. 4.73</strong> <code>MulIdealBasis</code> &amp; <strong>Alg. 4.75</strong> <code>MulIdealDualReduction</code> (p. 49)</td>
+<td>Writes $(Y_1 - Y_2)/2 \cdot i + (i+j)/2$ and $-(Y_1+Y_2)/2 + \dots + (1+k)/2$, with $B = Y_1 - Y_2 + 1$, $C = 1 - Y_1 - Y_2$ in Alg. 4.75 line 2</td>
+<td><code>ideal.c:553-557</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/ideal.c#L553-L557</code>) puts $Y_2 - Y_1$ and $-(Y_1 + Y_2)$ over denominator 2 (no $+1$ shift)</td>
+<td>Since $Y_1, Y_2$ have opposite parity, $B, C$ are even and basis vectors leave $\mathcal{O}_0$ (norm numerator $\equiv 3 \pmod 4$, denominator-4 norms); breaks <code>100%</code> of signatures (<code>0/8</code> verifying)</td>
+</tr>
+<tr>
+<td><strong>Alg. 4.77</strong> <code>Intersect</code> (p. 50)</td>
+<td>Line 2 reduces <code>ModO_0(..., N_2)</code> modulo odd $N_2$ before exact halvings $X_2 / 2$ and $(Y_2 - u^2 - v^2)/2$ (lines 4–5)</td>
+<td><code>ideal.c:462-484</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/ideal.c#L462-L484</code>) reduces modulo $2 N_2$</td>
+<td><code>747/1000</code> (<code>74.7%</code>) non-integer halvings vs <code>0/1000</code> mod $2 N_2$</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="3-lattice-reduction-subroutines-433">3. Lattice-reduction subroutines (§4.3.3)</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Algorithm (physical page)</th>
+<th>Printed specification</th>
+<th>Submitted C implementation</th>
+<th>Effect of literal spec</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Alg. 4.52</strong> <code>SumOfSquares</code> (p. 38)</td>
+<td>Line 3 returns <code>|C|, |D|</code> from <code>A, B, C, D &lt;- LehmerEEAZ(m, r, 1, M)</code></td>
+<td><code>lehmer_xgcd.c:347-348</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/lll/lehmer_xgcd.c#L347-L348</code>) returns <code>|B|, |D|</code> (<code>basis.m[0][1]</code>, <code>basis.m[1][1]</code>)</td>
+<td><code>0/100</code> primes satisfy $C^2 + D^2 = m$ vs <code>100/100</code> for $B^2 + D^2 = m$; breaks <code>Cornacchia</code></td>
+</tr>
+<tr>
+<td><strong>Alg. 4.55</strong> <code>LatReduction2DZ</code> (p. 39)</td>
+<td>Line 4 calls <code>LehmerSizeReduction(B, D, A, C, 1)</code></td>
+<td><code>lehmer_xgcd.c:292</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/lll/lehmer_xgcd.c#L292</code>) calls <code>sizered_lehmer(B, A, D, C, 1)</code></td>
+<td>Transposes basis coordinates out of the lattice (<code>0/100</code> in lattice vs <code>100/100</code> fixed)</td>
+</tr>
+<tr>
+<td><strong>Alg. 4.59</strong> <code>LehmerGLZi</code> (p. 42)</td>
+<td>Long-division branch ($\rho \ge 27$): line 10 sets $s_0 \leftarrow \max(s_1 - (\text{Zi_window} - \text{Zi_thresh} + 1), 0)$ (<code>s_1</code> for $\beta_0$); line 19 updates $B, D$ with $t_{01}$ instead of $t_{10}$</td>
+<td><code>gaussian_xgcd.c:124</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/lll/gaussian_xgcd.c#L124</code>), <code>:351-360</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/lll/gaussian_xgcd.c#L351-L360</code>) shifts by <code>bits_v2</code> and applies the long-division multiplier to the larger vector</td>
+<td>Overshifts $(A, C)$ to $(0, 0)$ when $s_0 \ge \beta_0$; in Alg. 4.58 (<code>InnerGLZi</code>, p. 41, lines 2, 11, 20), $t_{01}$ is initialized to $0$ and never modified when <code>eea = false</code>, so line 19 becomes a no-op (standalone witness evaluates lines 10 and 19 directly with $t_{01} = 0$ rather than executing full <code>InnerGLZi</code>)</td>
+</tr>
+<tr>
+<td><strong>Alg. 4.63</strong> <code>UpdateLDL</code> (p. 44)</td>
+<td>Line 8 sets $U = \begin{pmatrix} t_{11} &amp; -t_{10} \ -t_{01} &amp; t_{00} \end{pmatrix}$ (transpose of the adjugate) for $d U = [t_{ij}]^{-1}$</td>
+<td><code>lll_dim4.c:250-291</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/lll/lll_dim4.c#L250-L291</code>) uses the true adjugate $\begin{pmatrix} t_{11} &amp; -t_{01} \ -t_{10} &amp; t_{00} \end{pmatrix}$</td>
+<td>Violates $T'(L'D'L'^t)T'^t = LDL^t$ at block indices $i \in {0, 1}$ whenever $t_{01} \ne t_{10}$</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="4-ideal-to-isogeny-and-kernel-to-ideal-46-34">4. Ideal-to-isogeny and kernel-to-ideal (§4.6, §3.4)</h3>
+<ul>
+<li><strong>Algorithm 4.148 (<code>LoopTwo</code>, physical p. 89):</strong>
+  1. Line 10 sets $d \leftarrow 2^e - 2\mu^2 r_0 - \mu N$ instead of
+     $2^e - 2\mu^2 r_0 - \delta N$ (contradicting its own line 11 comment and
+     <code>qlapoty.c:504</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/qlapoty.c#L504</code>),
+     <code>:540</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/qlapoty.c#L540</code>)).
+     Whenever odd $\mu \not\equiv \delta \pmod 4$ (~50% of odd $\mu$),
+     $(k - 1)/2$ flips parity and yields an <strong>even</strong> $d_1$, breaking
+     $\text{ModularInverse}(d_1, 2^f)$ in <code>IdealToIsogeny</code>.
+  2. Line 19 calls <code>Cornacchia(z)</code> without an <code>IsPrime(z)</code> guard (unlike
+     <code>qlapoty.c:643</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/qlapoty.c#L643</code>)
+     and Algorithm 4.49's precondition <code>m : Int, prime</code>).
+  3. Line 6 bounds $\mu &lt; \sqrt{2^{e-2}/r_0}$ vs $\sqrt{2^e / r_0}$ at
+     <code>qlapoty.c:524-525</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/qlapoty.c#L524-L525</code>).</li>
+<li><strong>Algorithm 3.16 (<code>KernelDecomposedToIdeal</code>, p. 21) vs Algorithm 3.23 line 12
+  (p. 24) and Algorithm 4.151 (p. 91) (prose/documentation discrepancy):</strong>
+  Algorithm 3.16 states $c_1, c_2$ both divisible by $2^{f-e}$, contradicting
+  Algorithm 3.23 line 12 (which passes odd-valued
+  $(c_1, c_2) = M_{\mathrm{sk}} [1, a_{\mathrm{chl}}]^T$) and Algorithm 4.151
+  lines 3–4 (which invert $M = \begin{pmatrix} c_1 &amp; d_1 \ c_2 &amp; d_2 \end{pmatrix} \bmod 2^e$).
+  Algorithm 4.151 line 1 also references $M_j$, which is omitted from the three
+  precomputed matrices $M_i, M_{(i+j)/2}, M_{(1+k)/2}$ listed in §4.6.0.1
+  (p. 82) and §4.7 (p. 92); C provides <code>ACTION_J</code> at
+  <code>id2iso.c:144</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/id2iso/ref/lvlx/id2iso.c#L144</code>)
+  (and $M_j = 2 M_{(i+j)/2} - M_i \bmod 2^f$ is uniquely determined, so neither
+  item causes an interoperability failure on its own).</li>
+</ul>
+<h3 id="5-parameter-table-and-hex-literal-discrepancies-47-table-10-52-appendix-p-table-20">5. Parameter-table and hex-literal discrepancies (§4.7 Table 10, §5.2, Appendix P Table 20)</h3>
+<ul>
+<li><strong>§5.2 <code>p_{500.27}</code> hex literal (physical p. 97):</strong> printed with <strong>126</strong> <code>'f'</code>
+  hex digits (<code>0x1afff...fff</code>), which evaluates to $27 \cdot 2^{504} - 1$ — a
+  <strong>509-bit composite divisible by 13</strong> — instead of the 125 <code>'f'</code> digits
+  defining the true 505-bit prime $27 \cdot 2^{500} - 1$ in
+  <code>p500_27/include/quaternion_constants.h:12</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/precomp/ref/p500_27/include/quaternion_constants.h#L12</code>).</li>
+<li><strong>§4.7 Table 10 (physical p. 95; documentation/table errata without direct
+  interoperability impact):</strong></li>
+<li><code>BitLenSkChall</code> prints <code>463 / 641 / 805</code> — evaluating $\lambda + \log_2(p) + 2\log_2(\text{EIBox})$
+    with $\lambda = 128$ hardcoded at Levels III and V (<code>64</code> and <code>128</code> bits too
+    small; the formula gives <code>463 / 705 / 933</code> using Table 10's $L = 326, 504, 668$,
+    or <code>463 / 706 / 934</code> using $\lceil \log_2 p \rceil$).</li>
+<li><code>BitLenDegMix</code> prints <code>582 / 888 / 1180</code> vs <code>QUAT_degree_norm_bits</code> =
+    <code>582 / 889 / 1181</code>, and <code>BitLenNormEqInput2DLat</code> prints <code>163 / 252 / 334</code>
+    vs <code>QUAT_SQRT_P_BITS</code> = <code>163 / 253 / 335</code> (mixing $\lceil \log_2 p \rceil$
+    at Level I with $\lfloor \log_2 p \rfloor$ at Levels III and V).</li>
+<li><code>TORSION_2POWER_BYTES</code> prints <code>83</code> ($\lceil 664 / 8 \rceil$) at Level V vs
+    <code>84</code> ($\lceil 665 / 8 \rceil$, the byte width of $2^{664}$) at
+    <code>p664_17/include/torsion_constants.h:2</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/precomp/ref/p664_17/include/torsion_constants.h#L2</code>);
+    <code>TORSION_2POWER_BYTES</code> is never referenced in any C file, so this table
+    discrepancy has no interoperability consequence.</li>
+<li><strong>Appendix P Table 20 (physical p. 130; non-shipped alternate primes):</strong>
+  alternate parameter $p_{448.3} = 3 \cdot 2^{448} - 1$ is a <strong>450-bit
+  composite divisible by 131</strong>, yet Table 20 lists $\log p = 460$, <code>Public key
+  = 117</code>, and <code>Signature = 286</code> — matching the 460-bit prime
+  $p_{458.3} = 3 \cdot 2^{458} - 1$ (so <code>p_{448.3}</code> is almost certainly a typo
+  for <code>p_{458.3}</code>). In the same table, $p_{607.1} = 2^{607} - 1$ prints an odd
+  signature size of <code>373</code> bytes (Chapter 6's even formula
+  $2\lceil 607/8 \rceil + 4\lceil 371/8 \rceil + 32 + 2$ gives <code>374</code> bytes).</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer pins <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">SQIsign-spec.pdf</a> and 14 C
+source and constant headers (confirmed byte-identical across
+<code>Reference_Implementation</code>, <code>broadwell</code>, and <code>arm64</code>), checks <code>pdftotext</code>
+anchors for every item above, runs deterministic table/TVD audits and
+pure-Python algebraic witnesses for Algorithms 4.24, 4.48, 4.52, 4.55, 4.59,
+4.63, 4.68, 4.73/4.75, and 4.77, and builds clean-checkout <code>p324_3</code> reference
+libraries in a temporary directory to run live NIST KAT switches (8 seeds,
+verified against the unmodified verifier and KAT manifest):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>p324_3</code> KAT mode (8 seeds)</th>
+<th style="text-align: right;">KeyGen <code>pk</code> KAT</th>
+<th style="text-align: right;">Sign ok</th>
+<th style="text-align: right;">Verify (unmodified)</th>
+<th>Failure breakdown</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unmodified control (<code>mask=0</code>)</td>
+<td style="text-align: right;"><code>8/8</code></td>
+<td style="text-align: right;"><code>8/8</code></td>
+<td style="text-align: right;"><code>8/8</code></td>
+<td>None (<code>8/8</code> <code>sm</code> KAT matches)</td>
+</tr>
+<tr>
+<td>Printed Alg. 4.68 (<code>X &lt;- t(ys+zy+yz)</code>)</td>
+<td style="text-align: right;"><code>8/8</code></td>
+<td style="text-align: right;"><code>0/8</code></td>
+<td style="text-align: right;"><code>0/8</code></td>
+<td><code>3</code> <code>SIGABRT</code>, <code>1</code> hang (<code>&gt;3s</code>), <code>4</code> sign failure</td>
+</tr>
+<tr>
+<td>Printed Alg. 4.73 (<code>Y_1 - Y_2 + 1</code>, <code>1 - Y_1 - Y_2</code>)</td>
+<td style="text-align: right;"><code>8/8</code></td>
+<td style="text-align: right;"><code>0/8</code></td>
+<td style="text-align: right;"><code>0/8</code></td>
+<td><code>5</code> <code>SIGABRT</code>, <code>1</code> hang (<code>&gt;3s</code>), <code>2</code> sign failure</td>
+</tr>
+<tr>
+<td>Printed Alg. 4.148 (<code>d &lt;- 2^e - 2*mu^2*r_0 - mu*N</code>)</td>
+<td style="text-align: right;"><code>5/8</code></td>
+<td style="text-align: right;"><code>1/8</code></td>
+<td style="text-align: right;"><code>1/8</code></td>
+<td>Even $d_1$ whenever $\mu \not\equiv \delta \pmod 4$</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design: normative specification errata across KeyGen, Sign,
+and parameter definitions that prevent independent literal-spec
+implementations from interoperating or reproducing NIST KATs, matching the
+class and precedent of <a href="SQIsign-9.html">SQIsign-9</a> and
+<a href="SQIsign-18.html">SQIsign-18</a> (both Low / Confirmed / Design).</p>
+<ul>
+<li>The Low rating rests specifically on the live-switched KeyGen/Sign failures
+  (<code>Alg. 4.68</code>, <code>Alg. 4.73</code>/<code>4.75</code>, and <code>Alg. 4.148</code>) and Section 5.2's
+  composite <code>p_{500.27}</code> hex literal (alongside <code>Alg. 4.24</code>'s biased
+  <code>SampleFromInterval</code> rejection test).</li>
+<li><code>Alg. 4.48</code>, <code>Alg. 4.52</code>, <code>Alg. 4.55</code>, <code>Alg. 4.59</code>, <code>Alg. 4.63</code>, and
+  <code>Alg. 4.77</code> are verified via standalone pure-Python algebraic witnesses
+  rather than end-to-end C signing runs (and the <code>Alg. 4.59</code> witness evaluates
+  lines 10 and 19 directly with $t_{01} = 0$ from <code>Alg. 4.58</code>'s <code>eea = false</code>
+  branch rather than executing full <code>InnerGLZi</code>).</li>
+<li>The Table 10 discrepancies (<code>TORSION_2POWER_BYTES</code> is unused in C), Appendix
+  P Table 20 (<code>p_{448.3}</code> likely a typo for <code>p_{458.3}</code>, and <code>p_{607.1}</code> <code>373</code>
+  B), unlisted <code>M_j</code>, and <code>Alg. 3.16</code> divisibility prose have no direct
+  interoperability consequence.</li>
+<li>All three submitted C trees (<code>Reference_Implementation</code>, <code>broadwell</code>, and
+  <code>arm64</code>) and the NIST KATs already use the corrected formulas and prime
+  constants. No forgery, false acceptance, or key-recovery attack against the
+  submitted implementations follows.</li>
+</ul>
+<p><strong>Remediation (Local):</strong> align Algorithms 4.24, 4.48, 4.52, 4.55, 4.59, 4.63,
+4.68, 4.73, 4.75, 4.77, 4.148, 3.16, and 4.151 with the reference C formulas;
+include $M_j$ (or its relation $2 M_{(i+j)/2} - M_i \bmod 2^f$) in §4.6.0.1 /
+§4.7; remove the extra <code>'f'</code> digit from $p_{500.27}$ in §5.2; correct Table 10's
+<code>BitLenSkChall</code>, bit-length rounding, and <code>TORSION_2POWER_BYTES</code> entries; and
+correct <code>p_{448.3}</code> to <code>p_{458.3}</code> (or remove it) and the <code>373</code>-byte entry for
+$p_{607.1}$ in Appendix P Table 20.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_24.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-24
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

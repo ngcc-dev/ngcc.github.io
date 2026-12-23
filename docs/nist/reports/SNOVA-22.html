@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-22</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-22</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td><code>SNOVA-spec.pdf</code> §1.8 (Algorithms 1, 2, 3, 5, 11, 12, 14, 15, 19, 20, and 21, physical pages 15–28): Groups 1–4, 6, and 7 affect the nine recommended Table 5 parameter sets and/or Table 6 alternatives, whereas Group 5 (Algorithms 11 and 19 symmetric branch) applies only to the optional odd-characteristic symmetric mode (§1.6, p. 13; all Table 5 and Table 6 sets are asymmetric); the submitted C trees are internally consistent across all nine recommended Table 5 sets and non-<code>l=2</code> alternatives (see <code>SNOVA-7</code> for <code>l=2</code> cross-tree divergence)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability, KAT-reproducibility, and canonicality failures across all seven §1.8 defect groups — including <code>+1</code>-byte <code>pk</code>/<code>sig</code> length inflation on <code>9/9</code> recommended Table 5 sets (Alg 1), <code>6/6</code> odd-<code>q</code> PK and <code>5/6</code> signature out-of-bounds loop iterations plus missed partial-block checks (Alg 2), <code>1000</code> vs. <code>680</code> packed entries with <code>180</code> omitted upper-triangular entries in optional odd-<code>q</code> symmetric mode (Algs 11/19, e.g., <code>q=19, o=4, l=4, m1=5</code>), and live <code>0/5</code> verification against unmodified C <code>crypto_sign_open</code> when following Alg 12's "skip line 4" prose on <code>SNOVA_I_S</code> and <code>SNOVA_I_K</code> or squeezing full <code>N_b</code>-byte blocks (<code>56</code> vs. <code>52</code> B) on <code>Alt-A</code>; no forgery or key recovery against the submitted C implementations</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-22</code><br><small>source: <code>nist/SNOVA/reproduce_snova_22.py</code> · SHA-256 <code class="digest">9eaa2008<wbr>6cc99bb7<wbr>26e890d2<wbr>cff0b009<wbr>47b49062<wbr>8f0ad896<wbr>3045cefa<wbr>3e3cb25d</code></small><br><small>pinned SNOVA-spec.pdf pdftotext anchors (pp. 13, 15–28) and 18-dir Reference + generic snova.h/snova_ref.c pin, empirical checks of all seven §1.8 defect groups (Alg 1/2/3/5/11/15/19/20/21 including optional odd-q symmetric mode at Alt-A dimensions q=19, o=4, l=4, m1=5) plus live C Reference (SNOVA_I_S, SNOVA_I_K) and generic (Alt-A) interoperability witnesses and controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-22-low-section-18-normative-pseudocode-defects-break-literal-specification-interoperability-kats-and-canonicality">SNOVA-22 — Low: Section 1.8 normative pseudocode defects break literal-specification interoperability, KATs, and canonicality</h1>
+<h2 id="inconsistencies">Inconsistencies</h2>
+<p>A line-by-line audit of <code>SNOVA-spec.pdf</code> §1.8 (physical pages 15–28, where
+printed and physical page numbers coincide) against the byte-identical C
+reference implementation (<code>Reference_Implementation/*/snova_ref.c</code>, <code>snova.h</code>,
+and <code>Additional_Implementations/generic/snova_ref.c</code>) identifies seven distinct
+groups of normative pseudocode defects. Note that page 15 explicitly fixes the
+pseudocode conventions: <em>"The for loops are up to and including"</em> and <em>"The set
+indices start at 0."</em> Shorthand labels below refer to the following Table 6
+alternative parameter rows (<code>SNOVA-spec.pdf</code> p. 30, <code>(v, o, q, l, r, m1, m2)</code>):
+<code>Alt-A</code> = <code>(27, 4, 19, 4, 6, 5, 96)</code>, <code>Alt-B</code> = <code>(27, 5, 13, 4, 4, 5, 80)</code>,
+<code>Alt-C</code> = <code>(39, 5, 11, 4, 6, 7, 120)</code>, <code>Alt-D</code> = <code>(38, 5, 19, 4, 6, 7, 120)</code>,
+<code>Alt-E</code> = <code>(40, 5, 19, 5, 6, 6, 150)</code>, <code>Alt-F</code> = <code>(47, 6, 19, 4, 6, 9, 144)</code>,
+and <code>q16-III-l5</code> = <code>(27, 4, 16, 5, 5, 4, 100)</code> (all matching
+<span class="citation-path"><code>alternative-parameters.csv</code></span>).</p>
+<ol>
+<li>
+<p><strong>§1.8.1 prose <code>q^i</code> typo and Algorithm 1 off-by-one + missing truncation (pp. 15–16):</strong>
+   - Page 15 prose checks illegal byte encodings via
+     <code>s_b = sum_{i=0}^{N_b - 1} c_{b,i} * q^i &gt;= q^{N_q}</code> (<code>q^i</code> instead of
+     <code>256^i</code>; Algorithm 2 line 3 writes <code>(256)^i</code>). Because
+     <code>sum_{i=0}^{7} 255 * 19^i = 240,600,476,400 &lt; 19^{15} = 15,181,127,029,874,798,299</code>,
+     the printed prose formula never triggers for any 8-byte input on <code>q = 19</code>.
+   - Algorithm 1 line 2 writes <code>for j &lt;- 0 to ceil((n - 1) / N_q) do</code>. Under
+     inclusive loops this runs <code>ceil((n - 1) / N_q) + 1</code> iterations, emitting
+     one extra <code>N_b</code>-byte block (and reading <code>a_{i + j N_q}</code> past <code>a_{n-1}</code>)
+     whenever <code>n mod N_q != 1</code>. Across <strong>all <code>9/9</code> recommended Table 5 sets</strong>
+     (<code>q = 16, N_q = 2, N_b = 1</code>, where both <code>NUMGF_PK</code> and <code>NUMGF_SIGNATURE</code>
+     are even), literal Algorithm 1 inflates both <code>pk</code> and <code>sig</code> by <strong><code>+1</code> byte</strong>
+     (and inflates <code>13/13</code> Table 6 <code>pk</code>s and <code>12/13</code> <code>sig</code>s by <code>+1..+13</code> B;
+     only <code>q16-III-l5</code> <code>sig</code> has odd <code>775</code> elements).
+   - Even if <code>ceil</code> is corrected to <code>floor</code>, Algorithm 1 unconditionally appends
+     all <code>N_b</code> bytes per block with no truncation to
+     <code>BYTES_GF(n) = floor((N_b * n + N_q - 1) / N_q)</code> (unlike C's <code>compress_gf</code>
+     at <code>snova_ref.c:285-296</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L285</code>)),
+     still inflating both <code>pk</code> and <code>sig</code> on Table 6 Alternatives <strong>A, B, D, F</strong>
+     (<code>(+5,+3)</code>, <code>(+4,+6)</code>, <code>(+2,+1)</code>, <code>(+3,+1)</code> B).</p>
+</li>
+<li>
+<p><strong>Algorithm 2 out-of-bounds iteration and missed partial-block canonicality check (p. 16):</strong>
+   - Line 2 writes <code>for j &lt;- 0 to ceil((n - 1) / N_b) do</code> (inclusive), causing
+     an extra out-of-bounds iteration reading past <code>b_{n-1}</code> whenever <code>N_b &gt; 1</code>
+     and <code>n mod N_b != 1</code> — affecting <strong>all <code>6/6</code> odd-<code>q</code> Table 6 public keys</strong>
+     (Alts A–F) and <strong><code>5/6</code> odd-<code>q</code> signatures</strong> (Alts A, C, D, E, F; Alt-B
+     <code>b_sig = 239 = 34 * 7 + 1</code> is the sole exception).
+   - Lines 4–8 unconditionally loop <code>for k &lt;- 1 to N_q do</code> without a target
+     element count <code>num</code> (whereas C's <code>expand_gf</code> at
+     <code>snova_ref.c:319-332</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L319</code>)
+     stops at <code>out_idx &lt; num</code> and tests <code>byte_array[num / 2] &amp; 0xF0</code> for odd
+     <code>q = 16</code>). Consequently, line 8's <code>s_b != 0</code> check misses all <code>15/15</code>
+     non-zero high-nibble padding values on <code>q16-III-l5</code> (<code>775</code> signature
+     elements) and misses non-canonical partial final blocks on odd-<code>q</code>
+     Alternatives A, B, D, F (e.g., <code>+19^9</code> on Alt-A's 5-byte 9-element final
+     signature block leaves <code>s_b == 0</code> after 15 divisions).</p>
+</li>
+<li>
+<p><strong>Algorithm 3 scrambled variables (p. 16):</strong>
+   Line 1 initializes <code>r &lt;- {}</code> and never references <code>r</code> again; line 2 iterates
+   <code>for b in d do</code>, lines 4/5/7 overwrite the loop variable <code>b</code> using the full
+   input byte string <code>d</code> (<code>b &lt;- b || (d mod 16)</code>, <code>b &lt;- b || (d / 16)</code>,
+   <code>b &lt;- b || (d mod q)</code>), and line 10 returns <code>b</code>.</p>
+</li>
+<li>
+<p><strong>Algorithm 5 omitted AES-128-CTR counter format and initial block (p. 18):</strong>
+   Line 2 writes <code>return AES128CTR(s_public, N)</code> with no specification of the
+   initial 16-byte counter block, counter width (64-bit vs. 128-bit), or byte
+   order (big-endian vs. little-endian), in sharp contrast to lines 9–10 which
+   explicitly specify 8-byte little-endian <code>b_64</code> for <code>SHAKE128</code>. All submitted
+   implementations (<code>aes.c:1444-1467, 1738-1765</code>, <code>aes_ni.c:105-126</code>,
+   <code>sage/nistrng/__init__.py:7-18</code>) use <code>IV = 0^128</code> with big-endian counter
+   increment.</p>
+</li>
+<li>
+<p><strong>Algorithms 11 and 19 odd-characteristic symmetric packing/unpacking loop defect (pp. 22, 27):</strong>
+   Section 1.6 (p. 13) permits symmetric public matrices only when the field
+   characteristic is odd (and Tables 5 and 6 specify asymmetric public matrices
+   for every recommended and alternative parameter set), so this defect applies
+   only to the optional odd-<code>q</code> symmetric mode (not to the Table 5 <code>q = 16</code>
+   sets). In the symmetric <code>else</code> branch, Algorithm 11 lines 19–22 and
+   Algorithm 19 lines 26–30 write <code>for nj &lt;- 0 to o - 1 do; for j1 &lt;- i1 to l - 1 do</code>
+   instead of C's <code>for nj = ni + 1; nj &lt; SNOVA_o; ++nj</code> and
+   <code>for j1 = 0; j1 &lt; SNOVA_l; j1++</code>
+   (<code>snova_ref.c:366-370, 412-419</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L366</code>)).
+   This packs <code>m1 * o * (o + 1) * l * (l + 1) / 2</code> entries instead of
+   <code>m1 * o * l * (o * l + 1) / 2</code>, duplicating diagonal blocks, packing
+   lower-block entries, and <strong>completely omitting</strong>
+   <code>m1 * o * (o - 1) * l * (l - 1) / 4</code> distinct upper-triangular entries
+   (<code>(ni*l + i1, nj*l + j1)</code> with <code>ni &lt; nj, j1 &lt; i1</code>). Evaluated in odd-<code>q</code>
+   symmetric mode at <code>Alt-A</code>'s dimensions (<code>q = 19, o = 4, l = 4, m1 = 5</code>),
+   literal Algorithms 11/19 emit <code>1000</code> entries instead of <code>680</code> and omit <code>180</code>
+   distinct upper-triangular entries. In addition, Algorithm 19 line 19 loops
+   <code>for mi &lt;- 0 to m1 - 1 do</code> while lines 23 and 28 index unbound <code>P^{22}_i</code>.</p>
+</li>
+<li>
+<p><strong>Algorithms 12 and 14 misleading "skip line 4" KAT-compatibility remark and omitted SHAKE256 squeeze byte lengths (pp. 22–23):</strong>
+   - Prose on pp. 22–23 mis-cites Algorithm 12's reorder as <em>"line 4"</em> (it is
+     <strong>line 3</strong>; line 4 is the index-range comment) and frames skipping it as
+     preserving correct self-consistent operation while only losing Round 2
+     KAT backward compatibility (<em>"The reordering is not necessary for a
+     correct operation of the algorithms; the step on line 4 can be skipped
+     when backward compatibility of KATs is not required."</em>). While a
+     self-consistent signer/verifier pair that both skip line 3 verifies
+     internally (<code>5/5</code>), Algorithm 15 line 13 and Algorithm 21 line 17
+     vectorize <code>r x l</code> matrices column-major whereas C compares row-major
+     matrices directly against <code>d</code> (<code>snova_ref.c:973, 1331-1336</code>); skipping
+     Algorithm 12 line 3 therefore breaks Round 3 KAT compatibility and
+     interoperability with <strong>all Round 3 C verifiers</strong> (for both square <code>r = l</code>
+     and rectangular <code>r != l</code>), not merely Round 2 KATs.
+   - Neither Algorithm 12 line 2 (<code>d &lt;- SHAKE256(pkd || md || salt)</code>) nor
+     Algorithm 14 line 2 (<code>vb &lt;- SHAKE256(s_secret || md || salt || num_sig)</code>)
+     states the SHAKE256 output byte length (<code>BYTES_GF(m2)</code> and
+     <code>BYTES_GF(v * l * r)</code> in C). Squeezing full <code>N_b</code>-byte blocks instead of
+     <code>BYTES_GF(...)</code> populates trailing bytes of the partial final block with
+     non-zero SHAKE output on odd-<code>q</code> alternatives where <code>N_q</code> does not divide
+     <code>m2</code> (Alts A: <code>56</code> vs. <code>52</code> B; B: <code>42</code> vs. <code>38</code> B; C: <code>56</code> vs. <code>53</code> B;
+     F: <code>80</code> vs. <code>77</code> B) or <code>v * l * r</code> (Alts A, B, C, D, F), changing the
+     decoded field elements and breaking C verification and KATs.</p>
+</li>
+<li>
+<p><strong>Algorithms 15, 20, and 21 indexing, list initialization, and omitted length checks (pp. 24, 28):</strong>
+   - Algorithm 15 line 1 writes 1-indexed <code>i' in {1 ... m1}</code> while line 5
+     computes <code>i' &lt;- (i + alpha) mod m1 in {0 ... m1 - 1}</code> (missing <code>i' = 0</code>
+     and indexing out of bounds at <code>i' = m1</code>), and line 9 initializes
+     <code>f_{i,VV} &lt;- 0</code> instead of <code>{}</code> so line 13's <code>||</code> yields length
+     <code>o * l * r + 1</code> (<code>81</code> vs. <code>80</code> on <code>SNOVA_I_S</code>, <code>97</code> vs. <code>96</code> on
+     <code>SNOVA_I_K</code>).
+   - Algorithm 20 line 1 (<code>sig[0, ..., |sig| - 16]</code>) and Algorithm 21 line 3
+     (<code>sig[|sig| - 16, ..., |sig|]</code>): under p. 15's inclusive indexing, these
+     slices overlap at index <code>|sig| - 16</code> (<code>|sig| - 15</code> bytes for the body) and
+     read out of bounds at <code>sig[|sig|]</code> (<code>17</code> bytes for the salt).
+   - Algorithms 20 and 21 omit exact length checks <code>|sig| == BYTES_SIGNATURE</code>
+     and <code>|pk| == BYTES_PK</code> — the exact omission inherited by
+     <code>Additional_Implementations/sage/snova.sage</code> in <a href="SNOVA-21.html">SNOVA-21</a>.</p>
+</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>SNOVA/reproduce_snova_22.py</code> pins <code>SNOVA-spec.pdf</code> SHA-256 and <code>pdftotext</code>
+anchors across pages 15–28, pins <code>snova.h</code> and <code>snova_ref.c</code> across all 18
+<code>Reference_Implementation</code> directories and <code>Additional_Implementations/generic</code>,
+and PASS-gates all seven defect groups empirically:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Defect group</th>
+<th>Empirical PASS-gated witness</th>
+<th>Control</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. §1.8.1 prose &amp; Alg 1</td>
+<td><code>q = 19</code> max <code>sum_{i=0}^{7} 255 * 19^i = 240,600,476,400</code> (<code>~2.41e11</code>) <code>&lt; 19^{15} = 15,181,127,029,874,798,299</code>; Alg 1 emits <strong><code>+1</code> B</strong> on both <code>pk</code> and <code>sig</code> for <strong><code>9/9</code> Table 5 sets</strong>; <code>floor</code> without truncation still breaks <strong>Alts A, B, D, F</strong> (<code>+1..+6</code> B)</td>
+<td>C <code>compress_gf</code> (<code>BYTES_GF</code>) matches all <code>9/9</code> Table 5 and <code>13/13</code> Table 6 byte sizes</td>
+</tr>
+<tr>
+<td>2. Alg 2 OOB &amp; partial-block check</td>
+<td>OOB iteration on <strong><code>6/6</code> odd-<code>q</code> PKs</strong> and <strong><code>5/6</code> odd-<code>q</code> sigs</strong>; literal Alg 2 accepts <strong><code>15/15</code></strong> non-zero high nibbles on <code>q16-III-l5</code> and <code>+19^9</code> on <code>Alt-A</code> (<code>rem == 0</code>)</td>
+<td>C <code>expand_gf</code> rejects <strong><code>15/15</code></strong> on <code>q16-III-l5</code> and <code>+19^9</code> on <code>Alt-A</code> (<code>rem == 1</code>)</td>
+</tr>
+<tr>
+<td>3–4. Alg 3 &amp; Alg 5 AES-CTR</td>
+<td>Verbatim scrambled <code>r</code>/<code>b</code>/<code>d</code> anchored on p. 16; unmodified <code>SNOVA_I_K_AES</code> <code>snova_pk_expand</code> matches little-endian IV=0 on only <strong><code>1/16</code></strong> blocks and IV=1 on <strong><code>0/16</code></strong> blocks</td>
+<td>Big-endian IV=0 AES-128-CTR matches unmodified C on <strong><code>16/16</code></strong> blocks</td>
+</tr>
+<tr>
+<td>5. Alg 11/19 odd-<code>q</code> symmetric branch</td>
+<td>Optional odd-<code>q</code> symmetric mode (§1.6 p. 13; all Table 5/6 sets are asymmetric) at <code>Alt-A</code> dimensions (<code>q = 19, o = 4, l = 4, m1 = 5</code>): literal Alg 11/19 packs <strong><code>1000</code></strong> entries (vs. <code>680</code> true upper-triangular entries) and omits <strong><code>180</code></strong> distinct upper-triangular entries; Alg 19 line 19 <code>mi</code> vs. unbound <code>i</code> anchored on p. 27</td>
+<td>C <code>compress_pk</code>/<code>expand_pk</code> emits <strong><code>680/680</code></strong> with <code>0</code> omissions</td>
+</tr>
+<tr>
+<td>6a. Alg 12 line 3 ("line 4") skip (live C)</td>
+<td>Skipping Alg 12 line 3 yields <strong><code>0/5</code></strong> acceptance against unmodified C <code>Reference_Implementation</code> <code>crypto_sign_open</code> on <strong><code>SNOVA_I_S</code></strong> and <strong><code>0/5</code></strong> on <strong><code>SNOVA_I_K</code></strong> (while self-verifying <code>5/5</code> against a matching skipped-line-3 verifier)</td>
+<td>Keeping Alg 12 line 3 yields <strong><code>5/5</code></strong> acceptance on both <code>SNOVA_I_S</code> and <code>SNOVA_I_K</code></td>
+</tr>
+<tr>
+<td>6b. Alg 12/14 omitted squeeze length (live C)</td>
+<td>Squeezing full <code>N_b</code>-byte blocks (<code>56</code> B vs. <code>52</code> B) for <code>h_msg</code> on <code>Alt-A</code> yields <strong><code>0/5</code></strong> acceptance against unmodified C <code>generic</code> Alt-A <code>crypto_sign_open</code> (while self-verifying <code>5/5</code> under a <code>56</code>-B verifier)</td>
+<td>Squeezing <code>BYTES_GF(96) = 52</code> B yields <strong><code>5/5</code></strong> acceptance against unmodified C <code>generic</code> Alt-A</td>
+</tr>
+<tr>
+<td>7. Alg 15 &amp; Alg 20/21 bounds</td>
+<td>Alg 15 <code>i' in {1..m1}</code> and <code>f_{i,VV} &lt;- 0</code> (<code>81</code> vs. <code>80</code> on <code>SNOVA_I_S</code>, <code>97</code> vs. <code>96</code> on <code>SNOVA_I_K</code>); Alg 20/21 inclusive slices on <code>272</code> B yield <code>257</code>-B body and <code>17</code>-B salt overlapping at index <code>256</code> and OOB at <code>272</code>, with no exact length checks</td>
+<td>Zero-based <code>i' in {0..m1-1}</code>, <code>{}</code> init, <code>sig[0..|sig|-17]</code> / <code>sig[|sig|-16..|sig|-1]</code>, and exact length checks</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Design under the classification policy, matching prior
+specification-versus-implementation interoperability findings such as
+<a href="SDitH-5.html">SDitH-5</a>, <a href="QR-UOV-8.html">QR-UOV-8</a>, and
+<a href="FAEST-14.html">FAEST-14</a>. No forgery or key-recovery attack is claimed
+against the submitted C implementations (which are internally consistent across
+all nine recommended Table 5 sets and non-<code>l=2</code> alternatives; see
+<a href="SNOVA-7.html">SNOVA-7</a> for <code>l=2</code> cross-tree divergence); however, implementing
+Algorithms 2, 20, and 21 literally without exact length and partial-block
+checks reproduces the SUF-CMA malleability confirmed in <a href="SNOVA-21.html">SNOVA-21</a>.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Correct <code>SNOVA-spec.pdf</code> §1.8 across all seven areas:</p>
+<ol>
+<li>Fix p. 15 prose <code>q^i</code> to <code>256^i</code>, change Algorithm 1 line 2 to
+   <code>floor((n - 1) / N_q)</code> with explicit truncation to <code>BYTES_GF(n)</code>, and guard
+   <code>i + j * N_q &lt; n</code>.</li>
+<li>Change Algorithm 2 line 2 to <code>floor((n - 1) / N_b)</code>, pass the target element
+   count <code>num</code> into Algorithm 2, cap extraction at <code>num</code> elements, and require
+   <code>s_b == 0</code> after extracting the remaining <code>&lt; N_q</code> elements of a partial
+   final block.</li>
+<li>Rewrite Algorithm 3 to accumulate into <code>r</code> from the loop byte <code>b</code> and return <code>r</code>.</li>
+<li>Specify <code>AES128CTR</code> in Algorithm 5 as AES-128 with <code>IV = 0^128</code> and
+   big-endian counter increment.</li>
+<li>Fix Algorithms 11 and 19 symmetric branches to <code>nj &lt;- ni + 1 to o - 1</code>,
+   <code>j1 &lt;- 0 to l - 1</code>, and unify <code>mi</code>/<code>i</code> in Algorithm 19.</li>
+<li>Update pp. 22–23 prose to cite Algorithm 12 line 3 accurately, state that it
+   is mandatory for Round 3 interoperability whenever Algorithm 15/21's
+   column-major vectorization is used, and specify exact SHAKE256 squeeze byte
+   lengths <code>BYTES_GF(m2)</code> (Algorithm 12) and <code>BYTES_GF(v * l * r)</code> (Algorithm 14).</li>
+<li>Fix Algorithm 15 line 1 (<code>i' in {0..m1-1}</code>) and line 9 (<code>f_{i,VV} &lt;- {}</code>),
+   fix Algorithm 20/21 slice bounds (<code>sig[0..|sig|-17]</code> and
+   <code>sig[|sig|-16..|sig|-1]</code>), and add normative <code>|sig| == BYTES_SIGNATURE</code> and
+   <code>|pk| == BYTES_PK</code> checks.</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_22.py
+</code></pre>
+<p>Requires Python 3 (stdlib only), a C11 compiler, and <code>pdftotext</code> (no SageMath
+required). Builds strictly inside a temporary directory and leaves the
+submitted source tree untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-22
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

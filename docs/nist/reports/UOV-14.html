@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: UOV-14</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-14</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All 60 submitted C directories (ov.c:24,124-126,171-173,240-243,263-266, ov.h:140, sign.c:74,91, utils_prng.c:115-145) and all 48 Optimized_Implementation directories (gf16_u64.h:144-159), plus UOV-spec.pdf §3.2.3 Figure 2 (p. 16), §5.2 (p. 31), and §5.3 (pp. 33–34)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>None through normal honest NIST API execution: forcing 255 singular attempts via linker --wrap on unmodified Reference_Implementation/{Ip,Is} confirms that a valid solution solved on ctr = 255 (256th attempt) is discarded with return -1 while sign.c unconditionally overwrites siglen = OV_SIGNATUREBYTES (honest probability ~2^-998 on Is and ~2^-2039 on Ip/III/V); gf256v_squ_u64 unconditionally zeroes its upper 4 bytes (0x00000000 across 255/256 nonzero byte values) but has 0 callers across all 60 directories; §5.2 OpenSSL AES-128 prose, §5.3 Cortex-A72 Neon bitsliced AES (<code>neon_aesffs.h</code> absent), and <code>_SAVE_MEMORY_</code> (<code>ov_publicmap_pkc</code> undefined) are documentation/dead-config mismatches with no forgery or secret leakage</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-14</code><br><small>source: <code>nist/UOV/reproduce_uov_14.py</code> · SHA-256 <code class="digest">86ae7fa6<wbr>2a62a2cc<wbr>bdf3abe7<wbr>c9516a61<wbr>9467217c<wbr>adc32e80<wbr>001f7e47<wbr>4f8d13c8</code></small><br><small>pinned UOV-spec.pdf pdftotext anchors (pp. 16, 31, 33–34) and 60-dir/48-dir source check, live -Wl,--wrap signing retry witnesses on unmodified Reference_Implementation/{Ip,Is} (ctr=254 pass vs ctr=255 solved-and-discarded with siglen written vs repaired control), live gf256v_squ_u64 unit test with uint64_t control and 0-caller census, and 0-OpenSSL-AES / `-D_UTILS_NEONBSAES_` / `-D_SAVE_MEMORY_` audit and build probes</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="uov-14-informational-off-by-one-signing-retry-discard-at-ctr255-dead-gf256v_squ_u64-truncation-and-5253-aes-backend-mismatches">UOV-14 — Informational: Off-by-one signing retry discard at ctr=255, dead gf256v_squ_u64 truncation, and §5.2/§5.3 AES-backend mismatches</h1>
+<p>Source audit and clean-checkout runtime checks across all 60 submitted UOV C
+directories and <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">UOV-spec.pdf</a> confirm four low-impact
+implementation and documentation defects that do not affect normal honest NIST
+API operation: an off-by-one retry termination check in <code>ov.c</code> that discards a
+valid solution found on attempt <code>ctr = 255</code> while <code>sign.c</code> still reports a
+full signature length on error, a 32-bit accumulator truncation bug in dead
+helper <code>gf256v_squ_u64</code>, two §5.2/§5.3 AES-backend documentation-vs-code
+mismatches (including an omitted <code>neon_aesffs.h</code> header), and an undefined
+<code>ov_publicmap_pkc</code> symbol behind <code>_SAVE_MEMORY_</code>.</p>
+<h2 id="defects">Defects</h2>
+<p>All 60 submitted C directories (<code>Reference_Implementation</code> and
+<code>Optimized_Implementation/{amd64,avx2,gfni,neon}</code> × 12 instances) share
+byte-identical
+<code>ov.c</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.c#L123-L173</code>)
+(<code>SHA-256</code> <code>863e59ecf3838fa8643c3a65e0bfa8cb86eeefaec7a31f1260767b2a7444affc</code>),
+<code>ov.h</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.h#L139-L140</code>)
+(<code>SHA-256</code> <code>7c2f08872257239583ecad2c782a9ef9c838578aa945ae3794f08ceea12ca317</code>),
+<code>sign.c</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c#L74</code>)
+(<code>SHA-256</code> <code>a17c11cb832d875a050fad444387ce486a5c2b354c54ea7fe687515e0d7ebc5e</code>),
+and
+<code>utils_prng.c</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/utils_prng.c#L115-L145</code>)
+(<code>SHA-256</code> <code>05cbee9e7c6393a56bd5a0fe2109223d2e14844fabe746c4986cc9e9478f6e01</code>),
+and all 48 <code>Optimized_Implementation</code> directories share byte-identical
+<code>gf16_u64.h</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/amd64/Ip/gf16_u64.h#L144-L159</code>)
+(<code>SHA-256</code> <code>adb0b12e64bbbc3174266a3266dd0cbd2c790926cd3c1a94cb61cf42bb08d0c6</code>):</p>
+<ol>
+<li><strong>Off-by-one retry discard at <code>ctr = 255</code> and unconditional <code>siglen</code> write
+   (<code>ov.c:24,124-126,171-173</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.c#L123-L173</code>),
+   <code>sign.c:74,91</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c#L74</code>)).</strong>
+   Specification Figure 2 (p. 16) loops <code>for ctr = 0 upto 255</code> (256 usable
+   attempts) and returns <code>σ</code> whenever <code>L</code> is invertible. In <code>ov_sign_core</code>,
+   <code>MAX_ATTEMPT_VINEGAR</code> is <code>256</code> (<code>ov.c:24</code>), <code>n_attempt++</code> executes <em>before</em>
+   solving (<code>ov.c:124-126</code>), and after <code>break;</code> line 171 checks
+   <code>if ( MAX_ATTEMPT_VINEGAR &lt;= n_attempt ) { return -1; }</code>. On the 256th
+   iteration (<code>ctr = 255</code>), <code>n_attempt</code> reaches <code>256</code> before Gaussian
+   elimination; even when Gaussian elimination succeeds and full
+   back-substitution computes a valid oil vector <code>x_o1</code>, line 171 evaluates
+   <code>256 &lt;= 256</code>, discards the valid solution without writing <code>signature</code>, and
+   returns <code>-1</code>. Only 255 attempts (<code>ctr &lt;= 254</code>) can ever produce a
+   signature. Moreover, <code>crypto_sign_signature</code> (<code>sign.c:74</code>) unconditionally
+   writes <code>siglen[0] = OV_SIGNATUREBYTES;</code> (and <code>crypto_sign</code>, <code>sign.c:91</code>,
+   unconditionally writes <code>smlen[0] = mlen + OV_SIGNATUREBYTES;</code>) even when
+   <code>r == -1</code>, reporting a full signature length over unmodified caller buffer
+   contents; the same unconditional <code>siglen</code>/<code>smlen</code> write is also reached
+   through the fail-closed <code>pkc_skc</code> <code>ov_malloc</code> failure path returning <code>-1</code>
+   in <code>ov_expand_and_sign</code>
+   (<code>ov.c:240-243</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.c#L240-L243</code>)).</li>
+<li><strong>Dead <code>gf256v_squ_u64</code> 32-bit truncation
+   (<code>gf16_u64.h:144-159</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/amd64/Ip/gf16_u64.h#L144-L159</code>)).</strong>
+   In all 48 <code>Optimized_Implementation</code> directories, <code>gf256v_squ_u64(uint64_t a)</code>
+   declares its accumulator as <code>uint32_t r64 = a &amp; 0x0101010101010101ULL;</code>
+   (line 146) instead of <code>uint64_t r64</code>, silently truncating all XOR updates to
+   32 bits and returning <code>0x00000000</code> in the upper 4 bytes for every input.
+   However, <code>gf256v_squ_u64</code> has <code>0</code> callers across all 60 directories (dead
+   code).</li>
+<li><strong>§5.2 and §5.3 AES-backend prose-vs-code mismatches
+   (<code>utils_prng.c:115-145</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/utils_prng.c#L115-L145</code>),
+   <code>UOV-spec.pdf</code> §5.2 p. 31 &amp; §5.3 pp. 33–34).</strong>
+   - Section 5.2 (p. 31) states that the implementation calls OpenSSL for
+     standard <code>shake256</code> and <code>aes128</code>. Across all 60 parameter directories,
+     <code>utils_prng.c</code> contains <code>0</code> OpenSSL AES calls (<code>_UTILS_OPENSSL_</code> is used
+     only for <code>SHAKE256</code> in <code>utils_hash.c</code> and <code>RAND_bytes</code> in
+     <code>utils_randombytes.c</code>; <code>Expand_P</code> uses bundled <code>aes128_4r_ffs.c</code> in
+     Reference/<code>amd64</code>, <code>x86aesni.c</code> in <code>avx2</code>/<code>gfni</code>, and <code>aes_neonaes.c</code> in
+     <code>neon</code>).
+   - Section 5.3 (pp. 33–34) describes porting 32-bit bitsliced AES to Arm Neon
+     for platforms without AES instructions (Cortex-A72 / Raspberry Pi 4B,
+     benchmarked in Tables 9–10), and <code>utils_prng.c:115-145</code> guards that path
+     under <code>#elif defined(_UTILS_NEONBSAES_)</code> with <code>#include "neon_aesffs.h"</code>.
+     Yet <code>neon_aesffs.h</code> and <code>neon_aesffs.c</code> are completely omitted from the
+     submission package, and all 12 <code>Optimized_Implementation/neon/*/config.h</code>
+     files hardcode <code>#define _UTILS_NEONAES_</code>.</li>
+<li><strong>Undefined <code>ov_publicmap_pkc</code> under <code>_SAVE_MEMORY_</code>
+   (<code>ov.h:140</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.h#L140</code>),
+   <code>ov.c:263-266</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.c#L263-L266</code>)).</strong>
+   All 60 directories declare <code>ov_publicmap_pkc</code> in <code>ov.h:140</code> and invoke it in
+   <code>ov_expand_and_verify</code> under <code>#ifdef _SAVE_MEMORY_</code> (<code>ov.c:263-266</code>), with
+   <code>0</code> definitions anywhere in the submission.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>UOV/reproduce_uov_14.py</code> pins <code>UOV-spec.pdf</code> (<code>pdftotext</code> anchors on physical
+pages 16, 31, and 33–34) and all 60/48 source hashes, then runs live C
+witnesses and build probes strictly inside a temporary directory:</p>
+<ul>
+<li><strong>Live <code>-Wl,--wrap</code> retry witness on unmodified <code>Reference_Implementation/{Ip,Is}</code></strong>
+  (wrapping <code>gf256mat_gaussian_elim</code> / <code>gf16mat_gaussian_elim</code> and
+  <code>*_back_substitute</code>):</li>
+<li><em><code>ctr = 254</code> succeeds (<code>0..253</code> forced singular):</em> <code>crypto_sign_signature</code>
+    returns <code>0</code>, <code>ge_calls = 255</code>, <code>real_ge_ret = 1</code>, <code>bs_calls = 1</code>,
+    <code>siglen = 135</code> (<code>Ip</code>) / <code>96</code> (<code>Is</code>), and unmodified <code>crypto_sign_verify</code>
+    returns <code>0</code>.</li>
+<li><em><code>ctr = 255</code> succeeds (<code>0..254</code> forced singular):</em> runs <code>ge_calls = 256</code>,
+    solves the linear system (<code>real_ge_ret = 1</code>, <code>bs_calls = 1</code>), discards the
+    solution with <code>crypto_sign_signature == -1</code> and <code>sig</code> caller prefill
+    intact (<code>crypto_sign_verify == -1</code>), yet still overwrites
+    <code>siglen = 135</code> (<code>Ip</code>) / <code>96</code> (<code>Is</code>) (clobbering sentinel <code>0xdeadbeef</code>),
+    and <code>crypto_sign</code> similarly returns <code>-1</code> while setting
+    <code>smlen = mlen + OV_SIGNATUREBYTES</code>.</li>
+<li><em>Repaired temporary control (<code>unsigned solved = 0;</code> in <code>ov.c</code>, conditional
+    <code>siglen</code>/<code>smlen</code> in <code>sign.c</code>):</em> accepts <code>ctr = 255</code> (<code>r_sig = 0</code>,
+    <code>ge_calls = 256</code>, <code>bs_calls = 1</code>, unmodified <code>crypto_sign_verify == 0</code>) on
+    both <code>Ip</code> and <code>Is</code>, and writes <code>siglen = 0</code> / <code>smlen = 0</code> when all 256
+    attempts fail.</li>
+<li><strong>Live C unit test of <code>gf256v_squ_u64</code> (<code>Optimized_Implementation/amd64/Ip/gf16_u64.h</code>):</strong>
+  on <code>0x0203040506070809</code>, returns <code>0x0000000014154041</code> instead of
+  <code>0x0405101114154041</code>; across all 256 byte values replicated in 8 lanes
+  (<code>v * 0x0101010101010101</code>), <code>256/256</code> lower 4 bytes match exact <code>GF(256)</code>
+  squaring while <code>256/256</code> upper 4 bytes are <code>0x00000000</code> (<code>255/256</code> nonzero
+  values wrong). Changing <code>uint32_t r64</code> to <code>uint64_t r64</code> in a temporary copy
+  fixes all <code>256/256</code> lanes (<code>0x0405101114154041</code>). Source census confirms <code>48</code>
+  definitions and <code>0</code> callers across all 60 directories.</li>
+<li><strong>Source audit and compiler/linker probes:</strong> <code>0</code> OpenSSL AES calls in
+  <code>utils_prng.c</code> (or any of the 60 parameter directories); <code>0</code> <code>neon_aesffs*</code>
+  files in the package with all <code>12/12</code> <code>neon/*/config.h</code> hardcoding
+  <code>_UTILS_NEONAES_</code> (<code>gcc -fsyntax-only -D_UTILS_NEONBSAES_</code> fails with
+  <code>neon_aesffs.h: No such file or directory</code>); and <code>60</code> declarations + <code>60</code>
+  calls + <code>0</code> definitions of <code>ov_publicmap_pkc</code> (<code>gcc -D_SAVE_MEMORY_</code> on
+  <code>Reference_Implementation/Ip_pkc</code> fails at link time with
+  <code>undefined reference to 'pqov_uov_Ip_pkc_ref_ov_publicmap_pkc'</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation under classification policy. Under
+honest signing, triggering attempt <code>ctr = 255</code> requires 255 consecutive
+singular matrices, which has negligible probability <code>~2^-997.7</code> on <code>uov-Is</code>
+(<code>p_sing ≈ 0.06641</code>) and <code>~2^-2038.6</code> on <code>uov-Ip</code>/<code>III</code>/<code>V</code>
+(<code>p_sing ≈ 0.003922</code>); <code>gf256v_squ_u64</code> is uncalled dead code; and the AES
+backend and <code>_SAVE_MEMORY_</code> discrepancies do not affect any shipped default
+build or KAT. No forgery, verification failure, or secret leakage occurs.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Track success explicitly (<code>unsigned solved = 0;</code>) before <code>break;</code> in
+<code>ov_sign_core</code> (<code>ov.c:123-173</code>) and guard <code>siglen</code>/<code>smlen</code> writes in
+<code>sign.c:74,91</code> on <code>r == 0</code>; change <code>uint32_t r64</code> to <code>uint64_t r64</code> in
+<code>gf16_u64.h:146</code> (or remove unused <code>gf256v_squ_u64</code>); align §5.2/§5.3 prose
+with the shipped AES backends (or ship <code>neon_aesffs.{h,c}</code> for non-AES-CE
+Armv8-A targets); and either define or remove <code>ov_publicmap_pkc</code> and its
+<code>_SAVE_MEMORY_</code> branch.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 UOV/reproduce_uov_14.py
+</code></pre>
+<p>Requires Python 3, <code>gcc</code>, OpenSSL development headers (<code>-lcrypto</code>), a linker
+supporting <code>--wrap</code>, and <code>pdftotext</code> (exits <code>77</code> SKIP if prerequisites are
+absent). Builds strictly inside a temporary directory and modifies no
+submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py UOV-14
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

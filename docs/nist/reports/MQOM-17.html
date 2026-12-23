@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-17</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-17</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Section 4.1–4.2 alternative descriptions (MQOM-spec.pdf Algorithms 37, 38, 40, 42, and 43, physical pp. 61–66 / printed pp. 57–62) across all 18 On-Ramp Round 3 parameter sets (all 12 GF(16) sets for Algorithms 37–38, all 9 One-Tree sets for Algorithms 42–43, and all 9 Correlated-Tree sets for Algorithm 40); the primary normative Section 2.5 algorithms (Algorithms 11, 12, 22, 28, 29, and OT.LeafPosition) are complete, and all 36 shipped C directories and Reference_Implementation_Python implement the intended formulas and are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>No interoperability failure against the primary Section 2.5 specification (Algorithms 11, 12, 22, 28, 29, and OT.LeafPosition are complete, and Section 4.1–4.2 explicitly present Algorithms 38–43 as alternative low-memory/incremental descriptions): if implemented literally from Section 4.1, Algorithms 37–38 omit the log2|F| factor and truncate all 12 GF(16) sets to 1/4 width (96/144/192 vs 384/576/768 bits) while Section 4.1 p. 61's invariant prints <code>sum_{k=0}^i</code> (failing 255/255 non-trivial steps); in Section 4.2, Algorithms 42–43 call OT.FromLeafPosition(k) without defining the inverse formula (uniquely determined as the inverse of Section 2.5.4's OT.LeafPosition, verified bijective across all 376,576/376,576 OT leaves in C and Python) and Algorithm 42's Output omits <code>hidden_leaves</code>; as a clarity note, Algorithm 40 line 8's (log2(N) - j)-th bit test is correct under Section 2.5.7's 1-indexed LSB-first <code>Bits_l</code> convention (matching 100% of challenges, though misreading it as 0-based as in Section 3.1's integer decomposition would mismatch 255/256, 2,047/2,048, and 4,095/4,096 challenges, and line 15 writes <code>path</code> instead of <code>path[e]</code>); shipped C and Python implementations use the intended formulas and are unaffected</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-17</code><br><small>source: <code>nist/MQOM/reproduce_mqom_17.py</code> · SHA-256 <code class="digest">14c3a0b5<wbr>40a087d0<wbr>3efe5b74<wbr>741679d5<wbr>abcce9ef<wbr>be2db3fa<wbr>a9b70850<wbr>6df223af</code></small><br><small>pinned MQOM-spec.pdf pdftotext anchors (pp. 36-37, 44, 46, 61-66 confirming Sec. 4.1-4.2 alternative/memory-efficient framing and full 108-page scan) plus 36-directory C (blc_convert.h, ggm_tree_large.h, ggm_tree_small.c, and all 18 `mqom3_parameters_*.h` headers cross-checked against PARAM_SETS) and Python (mqom/blc.py, mqom/ggm.py) pins; 18-set Alg 37/38 bit-width audit and concrete GF(16) folding + p. 61 invariant check (255/255 non-trivial fails vs 256/256 corrected); exhaustive 9-set OT bijection check (376,576/376,576 leaves across C and Python vs Sec. 2.5.4 OT.LeafPosition); and exhaustive Alg 40 1-indexed `Bits_l` (100% match) vs 0-based misreading contrast across N=256, 2048, and 4096</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-17-informational-section-4-alternative-folding-and-low-memory-pseudocode-omits-log2f-leaves-otfromleafposition-undefined-and-relies-on-implicit-1-indexed-bit-numbering">MQOM-17 — Informational: Section 4 alternative folding and low-memory pseudocode omits log2|F|, leaves OT.FromLeafPosition undefined, and relies on implicit 1-indexed bit numbering</h1>
+<h2 id="defect">Defect</h2>
+<p>The primary normative BLC and GGM-tree algorithms in Section 2.5 of
+<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf"><code>MQOM-spec.pdf</code></a> (v3.0, August 31, 2026; SHA-256
+<code>489942de99a8001b77f8abc46bf93524aeb4719c46f23f8f6cb139d9eaeaac45</code>) —
+including Algorithms 11 and 12 (<code>BLC.ConvertToLine</code> /
+<code>BLC.ConvertToLineEvaluation</code>), Algorithm 22 (<code>CT.SmallGGMTree.Open</code>),
+Algorithms 28 and 29 (<code>OT.BigGGMTree.Open</code> / <code>PartiallyExpand</code>), and
+<code>OT.LeafPosition</code> (§2.5.4) — are complete. Section 4 explicitly introduces
+optimized Gray-code folding (§4.1, Algorithms 37–38, physical pp. 61–62 /
+printed pp. 57–58; <em>"Algorithm 38 presents an alternative description of
+<code>BLC.ConvertToLine</code>"</em>) and low-memory GGM-tree routines (§4.2, Algorithms
+39–43, physical pp. 63–66 / printed pp. 59–62; <em>"alternative description"</em> for
+Algorithms 39/40 and 41/42, <em>"memory-efficient description"</em> for Algorithm 43).
+Three pseudocode defects and clarity issues affect these Section 4.1–4.2
+alternative descriptions across all 18 parameter sets:</p>
+<ol>
+<li>
+<p><strong>Algorithms 37–38 omit the <code>log2(|F|)</code> factor (1/4 width truncation on all
+   12 <code>GF(16)</code> sets if implemented literally from §4.1) and §4.1 prints a
+   broken loop-invariant sum
+   (<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf"><code>MQOM-spec.pdf</code></a>, physical pp. 61–62 / printed pp. 57–58):</strong>
+   - Algorithm 37 (<code>BLC.ComputeFolding</code>, Input and lines 1–2) and Algorithm 38
+     (<code>BLC.ConvertToLine</code>, lines 3–4) declare the bit-width of <code>raw_i</code>, <code>acc</code>,
+     and <code>fd_j</code> as <code>{0, 1}^{n + mu * eta}</code> instead of
+     <code>{0, 1}^{(n + mu * eta) * log2(|F|)} = {0, 1}^{8 * (|x|_8 + |u|_8)}</code>.
+     Indeed, Algorithm 38 line 7 itself computes
+     <code>raw_i &lt;- SeedExpand(salt, e, lseed[e][i], |x|_8 + |u|_8)</code>, directly
+     contradicting its own <code>{0, 1}^{n + mu * eta}</code> declarations at lines 3–4
+     (and matching the primary Algorithm 11 line 5).
+     While the omitted factor <code>log2(|F|) = 1</code> is invisible on the six <code>GF(2)</code>
+     sets (<code>288 / 432 / 576</code> bits), on all <strong>12 <code>GF(16)</code> sets</strong> (<code>log2(|F|) = 4</code>)
+     the printed width is <strong>one quarter</strong> of the required length:
+     <code>96</code> vs <code>384</code> bits (<code>12</code> vs <code>48</code> bytes) at Category 1,
+     <code>144</code> vs <code>576</code> bits (<code>18</code> vs <code>72</code> bytes) at Category 3, and
+     <code>192</code> vs <code>768</code> bits (<code>24</code> vs <code>96</code> bytes) at Category 5 — discarding <code>75%</code>
+     of every expanded leaf tape (the trailing <code>5/8</code> of <code>x</code> and <code>100%</code> of <code>u</code>).
+   - On physical p. 61 (printed p. 57), the §4.1 loop-invariant identity prints:</p>
+<p><code>text
+ sum_{j=0}^{i} (w_j - w_{j+1}) * sum_{k=0}^{i} raw_k
+   = sum_{k=0}^{i} w_k * raw_k - w_{i+1} * sum_{k=0}^{i} raw_k</code></p>
+<p>The inner sum upper bound on the left-hand side is printed as <code>i</code> instead
+ of <code>j</code> (and writes <code>w_j</code> rather than <code>omega_j</code>). Because <code>sum_{k=0}^i
+ raw_k</code> is independent of <code>j</code>, the printed left-hand side telescopes to
+ <code>(w_0 - w_{i+1}) * sum_{k=0}^i raw_k = -w_{i+1} * sum_{k=0}^i raw_k</code>,
+ missing the entire <code>sum_{k=0}^i w_k * raw_k</code> folding term on every
+ non-trivial step <code>i &gt;= 1</code>. The intended summation-by-parts identity uses
+ inner upper bound <code>j</code>: <code>sum_{j=0}^i (omega_j - omega_{j+1}) * sum_{k=0}^j
+ raw_k</code>.
+   - Shipped C
+ (<code>blc/blc_convert.h:14,103-104,260-261</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/blc/blc_convert.h#L103-L104</code>),
+ byte-identical across all 36 directories) and Python
+ (<code>mqom/blc.py:61</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/blc.py#L61</code>))
+ allocate and fold the full <code>|x|_8 + |u|_8</code> byte strings and are unaffected.</p>
+</li>
+<li>
+<p><strong>Algorithms 42 and 43 invoke <code>OT.FromLeafPosition(k)</code> without an explicit
+   formula definition, and Algorithm 42 omits <code>hidden_leaves</code> from <code>Output:</code>
+   (<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf"><code>MQOM-spec.pdf</code></a>, physical pp. 65–66 / printed pp. 61–62):</strong>
+   - Algorithm 42 (<code>OT.BigGGMTree.OpenWithoutTree</code>, physical p. 65 line 22)
+     writes <code>hidden_leaves.Append(key = OT.FromLeafPosition(k), value = node)</code>
+     and Algorithm 43 (<code>OT.BigGGMTree.PartiallyExpand</code>, physical p. 66 line 23)
+     writes <code>lseed_all[OT.FromLeafPosition(k)] = node</code>. Searching the entire
+     108-page specification confirms <code>FromLeafPosition</code> occurs <strong>only at those
+     two call sites</strong> (<code>0</code> definitions anywhere in the PDF). Section 2.5.4
+     (physical p. 37 / printed p. 33) defines <code>OT.LeafPosition(i)</code> and
+     <code>OT.LeafDepth(i)</code> (while also mixing <code>h</code>, <code>h_B</code>, and §3.1's <code>h_L</code> for
+     <code>ceil(log2(tau * N))</code>), but omits an explicit definition of the inverse
+     map <code>OT.FromLeafPosition(k)</code>.
+   - Because <code>OT.LeafPosition(i)</code> is a defined bijection from
+     <code>{0, ..., tau * N - 1}</code> onto <code>{tau * N, ..., 2 * tau * N - 1}</code> (mapping
+     deep leaves to <code>2^{h_B} .. 2 * tau * N - 1</code> and shallow leaves to
+     <code>tau * N .. 2^{h_B} - 1</code>, as <code>tau</code> is never a power of two in any of the
+     nine OT sets: <code>tau in {10, 12, 17, 19, 22, 25, 26, 36}</code>), its mathematical
+     inverse <code>OT.FromLeafPosition(k)</code> is uniquely determined. Shipped C
+     (<code>ggm_tree/ggm_tree_large.h:32-37</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/ggm_tree/ggm_tree_large.h#L32-L37</code>),
+     byte-identical across all 36 directories) and Python
+     (<code>mqom/ggm.py:117-123</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/ggm.py#L117-L123</code>))
+     implement this exact piecewise inverse:</p>
+<p><code>text
+ OT.FromLeafPosition(k) = k - 2^{h_B}            if k &gt;= 2^{h_B}
+                          k - 2^{h_B} + tau * N  if tau * N &lt;= k &lt; 2^{h_B}</code></p>
+<p>and are unaffected.
+   - In addition, Algorithm 42's header on physical p. 65 declares
+ <code>Output: sibling path path</code>, omitting <code>hidden_leaves</code> even though line 23
+ returns <code>(path, hidden_leaves)</code> and Algorithm 41 line 3 unpacks
+ <code>(path, hidden_leaves)</code>.</p>
+</li>
+<li>
+<p><strong>Clarity note on Algorithm 40 line 8's <code>(log2(N) - j)</code>-th bit test and
+   line 15's <code>path</code> typo (<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf"><code>MQOM-spec.pdf</code></a>, physical p. 64 /
+   printed p. 60):</strong>
+   - Algorithm 40 (<code>CT.SmallGGMTree.OpenWithoutTree</code>) sets
+     <code>lidx &lt;- N + i*[e]</code> (line 1) and tests at line 8:
+     <code>if the (log2(N) - j)-th bit of lidx is 1 then</code> for <code>j = 0 .. log2(N) - 1</code>.
+   - Under the specification's own bit-indexing definition — §2.5.7 (physical
+     p. 44 / printed p. 40), which defines <code>Bits_l(v) = (b_1, ..., b_l)</code> as
+     <strong>1-indexed, LSB-first</strong> (bit <code>r</code> has weight <code>2^{r-1}</code>) — <strong>Algorithm 40
+     line 8 is correct</strong>: bit <code>log2(N) - j</code> has weight <code>2^{log2(N) - 1 - j}</code>,
+     matching Algorithm 22 (<code>CT.SmallGGMTree.Open</code>, physical p. 36) and C
+     <code>ggm_tree/ggm_tree_small.c:242</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/ggm_tree/ggm_tree_small.c#L242</code>)
+     (<code>(num_leaf &gt;&gt; (MQOM3_PARAM_NB_EVALS_LOG - 1 - j)) &amp; 0x01</code>) for <code>100%</code> of
+     challenges, while making line 1's <code>N +</code> sentinel bit at weight
+     <code>2^{log2(N)}</code> unused.
+   - As a clarity note, however, line 8 does not cite <code>Bits_l</code>, §3.1 (physical
+     p. 46 / printed p. 42) uses 0-based subscripts
+     (<code>i = sum_{j=0}^{16} i_j * 2^j</code>), and C/Python shifts <code>(lidx &gt;&gt; pos) &amp; 1</code>
+     are 0-based. If an implementer misread line 8 as 0-based (especially given
+     the unused <code>N +</code> offset in line 1), <code>j = 0</code> would read the constant <code>N +</code>
+     sentinel bit (<code>1</code>), bit <code>0</code> of <code>i*[e]</code> would never be inspected, and
+     opening would mismatch Algorithm 22 and C on <strong><code>N - 1</code> of <code>N</code> challenges</strong>
+     (<code>255 / 256</code>, <code>2,047 / 2,048</code>, and <code>4,095 / 4,096</code>, matching only
+     <code>i*[e] = N - 1</code>).
+   - Algorithm 40 line 15 also writes <code>return (path, hidden)</code> instead of
+     <code>return (path[e], hidden)</code>, mismatched against lines 9 and 12 (<code>path[e][...]</code>)
+     and the <code>Output:</code> declaration (<code>path[e]</code>).</p>
+</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer <span class="citation-path"><code>reproduce_mqom_17.py</code></span> pins
+<code>MQOM-spec.pdf</code>, <code>blc/blc_convert.h</code>, <code>ggm_tree/ggm_tree_large.h</code>,
+<code>ggm_tree/ggm_tree_small.c</code>, and all <code>18</code> <code>mqom3_parameters_*.h</code> headers
+across all <code>36</code> C directories (verifying all <code>18</code> parameter tuples against the
+parsed header definitions) plus Python <code>mqom/blc.py</code> and <code>mqom/ggm.py</code>,
+extracts <code>pdftotext</code> anchors across physical pp. 36–37, 44, 46, and 61–66
+(confirming §4.1–§4.2's <em>"alternative description"</em> / <em>"memory-efficient
+description"</em> labels plus a full 108-page PDF scan), and confirms:</p>
+<ul>
+<li><strong>Algorithms 37–38 &amp; §4.1 invariant:</strong></li>
+<li><code>pdftotext</code> verifies <code>{0, 1}^{n + mu * eta}</code> in Alg 37 Input/lines 1–2 and
+    Alg 38 lines 3–4 (contrasted with <code>|x|_8 + |u|_8</code> at Alg 38 line 7) and the
+    four <code>i</code> upper limits (<code>sum_{k=0}^i</code>) on physical p. 61.</li>
+<li>Across all <code>18</code> parameter sets, all <code>6</code> <code>GF(2)</code> sets agree (<code>ratio = 1</code>),
+    whereas all <code>12</code> <code>GF(16)</code> sets suffer exact <code>1/4</code> width truncation (<code>96</code> vs
+    <code>384</code>, <code>144</code> vs <code>576</code>, <code>192</code> vs <code>768</code> bits) if implemented literally from
+    §4.1's type declarations.</li>
+<li>On a concrete <code>mqom3_cat1_gf16_fast</code> (<code>N = 256</code>, <code>K = GF(2^8)</code>, Table 6
+    <code>GF(16) -&gt; GF(256)</code> morphism) folding witness, full <code>384</code>-bit (<code>48</code>-byte)
+    Gray-code folding matches direct <code>\sum \omega_i (\bar{x}_i, \bar{u}_i)</code>
+    across all <code>64 + 16</code> coordinates (<code>100%</code>), whereas the printed <code>96</code>-bit
+    (<code>12</code>-byte) width truncates <code>36 / 48</code> bytes (zeroing <code>39</code> non-zero tail <code>x</code>
+    coordinates and all <code>16 / 16</code> <code>u</code> coordinates).</li>
+<li>Over all <code>256</code> steps <code>i = 0..255</code> on the full <code>80</code>-coordinate vector, the
+    printed <code>sum_{k=0}^i</code> LHS fails the p. 61 invariant on <strong><code>255 / 255</code></strong>
+    non-trivial steps <code>i &gt;= 1</code> (<code>255 / 256</code> total), while the corrected
+    <code>sum_{k=0}^j</code> LHS matches the RHS on <strong><code>256 / 256</code></strong> steps.</li>
+<li><strong>Algorithms 42–43 <code>OT.FromLeafPosition(k)</code>:</strong></li>
+<li>Full 108-page <code>pdftotext</code> search finds exactly <strong><code>2</code> occurrences</strong> of
+    <code>FromLeafPosition</code> (Alg 42 line 22, Alg 43 line 23) and <strong><code>0</code> definitions</strong>
+    anywhere in the specification, and confirms Alg 42 <code>Output: sibling path
+    path</code> omits <code>hidden_leaves</code>.</li>
+<li>Exhaustive check across all <code>9</code> OT parameter sets confirms C
+    <code>ggm_tree_large.h:32-37</code> and Python <code>mqom/ggm.py:117-123</code> agree identically
+    and form the exact bijection inverse of §2.5.4 <code>OT.LeafPosition(i)</code> on all
+    <strong><code>376,576 / 376,576</code></strong> leaves.</li>
+<li><strong>Algorithm 40 line 8 small-tree bit indexing (clarity note):</strong></li>
+<li>Exhaustive tree-expansion tests across all <code>N</code> challenges for every CT tree
+    size confirm that §2.5.7's 1-indexed <code>Bits_l</code> convention / C
+    <code>(lidx &gt;&gt; (log2(N) - 1 - j)) &amp; 1</code> matches Alg 22 and C
+    <code>ggm_tree_small.c:242</code> on <strong><code>100%</code></strong> (<code>256/256</code>, <code>2,048/2,048</code>,
+    <code>4,096/4,096</code>) of challenges, whereas a 0-based misreading
+    <code>(lidx &gt;&gt; (log2(N) - j)) &amp; 1</code> would mismatch <strong><code>255 / 256</code></strong> (<code>N = 256</code>),
+    <strong><code>2,047 / 2,048</code></strong> (<code>N = 2048</code>), and <strong><code>4,095 / 4,096</code></strong> (<code>N = 4096</code>)
+    challenges (matching only <code>i*[e] = N - 1</code>).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Design under the classification policy. Unlike
+normative interoperability defects rated <code>Low</code> (<a href="FAEST-14.html">FAEST-14</a>,
+<a href="QR-UOV-8.html">QR-UOV-8</a>, <a href="SDitH-5.html">SDitH-5</a>, and
+<a href="SQIsign-18.html">SQIsign-18</a>), here the primary normative Section 2.5
+algorithms (Algorithms 11, 12, 22, 28, 29, and <code>OT.LeafPosition</code>) are complete,
+and Section 4.1–4.2 explicitly label Algorithms 38, 39/40, and 41/42 as
+<em>"alternative descriptions"</em> (and Algorithm 43 as a <em>"memory-efficient
+description"</em>), so no interoperability failure against the required
+specification is shown. Furthermore, <code>OT.FromLeafPosition</code> is uniquely
+determined as the inverse of §2.5.4's defined <code>OT.LeafPosition</code>, and Algorithm
+40 line 8 is correct under §2.5.7's 1-indexed <code>Bits_l</code> convention (making
+Item 3 a clarity note). This follows the <code>Informational</code> specification-clarity
+precedent of <a href="SQIsign-20.html">SQIsign-20</a>. All 36 shipped C
+directories and <code>Reference_Implementation_Python</code> implement the intended
+formulas and are unaffected.</p>
+<h2 id="remediation">Remediation</h2>
+<ol>
+<li>In Algorithms 37 (Input, lines 1–2) and 38 (lines 3–4), change
+   <code>{0, 1}^{n + mu * eta}</code> to <code>{0, 1}^{(n + mu * eta) * log2(|F|)}</code> (or
+   <code>{0, 1}^{8 * (|x|_8 + |u|_8)}</code>); on physical p. 61, change the inner sum
+   upper bound from <code>i</code> to <code>j</code> and replace <code>w_j</code> with <code>omega_j</code>.</li>
+<li>In §2.5.4 (physical p. 37), explicitly define <code>OT.FromLeafPosition(k)</code> as
+   the piecewise inverse of <code>OT.LeafPosition(i)</code> (<code>k - 2^{h_B}</code> if
+   <code>k &gt;= 2^{h_B}</code>, else <code>k - 2^{h_B} + tau * N</code> for <code>tau * N &lt;= k &lt; 2^{h_B}</code>),
+   unify <code>h</code> / <code>h_B</code> / <code>h_L</code>, and add <code>hidden_leaves</code> to Algorithm 42's
+   <code>Output:</code> line (physical p. 65).</li>
+<li>In Algorithm 40 (physical p. 64), state the bit test explicitly via
+   <code>Bits_{log2(N)}(i*[e])[log2(N) - j] = 1</code> or by weight
+   (<code>floor(i*[e] / 2^{log2(N) - 1 - j}) mod 2 = 1</code>), drop the unused <code>N +</code>
+   offset from <code>lidx</code>, and fix line 15 to <code>return (path[e], hidden)</code>.</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_17.py
+</code></pre>
+<p>Requires Python 3 and <code>pdftotext</code>. Pure read-only verification; leaves
+<code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-17
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

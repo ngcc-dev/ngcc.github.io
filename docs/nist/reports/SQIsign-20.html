@@ -53,9 +53,9 @@ decode the hint at order $2^{e_h}$ as $([2^{e-e_h}]P, [2^{e-e_h}]Q)$:</p>
   <code>TorsionBasisFromHint(E_aux, e_rsp + 2, hint_aux)</code> and
   <code>TorsionBasisFromHint(E'_chl, e_rsp + 2, hint_chl)</code>.</li>
 <li><strong>Submitted C code (byte-identical across Reference, broadwell, and arm64):</strong>
-  <code>ec.h:340</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/include/ec.h#L340</code>)
+  <code>ec.h:344-345</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/include/ec.h#L344</code>)
   documents <code>e</code> as matching <code>ec_curve_to_basis_2f_from_hint(&amp;B, E, e)</code>,
-  <code>basis.c:295</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L295</code>)
+  <code>basis.c:299-300</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L299</code>)
   doubles <code>f - e</code> times, <code>sign.c:146</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L146</code>)
   passes <code>f = RESPONSE_BITS + HD_EXTRA_TORSION</code>, and
   <code>verify.c:102</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L102</code>),

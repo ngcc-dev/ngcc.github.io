@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-21</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-21</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td><code>Additional_Implementations/sage/snova.sage</code> (<code>expand_gf</code> lines 124–138, <code>verify</code> lines 478–481) across all nine recommended Table 5 <code>q = 16</code> parameter sets and Table 6 partial-block sets (<code>q16-III-l5</code> and odd-<code>q</code> alternatives including <code>Alt-A</code>); all five submitted C trees (<code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, <code>Additional_Implementations/{generic,AVX2,GFNI}</code>) and EUF-CMA are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Trivial same-message SUF-CMA forgery in the submitted Sage reference verifier: inserting any arbitrary byte sequence immediately before the 16-byte salt of a valid unmodified C-generated signature (<code>c_sig[:-16] + extra + c_sig[-16:]</code>) produces distinct accepted signatures across all nine recommended Table 5 <code>q = 16</code> sets (<code>SNOVA_I_S</code> and <code>SNOVA_I_K</code> verified), while Table 6 <code>q16-III-l5</code> accepts <code>15/15</code> non-zero high-nibble mutations in byte <code>387</code> and <code>Alt-A</code> accepts both same-length non-canonical final blocks (<code>+19^9</code>) and <code>+8</code> zero bytes before the salt; unmodified C <code>crypto_sign_open</code> rejects every mutated signature and EUF-CMA remains intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-21</code><br><small>source: <code>nist/SNOVA/reproduce_snova_21.py</code> · SHA-256 <code class="digest">8a879735<wbr>5771d8fa<wbr>b87aba1c<wbr>daccf85a<wbr>6c45adb3<wbr>fae4ae7a<wbr>70a85fcd<wbr>e83a24b7</code></small><br><small>pinned snova.sage and snova_ref.c check, clean-checkout unmodified C Reference_Implementation (SNOVA_I_S, SNOVA_I_K) and generic (q16-III-l5, Alt-A) signature generation, C-vs-Sage differential verification confirming pre-salt insertion, 15/15 high-nibble, and +19^9/+8B acceptance in unmodified snova.sage vs C rejection, and repaired-source control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-21-medium-sage-reference-verifier-accepts-arbitrary-bytes-before-the-salt-and-non-canonical-partial-blocks-suf-cma-malleability">SNOVA-21 — Medium: Sage reference verifier accepts arbitrary bytes before the salt and non-canonical partial blocks (SUF-CMA malleability)</h1>
+<h2 id="defect">Defect</h2>
+<p>The submitted SageMath reference implementation
+(<code>Additional_Implementations/sage/snova.sage</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/sage/snova.sage</code>))
+shares one parser (<code>expand_gf</code>) and one verifier (<code>verify</code>) across all
+parameter sets supported by the script (all nine recommended Table 5 <code>q = 16</code>
+sets as well as Table 6 alternatives over <code>q in {11, 13, 16, 19, 23}</code>). Two
+coupled parsing bugs — directly mirroring the §1.8 specification omissions in
+Algorithms 2, 20, and 21 (see <a href="SNOVA-22.html">SNOVA-22</a>) — break strong
+unforgeability (SUF-CMA) and encoding canonicality:</p>
+<ol>
+<li><strong>Unbounded pre-salt signature insertion
+   (<code>snova.sage:478-481</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/sage/snova.sage#L478</code>),
+   <code>snova.sage:124-138</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/sage/snova.sage#L124</code>)):</strong>
+   <code>verify(pk, sig_bytes, msg)</code> (lines 474–512; indicates acceptance by
+   returning <code>None</code> without raising and rejection by raising <code>Exception</code>) slices
+   the 16-byte salt from the <em>end</em> of <code>sig_bytes</code>, decodes the entire prefix
+   <code>sig_bytes[:-16]</code>, and checks only a <em>lower</em> bound on the decoded
+   field-element count — never checking
+   <code>len(sig_bytes) == BYTES_GF(n * l * r) + 16</code>:</li>
+</ol>
+<p><code>python
+   salt = sig_bytes[-16:]
+   gfsig = expand_gf(sig_bytes[:-16], n * l * r, check=True)
+   if len(gfsig) &lt; n * l * r:
+       raise Exception('Verify failed.')</code></p>
+<p>Meanwhile <code>expand_gf(data, num, check=False)</code> iterates through all bytes of
+   <code>data</code> and silently discards every extra decoded element via <code>return res[:num]</code>:</p>
+<p><code>python
+   def expand_gf(data, num, check=False):
+       res = []
+       idx = 0
+       while idx &lt; len(data):
+           sum = 0
+           for i in range(min(PACK_BYTES, len(data) - idx)):
+               sum += int(data[idx + i]) * int(256**i)
+           idx += PACK_BYTES
+           for i in range(PACK_GF):
+               res.append(from_int(int(sum) % q))
+               sum = sum // q
+           if check and sum:
+               raise Exception('expand_gf illegal data')
+       return res[:num]</code></p>
+<p>For <code>q = 16</code> (<code>PACK_BYTES = 1</code>, <code>PACK_GF = 2</code>), every byte value <code>0..255</code>
+   reduces to <code>sum == 0</code> after two divisions by <code>16</code>, so <code>check=True</code> never
+   rejects any inserted byte. Taking any valid signature <code>c_sig</code> for any of the
+   nine recommended Table 5 <code>q = 16</code> sets and splicing <strong>any</strong> non-empty byte
+   string <code>extra</code> immediately before the trailing 16-byte salt
+   (<code>c_sig[:-16] + extra + c_sig[-16:]</code>) leaves both <code>gfsig</code> (the first
+   <code>n * l * r</code> field elements) and <code>salt</code> (<code>sig_bytes[-16:]</code>) identical, so
+   <code>verify()</code> returns <code>None</code> without raising on infinitely many byte-distinct
+   signatures for the same <code>(pk, msg)</code>. For odd <code>q</code> (e.g., <code>Alt-A</code>, <code>q = 19</code>),
+   inserting multiples of <code>PACK_BYTES</code> zero bytes (<code>+8</code> zero bytes on <code>Alt-A</code>)
+   before the salt likewise leaves <code>sum == 0</code> in the extra blocks and passes
+   <code>verify()</code> without raising.</p>
+<ol start="2">
+<li><strong>Missing partial-block canonicality check
+   (<code>snova.sage:133-137</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/sage/snova.sage#L133</code>)):</strong>
+   Because the inner loop unconditionally runs <code>for i in range(PACK_GF)</code> rather
+   than stopping at <code>len(res) &lt; num</code> (as C's <code>expand_gf</code> does at
+   <code>snova_ref.c:319-332</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L319</code>)),
+   the remainder check <code>if check and sum:</code> tests only <code>&lt; q^{PACK_GF}</code> rather
+   than <code>&lt; q^{rem}</code> on a partial final block:
+   - On Table 6 <code>q16-III-l5</code> (<code>n * l * r = 31 * 5 * 5 = 775</code>, odd), the final
+     packed signature byte (<code>sig[387]</code>) carries one element in its low nibble
+     and four padding bits in its high nibble. All <code>15/15</code> non-zero high-nibble
+     mutations (<code>sig[387] ^= (h &lt;&lt; 4)</code> for <code>h in 1..15</code>) produce <code>sum == 0</code>
+     after two divisions by <code>16</code> and are truncated away by <code>res[:775]</code>, yielding
+     15 same-length valid signature aliases in <code>snova.sage</code> (whereas C's
+     <code>expand_gf</code> checks <code>byte_array[num / 2] &amp; 0xF0</code> and rejects all <code>15/15</code>).
+   - On Table 6 <code>Alt-A</code> (<code>q = 19</code>, <code>n * l * r = 744 = 49 * 15 + 9</code>), the final
+     5-byte partial block (<code>sig[392:397]</code>) holds 9 elements <code>&lt; 19^9</code>, while
+     <code>256^5 &gt; 3 * 19^9</code> and <code>256^5 &lt; 19^{15}</code>. Adding <code>19^9</code> to the 5-byte
+     little-endian integer yields a same-length non-canonical signature that
+     reduces to <code>sum == 0</code> after 15 divisions in <code>snova.sage</code> and passes
+     <code>verify()</code> (whereas C stops after 9 divisions, observes remainder <code>1 != 0</code>,
+     and rejects).</li>
+</ol>
+<p>By contrast, all five submitted C trees fix <code>BYTES_SIGNATURE</code> at compile time,
+split attached <code>crypto_sign_open</code> inputs strictly at <code>CRYPTO_BYTES</code> (so pre-salt
+insertions shift the salt into the message and fail verification <code>-1</code>), and stop
+<code>expand_gf</code> at <code>out_idx &lt; num</code> with explicit high-nibble / remainder rejection.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>SNOVA/reproduce_snova_21.py</code> copies <code>Additional_Implementations/sage/</code> into a
+temporary directory (leaving zero bytecode or cache files under <code>submission/</code>),
+pins <code>snova.sage</code> and <code>snova_ref.c</code> SHA-256 digests, generates genuine C
+signatures from unmodified <code>Reference_Implementation</code> (<code>SNOVA_I_S</code>, <code>SNOVA_I_K</code>)
+and <code>Additional_Implementations/generic</code> (<code>q16-III-l5</code>, <code>Alt-A</code>), and tests
+unmodified C <code>crypto_sign_open</code>, unmodified <code>snova.sage</code>, and a repaired
+<code>snova.sage</code> control (in <code>snova.sage</code>, <code>verify()</code> signals acceptance by
+returning <code>None</code> without raising and rejection by raising <code>Exception</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th>Signature test vector</th>
+<th style="text-align: right;">Unmodified C <code>crypto_sign_open</code></th>
+<th style="text-align: right;">Unmodified <code>snova.sage</code> <code>verify()</code></th>
+<th style="text-align: right;">Repaired <code>snova.sage</code> control</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SNOVA_I_S</code> (Table 5)</td>
+<td>Honest unmodified C signature (<code>272</code> B)</td>
+<td style="text-align: right;">Accept (<code>0</code>)</td>
+<td style="text-align: right;"><strong>Accept (no raise)</strong></td>
+<td style="text-align: right;">Accept (no raise)</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_S</code> (Table 5)</td>
+<td>1-bit body flip (<code>272</code> B)</td>
+<td style="text-align: right;">Reject (<code>-1</code>)</td>
+<td style="text-align: right;">Reject (raises)</td>
+<td style="text-align: right;">Reject (raises)</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_S</code> (Table 5)</td>
+<td><code>c_sig[:-16] + b"\x00" + c_sig[-16:]</code> (<code>273</code> B)</td>
+<td style="text-align: right;">Reject (<code>-1</code>)</td>
+<td style="text-align: right;"><strong>Accept (no raise)</strong></td>
+<td style="text-align: right;">Reject (raises)</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_S</code> (Table 5)</td>
+<td><code>c_sig[:-16] + b"\xde\xad\xbe\xef" + c_sig[-16:]</code> (<code>276</code> B)</td>
+<td style="text-align: right;">Reject (<code>-1</code>)</td>
+<td style="text-align: right;"><strong>Accept (no raise)</strong></td>
+<td style="text-align: right;">Reject (raises)</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_K</code> (Table 5)</td>
+<td>Honest unmodified C signature (<code>528</code> B)</td>
+<td style="text-align: right;">Accept (<code>0</code>)</td>
+<td style="text-align: right;"><strong>Accept (no raise)</strong></td>
+<td style="text-align: right;">Accept (no raise)</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_K</code> (Table 5)</td>
+<td>1-bit body flip (<code>528</code> B)</td>
+<td style="text-align: right;">Reject (<code>-1</code>)</td>
+<td style="text-align: right;">Reject (raises)</td>
+<td style="text-align: right;">Reject (raises)</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_K</code> (Table 5)</td>
+<td><code>c_sig[:-16] + b"\x00" + c_sig[-16:]</code> (<code>529</code> B)</td>
+<td style="text-align: right;">Reject (<code>-1</code>)</td>
+<td style="text-align: right;"><strong>Accept (no raise)</strong></td>
+<td style="text-align: right;">Reject (raises)</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_K</code> (Table 5)</td>
+<td><code>c_sig[:-16] + b"\xde\xad\xbe\xef" + c_sig[-16:]</code> (<code>532</code> B)</td>
+<td style="text-align: right;">Reject (<code>-1</code>)</td>
+<td style="text-align: right;"><strong>Accept (no raise)</strong></td>
+<td style="text-align: right;">Reject (raises)</td>
+</tr>
+<tr>
+<td><code>q16-III-l5</code> (Table 6)</td>
+<td>Honest C sig (<code>404</code> B) / low-nibble flip</td>
+<td style="text-align: right;">Accept (<code>0</code>) / Reject (<code>-1</code>)</td>
+<td style="text-align: right;">Accept (no raise) / Reject (raises)</td>
+<td style="text-align: right;">Accept (no raise) / Reject (raises)</td>
+</tr>
+<tr>
+<td><code>q16-III-l5</code> (Table 6)</td>
+<td><code>15/15</code> non-zero high-nibble mutations at <code>sig[387]</code> (<code>404</code> B)</td>
+<td style="text-align: right;">Reject (<code>0/15</code> accepted)</td>
+<td style="text-align: right;"><strong>Accept (<code>15/15</code> no raise)</strong></td>
+<td style="text-align: right;">Reject (<code>0/15</code> accepted)</td>
+</tr>
+<tr>
+<td><code>Alt-A</code> (Table 6)</td>
+<td>Honest C sig (<code>413</code> B) / 1-bit flip</td>
+<td style="text-align: right;">Accept (<code>0</code>) / Reject (<code>-1</code>)</td>
+<td style="text-align: right;">Accept (no raise) / Reject (raises)</td>
+<td style="text-align: right;">Accept (no raise) / Reject (raises)</td>
+</tr>
+<tr>
+<td><code>Alt-A</code> (Table 6)</td>
+<td>Same-length non-canonical final block (<code>+19^9</code> on <code>sig[392:397]</code>, <code>413</code> B)</td>
+<td style="text-align: right;">Reject (<code>-1</code>)</td>
+<td style="text-align: right;"><strong>Accept (no raise)</strong></td>
+<td style="text-align: right;">Reject (raises)</td>
+</tr>
+<tr>
+<td><code>Alt-A</code> (Table 6)</td>
+<td><code>+8</code> zero bytes before salt (<code>421</code> B)</td>
+<td style="text-align: right;">Reject (<code>-1</code>)</td>
+<td style="text-align: right;"><strong>Accept (no raise)</strong></td>
+<td style="text-align: right;">Reject (raises)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Note also that <code>expand_p22</code> calls the same <code>expand_gf(..., NUMGF_PK, check=True)</code>
+without checking <code>len(pk)</code>; for recommended sets <code>HASH_PK</code> hashes the full raw
+<code>pk</code> bytes via <code>shake_256(pk).digest(48)</code>, so trailing bytes on <code>pk</code> still alter
+<code>msg_hash</code> and fail verification.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Medium / Confirmed / Implementation under the classification policy, directly
+parallel to <a href="MQOM-6.html">MQOM-6</a>:</p>
+<ul>
+<li>An efficient public transformation turns any valid signature into infinitely
+  many distinct accepted signatures on the same <code>(pk, msg)</code> across all nine
+  recommended Table 5 parameter sets (plus same-length non-canonical aliases on
+  partial-block Table 6 sets), breaking SUF-CMA end to end.</li>
+<li>The defect is confined to <code>Additional_Implementations/sage/snova.sage</code>. All
+  five submitted C implementation trees reject every mutated signature, and
+  NIST's required EUF-CMA security property remains intact with no fresh-message
+  forgery or secret-key leakage.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p>In <code>Additional_Implementations/sage/snova.sage</code>:</p>
+<ol>
+<li>Enforce <code>len(sig_bytes) == BYTES_GF(n * l * r) + 16</code> at the start of
+   <code>verify()</code> (and <code>len(pk) == 16 + BYTES_GF(NUMGF_PK)</code>).</li>
+<li>In <code>expand_gf(data, num, check=False)</code>, check <code>len(data) == BYTES_GF(num)</code>
+   when <code>check=True</code>, cap the inner element-extraction loop to
+   <code>min(PACK_GF, num - len(res))</code> so partial final blocks leave non-zero
+   padding in <code>sum</code> for <code>if check and sum:</code> to reject, and reject any unread
+   trailing bytes.</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_21.py
+# or, if `sage` is not on PATH:
+SAGE_BIN=/path/to/sage python3 SNOVA/reproduce_snova_21.py
+</code></pre>
+<p>Requires Python 3, a C11 compiler, and SageMath (<code>sage</code> on <code>PATH</code>, or set
+<code>SAGE_BIN</code> to the path of a <code>sage</code> executable; exits <code>77</code> if SageMath is
+unavailable). Copies <code>sage/</code> into a temporary directory with <code>DOT_SAGE</code>
+inside the temporary directory and <code>PYTHONDONTWRITEBYTECODE=1</code>, leaving
+<code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-21
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

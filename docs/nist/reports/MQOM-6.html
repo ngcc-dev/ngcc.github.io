@@ -16,18 +16,20 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-6</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference_Implementation_Python (mqom/parsing.py and mqom/mqom.py) for all 18 On-Ramp Round 3 CT and OT parameter sets; C Reference_Implementation verifiers are not affected (runtime witnesses run on Cat 1/3/5 gf16_fast CT and OT sets)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Trivial same-message SUF-CMA forgery in the submitted Python reference verifier: appending any non-empty byte string to a valid signature yields distinct accepted signatures for the same key and message across all 18 parameter sets (all four C verifier paths reject trailing bytes); EUF-CMA remains intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-6</code><br><small>source: <code>nist/MQOM/reproduce_mqom_6.py</code> · SHA-256 <code class="digest">4cd4caae<wbr>06b54b47<wbr>fd72d311<wbr>fe03d771<wbr>460e410d<wbr>93c33d1f<wbr>bcff57c2<wbr>f95c4387</code></small><br><small>pinned-source check of parsing.py, mqom.py, and params.py; clean-checkout C Reference_Implementation signature generation and C-vs-Python differential witness confirming trailing-byte acceptance, truncation AssertionError, VectorFrmt bit/byte bug, and repaired-source control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference_Implementation_Python (mqom/parsing.py, mqom/mqom.py, and kats/pqcgenkat_sign.py) for all 18 On-Ramp Round 3 CT and OT parameter sets; C Reference_Implementation verifiers are not affected (runtime witnesses run on Cat 1/3/5 gf16_fast CT and OT sets)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Trivial same-message SUF-CMA forgery in the submitted Python reference verifier: appending any non-empty byte string to a valid signature yields distinct accepted signatures for the same key and message across all 18 parameter sets (all four C verifier paths reject trailing bytes), while the KAT wrapper kats/pqcgenkat_sign.py:crypto_sign_open discards MQOM3.verify's boolean return value and accepts all-zero forged signatures without raising (execute_one_kat_sig comments out its crypto_sign_open call, and MQOM3.verify itself returns False); EUF-CMA in MQOM3.verify remains intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-6</code><br><small>source: <code>nist/MQOM/reproduce_mqom_6.py</code> · SHA-256 <code class="digest">e7c06370<wbr>6305bd24<wbr>f96d0949<wbr>b66a1a8e<wbr>06c40622<wbr>c72201be<wbr>dedcf086<wbr>e469cb9d</code></small><br><small>pinned-source check of mqom/parsing.py, mqom/mqom.py, mqom/params.py, and kats/pqcgenkat_sign.py; clean-checkout C Reference_Implementation signature generation and C-vs-Python differential witness confirming trailing-byte acceptance, truncation AssertionError, VectorFrmt bit/byte bug, kats/pqcgenkat_sign.py:crypto_sign_open all-zero forgery acceptance (while MQOM3.verify returns False and execute_one_kat_sig comments out its call), and repaired-source control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="mqom-6-medium-python-reference-verifier-accepts-arbitrary-trailing-signature-bytes-suf-cma-malleability-and-parser-defects">MQOM-6 — Medium: Python reference verifier accepts arbitrary trailing signature bytes (SUF-CMA malleability and parser defects)</h1>
 <h2 id="defect">Defect</h2>
 <p>The submitted Python reference implementation
-(<code>submission/submission_package_v3/Reference_Implementation_Python/mqom/</code>)
-defines one shared parser and verifier (<code>MQOM3.verify</code>) used by all 18
-parameter sets (Categories 1, 3, and 5; GF(2) and GF(16); Correlated-Tree and
-One-Tree). Four related parser defects live in
-<code>parsing.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py</code>)
+(<code>submission/submission_package_v3/Reference_Implementation_Python/</code>)
+defines one shared parser and verifier (<code>MQOM3.verify</code>) and one NIST-style
+KAT wrapper (<code>kats/pqcgenkat_sign.py</code>) used by all 18 parameter sets
+(Categories 1, 3, and 5; GF(2) and GF(16); Correlated-Tree and One-Tree).
+Five related parser and wrapper verification defects live in
+<code>parsing.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py</code>),
+<code>mqom.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py</code>),
 and
-<code>mqom.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py</code>):</p>
+<code>pqcgenkat_sign.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/kats/pqcgenkat_sign.py</code>):</p>
 <ol>
 <li><strong>SUF-CMA signature suffix malleability and Python-vs-C verifier divergence
    (<code>parsing.py:79-85</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py#L79-L85</code>),
@@ -84,16 +86,40 @@ and
    to <code>''</code>. Any valid zero-padded vector that is not byte-aligned therefore
    unconditionally raises <code>AssertionError</code>; current MQOM vectors pass only
    because every MQOM parameter set has byte-aligned vector lengths (<code>bitstr[8*bytes:] == ''</code>).</p>
+<ol start="5">
+<li><strong>KAT wrapper <code>crypto_sign_open</code> discards <code>MQOM3.verify</code>'s return value
+   (<code>kats/pqcgenkat_sign.py:20-26</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/kats/pqcgenkat_sign.py#L20-L26</code>)):</strong></li>
+</ol>
+<p><code>python
+   def crypto_sign_open(scheme, pk, sm):
+       sig_bytesize = scheme.get_signature_bytesize()
+       if len(sm) &lt; sig_bytesize:
+           raise Exception()
+       msg, sig = sm[:-sig_bytesize], sm[-sig_bytesize:]
+       scheme.verify(pk, msg, sig)
+       return msg</code></p>
+<p>Line 25 calls <code>scheme.verify(pk, msg, sig)</code> and discards its boolean return
+   value, so <code>crypto_sign_open</code> unconditionally returns <code>msg</code> without raising
+   on any forged signature of length <code>sig_bytesize</code> — including an all-zero
+   signature — even though <code>MQOM3.verify</code> itself returns <code>False</code>. During KAT
+   generation, <code>execute_one_kat_sig</code>
+   (<code>kats/pqcgenkat_sign.py:57-61</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/kats/pqcgenkat_sign.py#L57-L61</code>))
+   comments out its <code>#msg2 = crypto_sign_open(scheme, pk, sm)</code> / <code>#assert msg == msg2</code>
+   check, so this fail-open wrapper is not invoked by <code>kat.py</code>, but any caller
+   importing <code>kats.pqcgenkat_sign.crypto_sign_open</code> as a NIST-style attached
+   verifier accepts arbitrary forged signatures.</p>
 <h2 id="evidence">Evidence</h2>
-<p>The standalone reproducer checks pinned SHA-256 digests of <code>parsing.py</code>,
-<code>mqom.py</code>, and <code>params.py</code>, builds unmodified C <code>Reference_Implementation</code>
-libraries in a temporary directory to generate genuine <code>(pk, msg, sig)</code> tuples
-(defaulting to <code>mqom3_cat1_gf16_fast_ct</code> and <code>mqom3_cat1_gf16_fast_ot</code>; passing
-<code>--all-cats</code> runs all 6 Cat 1/3/5 <code>gf16_fast</code> CT and OT sets), and tests both C
-and Python verifiers:</p>
+<p>The standalone reproducer checks pinned SHA-256 digests of <code>mqom/parsing.py</code>,
+<code>mqom/mqom.py</code>, <code>mqom/params.py</code>, and <code>kats/pqcgenkat_sign.py</code>, builds
+unmodified C <code>Reference_Implementation</code> libraries in a temporary directory to
+generate genuine <code>(pk, msg, sig)</code> tuples (defaulting to
+<code>mqom3_cat1_gf16_fast_ct</code> and <code>mqom3_cat1_gf16_fast_ot</code>; passing <code>--all-cats</code>
+runs all 6 Cat 1/3/5 <code>gf16_fast</code> CT and OT sets), and tests both C and Python
+verifiers:</p>
 <ul>
 <li><strong>Valid baseline:</strong> C <code>crypto_sign_open == 0</code>, C <code>crypto_sign_verify == 0</code>,
-  and Python <code>MQOM3.verify(pk, msg, sig) is True</code>.</li>
+  Python <code>MQOM3.verify(pk, msg, sig) is True</code>, and
+  <code>kats/pqcgenkat_sign.py:crypto_sign_open(inst, pk, msg + sig) == msg</code>.</li>
 <li><strong>Suffix malleability and Python-vs-C divergence:</strong> Python
   <code>MQOM3.verify(pk, msg, sig + b"\x00")</code> and
   <code>MQOM3.verify(pk, msg, sig + b"\xde\xad\xbe\xef" * 4)</code> both return <strong><code>True</code></strong>
@@ -110,42 +136,58 @@ and Python verifiers:</p>
   length 5 (<code>b"\x1f"</code>), <code>GF(2)</code> length 7 (<code>b"\x7f"</code>), and <code>GF(16)</code> length 1
   (<code>b"\x0f"</code>) all raise <code>AssertionError</code>; byte-aligned controls (<code>GF(2)</code> length
   8 and <code>GF(16)</code> length 2) pass.</li>
-<li><strong>Repaired-source control:</strong> a temporary copy of <code>mqom/</code> enforcing exact
-  input lengths in <code>ArrayFrmt.parse</code>, <code>MatrixFrmt.parse</code>, <code>parse()</code>, and
-  <code>MQOM3.verify</code> (returning <code>False</code> on wrong length) and using
-  <code>8 * self.get_bytesize()</code> in <code>VectorFrmt.parse</code> accepts valid signatures,
-  rejects <code>sig + b"\x00"</code>, <code>sig + 16B</code>, and <code>sig[:-1]</code> cleanly with <code>False</code>,
-  and parses valid zero-padded non-byte-aligned vectors while rejecting nonzero
-  padding bits.</li>
+<li><strong>KAT <code>crypto_sign_open</code> fail-open witness:</strong> on both
+  <code>mqom3_cat1_gf16_fast_ct</code> and <code>mqom3_cat1_gf16_fast_ot</code>, an all-zero forged
+  signature <code>zero_sig = bytes(inst.get_signature_bytesize())</code> on a fresh
+  message <code>forged_msg</code> is rejected by <code>MQOM3.verify</code> (<code>False</code>), yet
+  <code>kats/pqcgenkat_sign.py:crypto_sign_open(inst, pk, forged_msg + zero_sig)</code>
+  returns <code>forged_msg</code> without raising an exception (while a short input
+  <code>zero_sig[:-1]</code> raises <code>Exception</code>, and <code>execute_one_kat_sig</code> at lines 57–61
+  is confirmed to comment out its <code>crypto_sign_open</code> call).</li>
+<li><strong>Repaired-source control:</strong> a temporary copy of <code>mqom/</code> and <code>kats/</code>
+  enforcing exact input lengths in <code>ArrayFrmt.parse</code>, <code>MatrixFrmt.parse</code>,
+  <code>parse()</code>, and <code>MQOM3.verify</code> (returning <code>False</code> on wrong length), using
+  <code>8 * self.get_bytesize()</code> in <code>VectorFrmt.parse</code>, and raising from
+  <code>kats/pqcgenkat_sign.py:crypto_sign_open</code> when <code>not scheme.verify(...)</code>
+  accepts valid signatures, rejects <code>sig + b"\x00"</code>, <code>sig + 16B</code>, and
+  <code>sig[:-1]</code> cleanly with <code>False</code>, raises on the all-zero forged signature in
+  <code>crypto_sign_open</code>, and parses valid zero-padded non-byte-aligned vectors
+  while rejecting nonzero padding bits.</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Medium / Confirmed / Implementation. Under the project's
-<a href="../classification.html">methodology</a>, a demonstrated efficient
-transformation of a valid signature into a distinct valid signature on the same
-message is Medium even when the submission does not claim SUF-CMA, because it
-breaks strong unforgeability end to end while leaving NIST's required EUF-CMA
-property intact. Here the defect is confined to the submitted
-<code>Reference_Implementation_Python</code>; all four C <code>Reference_Implementation</code> verifier
-paths (<code>crypto_sign_verify</code>, <code>Verify_default</code>, <code>Verify_memopt</code>, and
-<code>CT/OT_StreamedVerify</code>) enforce exact signature length and are unaffected. No
-EUF-CMA fresh-message forgery or secret-key leakage follows.</p>
+<p>Medium / Confirmed / Implementation. Under the classification policy, a
+demonstrated efficient transformation of a valid signature into a distinct
+valid signature on the same message is Medium even when the submission does
+not claim SUF-CMA, because it breaks strong unforgeability end to end while
+leaving NIST's required EUF-CMA property intact in <code>MQOM3.verify</code>. Item 5 (<code>kats/pqcgenkat_sign.py:crypto_sign_open</code> discarding <code>scheme.verify()</code>'s
+return value) is a KAT-generator helper that nothing calls (its call in
+<code>execute_one_kat_sig</code> is commented out at lines 57–61, while <code>MQOM3.verify</code>
+itself returns <code>False</code> on the all-zero forged signature), so on its own it
+would be <code>Informational</code>. All four C <code>Reference_Implementation</code> verifier paths
+(<code>crypto_sign_verify</code>, <code>Verify_default</code>, <code>Verify_memopt</code>, and
+<code>CT/OT_StreamedVerify</code>) enforce exact signature length and check verification
+results, and are unaffected. No EUF-CMA fresh-message forgery against
+<code>MQOM3.verify</code> or secret-key leakage follows.</p>
 <h2 id="remediation">Remediation</h2>
 <p>Check <code>len(bytestr) == self.get_bytesize()</code> at entry (or <code>len(bytestr) == 0</code> on
 exit) in <code>ArrayFrmt.parse</code>, <code>MatrixFrmt.parse</code>, and <code>parsing.parse</code>; check
 <code>len(pk) == self.get_public_key_bytesize()</code> and
 <code>len(sig) == self.get_signature_bytesize()</code> at the start of <code>MQOM3.verify</code> and
-return <code>False</code> on mismatch rather than raising <code>AssertionError</code>; and fix
+return <code>False</code> on mismatch rather than raising <code>AssertionError</code>; fix
 <code>VectorFrmt.parse</code> line 39 to use
-<code>8 * self.get_bytesize() - self._length * self._field.bitsize</code>.</p>
+<code>8 * self.get_bytesize() - self._length * self._field.bitsize</code>; and check
+<code>if not scheme.verify(pk, msg, sig): raise Exception("Invalid signature")</code> in
+<code>kats/pqcgenkat_sign.py:25</code> (and uncomment lines 57–61 if KAT generation is
+intended to self-verify).</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 MQOM/reproduce_mqom_6.py
 </code></pre>
 <p>Requires Python 3 (with <code>numpy</code> and <code>pycryptodome</code>; optional <code>numba</code> speeds up
-Python verification, and a no-op stub is used automatically if <code>numba</code> is not
-installed), a C compiler, and OpenSSL development headers (<code>-lcrypto</code>). Pass
-<code>--all-cats</code> to run all six Category 1, 3, and 5 <code>gf16_fast</code> CT and OT sets.
-Builds strictly in a temporary directory and leaves no bytecode under
-<code>submission/</code>.</p>
+Python verification and optional <code>joblib</code> is only needed by <code>generate_kat</code> —
+no-op stubs are used automatically if <code>numba</code> or <code>joblib</code> is not installed), a
+C compiler, and OpenSSL development headers (<code>-lcrypto</code>). Pass <code>--all-cats</code> to
+run all six Category 1, 3, and 5 <code>gf16_fast</code> CT and OT sets. Builds strictly
+in a temporary directory and leaves no bytecode under <code>submission/</code>.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py MQOM-6

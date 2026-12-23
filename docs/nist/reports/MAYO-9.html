@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MAYO-9</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-9</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All five submitted C trees (Reference_Implementation, Optimized_Implementation, and Additional_Implementations/{AVX2,GFNI,NEON}; byte-identical src/arithmetic.c, src/AVX2/echelon_form.h, src/neon/echelon_form.h, src/mayo.c, src/common/aes_ctr.h, src/common/aes_neon.c, src/common/aes128ctr.c, src/common/aes_c.c, src/common/fips202.c, and test/test_kat.c), Additional_Implementations/sage/mayo.sage, and MAYO-spec.pdf (§3 phys. p. 21 and Table 2.2 phys. p. 20)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: (1) direct sample_solution calls with exact <code>ko</code>-byte buffers trigger ASan-confirmed 1-byte heap over-reads on <code>r[ko]</code> and over-read/writes on <code>x[ko]</code> in both generic and AVX2 back-ends (and identically in NEON source), while <code>src/mayo.c:421-422</code> oversizes <code>r</code> and <code>x</code> so NIST <code>crypto_sign</code> passes cleanly under ASan; (2) <code>AES_128_CTR_NEON</code> has a 3-vs-4-argument C99 undefined-behavior prototype mismatch between <code>aes_ctr.h:32</code> and <code>aes_neon.c:192</code> (unflagged because <code>aes_neon.c</code> omits <code>aes_ctr.h</code>); (3) under <code>--wrap=malloc</code> OOM, <code>REF</code> terminates fail-closed with <code>exit(111)</code> and <code>OPT</code>/AES-NI <code>AES_128_CTR_NI</code> crashes fail-closed with <code>SIGSEGV</code> (and <code>test/test_kat.c:64,69</code> uses VLAs under <code>ENABLE_PARAMS_DYNAMIC</code>), contradicting §3's no-malloc/no-VLA statement without memory disclosure or forgery; (4) Table 2.2 undercounts <code>esk size</code> by 1 KiB on three additional sets and <code>mayo.sage</code> <code>sign</code>/<code>verify</code> mismatch attached-vs-detached format (<code>AssertionError</code>) and return convention (<code>bool</code> vs <code>0/-1</code>)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-9</code><br><small>source: <code>nist/MAYO/reproduce_mayo_9.py</code> · SHA-256 <code class="digest">01d65c5b<wbr>e8a08f98<wbr>07775de5<wbr>ea1b6cc9<wbr>823c6d5f<wbr>5847cfd9<wbr>19d22055<wbr>c44b57b4</code></small><br><small>pinned MAYO-spec.pdf (§2.1.1, Algs 5/7/8, Table 2.2, §3) and 5-tree C (10 files) + mayo.sage checks plus live GCC ASan r[ko]/x[ko] OOB witnesses (generic+AVX2) with clean NIST API control, live GCC AES_128_CTR_NEON 3-vs-4-arg conflict witness, live --wrap=malloc OOM witnesses (REF exit(111), OPT/AES-NI SIGSEGV) + test_kat.c:64,69 -Werror=vla rejection, 34-row Table 2.2 arithmetic verification (3 1-KiB undercounts), and mayo.sage AST sign/verify checks</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mayo-9-informational-internal-sample_solution-1-byte-over-access-neon-aes-ctr-prototype-mismatch-3-no-malloc-contradiction-and-table-22-mayosage-discrepancies">MAYO-9 — Informational: Internal sample_solution 1-byte over-access, NEON AES-CTR prototype mismatch, §3 no-malloc contradiction, and Table 2.2 / mayo.sage discrepancies</h1>
+<p>Independent source, specification, and runtime audit of the pinned On-Ramp
+Round 3 MAYO package confirms four distinct Informational implementation and
+documentation defects across all five byte-identical submitted C trees, the
+submitted Sage textbook implementation, and <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a>.
+None of the four items is exploitable through the submitted NIST Signature API
+(<code>crypto_sign_keypair</code>, <code>crypto_sign</code>, <code>crypto_sign_open</code>), and all four are
+independently reproduced and PASS-gated by
+<span class="citation-path"><code>reproduce_mayo_9.py</code></span>.</p>
+<h2 id="defects">Defects</h2>
+<h3 id="1-internal-sample_solution-1-byte-over-access-beyond-its-ko-byte-contract">1. Internal <code>sample_solution</code> 1-byte over-access beyond its <code>ko</code>-byte contract</h3>
+<p>The internal <code>sample_solution</code> contract in
+<code>src/arithmetic.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/arithmetic.c#L38-L42</code>)
+(<code>SHA-256</code> <code>5823524f2d75d2f7dc29b403547748f2b27d03dc503a9a76d1d1acba716f07b7</code>,
+byte-identical across all five C trees) states <code>// - r and x are k*o bytes
+long</code>. Every back-end accesses one byte past <code>k * o</code> on both <code>r</code> and <code>x</code>:</p>
+<ul>
+<li><strong>1-byte over-read of <code>r[ko]</code>:</strong></li>
+<li>Generic (<code>REF</code>/<code>OPT</code>): <code>src/arithmetic.c:65</code> calls
+    <code>mat_mul(A, r, Ar, k * o + 1, m, 1)</code>, passing <code>colrow_ab = k * o + 1</code> so
+    <code>lincomb</code> (<code>src/simple_arithmetic.h:73</code>) dereferences <code>r[k * o]</code> on every
+    row (even though column <code>k * o</code> of <code>A</code> was zeroed at line 60).</li>
+<li><code>AVX2</code>/<code>GFNI</code>: <code>src/AVX2/echelon_form.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/AVX2/echelon_form.h#L325-L335</code>)
+    (<code>EF_mat_vec_mul</code>) sets <code>#define MV_COLS (K_MAX * O_MAX + 1)</code> and copies
+    <code>for (int i = 0; i &lt; MV_COLS; i++) rpad[i] = r[i];</code>, reading <code>r[k * o]</code>.</li>
+<li><code>NEON</code>: <code>src/neon/echelon_form.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/neon/echelon_form.h#L87-L97</code>)
+    (<code>EF_mat_vec_mul</code>) uses the identical <code>MV_COLS = K_MAX * O_MAX + 1</code> copy
+    loop, reading <code>r[k * o]</code>.</li>
+<li><strong>1-byte over-read and write of <code>x[ko]</code>:</strong></li>
+<li>Generic (<code>src/arithmetic.c:99,102,109</code>), <code>AVX2</code>/<code>GFNI</code>
+    (<code>src/AVX2/echelon_form.h:451,454,459</code>), and <code>NEON</code>
+    (<code>src/neon/echelon_form.h:194,197,202</code>) all compute
+    <code>col_upper_bound = MAYO_MIN(row + (32 / (m - row)), ko)</code> and iterate with
+    an <strong>inclusive</strong> upper bound <code>for (int col = row; col &lt;= col_upper_bound;
+    col++)</code>, executing <code>x[col] ^= u;</code> at <code>col == ko</code> on the final rows (e.g.,
+    <code>row = m - 1</code>, where <code>m - 1 + 32 &gt;= ko</code> for all four parameter sets).</li>
+</ul>
+<p>In-tree callers are safe because
+<code>src/mayo.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/mayo.c#L421-L422</code>)
+(<code>SHA-256</code> <code>d57c77dff3bafad3e063e000544eedb4390197e56762cb8b10d5758cede54645</code>)
+allocates oversized stack buffers <code>unsigned char x[K_MAX * N_MAX];</code> and
+<code>unsigned char r[K_MAX * O_MAX + 1] = { 0 };</code> (as does
+<code>test/test_various.c:608-609</code>), so no out-of-bounds access occurs through the
+NIST API. Any caller following <code>src/arithmetic.c:38</code>'s documented <code>k * o</code>-byte
+contract triggers deterministic 1-byte buffer overflows on both <code>r</code> and <code>x</code>.</p>
+<h3 id="2-aes_128_ctr_neon-3-vs-4-argument-c99-ub-prototype-mismatch">2. <code>AES_128_CTR_NEON</code> 3-vs-4-argument C99 UB prototype mismatch</h3>
+<p>Across all five byte-identical C trees:</p>
+<ul>
+<li><code>src/common/aes_ctr.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/common/aes_ctr.h#L31-L36</code>)
+  (<code>SHA-256</code> <code>3c61526e24a00427fda4f6e6762042815e3f77adfd63dec4932c735b07a442da</code>)
+  declares a <strong>4-parameter</strong> prototype under <code>#ifdef ENABLE_AESNEON</code>:
+  <code>int AES_128_CTR_NEON(unsigned char *output, size_t outputByteLen, const unsigned char *input, size_t inputByteLen);</code>
+  and aliases <code>#define AES_128_CTR AES_128_CTR_NEON</code>.</li>
+<li><code>src/mayo.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/mayo.c#L18</code>)
+  aliases <code>#define PK_PRF AES_128_CTR</code> and calls it with <strong>4 arguments</strong> at
+  <code>src/mayo.c:315</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/mayo.c#L315</code>):
+  <code>PK_PRF((unsigned char *)P, PARAM_P1_bytes(p) + PARAM_P2_bytes(p), seed_pk, PARAM_pk_seed_bytes(p));</code>.</li>
+<li><code>src/common/aes_neon.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/common/aes_neon.c#L192-L193</code>)
+  (<code>SHA-256</code> <code>f9ef4fb7677b52a78c6aa5d310e3ac2cbb8972c8ea3264462f040b544150eee7</code>)
+  defines <code>AES_128_CTR_NEON</code> with only <strong>3 parameters</strong>—omitting
+  <code>size_t inputByteLen</code>—and never <code>#include</code>s <code>aes_ctr.h</code>.</li>
+</ul>
+<p>Because <code>aes_neon.c</code> does not include its own header, CMake builds that enable
+<code>ENABLE_AESNEON</code> (enabled automatically for <code>AppleClang</code> in
+<code>.cmake/target.cmake:47-51</code>) compile both translation units separately without
+diagnosing the incompatible declarations, invoking C99 §6.2.7/§6.5.2.2
+undefined behavior at call time (and failing hard under LTO, CFI, or when
+<code>aes_ctr.h</code> is included in <code>aes_neon.c</code>).</p>
+<h3 id="3-contradiction-of-3s-no-dynamic-memory-allocation-or-vlas-claim">3. Contradiction of §3's "no dynamic memory allocation or VLAs" claim</h3>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> Chapter 3 (physical page 21, displayed page 20)
+states for implementations 1–5: <em>"For portability purposes, the code package
+does not make use of dynamic memory allocation or variable length arrays."</em> In
+all five byte-identical C trees:</p>
+<ul>
+<li><code>src/common/fips202.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/common/fips202.c#L812-L814</code>)
+  (<code>SHA-256</code> <code>0aaf71e66f40b7220b2092ee8e918e3592614b008df8964e240136169cc9fd46</code>)
+  calls <code>malloc(...)</code> followed by <code>if (... == NULL) { exit(111); }</code> at 14
+  sites, including <code>shake256_absorb</code> (<code>line 812</code>) on every key-generation,
+  signing, and verification call.</li>
+<li><code>src/common/aes_c.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/common/aes_c.c#L638-L674</code>)
+  (<code>SHA-256</code> <code>2603e648f531fe9540e5418dfdb3de97fe5d6f324de04da161adc7a220557f78</code>)
+  similarly calls <code>malloc(...)</code> + <code>exit(111)</code> at lines <code>638</code> (<code>aes128_ecb_keyexp</code>),
+  <code>654</code> (<code>aes192_ecb_keyexp</code>), and <code>671</code> (<code>aes256_ecb_keyexp</code>).</li>
+<li><code>src/common/aes128ctr.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/common/aes128ctr.c#L49-L50</code>)
+  (<code>SHA-256</code> <code>64d8a8c90873a019c8bae682a387cb6624394704d03a9ec0f506a13c41f003a7</code>,
+  enabled by default on x86-64 <code>opt</code>/<code>avx2</code>/<code>gfni</code> via <code>ENABLE_AESNI</code>) calls
+  <code>*_schedule = malloc(11 * sizeof(__m128i));</code> (and <code>5 * sizeof(__m128i)</code> at
+  line <code>288</code>) with commented-out <code>// assert(*_schedule != NULL);</code>, immediately
+  dereferencing <code>NULL</code> on OOM (<code>SIGSEGV</code>).</li>
+<li><code>src/common/aes_neon.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/common/aes_neon.c#L123-L124</code>)
+  likewise calls <code>*_schedule = malloc(11 * sizeof(uint8x16_t));</code> with
+  commented-out <code>// assert(*_schedule != NULL);</code>.</li>
+<li><code>test/test_kat.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/test/test_kat.c#L64-L69</code>)
+  (<code>SHA-256</code> <code>2b8903710af7db1fb5f8fbf614fb03c61b485679c5841e2ad56ae7a74a2aca9b</code>)
+  declares four stack VLAs (<code>pk[PARAM_cpk_bytes(p)]</code>, <code>sk[PARAM_csk_bytes(p)]</code>
+  at line <code>64</code>; <code>pk_rsp[...]</code>, <code>sk_rsp[...]</code> at line <code>69</code>) whenever
+  <code>ENABLE_PARAMS_DYNAMIC</code> is enabled (the default for <code>Reference_Implementation</code>
+  in <code>.cmake/target.cmake:56</code>), and also allocates <code>m</code>/<code>m1</code>/<code>sm</code>/<code>sm_rsp</code> via
+  <code>calloc</code> (<code>lines 100-103</code>).</li>
+</ul>
+<h3 id="4-table-22-esk-size-1-kib-undercounts-and-mayosage-api-discrepancies">4. Table 2.2 <code>esk size</code> 1-KiB undercounts and <code>mayo.sage</code> API discrepancies</h3>
+<ul>
+<li><strong>Table 2.2 <code>esk size</code> omission of <code>sk_seed_bytes</code>:</strong>
+  <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> §2.1.1 (physical page 8, displayed page 7) and
+  Algorithm 5 (physical page 13, displayed page 12) define
+  <code>esk_bytes = sk_seed_bytes + O_bytes + P1_bytes + L_bytes</code>. Every one of the
+  34 rows in Table 2.2 (physical page 20, displayed page 19) instead computes
+  <code>esk size</code> as <code>ceil((O_bytes + P1_bytes + L_bytes) / 1024)</code>, omitting
+  <code>sk_seed_bytes</code>. On 31 of the 34 rows (including all four main Table 2.1
+  sets), the omitted seed stays inside the same 1024-byte ceiling bucket; on
+  three additional parameter sets, it undercounts <code>esk size</code> by <code>1 KiB</code>:</li>
+<li>Level 1 <code>(98, 64, 16, 4)</code> (<code>sk_seed_bytes = 24</code>): <code>O + P1 + L = 151,536 B</code>
+    (<code>148 KB</code> printed) vs. true <code>esk_bytes = 151,560 B</code> (<code>149 KB</code>).</li>
+<li>Level 5 <code>(151, 134, 17, 8)</code> (<code>sk_seed_bytes = 40</code>): <code>O + P1 + L = 759,780 B</code>
+    (<code>742 KB</code> printed) vs. true <code>esk_bytes = 759,820 B</code> (<code>743 KB</code>).</li>
+<li>Level 5 <code>(192, 132, 27, 5)</code> (<code>sk_seed_bytes = 40</code>): <code>O + P1 + L = 1,200,128 B</code>
+    (exact <code>1172.0000 KiB</code>, <code>1172 KB</code> printed) vs. true <code>esk_bytes = 1,200,168 B</code>
+    (<code>1173 KB</code>).</li>
+<li><strong><code>Additional_Implementations/sage/mayo.sage</code> (<code>SHA-256</code>
+  <code>6395928c7721bdaeafbd65482381bb87c3175c5727f88a7bc50e9b24acf422b6</code>) API
+  discrepancies:</strong></li>
+<li><code>Mayo.sign</code> (<code>MAYO/submission/MAYO/Additional_Implementations/sage/mayo.sage#L305-L425</code>)
+    promises <em>"outputs a signature sig in B^{sig_bytes}"</em> (matching Algorithm 7,
+    phys. p. 15), yet line <code>425</code> returns <code>encode_vec(sig) + salt + msg</code>
+    (<code># TODO: we should remove msg from here</code>), producing Algorithm 9's attached
+    format. Because <code>Mayo.verify</code> (<code>MAYO/submission/MAYO/Additional_Implementations/sage/mayo.sage#L427-L434</code>)
+    asserts <code>assert len(sig) == self.sig_bytes</code> at line <code>434</code>, calling
+    <code>verify(sign(msg, esk), msg, epk)</code> directly raises <code>AssertionError</code> for
+    every non-empty <code>msg</code> (forcing <code>test_mayo.sage:65-69</code> to slice
+    <code>sm[:sig_bytes]</code>).</li>
+<li><code>Mayo.verify</code> (<code>MAYO/submission/MAYO/Additional_Implementations/sage/mayo.sage#L430-L498</code>)
+    returns <code>y == t</code> (<code>line 498</code>)—Python <code>bool</code> (<code>True == 1</code> valid,
+    <code>False == 0</code> invalid)—which is inverted from both specification Algorithm 8
+    (phys. p. 16: <code>0</code> valid, <code>-1</code> invalid) and its own docstring at line <code>430</code>
+    (<em>"outputs 1 (invalid) or 0 (valid)"</em>).</li>
+</ul>
+<h2 id="evidence">Evidence</h2>
+<p>Running <span class="citation-path"><code>reproduce_mayo_9.py</code></span> pins <code>MAYO-spec.pdf</code>
+(SHA-256 and <code>pdftotext</code> anchors on physical pages 8, 13, 15, 16, 20, and 21),
+pins all ten C files across all five submitted C trees plus <code>mayo.sage</code>, and
+PASS-gates all four sub-items strictly inside a temporary directory:</p>
+<ol>
+<li><strong>Live GCC AddressSanitizer (<code>-fsanitize=address</code>) on <code>MAYO_1</code> (<code>generic</code>
+   and <code>AVX2</code>):</strong>
+   - Direct <code>sample_solution</code> with exact <code>ko</code>-byte heap <code>r</code>: deterministic
+     <code>AddressSanitizer: heap-buffer-overflow</code> (<code>READ of size 1</code>) at
+     <code>src/simple_arithmetic.h:73</code> via <code>src/arithmetic.c:65</code> (<code>generic</code>) and at
+     <code>src/AVX2/echelon_form.h:334</code> via <code>src/arithmetic.c:63</code> (<code>AVX2</code>).
+   - Direct <code>sample_solution</code> with oversized <code>r</code> (<code>ko + 1</code>) and exact <code>ko</code>-byte
+     heap <code>x</code>: deterministic <code>AddressSanitizer: heap-buffer-overflow</code> (<code>READ of
+     size 1</code> from <code>x[col] ^= u</code>) at <code>src/arithmetic.c:109</code> (<code>generic</code>) and at
+     <code>src/AVX2/echelon_form.h:459</code> via <code>src/arithmetic.c:95</code> (<code>AVX2</code>).
+   - NIST API control (<code>mayo_keypair</code>, <code>mayo_sign</code>, <code>mayo_open</code> in the exact
+     same ASan binaries): exits <code>0</code> with <code>0</code> sanitizer errors and exact message
+     recovery on both <code>generic</code> and <code>AVX2</code>.</li>
+<li><strong>Live GCC C99 prototype-conflict check (<code>AES_128_CTR_NEON</code>):</strong>
+   - Compiling a temporary stub containing <code>#define ENABLE_AESNEON 1</code>,
+     <code>#include &lt;aes_ctr.h&gt;</code>, and the verbatim function header extracted from
+     <code>src/common/aes_neon.c:192-193</code> with <code>gcc -std=c99 -fsyntax-only</code> fails
+     with <code>error: conflicting types for 'AES_128_CTR_NEON'</code> citing
+     <code>aes_ctr.h:32</code> (<code>int(unsigned char *, size_t, const unsigned char *)</code> vs.
+     <code>int(unsigned char *, size_t, const unsigned char *, size_t)</code>).</li>
+<li><strong>Live <code>--wrap=malloc</code> OOM and <code>-Werror=vla</code> checks:</strong>
+   - Unhooked control: <code>mayo_keypair</code> makes <code>7</code> <code>malloc</code> calls (<code>rc = 0</code>);
+     <code>mayo_expand_pk</code> makes <code>1</code> <code>malloc</code> call (<code>rc = 0</code>).
+   - <code>REF</code> (<code>fips202.c</code> + <code>aes_c.c</code>): failing <code>malloc</code> on <code>mayo_keypair</code> call
+     <code>6</code> (<code>shake256_absorb</code>) or call <code>7</code> (<code>AES_128_CTR</code>), or <code>mayo_expand_pk</code>
+     call <code>1</code> (<code>AES_128_CTR</code>), terminates fail-closed with <code>exit(111)</code>.
+   - <code>OPT</code>/AES-NI (<code>fips202.c</code> + <code>aes128ctr.c</code>): failing <code>malloc</code> on
+     <code>mayo_keypair</code> call <code>6</code> (<code>shake256_absorb</code>) exits <code>111</code>, while failing
+     <code>mayo_keypair</code> call <code>7</code> or <code>mayo_expand_pk</code> call <code>1</code> (<code>AES_128_CTR_NI</code>)
+     terminates fail-closed with <code>SIGSEGV</code> (<code>rc = -11</code>).
+   - <code>gcc -std=c99 -DENABLE_PARAMS_DYNAMIC -DMAYO_BUILD_TYPE_REF -Wvla
+     -Werror=vla -fsyntax-only</code> rejects all four stack VLAs at
+     <code>test/test_kat.c:64,69</code> (while <code>src/mayo.c</code> passes cleanly as control).</li>
+<li><strong>Table 2.2 arithmetic and <code>mayo.sage</code> AST checks:</strong>
+   - All <code>34 / 34</code> Table 2.2 rows parsed via <code>pdftotext -layout -f 20 -l 20</code>
+     match <code>ceil((O_bytes + P1_bytes + L_bytes) / 1024)</code> exactly and yield the
+     exact three <code>+1 KiB</code> undercounts <code>(98, 64, 16, 4)</code>, <code>(151, 134, 17, 8)</code>,
+     and <code>(192, 132, 27, 5)</code> when <code>sk_seed_bytes</code> is included.
+   - Python <code>ast</code> parsing of pinned <code>mayo.sage</code> confirms <code>Mayo.sign</code> (lines
+     <code>305-425</code>) documents <code>sig in B^{sig_bytes}</code> while returning
+     <code>encode_vec(sig) + salt + msg</code>, and <code>Mayo.verify</code> (lines <code>427-498</code>)
+     documents <code>outputs 1 (invalid) or 0 (valid)</code> while asserting
+     <code>len(sig) == self.sig_bytes</code> and returning <code>y == t</code>.</li>
+</ol>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation under the classification policy.
+All four sub-items have zero exploitability through the submitted NIST
+Signature API: <code>src/mayo.c</code> oversizes <code>r</code> and <code>x</code> so <code>sample_solution</code>'s 1-byte
+over-access cannot trigger via <code>crypto_sign</code>; <code>AES_128_CTR_NEON</code> is C99 UB
+where ABI reasoning indicates the ignored 4th argument (<code>size_t inputByteLen</code>,
+unused in <code>aes_neon.c</code>) is passed in register <code>x3</code> under AAPCS64 (first four
+arguments in <code>x0</code>–<code>x3</code>), though no AArch64 cross-compile or runtime test was run
+(<code>reproduce_mayo_9.py</code> verifies the declaration conflict via <code>gcc -fsyntax-only</code>
+on x86-64); fixed-size <code>malloc</code> failure fails closed (<code>exit(111)</code> or
+<code>SIGSEGV</code>) with no memory disclosure, key recovery, or forgery; and the Table
+2.2 and <code>mayo.sage</code> discrepancies are documentation and textbook-script
+interface mismatches with no impact on the four main submitted parameter sets
+or C KATs.</p>
+<h2 id="remediation">Remediation</h2>
+<ol>
+<li>In <code>sample_solution</code>, compute <code>A * r</code> over <code>k * o</code> columns instead of
+   <code>k * o + 1</code> (in <code>src/arithmetic.c:65</code>, <code>src/AVX2/echelon_form.h:325</code>, and
+   <code>src/neon/echelon_form.h:87</code>) and clamp back-substitution <code>col_upper_bound</code>
+   to <code>k * o - 1</code> (<code>BS_KO - 1</code>) so <code>x[k * o]</code> is never accessed.</li>
+<li>Add <code>#include "aes_ctr.h"</code> to <code>src/common/aes_neon.c</code> and add the matching
+   <code>size_t inputByteLen</code> parameter to <code>AES_128_CTR_NEON</code>.</li>
+<li>Replace heap <code>malloc</code> contexts in <code>fips202.c</code>, <code>aes_c.c</code>, <code>aes128ctr.c</code>, and
+   <code>aes_neon.c</code> with fixed-size stack structs (matching §3's portability claim
+   and avoiding <code>exit(111)</code> / <code>NULL</code> dereferences), and replace the four VLAs
+   in <code>test/test_kat.c:64,69</code> with <code>CPK_BYTES_MAX</code>/<code>CSK_BYTES_MAX</code> bounds.</li>
+<li>Update the three Table 2.2 <code>esk size</code> entries (<code>149 KB</code>, <code>743 KB</code>, <code>1173 KB</code>)
+   to include <code>sk_seed_bytes</code>, remove <code>+ msg</code> from <code>mayo.sage:425</code>, and align
+   <code>mayo.sage:498</code>'s return value and docstring with Algorithm 8 (<code>0</code> / <code>-1</code>).</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MAYO/reproduce_mayo_9.py
+</code></pre>
+<p>Requires Python 3, GCC with AddressSanitizer, linker <code>--wrap</code> support, and
+<code>pdftotext</code> (exits <code>77</code> SKIP if any required tool is unavailable; exercises
+AVX2 ASan and AES-NI <code>--wrap=malloc</code> sub-checks automatically when host CPU
+features are available). Builds strictly in a temporary directory and modifies
+no submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MAYO-9
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-23</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-23</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Non-default <code>-DSYMMETRIC</code> builds (with Round 3 default <code>FIXED_ABQ=1</code>) of <code>Additional_Implementations/generic/{snova.h,snova_ref.c,snova_opt_q_r.c,snova_opt_q_s.c}</code> (<code>snova_opt_q_{r,s}.c:400-402</code>) across all six odd-<code>q</code> Table 6 alternatives where §1.6 permits symmetric mode, and of <code>Reference_Implementation/*/snova_ref.c:483-485</code> and <code>snova.h:153</code> (all 18 <code>q = 16</code> directories, byte-identical; <code>-DSYMMETRIC</code> is unsupported for even <code>q</code> under §1.6 but still compiles and overflows); default asymmetric builds (all recommended Table 5 and Table 6 parameter sets), <code>Optimized_Implementation/</code> (<code>q=16</code> only), and <code>Additional_Implementations/{AVX2,GFNI}</code> are unaffected</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Deterministic AddressSanitizer <code>stack-buffer-overflow</code> (out-of-bounds read past <code>pk_gf[NUM_GEN_PUB_GF]</code>) in <code>expand_public</code> during key generation, secret-key expansion, and verification whenever compiled with non-default <code>-DSYMMETRIC</code> and default <code>FIXED_ABQ=1</code> (<code>4/4</code> on odd-<code>q</code> Alt-A and Alt-B in both <code>REF</code> and <code>OPT</code>, plus <code>Reference_Implementation/SNOVA_I_K</code>, where <code>q = 16</code> <code>-DSYMMETRIC</code> is unsupported under §1.6 yet compiles and overflows); unreachable in any default or recommended asymmetric build</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-23</code><br><small>source: <code>nist/SNOVA/reproduce_snova_23.py</code> · SHA-256 <code class="digest">068f2a47<wbr>d8eaf192<wbr>6bffde54<wbr>80005252<wbr>ff4a782b<wbr>ee88f000<wbr>66bd54ab<wbr>c1a3dad9</code></small><br><small>18-directory Reference_Implementation plus generic source pin (snova.h, snova_ref.c, snova_opt_q_r.c, snova_opt_q_s.c, snova_opt.c), exact 22-set stack over-read calculation (odd-q Table 6 A–F +3,990..+13,560 B; Table 5/6 q=16 +500..+23,136 B; q16-V-l2 -264 B), and GCC AddressSanitizer builds confirming 4/4 odd-q Alt-A/Alt-B REF+OPT (plus unsupported q=16 Reference SNOVA_I_K) stack-buffer-overflow in expand_public under -DSYMMETRIC FIXED_ABQ=1, with 5/5 default asymmetric and 5/5 #if !FIXED_ABQ repaired clean controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-23-informational-non-default-dsymmetric-builds-over-read-the-public-key-stack-buffer-in-expand_public-under-fixed_abq1">SNOVA-23 — Informational: Non-default -DSYMMETRIC builds over-read the public-key stack buffer in expand_public under FIXED_ABQ=1</h1>
+<h2 id="defect">Defect</h2>
+<p>In Round 3 SNOVA, specification §1.6 (p. 13) permits symmetric public matrices
+only when the field characteristic is odd (<code>q</code> odd) and explicitly states they
+are not recommended pending additional cryptanalysis; §1.9.1–§1.9.2 (pp.
+28–30) specify asymmetric public matrices for all Table 5 and Table 6 sets,
+<code>-DSYMMETRIC</code> is not enabled by any shipped Makefile target, and <code>FIXED_ABQ</code>
+defaults to <code>1</code>
+(<code>snova.h:38</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova.h#L38</code>)).
+Accordingly, <code>-DSYMMETRIC</code> on <code>Reference_Implementation</code> (<code>q = 16</code> only) is an
+unsupported build flag under §1.6, although it still compiles without error and
+triggers the identical over-read under AddressSanitizer. When <code>-DSYMMETRIC</code> is
+supplied alongside default <code>FIXED_ABQ=1</code>,
+<code>snova.h:151-159</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova.h#L151</code>)
+rightly omits the ABQ segment from <code>NUM_GEN_PUB_GF</code>:</p>
+<pre><code class="language-c">#ifdef SYMMETRIC
+#if FIXED_ABQ
+#define NUM_GEN_PUB_GF (SNOVA_m1 * (SNOVA_v * (SNOVA_v + 1) / 2 + SNOVA_v * SNOVA_o) * SNOVA_l2)
+#else
+#define NUM_GEN_PUB_GF                                                         \
+    (SNOVA_m1 * (SNOVA_v * (SNOVA_v + 1) / 2 + SNOVA_v * SNOVA_o) * SNOVA_l2 + \
+     (SNOVA_o * SNOVA_alpha) * (SNOVA_r2 + SNOVA_lr) + 2 * SNOVA_o * SNOVA_alpha * SNOVA_l)
+#endif
+</code></pre>
+<p>However, <code>expand_public</code> allocates <code>gf_t pk_gf[NUM_GEN_PUB_GF]</code> on the stack,
+advances <code>curval</code> through the symmetric <code>P11</code> and <code>P12</code> entries, and then
+<strong>unconditionally</strong> copies the full ABQ region past the end of <code>pk_gf</code> without
+a <code>#if !FIXED_ABQ</code> guard in three byte-pinned source locations:</p>
+<ul>
+<li><code>Reference_Implementation/*/snova_ref.c:483-485</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L483</code>)
+  (byte-identical across all 18 <code>Reference_Implementation</code> directories and
+  <code>Additional_Implementations/generic/snova_ref.c</code>),</li>
+<li><code>Additional_Implementations/generic/snova_opt_q_r.c:400-402</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_r.c#L400</code>)
+  (odd-<code>q</code> <code>r != l</code> optimized path, e.g., Alternatives A, C, D, E, F), and</li>
+<li><code>Additional_Implementations/generic/snova_opt_q_s.c:400-402</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_s.c#L400</code>)
+  (odd-<code>q</code> <code>r == l</code> optimized path, e.g., Alternative B):</li>
+</ul>
+<pre><code class="language-c">for (int idx = 0; idx &lt; SNOVA_o * SNOVA_alpha * (SNOVA_r2 + SNOVA_lr + 2 * SNOVA_l); idx++) {
+    abq[idx] = curval[idx];
+}
+</code></pre>
+<p>By direct contrast, the symmetric branch of <code>pk_expand</code> in
+<code>snova_opt_q_r.c:1266-1271</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_r.c#L1266</code>)
+and
+<code>snova_opt_q_s.c:1377-1382</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_s.c#L1377</code>)
+already wraps the identical copy loop in <code>#if !FIXED_ABQ ... #endif</code>, showing
+that the omission in <code>expand_public</code> is a straightforward oversight.</p>
+<p>After unpacking the <code>m1</code> symmetric <code>P11</code> and <code>P12</code> matrices, <code>curval</code> sits at
+offset <code>m1 * (v * l * (l + 1) / 2 + v * (v - 1) / 2 * l^2 + v * o * l^2)</code>,
+leaving only <code>m1 * v * l * (l - 1) / 2</code> bytes of diagonal slack inside
+<code>pk_gf[NUM_GEN_PUB_GF]</code>. Copying <code>o * alpha * (r^2 + l * r + 2 * l)</code> bytes
+from <code>curval</code> over-reads <code>pk_gf</code> by:</p>
+<ul>
+<li><code>+3,990</code> to <code>+13,560</code> bytes across all six odd-<code>q</code> Table 6 alternatives where
+  §1.6 allows symmetric mode (<code>Alt-B</code>: <code>+3,990</code> B, <code>pk_gf</code> = <code>41,040</code> B,
+  <code>curval</code> at <code>40,230</code>, copies <code>4,800</code> B; <code>Alt-A</code>: <code>+8,982</code> B, <code>pk_gf</code> =
+  <code>38,880</code> B, <code>curval</code> at <code>38,070</code>, copies <code>9,792</code> B; <code>Alt-C</code>: <code>+10,602</code> B;
+  <code>Alt-D</code>: <code>+10,644</code> B; <code>Alt-F</code>: <code>+12,150</code> B; <code>Alt-E</code>: <code>+13,560</code> B),</li>
+<li><code>+3,990</code> (<code>SNOVA_I_S</code>) to <code>+23,136</code> (<code>SNOVA_V_K</code>) bytes across all nine
+  recommended Table 5 <code>q = 16</code> sets (unsupported under §1.6, e.g., <code>SNOVA_I_K</code>:
+  <code>+14,106</code> B, <code>pk_gf</code> = <code>41,760</code> B, <code>curval</code> at <code>40,890</code>, copies <code>14,976</code> B),</li>
+<li>and <code>+500</code> to <code>+9,900</code> bytes across six of the seven <code>q = 16</code> Table 6
+  alternatives (likewise unsupported under §1.6: <code>q16-III-l2</code> <code>+500</code> B,
+  <code>q16-I-l2</code> <code>+782</code> B, <code>q16-I-smallsig</code> <code>+5,550</code> B, <code>q16-III-l4</code> <code>+6,762</code> B,
+  <code>q16-III-l5</code> <code>+7,320</code> B, <code>q16-I-smallpk</code> <code>+9,900</code> B), giving a full range of
+  <code>+500</code> to <code>+23,136</code> bytes across 21 of the 22 Table 5/6 parameter sets
+  (<code>q16-V-l2</code> is the sole parameter set whose <code>3,432</code>-byte diagonal slack
+  exceeds its <code>3,168</code>-byte ABQ size, <code>-264</code> B).</li>
+</ul>
+<p>The destination buffer <code>P_matrix[NUM_PUB_GF]</code> includes space for <code>abq</code>, so the
+fault is a stack buffer <strong>over-read</strong> of <code>pk_gf</code> (writing adjacent stack bytes
+into an unused <code>abq</code> tail that <code>FIXED_ABQ=1</code> subsequently ignores).</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>SNOVA/reproduce_snova_23.py</code> pins <code>snova.h</code> and <code>snova_ref.c</code> across all 18
+<code>Reference_Implementation</code> directories and <code>Additional_Implementations/generic</code>,
+plus <code>generic/snova_opt_q_r.c</code>, <code>generic/snova_opt_q_s.c</code>, and
+<code>generic/snova_opt.c</code>, and builds unmodified and control binaries with
+<code>gcc -O1 -g -fsanitize=address</code> in a temporary directory:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Target &amp; backend</th>
+<th style="text-align: right;">Over-read past <code>pk_gf</code></th>
+<th>Unmodified <code>-DSYMMETRIC</code> (<code>FIXED_ABQ=1</code>)</th>
+<th>Default asymmetric control (no <code>-DSYMMETRIC</code>)</th>
+<th>Repaired <code>#if !FIXED_ABQ</code> control (<code>-DSYMMETRIC</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Alt-A</code> <code>REF</code> (<code>snova_ref.c</code>)</td>
+<td style="text-align: right;"><code>+8,982</code> B</td>
+<td><strong><code>AddressSanitizer: stack-buffer-overflow</code></strong> (<code>READ of size 1</code> in <code>expand_public</code>, <code>rc=1</code>)</td>
+<td>Clean (<code>rc=0</code>, full keygen/sign/verify)</td>
+<td>Clean (<code>rc=0</code>, full keygen/sign/verify)</td>
+</tr>
+<tr>
+<td><code>Alt-A</code> <code>OPT</code> (<code>snova_opt_q_r.c</code>)</td>
+<td style="text-align: right;"><code>+8,982</code> B</td>
+<td><strong><code>AddressSanitizer: stack-buffer-overflow</code></strong> (<code>READ of size 1</code> in <code>expand_public</code>, <code>rc=1</code>)</td>
+<td>Clean (<code>rc=0</code>, full keygen/sign/verify)</td>
+<td>Clean (<code>rc=0</code>, full keygen/sign/verify)</td>
+</tr>
+<tr>
+<td><code>Alt-B</code> <code>REF</code> (<code>snova_ref.c</code>)</td>
+<td style="text-align: right;"><code>+3,990</code> B</td>
+<td><strong><code>AddressSanitizer: stack-buffer-overflow</code></strong> (<code>READ of size 1</code> in <code>expand_public</code>, <code>rc=1</code>)</td>
+<td>Clean (<code>rc=0</code>, full keygen/sign/verify)</td>
+<td>Clean (<code>rc=0</code>, full keygen/sign/verify)</td>
+</tr>
+<tr>
+<td><code>Alt-B</code> <code>OPT</code> (<code>snova_opt_q_s.c</code>)</td>
+<td style="text-align: right;"><code>+3,990</code> B</td>
+<td><strong><code>AddressSanitizer: stack-buffer-overflow</code></strong> (<code>READ of size 1</code> in <code>expand_public</code>, <code>rc=1</code>)</td>
+<td>Clean (<code>rc=0</code>, full keygen/sign/verify)</td>
+<td>Clean (<code>rc=0</code>, full keygen/sign/verify)</td>
+</tr>
+<tr>
+<td><code>Reference</code> <code>SNOVA_I_K</code> (<code>snova_ref.c</code>)</td>
+<td style="text-align: right;"><code>+14,106</code> B</td>
+<td><strong><code>AddressSanitizer: stack-buffer-overflow</code></strong> (<code>READ of size 1</code> in <code>expand_public</code>, <code>rc=1</code>)</td>
+<td>Clean (<code>rc=0</code>, full keygen/sign/verify)</td>
+<td>Clean (<code>rc=0</code>, zero ASan errors across keygen/sk_expand/sign/pk_expand)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation under the classification policy:</p>
+<ul>
+<li>Reaching the defect requires compiling with the non-default, explicitly
+  unrecommended <code>-DSYMMETRIC</code> macro (which specification §1.6 further restricts
+  to odd <code>q</code>, making <code>Reference_Implementation</code> <code>q = 16</code> <code>-DSYMMETRIC</code> an
+  unsupported build flag, though it still compiles and overflows under ASan;
+  all 18 default <code>Reference_Implementation</code> builds, all 18
+  <code>Optimized_Implementation</code> builds, all 36 <code>AVX2</code>/<code>GFNI</code> builds, and default
+  <code>generic</code> builds are asymmetric and unaffected).</li>
+<li>Because <code>FIXED_ABQ=1</code> ignores the <code>abq</code> tail written into <code>P_matrix</code>, the
+  over-read does not leak stack contents into public keys or signatures; under
+  memory-safe builds or AddressSanitizer it deterministically aborts in
+  <code>expand_public</code>.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p>Wrap the <code>abq[idx] = curval[idx]</code> loop in <code>#if !FIXED_ABQ ... #endif</code> in
+<code>snova_ref.c:483-485</code> (across all 18 <code>Reference_Implementation</code> directories and
+<code>Additional_Implementations/generic</code>), <code>generic/snova_opt_q_r.c:400-402</code>, and
+<code>generic/snova_opt_q_s.c:400-402</code>, matching the existing <code>#if !FIXED_ABQ</code> guard
+in <code>pk_expand</code> (<code>snova_opt_q_r.c:1266</code>, <code>snova_opt_q_s.c:1377</code>).</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_23.py
+</code></pre>
+<p>Requires Python 3 and GCC with AddressSanitizer (<code>-fsanitize=address</code>). Builds
+strictly inside a temporary directory and leaves the submitted source tree
+untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-23
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>
