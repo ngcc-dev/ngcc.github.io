@@ -338,3 +338,24 @@ NGCC_LONG=1 sh sign-26/reproduce_concurrent_verify.sh
 ```
 
 The script checks the global and its byte-identical copies at Levels 1–4. It builds Level 1 with the Makefile flags and a serialised DRBG, then runs a single-thread control, four two-thread verification processes, and concurrent and sequential signing pairs. It then rebuilds a copy with `K` thread-local, which must give no wrong result. It takes about a minute on 2 jobs; NGCC_LONG=1 runs 16 verification processes.
+
+## sign-26-13: Unverified subexponential quantum EndRing proposal targets SQIsign2D-push1/2's prime sizing across all four levels
+
+Severity: Low
+Status: Lead
+Layer: Design
+Affected: SQIsign2D-push1/2 Level-1 (`254.63` bits), Level-2 (`378.03` bits), Level-3 (`510.25` bits) and Level-4 (`1040.53` bits)
+Discovery: Moderate
+Exploitation: Unverified preprint lead; no concrete non-moduli quantum circuit cost for SQIsign2D-push1/2's `2^e1·3^e2 − 1` primes has been computed and no key recovery has been run
+Credit: Anthropic (underlying unverified preprint `hexagon:2612.05516v1`); SQIsign2D-push1/2 parameter-set mapping by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-23
+
+Reference: [Anthropic, *A subexponential quantum algorithm for the supersingular endomorphism ring problem*, `hexagon:2612.05516v1` (December 2026)](https://hexagonmath.org/2612.05516v1); see [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html) for the shared evaluation of the preprint's unverified status, Rankin–Selberg GRH / external dependencies, non-rigorous Estimate B caveats, and idealized G-cost model.
+
+This entry assesses only the parameter-set impact of `hexagon:2612.05516v1` on SQIsign2D-push1/2, separate from the peer-verified classical `p^(1/3)` lead in `sign-26-1`. SQIsign2D-push1/2's public key is a supersingular curve `E_pk` resting on `EndRing`, and §5.2 claims 128 classical bits (Level-1), 80 quantum bits (Level-2), 256 classical / 128 quantum bits (Level-3), and 512 classical / 256 quantum bits (Level-4).
+
+Under Rankin–Selberg GRH, Theorem A/E (`L_p[1/2, sqrt(3/8)]` logical gates, `L_p[1/2, 1/sqrt(6)]` qubits) applies asymptotically to all four levels, superseding the `p^(1/4)` quantum sizing rationale. Because the primes `p = 2^e1·3^e2 − 1` have `2^e1 ≈ sqrt(p)` rather than Theorem D's `c_0·2^f − 1` form, Estimate B's level-2 theta circuit does not apply verbatim without adapting to mixed `2^e1 3^e2` moduli or smooth levels. As bit-length context only, Estimate B's unbounded-depth G-cost counts on `c_0·2^f − 1` primes give `2^(73±5)` gates at 326 bits and `2^(83±5)` at 505 bits (with Level-1 smaller at `254.63` bits, Level-2 bracketed at `378.03` bits near its 80-bit quantum target, and Level-3 at `510.25` bits well below its 128-bit quantum target), and `2^106` at 1024 bits (near Level-4 at `1040.53` bits, far below its 256-bit quantum target).
+
+### Reproducing
+
+Compare §5.1 and §5.2 of `sign-26-spec.pdf` against `hexagon:2612.05516v1` and [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html), verifying `log2(2^e1·3^e2 − 1)` for `(e1, e2) ∈ {(131, 78), (191, 118), (263, 156), (527, 324)}`.

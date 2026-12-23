@@ -144,3 +144,35 @@ pdftotext -f 7 -l 9 -layout hash-35/hash-35-spec.pdf - | grep -e 'Separation con
 ```
 
 This is a source witness.
+
+## hash-35-7: Full 18-round heuristic related-tweak limited-birthday distinguisher on Wish-512's `Wish-P_tau` permutation and `F_tau` compression map
+
+Severity: Low
+Status: Lead
+Layer: Design
+Affected: Wish-512's 1024-bit tweakable permutation `Wish-P_tau` (all 9 steps / 18 rounds) and capacity-feed-forward map `F_tau`; Wish-512 fixed-IV hash claims and Wish-1024 (2048-bit, 12 steps / 24 rounds) are unaffected
+Discovery: Non-trivial
+Exploitation: Heuristic related-tweak limited-birthday distinguisher at `O(2^528)` table operations (`2^529` raw) and `O(2^136)` memory against generic bounds `2^768` (`2^752` relaxed), requiring free chosen capacity inputs and related tweaks; exceeds Wish-512's 512-bit preimage target and gives no fixed-IV collision or preimage
+Credit: Tsinghua Hash Lab (`cuihr26`); independent verification, 408-bit + `SB_7^-1` repair of the `AT_3` syndrome slip, and little-endian tweak observation by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-23
+Original source: [Tsinghua Hash Lab's CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/DGZ7VEM4VWDBQWSEOGNMKXER55XRZMX2/)
+
+Wish-512 (`hash-35-spec.pdf` §§3.1–3.5, physical pp. 5–9) iterates 9 steps (18 keyless AES rounds) over eight 128-bit lanes mixed by `Mix_1024`, XORing `tau_i = enc64(i) || 0^64` into lane `L_4` at the start of each step; Theorem 4.1 (§4.3, physical p. 12) models `{Wish-P_tau}` as an ideal tweakable permutation family.
+
+Tsinghua Hash Lab constructs a full 18/18-round related-tweak limited-birthday distinguisher (LBD) using `Delta_tau = 0x01 || 0^120` (tweak byte 0 / state byte 64) split into 6 backward outbound rounds (`R1..R6`), a 5-round inbound (`R7..R11`), and 7 forward outbound rounds (`R12..R18`):
+- **Right 3 inbound rounds (`R9 -> R10 -> Mix_4 -> AT_5 -> SB_11`):** Verified on exact `Mix_1024` from `wish.c` to decouple into 8 completely disjoint 16-byte supports at `SB_11` (128/128 bytes covered; `AT_5` byte 64 confined to lane 0), yielding eight lane tables `T_L` of size `2^128`.
+- **Left 2 inbound rounds (`MC_7^-1 <- SR_7^-1 <- ... <- SB_8^-1 <- SR_8^-1 <- MC_8^-1 <- Mix_3^-1`):** Backward-6 support (`Mix_2(R6(R5(AT_2))) XOR AT_3`) activates 17 row-0 bytes at `S_in[R7]`, giving 17 active `MC_7` columns (68 `SB_8` bytes, 51 inactive bytes inside those columns). Under exact `Mix_1024`, `MC_8` columns mod 4 partition into the four disjoint lane pairs `G_0 = (0, 4)`, `G_1 = (2, 6)`, `G_2 = (1, 5)`, `G_3 = (3, 7)`, each owning exactly 17 active `SB_8` bytes (`2^136` assignments).
+- **Correction to the post's `AT_3` linear syndrome (zero-cost repair):** The forum post states a 52-byte (416-bit) linear syndrome after `MC_7^-1` requiring the 51 inactive bytes to vanish *and* `MC_7^-1[64] == Delta_tau[0]`. In both Algorithm 1 and `wish.c:199–206`, `AT_3` is applied *before* `SB_7`, whereas `MC_7^-1` lands *after* `SB_7`; enforcing `MC_7^-1[64] == Delta_tau[0]` fails `AT_3` cancellation with probability `254/256` for `Delta_tau[0] = 0x01` (`AES DDT(0x01 -> 0x01) = 2`) and `100%` for the post's suggested `0x02` (`AES DDT(0x02 -> 0x02) = 0`). Dropping byte 64 from the 4-Sum and matching only the exact **51-byte (408-bit) linear zero-syndrome** gives a uniform-list model expectation of `2^(544 − 408) = 2^136` matches per outer choice in the same modeled Schroeppel–Shamir cost (`2^273` raw / `O(2^272)` table operations and `O(2^136)` memory). Reconstructing the concrete byte-64 pair `(U_64, U'_64)` linearly from the 4 groups' disjoint supports and filtering by `SB_7^-1(U_64) XOR SB_7^-1(U'_64) == Delta_tau[0]` works for every nonzero `Delta_tau[0]` (including `0x01` and `0x02`) and adds a modeled `2^136` post-filter operations (negligible relative to `2^272`), giving a model estimate of `2^128` valid inbound pairs per outer choice (`2^384` expected across `2^256` forward-boundary choices, total `2^529` / `O(2^528)` modeled table operations). The accompanying witness verifies the linear reconstruction and `SB_7^-1` filter on one concrete state pair, not the full-scale search counts.
+- **Feed-forward coset & tweak-endianness interaction (`hash-35-5`):** The 16 active `Wish-P` output bytes (8 rate, 8 capacity) exclude byte 64, so `F_tau` adds `0x01` only at byte 64 and preserves a 128-dimensional affine output coset. Against generic LBD bounds `2^768` (`2^752` relaxed 136-dim subspace), the modeled exponent margins are 240 and 224 bits. Note also that while `Delta_tau = 0x01 || 0^120` corresponds to block-index difference `2^56` (outside `< 2^64`-bit messages) under §3.3.2's big-endian `enc64`, all shipped C implementations encode the tweak little-endian (`hash-35-5`), making `Delta_tau = 0x01 || 0^120` consecutive block difference `Delta i = 1` in the submitted code.
+
+Because the outbound probability `2^-128 · 2^-256` and the 4-Sum match counts rest on heuristic column-independence and uniform-list models, and the primitive-level distinguisher requires free chosen capacity inputs and `O(2^528) > 2^512` modeled work without affecting any fixed-IV Wish-512 hash security claim (Table 4), this is classified as `Low / Lead`.
+
+Fix: Use a nonlinear tweak schedule and re-evaluate the step count of `Wish-P_tau`.
+
+### Reproducing
+
+```sh
+python3 hash-35/reproduce_rt_lbd_structure.py
+```
+
+The script parses `S_Box` and `mix_1024` directly from `Wish512_reference/wish.c`, verifies the 8-lane right-3 decoupling, the 17-column / 68-byte / 4-way disjoint `Mix_1024` left-2 separation, the `AT_3`/`SB_7` DDT slip (`DDT(1,1)=2`, `DDT(2,2)=0`), single-pair linear byte-64 reconstruction and `SB_7^-1` filtering, the 16-byte output coset excluding byte 64, the little-endian `wish.c` tweak encoding, and the generic LBD bounds. It checks structural properties on a single state pair rather than running the `O(2^528)` search, and runs in under a second.

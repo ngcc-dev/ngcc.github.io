@@ -245,3 +245,25 @@ sh kem-31/reproduce_kps_global_race.sh
 ```
 
 The default witness verifies `kps.c:6`, `isog.h:18`, the `ec_eval_odd` call sites, and `modarith_p{479,765,1534}.c` in both Reference and Optimized trees, then builds `NGCC-1` Reference at `-O2` (default assert build, `-DNDEBUG` build, and a `_Thread_local K[83]` + `_Thread_local R` control with assertions enabled) without sanitizers and with `get_random_number` mutex-serialised. It checks single-threaded controls (`4/4` valid ok, `2/2` invalid rejected), confirms `5/5` concurrent `kem_dec` subprocesses abort with `SIGABRT` (`test_point_order_twof`) in the default build, confirms concurrent `kem_dec` (2 valid + 1 invalid threads: 30 valid and 15 invalid calls) fails valid decapsulations with `0` wrong shared secrets, `0` invalid accepts, and `0` cross-thread leaks under `-DNDEBUG`, and confirms the `_Thread_local` control passes `30/30` valid and rejects `15/15` invalid calls with `0` crashes. It needs `gcc` and GMP and takes about 12–16 seconds.
+
+## kem-31-10: Unverified subexponential quantum EndRing proposal targets QIMEN-PIKE's prime sizing across NGCC-1, NGCC-2 and NGCC-3
+
+Severity: Low
+Status: Lead
+Layer: Design
+Affected: QIMEN-PIKE NGCC-1 (`log2 p = 478.47`), NGCC-2 (`764.81`) and NGCC-3 (`1533.10`)
+Discovery: Moderate
+Exploitation: Unverified preprint lead; no concrete non-moduli quantum circuit cost for QIMEN-PIKE's primes has been computed and no key recovery has been run
+Credit: Anthropic (underlying unverified preprint `hexagon:2612.05516v1`); QIMEN-PIKE parameter-set mapping by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-23
+
+Reference: [Anthropic, *A subexponential quantum algorithm for the supersingular endomorphism ring problem*, `hexagon:2612.05516v1` (December 2026)](https://hexagonmath.org/2612.05516v1); see [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html) for the shared evaluation of the preprint's unverified status, Rankin–Selberg GRH / external dependencies, non-rigorous Estimate B caveats, and idealized G-cost model.
+
+Section 8.1 (physical p. 60) and Table 8.2 (p. 69) of `kem-31-spec.pdf` treat the supersingular endomorphism ring problem (`Problem 8.1.1`) as an upper bound on QIMEN-PIKE's security and price quantum `EndRing` at `O~(p^(1/4))`, giving `2^120`, `2^191` and `2^383` against NGCC-1/2/3's claimed quantum targets of `80`, `128` and `256` bits.
+
+- **Relation between `End(E_A)` and secret-key recovery (qualified):** Paralleling the POKÉ remark in `hexagon:2612.05516v1` §1.5 (p. 6), QIMEN-PIKE publishes `(R_A, S_A) = [γ]φ(R_0, S_0)` on `E_0[C]` under one scalar `γ` (`C = C_1 C_2 ≈ 2^327.3, 2^512.7, 2^1025.2`, against `deg φ = q(2^(a−2) − q) ≤ 2^318, 2^514, 2^1022`). The preprint's sufficient torsion condition for `±φ` to be the unique least-degree isogeny matching that projective action (`C > 2·deg φ`) holds for **NGCC-1** (`2^327.3 > 2^319`) and **NGCC-3** (`2^1025.2 > 2^1023`), but is **not guaranteed for all NGCC-2 keys** (`C ≈ 2^512.7 < 2^515`, and still below `2^514.6` under `kem-31-8`). Although the index-`C^3` sublattice of `Hom(E_0, E_A)` matching the projective `C`-torsion action has a large Minkowski length scale (`sqrt(p)·C^(3/2) ≈ 2^730, 2^1151, 2^2304`), a large lattice determinant gives only a heuristic expectation rather than a proof that `±φ` is uniquely shortest. Accordingly, recovering QIMEN-PIKE's original secret key `(q, α_2, β_2, δ_D)` from `End(E_A)` (via lattice reduction for `±φ` and `q`, smooth `2^a`-torsion discrete logarithms for `α_2, β_2`, and Shor's algorithm on `E_A[D]` in `O((log D)^3)` gates for `δ_D`) is not unconditionally proved for NGCC-2 without a separate uniqueness argument; this Lead rests primarily on §8.1's stated `EndRing` hardness premise.
+- **Parameter-set impact:** Under Rankin–Selberg GRH, Theorem A/E (`L_p[1/2, sqrt(3/8)]`) applies asymptotically to all three QIMEN-PIKE primes, superseding Table 8.2's `p^(1/4)` scaling. Because QIMEN-PIKE uses primes of the form `p = 2^a C_1 D D' − 1` (`2^a ≈ p^(1/3)`) rather than `c_0·2^f − 1`, Estimate B's level-2 theta circuit does not apply verbatim without adaptation to non-power-of-two moduli or smooth levels. As bit-length context only, Estimate B's unbounded-depth G-cost counts on `c_0·2^f − 1` primes give `2^(83±5)` at 505 bits (near NGCC-1's `478.47`-bit prime and `λ_q = 80` target), `2^(91±5)` at 669 bits and `2^106` at 1024 bits (bracketing NGCC-2's `764.81`-bit prime well below its `λ_q = 128` target), and `2^124` at 1536 bits (vs NGCC-3's `1533.10`-bit prime and `λ_q = 256` target). Classical `p^(1/3)` scaling (`2^159.5`, `2^254.9`, `2^511.0`) remains near or above the 128/256/512-bit classical targets.
+
+### Reproducing
+
+Compare §8.1 and Table 8.2 of `kem-31-spec.pdf` against `hexagon:2612.05516v1` and [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html), and verify QIMEN-PIKE's exact prime bit-lengths, `C` versus `2·deg φ` bounds, and sublattice scales from the Chapter 5 / Table 8.1 parameters.

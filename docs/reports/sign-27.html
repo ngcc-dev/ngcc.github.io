@@ -299,6 +299,29 @@ NGCC_LONG=1 sh sign-27/reproduce_aux_reroute.sh
 <pre><code class="language-sh">sh sign-27/reproduce_fips202_oom.sh
 </code></pre>
 <p>The script checks the cited lines in all eight trees, builds Reference <code>SQIsignTriangle_lvl1</code> in a temporary directory with <code>-lgmp -lm</code>, confirms the unfaulted control and zero <code>fips202.c</code> calls in <code>sig_keygen</code>, and reproduces the <code>pseudoXOF</code> OOM invalid-signature return, <code>xs_squeeze</code>/<code>xs_new</code> infinite hangs under a 2-second alarm, and <code>xs_absorb</code> <code>SIGSEGV</code> in child processes. It exits 77 if <code>-lgmp</code> is unavailable.</p>
+<h2 class="issue-heading" id="sign-27-13-unverified-subexponential-quantum-endring-proposal-directly-prices-sqisigntriangles-exact-lvl5-prime-and-matches-all-four-primes-theorem-d-form">sign-27-13: Unverified subexponential quantum EndRing proposal directly prices SQIsignTriangle&#x27;s exact lvl5 prime and matches all four primes&#x27; Theorem D form</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-lead">Lead</span></td></tr>
+<tr><th>Affected</th><td>All four SQIsignTriangle parameter sets — <code>lvl1</code> (<code>5·2^248 − 1</code>, <code>250.32</code> bits), <code>lvl2</code> (<code>9·2^309 − 1</code>, <code>312.17</code> bits), <code>lvl5</code> (<code>27·2^500 − 1</code>, <code>504.75</code> bits) and <code>lvl6</code> (<code>113·2^1016 − 1</code>, <code>1022.82</code> bits)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Unverified preprint lead; concrete Estimate B figures rest on an unproved, idealized G-cost circuit under Rankin–Selberg GRH, and no key recovery has been run</td></tr>
+<tr><th>Credit</th><td>Anthropic (underlying unverified preprint <code>hexagon:2612.05516v1</code>); SQIsignTriangle parameter-set mapping by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-23</td></tr>
+</table></div>
+
+<p>Reference: <a href="https://hexagonmath.org/2612.05516v1">Anthropic, <em>A subexponential quantum algorithm for the supersingular endomorphism ring problem</em>, <code>hexagon:2612.05516v1</code> (December 2026)</a>; see <a href="https://ngcc.dev/nist/reports/SQIsign-23.html">SQIsign-23</a> for the shared evaluation of the preprint's unverified status, Rankin–Selberg GRH / external dependencies, non-rigorous Estimate B caveats, and idealized G-cost model.</p>
+<p>This entry assesses only the parameter-set impact of <code>hexagon:2612.05516v1</code> on SQIsignTriangle, separate from the peer-verified classical <code>p^(1/3)</code> lead in <code>sign-27-2</code> and the confirmed forgeries in <code>sign-27-3</code> and <code>sign-27-5</code>. Unlike the other four NGCC isogeny candidates, all four submitted SQIsignTriangle primes satisfy Theorem D's exact "at moduli" form <code>p = c_0·2^f − 1</code> with small odd <code>c_0</code> and <code>p</code> a quadratic residue modulo 3 or 7:</p>
+<ul>
+<li><strong><code>lvl5</code> (<code>p = 27·2^500 − 1</code>, <code>504.75</code> bits, <code>p ≡ 2 mod 7</code>, claimed <code>λ = 256</code> / 128 quantum):</strong> This is literally the exact 505-bit prime evaluated in Table 1 and Estimate B of <code>hexagon:2612.05516v1</code>, which estimates <code>2^(83±5)</code> logical gates on <code>2^51</code> qubits at unbounded depth (<code>2^91</code> gates on <code>2^58</code> qubits, DW-cost <code>2^122</code> at depth <code>2^64</code>) — well below a 128-bit quantum target.</li>
+<li><strong><code>lvl6</code> (<code>p = 113·2^1016 − 1</code>, <code>1022.82</code> bits, <code>p ≡ 1 mod 3</code>, claimed <code>λ = 512</code> / 256 quantum):</strong> Sits directly at §15.2's 1024-bit extrapolation (<code>2^106</code> gates at unbounded depth), far below a 256-bit quantum target.</li>
+<li><strong><code>lvl1</code> (<code>p = 5·2^248 − 1</code>, <code>250.32</code> bits, <code>p ≡ 1 mod 3</code>, <code>λ = 128</code>) and <code>lvl2</code> (<code>p = 9·2^309 − 1</code>, <code>312.17</code> bits, <code>p ≡ 1 mod 7</code>, <code>λ = 160</code> / 80 quantum):</strong> Both are smaller than Estimate B's 326-bit prime (<code>2^(73±5)</code> gates on <code>2^42</code> qubits at unbounded depth; <code>2^74</code> gates and DW-cost <code>2^106</code> at depth <code>2^64</code>).</li>
+</ul>
+<h3 id="reproducing_12">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<p>Compare Table 8 (§7.2) of <code>sign-27-spec.pdf</code> against Table 1, Theorem D and §15.2 of <code>hexagon:2612.05516v1</code> and <a href="https://ngcc.dev/nist/reports/SQIsign-23.html">SQIsign-23</a>, verifying that all four primes have the form <code>c_0·2^f − 1</code> and are squares modulo 3 or 7 (<code>5·2^248−1 ≡ 1 mod 3</code>, <code>9·2^309−1 ≡ 1 mod 7</code>, <code>27·2^500−1 ≡ 2 mod 7</code>, <code>113·2^1016−1 ≡ 1 mod 3</code>).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

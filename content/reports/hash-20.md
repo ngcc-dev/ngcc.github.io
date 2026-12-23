@@ -13,7 +13,7 @@ Discovery: Trivial
 Exploitation: Trivial
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-09-21
-Follow-up source: [Iphe Algorithm Group's 2026-09-23 forum note](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/BWXG6OPAIQL32FMWWYJ3C4D6QMRGHGP4/)
+Follow-up source: [Iphe Algorithm Group's 2026-09-23 forum note](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/BWXG6OPAIQL32FMWWYJ3C4D6QMRGHGP4/); [Mozi team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GRUUNOJEI2E7C77KYIVOBRC56PUMAHDE/)
 
 For the 24-bit message hex `616263` (`abc`), MOZI-384 returns:
 
@@ -35,7 +35,7 @@ The archived Round 1 ZIP above remains the subject of this report.
 
 ### Proposed fixes
 
-The [Mozi team's 2026-09-28 response](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GLMIC7PHESTDBHE76LMHS47QCAI6I2HT/) proposes a distinct four-bit initialization domain for every variant. This section records the proposal without evaluating it.
+The [Mozi team's 2026-09-28 response](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GLMIC7PHESTDBHE76LMHS47QCAI6I2HT/) proposes a distinct four-bit initialization domain for every variant. The [Mozi team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GRUUNOJEI2E7C77KYIVOBRC56PUMAHDE/) replaces that four-bit encoding with a 64-bit domain constant in the last word of IV encoding version, mode, rounds, digest size and rate, with regenerated KATs on GitHub. This section records these proposals without evaluating them.
 
 ### Reproducing
 
@@ -60,7 +60,7 @@ Exploitation: Moderate
 Credit: Tsinghua Hash Lab <cuihr26@mails.tsinghua.edu.cn>
 Date: 2026-09-22
 Original source: [CryptHashForum report](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/5657BKOE43VZOJSF47X5KAFZ5E6FA6CI/)
-Follow-up source: [Mozi team's correction](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GLMIC7PHESTDBHE76LMHS47QCAI6I2HT/)
+Follow-up source: [Mozi team's correction](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GLMIC7PHESTDBHE76LMHS47QCAI6I2HT/); [Mozi team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GRUUNOJEI2E7C77KYIVOBRC56PUMAHDE/)
 
 Algorithm 2 places the final marker at the same absolute state bit for every rate. This permits a three-block suffix under one rate to reproduce the same permutation input as a related suffix under another rate. The submitters report 16/16 cross-rate witnesses in an independent model of the specified construction. This is a relation between different MOZI profiles, not a same-profile collision.
 
@@ -70,7 +70,7 @@ The archived submission remains the target of this finding.
 
 ### Proposed fixes
 
-The [Mozi team's 2026-09-28 response](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GLMIC7PHESTDBHE76LMHS47QCAI6I2HT/) proposes making the reference code match Algorithm 2, adding per-variant initialization domains, and regenerating the KATs. This section records the proposal without evaluating it.
+The [Mozi team's 2026-09-28 response](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GLMIC7PHESTDBHE76LMHS47QCAI6I2HT/) proposes making the reference code match Algorithm 2, adding per-variant initialization domains, and regenerating the KATs. The [Mozi team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GRUUNOJEI2E7C77KYIVOBRC56PUMAHDE/) updates both specification and code to XOR the F-SPONGE final marker `1` into the least significant bit of the 64-bit domain word without overlapping the domain encoding. This section records these proposals without evaluating them.
 
 ### Reproducing
 
@@ -89,10 +89,15 @@ Exploitation: Unbounded memory growth in a long-running process that hashes repe
 Credit: LK-PQC-Hunter (NGCC CryptHash Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-11-17
 Original source: [LK-PQC-Hunter's CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/LRPFLS5ERJWJALDYWIA4UHE5SDPQEVRU/)
+Follow-up source: [Mozi team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GRUUNOJEI2E7C77KYIVOBRC56PUMAHDE/)
 
 The sponge functions allocate the padded message with `padded_input = malloc(padded_input_len)` (`MOZI-512/CryptHash_AlgorithmInstance.c:161`, returning at `:186`, and the same pattern in the other five) and return 0 without freeing it, so every call leaks a block the size of the padded message. The result of `malloc` is also used without a check, so an allocation failure dereferences a null pointer. With `malloc` and `free` wrapped, 100 calls left 100 live blocks in each of the six reference instances.
 
 Fix: free the buffer before returning.
+
+### Proposed fixes
+
+The [Mozi team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GRUUNOJEI2E7C77KYIVOBRC56PUMAHDE/) confirms both observations and reports updated reference implementations on GitHub that free the padded buffer before returning and return a non-zero error on allocation failure. This section records the proposal without evaluating it.
 
 ### Reproducing
 

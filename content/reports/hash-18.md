@@ -13,7 +13,7 @@ Discovery: Trivial
 Exploitation: Trivial
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-09-21
-Follow-up source: [Megascon team's revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/2VJXXVHAC7K44UFJ7YLSTJRSIWRJTVAQ/)
+Follow-up source: [Megascon team's revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/2VJXXVHAC7K44UFJ7YLSTJRSIWRJTVAQ/); [Megascon team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/XX5N3SPKN5KM4NGV2KBGVSPE36ERFQEX/)
 
 For the 24-bit message hex `616263` (`abc`), MEGASCON-384 returns:
 
@@ -33,7 +33,7 @@ The frozen Round 1 archive remains the target of this finding.
 
 ### Proposed fixes
 
-The [Megascon team's revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/2VJXXVHAC7K44UFJ7YLSTJRSIWRJTVAQ/) proposes a distinct four-bit initialization domain for every digest and XOF profile and reports regenerated specifications, implementations, and KATs. This section records the proposal without evaluating it.
+The [Megascon team's revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/2VJXXVHAC7K44UFJ7YLSTJRSIWRJTVAQ/) proposes a distinct four-bit initialization domain for every digest and XOF profile and reports regenerated specifications, implementations, and KATs. The [Megascon team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/XX5N3SPKN5KM4NGV2KBGVSPE36ERFQEX/) replaces that four-bit encoding with a 64-bit domain constant in `x_{7,3}` encoding version, mode, rounds, digest size and rate, with regenerated KATs on GitHub. This section records these proposals without evaluating them.
 
 ### Reproducing
 
@@ -58,7 +58,7 @@ Exploitation: Trivial
 Credit: Cryptanalysts001 (ISCAS) <yufei2021@iscas.ac.cn>
 Date: 2026-09-22
 Original source: [CryptHashForum report](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/J2WP5X7I7BHCONJCHMDD6ECLNV7D3XQ5/)
-Follow-up source: [Megascon team's correction](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/2VJXXVHAC7K44UFJ7YLSTJRSIWRJTVAQ/)
+Follow-up source: [Megascon team's correction](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/2VJXXVHAC7K44UFJ7YLSTJRSIWRJTVAQ/); [Megascon team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/XX5N3SPKN5KM4NGV2KBGVSPE36ERFQEX/)
 
 Listing 3 uses ternary-logic immediates `b4` and `1e` with the wrong operand truth-table order. Its induced S-box has only 175 distinct outputs; in particular, `S_bad(23) = S_bad(24) = 1b`. A local collision can therefore be injected through the rate and makes the complete states equal after the second block's first substitution layer.
 
@@ -95,10 +95,15 @@ Exploitation: Unbounded memory growth in a long-running process that hashes repe
 Credit: LK-PQC-Hunter (NGCC CryptHash Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-11-17
 Original source: [LK-PQC-Hunter's CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/U4J2DZ433DEVFAAQTETX4FV7UDRBCKIW/)
+Follow-up source: [Megascon team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/XX5N3SPKN5KM4NGV2KBGVSPE36ERFQEX/)
 
 The sponge functions allocate the padded message with `padded_input = malloc(padded_input_len)` (`MEGASCON-512/CryptHash_AlgorithmInstance.c:148`, returning at `:173`, and the same pattern in the other five) and return 0 without freeing it, so every call leaks a block the size of the padded message. The result of `malloc` is also used without a check, so an allocation failure dereferences a null pointer. With `malloc` and `free` wrapped, 100 calls left 100 live blocks in each of the six reference instances.
 
 Fix: free the buffer before returning.
+
+### Proposed fixes
+
+The [Megascon team's 2026-12-23 revision notice](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/XX5N3SPKN5KM4NGV2KBGVSPE36ERFQEX/) confirms both observations and reports updated reference implementations on GitHub that free the padded buffer before returning and return a non-zero error on allocation failure. This section records the proposal without evaluating it.
 
 ### Reproducing
 

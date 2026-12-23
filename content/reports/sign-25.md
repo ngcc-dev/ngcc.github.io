@@ -345,3 +345,24 @@ NGCC_LONG=1 sh sign-25/reproduce_q_search_restarts.sh
 ```
 
 The script checks `FINDq_num_trial`, `count++` placement, the commented-out `3 ∤ q` test and the outer restart loop in all 16 trees, verifies the exact Table 8.1 formula `(1 − 2/9)^(π²·2^a/(f·3^b))` and specification pages 48, 105 and 106, builds Level2-eff (pristine/instrumented KAT control, uncompressed, compressed, `lim=8`, `lim=5000`, and `count++`-moved control) and Level1-eff (reference vs optimized) in a temporary directory with `-O2 -DNDEBUG`, and verifies the restarts and degenerate even-norm lattice (`first_zero_index = 1`). It requires GMP and takes about 4 minutes (`NGCC_LONG=1` runs an 8-seed / 16,000-signature Level2-eff parallel sweep).
+
+## sign-25-12: Unverified subexponential quantum EndRing proposal targets SQIsign2D2's prime sizing across all eight parameter sets
+
+Severity: Low
+Status: Lead
+Layer: Design
+Affected: All eight SQIsign2D2 parameter sets (Level1-eff/sec: `254.63`/`270.14` bits, Level2-eff/sec: `319.09`/`331.54` bits, Level3-eff/sec: `510.25`/`522.35` bits, Level5-eff/sec: `1023.06`/`1069.46` bits)
+Discovery: Moderate
+Exploitation: Unverified preprint lead; no concrete non-moduli quantum circuit cost for SQIsign2D2's `f·2^a·3^b − 1` primes has been computed and no key recovery has been run
+Credit: Anthropic (underlying unverified preprint `hexagon:2612.05516v1`); SQIsign2D2 parameter-set mapping by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-23
+
+Reference: [Anthropic, *A subexponential quantum algorithm for the supersingular endomorphism ring problem*, `hexagon:2612.05516v1` (December 2026)](https://hexagonmath.org/2612.05516v1); see [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html) for the shared evaluation of the preprint's unverified status, Rankin–Selberg GRH / external dependencies, non-rigorous Estimate B caveats, and idealized G-cost model.
+
+This entry assesses only the parameter-set impact of `hexagon:2612.05516v1` on SQIsign2D2, separate from the peer-verified classical `p^(1/3)` lead in `sign-25-2`. SQIsign2D2's public key is a supersingular curve `E_A` whose endomorphism ring yields an equivalent signing key, and §4.2 claims quantum security levels `λ_q = 64`, `80`, `128` and `256` bits for Levels 1, 2, 3 and 5.
+
+Under Rankin–Selberg GRH, Theorem A/E (`L_p[1/2, sqrt(3/8)]` logical gates, `L_p[1/2, 1/sqrt(6)]` qubits) applies asymptotically to all eight parameter sets, superseding the `p^(1/4)` quantum sizing rationale. Because SQIsign2D2 uses primes `p = f·2^a·3^b − 1` with `2^a ≈ sqrt(p)` rather than Theorem D's `c_0·2^f − 1` form, Estimate B's level-2 theta circuit does not apply verbatim without adapting to mixed `2^a 3^b` moduli or smooth levels. As bit-length context only, Estimate B's unbounded-depth G-cost counts on `c_0·2^f − 1` primes give `2^(73±5)` gates at 326 bits (bracketing Level2-eff/sec at `319.09`/`331.54` bits against `λ_q = 80`, with Level1-eff/sec smaller at `254.63`/`270.14` bits), `2^(83±5)` at 505 bits (near Level3-eff/sec at `510.25`/`522.35` bits against `λ_q = 128`), and `2^106` at 1024 bits (near Level5-eff/sec at `1023.06`/`1069.46` bits against `λ_q = 256`).
+
+### Reproducing
+
+Compare §4.1 and §4.2 of `sign-25-spec.pdf` against `hexagon:2612.05516v1` and [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html), verifying `log2(f·2^a·3^b − 1)` for the eight submitted parameter sets.

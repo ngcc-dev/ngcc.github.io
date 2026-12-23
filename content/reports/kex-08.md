@@ -268,3 +268,40 @@ sh kex-08/reproduce_fp_decode_noncanonical.sh
 ```
 
 The witness audits `fp_decode`, `decode_bundlevertex` and `kex_derive_ss_{a,b}` across Reference, Optimized, Additional and `NIIKE-lv512` sources, runs `fp_decode` differential tests on both `NIIKE-lv128` and `NIIKE-lv256`, and runs full `kex_derive_ss_a` across all four `NIIKE-lv128` builds (Reference/Optimized × assert/`-DNDEBUG`) on `honest_pkb`, `pkb_coord0+p` and `pkb_all+p`. It needs `gcc` and x86-64 BMI2/ADX and takes about 20 seconds.
+
+## kex-08-10: Unverified EndRing preprint claims unconditional classical polynomial-time vectorization for inert-prime orientations (lv128, lv256) and subexponential quantum EndRing
+
+Severity: Low
+Status: Lead
+Layer: Design
+Affected: NIIKE-lv128 (`log2 p = 254.39`) and NIIKE-lv256 (`log2 p = 510.62`); NIIKE-lv512 (`log2 p ≈ 16392`, Frobenius-shifted orientation `σ = π − 1`) is not affected
+Discovery: Moderate
+Exploitation: Unverified asymptotic claims only; no concrete classical cost for Theorem F or concrete non-moduli quantum circuit for NIIKE primes is established, and no key recovery has been run
+Credit: Anthropic (underlying unverified preprint `hexagon:2612.05516v1`); NIIKE parameter-set mapping by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-23
+
+Reference: [Anthropic, *A subexponential quantum algorithm for the supersingular endomorphism ring problem*, `hexagon:2612.05516v1` (December 2026)](https://hexagonmath.org/2612.05516v1); see [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html) for the shared evaluation of the preprint's unverified status, external and GRH dependencies, and idealized G-cost caveats.
+
+This entry assesses only the parameter-set impact of `hexagon:2612.05516v1` on NIIKE, separate from the peer-verified classical `p^(1/3)` lead in `kex-08-6`.
+
+- **Classical polynomial-time claim (Theorem F and Corollary 8.9, §1.3 p. 4, §8.4 pp. 37–38):** Unlike SQIsign, NIIKE-lv128 and NIIKE-lv256 directly instantiate Houben's inert-prime oriented class-group action `[Hou25b]` (`kex-08-spec.pdf` §1, §§5.3–5.4), which §1.3 explicitly names (`[Hou25]`, p. 4) as broken in classical expected polynomial time by Theorem F and Corollary 8.9. Every NIIKE-lv128 and NIIKE-lv256 public key publishes an efficient representation of the orientation `σ` as a closed `r`-step cycle of smooth `M`-isogenies (`log2 deg σ = r·log2 M ≈ 4044` for lv128 at `r = 13`, and `≈ 8396` for lv256 at `r = 14`). Algorithm 6 (§5.3) chooses `|Disc(σ)| = 4M^r − x^2` to be prime (lv128) or a product of two roughly 4199-bit primes (lv256), so `Z[σ]` is primitive and `p ∤ Disc(σ)` (even `p`-valuation, i.e., `p` is inert in `Q(σ)`). Both primes satisfy `p ≡ 7 (mod 8)` (`p ≢ 1 (mod 8)`, `D = 1`), so by Remark 1.2 (p. 5) the proofs of Theorem F and Corollary 8.9 use neither Rankin–Selberg GRH nor `[AC26]`. However, the preprint remains unrefereed, notes (p. 2) that the unoptimized Theorem 8.2 proof enumerates at least `r^36` subgroups in dimension 8 for odd `r ≤ 2^21 D^5` with a roughly `2^(2^33)` point-sampling constant (§19.5), and supplies no concrete classical cost or implementation.
+- **Quantum subexponential `EndRing` claim (Theorems A/E):** Under Rankin–Selberg GRH, Theorem A/E's `L_p[1/2, sqrt(3/8)]` algorithm also applies asymptotically to NIIKE-lv128 (`254.39` bits) and NIIKE-lv256 (`510.62` bits), superseding the `p^(1/4)` quantum premise of §9.2. Because `v_2(p + 1)` is only `3` and `6` (not `c_0·2^f − 1`), Estimate B's level-2 theta circuit does not apply verbatim.
+- **NIIKE-lv512 unaffected:** For lv512 (`log2 p ≈ 16392`, `r = 2`), §5.3 switches to `σ = π − 1` over `F_p`, whose discriminant is `−4p`; `p` therefore ramifies in `Q(σ)`, so Theorem F and Corollary 8.9 do not apply (just as for CSIDH), and Kuperberg's `L_p[1/2, 0]` already dominates Theorem A on `F_p`-curves.
+
+### Reproducing
+
+Compare §§5.3–5.5 and §9.2 of `kex-08-spec.pdf` against Theorem F, Corollary 8.9, Remark 1.2 and §1.3 of `hexagon:2612.05516v1`, and verify the lv128/lv256 prime residues (`p ≡ 7 mod 8`, `v_2(p+1) ∈ {3, 6}`) and orientation degrees:
+
+```sh
+python3 -c '
+import math
+for name, p, m1, m2, r in [
+    ("lv128", 0x53d1c0debdc0c1ba3edd760148d21a078008f642a9f26f65995c4d86fc6efff7,
+     0x24bed52b01b8d020e25aecd3b301b2fbf1d75d56d89d48d7b, 0x3acebf3dd1f3042710750fce762eef, 13),
+    ("lv256", 0x62af377936addf63a1c444dc3495ee857efbb63a67acbd8f9be1b2613d6d03b744ca4184f9080721939ce1b31b9aebfe4581c51d2a08996047c166dc811b8e3f,
+     0x111bfe3896341f28ceb842cd636de724dbafea02a82cd15fe14745256f4dd61770651044493edb23aa5084f997322f03,
+     0xc3d632025aa22b59429731bc4aec11b07edf774cda63d85acd5edf9, 14),
+]:
+    print(name, f"log2(p)={math.log2(p):.2f}", f"p%8={p%8}", f"v2(p+1)={((p+1)&-(p+1)).bit_length()-1}", f"log2(M^r)={r*math.log2(m1*m2):.2f}")
+'
+```
