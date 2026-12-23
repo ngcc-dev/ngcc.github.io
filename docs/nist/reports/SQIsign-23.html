@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-23</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-23</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-lead">Lead</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 p324_3, p500_27, and p664_17 quantum key-recovery security claims</td></tr><tr><th>Discovery</th><td>Hard</td></tr><tr><th>Exploitation</th><td>Unreviewed AI-generated quantum algorithm and non-rigorous concrete gate-count model (<code>2^73</code> to <code>2^91</code> gates on <code>2^42</code> to <code>2^58</code> logical qubits in idealized G-cost; depth-<code>2^64</code> DW-cost exceeds AES at Category 1 and depth <code>2^40</code> is untreated); no human proof verification, no compiled circuit, and no quantum execution</td></tr><tr><th>Remediation</th><td>Architectural</td></tr><tr><th>Credit</th><td>Subexponential quantum EndRing algorithm, Theorem F, and SQIsign Round 3 concrete estimate by Anthropic (hexagon:2612.05516v1, AI-generated with no human verification at publication); independent review, SQIsign-spec comparison, Estimate B partial recomputation and sensitivity audit, and Theorem F Section 8 quaternion-lattice consistency check by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-23</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_23.py</code> · SHA-256 <code class="digest">038e4403<wbr>b693ea0f<wbr>0b63dcca<wbr>d41a972b<wbr>4e18aec5<wbr>34e6f887<wbr>3eb082d6<wbr>605b08df</code></small><br><small>pinned SQIsign-spec.pdf §8.2.1 and three-tree C prime/Theorem-D verification, Section 15.1-15.2 Equation (15.1) recomputation of Table 4 G_it and Table 5 Step-2 rows with partial total recomputation (importing five non-dominant Table 5 rows, success factor, and paper-supplied MAXDEPTH=2^64 widths) plus Sobolev/DW-cost/2D-mesh sensitivities, example-based quaternion-lattice consistency checks for Theorem F Section 8 Lemmas 8.3-8.4 and Proposition 8.5 dual-lattice inclusion at five small primes with flipped and non-scalar controls, and sources.json metadata check (optional --paper-pdf hash/anchor check)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-23-low-unverified-subexponential-quantum-endring-proposal-estimates-sqisign-below-category-targets-in-idealized-g-cost">SQIsign-23 — Low: unverified subexponential quantum EndRing proposal estimates SQIsign below category targets in idealized G-cost</h1>
+<p>On 21 December 2026, Anthropic posted a 157-page preprint on Hexagon
+(<a href="https://hexagonmath.org/2612.05516v1">hexagon:2612.05516v1</a>,
+<a href="https://hexagonmath.org/pdf/2612.05516v1">PDF</a>, SHA-256
+<code>4ae38b4a803ad335e2f7d753da94dae0bc70016abf5356bb7f50f14f68de52e9</code>) proposing
+the first subexponential quantum algorithm for the supersingular endomorphism
+ring problem (<code>EndRing</code>) without QRAM, together with concrete key-recovery
+resource estimates (<code>Estimate B</code>) targeting all three pinned On-Ramp Round 3
+SQIsign primes (<code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code>).</p>
+<p><strong>Verification status at publication.</strong> Hexagon explicitly marks the preprint
+as <strong><code>Primarily AI-generated text</code></strong> with <strong><code>Human understanding: no parts</code></strong>
+(<em>"None of this contribution has been checked and understood by any human"</em>).
+Because the 157-page proof has not yet been independently verified by human
+mathematicians and <code>Estimate B</code> relies on multiple explicitly unproved
+circuit, filter, and heuristic inputs (Table 6 of the paper), this report
+records the proposal as a <strong>Low / Lead</strong> rather than an established category
+break.</p>
+<h2 id="summary-of-claims-against-sqisign-round-3">Summary of claims against SQIsign Round 3</h2>
+<p>SQIsign's pinned <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification</a> (§8.2.1, physical
+pp. 106–110) selects <code>p324_3 = 3 * 2^324 - 1</code> (326 bits, NIST Category 1),
+<code>p500_27 = 27 * 2^500 - 1</code> (505 bits, Category 3), and
+<code>p664_17 = 17 * 2^664 - 1</code> (669 bits, Category 5) under the assumption that
+quantum <code>EndRing</code> requires exponential work: <code>p^(1/4)</code> under Biasse–Jao–Sankar
+(<code>[BJS14]</code>, polynomial qubits), or an optimistic ideal-oracle claw-finding
+query bound <code>O(p^(2/9))</code> (<code>2^72.2</code>, <code>2^112</code>, and <code>2^148.4</code> queries; Remark
+8.2.2).</p>
+<p>The preprint makes four main claims relevant to SQIsign and related
+isogeny-based schemes:</p>
+<ol>
+<li><strong>Asymptotic quantum <code>EndRing</code> (Theorems A, D, and E):</strong> Conditional on the
+   generalized Riemann hypothesis for Rankin–Selberg <code>L</code>-functions
+   <code>L(s, g x gbar')</code> of weight-2 holomorphic newforms (treating Dirichlet and
+   Dedekind GRH as proved via the late-2026 Lean formalizations <code>[AC26]</code> and
+   <code>[AAC26]</code>), Algorithm 6.2 computes a basis of <code>End(A)</code> in the quantum
+   circuit model without QRAM using <code>L_p[1/2, sqrt(3/8)]</code> (<code>~ L_p[1/2, 0.612]</code>)
+   logical Clifford+T gates and <code>L_p[1/2, 1/sqrt(6)]</code> (<code>~ L_p[1/2, 0.408]</code>)
+   logical qubits, via abelian varieties of dimension at most 8. Theorem D
+   specializes the level-2 theta-coordinate variant to primes
+   <code>p = c0 * 2^f - 1</code> with small odd <code>c0</code> that are squares modulo 3 or 7.
+   Independent parsing of <code>QUATALG_PINFTY</code> and <code>TORSION_EVEN_POWER</code> across all
+   three submitted C trees (<code>Reference_Implementation</code>, <code>broadwell</code>, and
+   <code>arm64</code>) confirms that all three SQIsign Round 3 primes satisfy Theorem D's
+   exact hypotheses: all three are probable primes with <code>p == 7 (mod 8)</code>
+   (<code>D = 1</code>, <code>j(E_0) = 1728</code>), and <code>p324_3 == 2 (mod 7)</code> (<code>D' = 7</code>),
+   <code>p500_27 == 2 (mod 7)</code> (<code>D' = 7</code>), and <code>p664_17 == 1 (mod 3)</code> (<code>D' = 3</code>).</li>
+<li><strong>Concrete SQIsign Round 3 estimate (<code>Estimate B</code>, §15):</strong> Under the G-cost
+   model (all-to-all qubit connectivity, free idle qubits, 1 Toffoli = 22
+   Clifford+T gates), the counted circuit estimates <code>2^73</code>, <code>2^83</code>, and <code>2^91</code>
+   logical gates (<code>+-5</code> in the exponents; roughly <code>2^69</code>, <code>2^79</code>, <code>2^87</code>
+   Toffoli gates) on <code>2^42</code>, <code>2^51</code>, and <code>2^58</code> logical qubits (or <code>2^38</code>,
+   <code>2^46</code>, <code>2^52</code> qubits at under <code>2x</code> gates) at unbounded depth and at
+   <code>MAXDEPTH = 2^96</code>. At <code>MAXDEPTH = 2^64</code> with log-depth adders, the paper
+   estimates <code>2^74</code>, <code>2^91</code>, and <code>2^108</code> gates on <code>2^42</code>, <code>2^58</code>, and <code>2^74</code>
+   qubits. Extrapolating <code>Estimate B</code> to match unbounded AES key search yields
+   primes of roughly <strong>510 bits</strong> (Cat 1), <strong>1290 bits</strong> (Cat 3), and
+   <strong>over 2048 bits</strong> (Cat 5).</li>
+<li><strong>Unconditional classical <code>EndRing</code> from one inert endomorphism (Theorem F,
+   §8.4):</strong> Given one efficient non-scalar endomorphism <code>beta</code> of <code>A</code> such
+   that <code>p</code> is inert in <code>Q(beta)</code> (even valuation of <code>p</code> in <code>disc(beta)</code>), a
+   classical probabilistic polynomial-time algorithm recovers <code>End(A)</code> (without
+   Rankin–Selberg GRH, and for <code>p != 1 mod 8</code> without Dirichlet GRH). While
+   honest SQIsign public keys do not publish an orientation, Theorem F turns
+   <strong>two SQIsign transcripts with a reused commitment and distinct
+   challenges</strong> (which yield an efficient non-scalar endomorphism <code>beta</code>) into
+   classical polynomial-time key recovery whenever <code>p</code> is inert in <code>Q(beta)</code>.
+   (Outside SQIsign, it breaks SCALLOP, PEARL-SCALLOP, and Houben 2025
+   classically in polynomial time, while leaving CSIDH unaffected because <code>p</code>
+   ramifies in <code>Q(sqrt(-p))</code>.)</li>
+<li><strong>Classical prime-degree isogeny enumeration (Theorem C, §5 and §21):</strong>
+   Computes efficient representations of all <code>ell + 1</code> degree-<code>ell</code> isogenies
+   from a maximal curve in classical expected time <code>ell * poly(log p)</code> (used
+   to build the Step-2 Brandt-operator lists).</li>
+</ol>
+<h2 id="audit-of-estimate-b-and-architectural-sensitivity">Audit of Estimate B and architectural sensitivity</h2>
+<p>Evaluating Section 15.1–15.2 Equation (15.1) directly from the paper's Table 4
+parameters independently recomputes all nine <code>G_it</code> entries, all four dominant
+Step-2 component rows (<code>iterations</code>, <code>circuits K</code>, <code>lists</code>, and <code>searches</code>,
+whose top three account for <code>84.1%</code>, <code>97.6%</code>, and <code>98.8%</code> of total gates vs
+the paper's <code>84%</code>, <code>98%</code>, and <code>99%</code>), and the first-run list-width formula
+<code>200 * b_p * y_1</code> (<code>41.49</code>, <code>50.62</code>, <code>57.53</code> vs <code>41.5</code>, <code>50.6</code>, <code>57.5</code>) within
+<code>0.06</code> bits. The final expected totals (<code>73.33</code>, <code>83.12</code>, <code>91.12</code> vs <code>73.3</code>,
+<code>83.1</code>, <code>91.1</code>) are a <strong>partial recomputation</strong>: they combine those four
+recomputed Step-2 rows with the five remaining non-dominant rows
+(<code>eigenvalues/Add</code>, <code>Step 3</code>, <code>Steps 4 &amp; 6</code>, <code>Step 5</code>, and <code>Step 7</code>) and the
+<code>inverse of the probability of success</code> factor imported directly from Table 5.
+Similarly, the <code>MAXDEPTH = 2^64</code> gate and DW-cost rows below use the
+paper-supplied Section 15.2 re-tuned widths (<code>42</code>, <code>58</code>, <code>74</code>) and gate counts
+(<code>74</code>, <code>91</code>, <code>108</code>) rather than an independent depth-bounded circuit
+re-optimization.</p>
+<p>All values below are base-2 logarithms:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Metric / cost convention</th>
+<th style="text-align: right;"><code>p324_3</code> (326 b)</th>
+<th style="text-align: right;"><code>p500_27</code> (505 b)</th>
+<th style="text-align: right;"><code>p664_17</code> (669 b)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Leading <code>L_p[1/2, sqrt(3/8)]</code> / <code>L_p[1/2, 1/sqrt(6)]</code></td>
+<td style="text-align: right;">30.90 / 20.60</td>
+<td style="text-align: right;">40.00 / 26.66</td>
+<td style="text-align: right;">47.10 / 31.40</td>
+</tr>
+<tr>
+<td><code>Estimate B</code> G-cost (unbounded &amp; <code>MAXDEPTH = 2^96</code>)</td>
+<td style="text-align: right;"><strong>73.33</strong></td>
+<td style="text-align: right;"><strong>83.12</strong></td>
+<td style="text-align: right;"><strong>91.12</strong></td>
+</tr>
+<tr>
+<td><code>Estimate B</code> logical qubits <code>W</code> (<code>200 * b_p * y_1</code>)</td>
+<td style="text-align: right;">41.49</td>
+<td style="text-align: right;">50.62</td>
+<td style="text-align: right;">57.53</td>
+</tr>
+<tr>
+<td>AES key search G-cost (unbounded / <code>MAXDEPTH = 2^96</code>)</td>
+<td style="text-align: right;">83.4 / 83.0</td>
+<td style="text-align: right;">115.6 / 126.0</td>
+<td style="text-align: right;">148.0 / 190.0</td>
+</tr>
+<tr>
+<td><code>Estimate B</code> with restored <code>2^35</code> Sobolev factor in <code>r*</code></td>
+<td style="text-align: right;">73.36 (+0.03)</td>
+<td style="text-align: right;">83.14 (+0.02)</td>
+<td style="text-align: right;">91.14 (+0.02)</td>
+</tr>
+<tr>
+<td><code>Estimate B</code> + Thm 31.6 filter (<code>+1.3</code>) + upper <code>+5</code></td>
+<td style="text-align: right;">79.63</td>
+<td style="text-align: right;">89.42</td>
+<td style="text-align: right;">97.42</td>
+</tr>
+<tr>
+<td><code>MAXDEPTH = 2^64</code> G-cost vs NIST gate threshold</td>
+<td style="text-align: right;"><strong>74</strong> vs 93</td>
+<td style="text-align: right;"><strong>91</strong> vs 157</td>
+<td style="text-align: right;"><strong>108</strong> vs 221</td>
+</tr>
+<tr>
+<td><code>MAXDEPTH = 2^64</code> DW-cost (<code>depth * width</code>) vs AES</td>
+<td style="text-align: right;"><strong>106</strong> vs 97 (+9)</td>
+<td style="text-align: right;"><strong>122</strong> vs 161</td>
+<td style="text-align: right;"><strong>138</strong> vs 225</td>
+</tr>
+<tr>
+<td><code>MAXDEPTH = 2^40</code></td>
+<td style="text-align: right;">not treated</td>
+<td style="text-align: right;">not treated</td>
+<td style="text-align: right;">not treated</td>
+</tr>
+<tr>
+<td>Illustrative 2D-mesh <code>G * sqrt(W)</code> (unbounded)</td>
+<td style="text-align: right;">94.08 (+10.7)</td>
+<td style="text-align: right;">108.43 (-7.2)</td>
+<td style="text-align: right;">119.89 (-28.1)</td>
+</tr>
+<tr>
+<td>Biasse–Jao–Sankar <code>[BJS14]</code> (polynomial qubits)</td>
+<td style="text-align: right;">116</td>
+<td style="text-align: right;">163</td>
+<td style="text-align: right;">205</td>
+</tr>
+</tbody>
+</table></div>
+<p>Three structural observations follow from these sensitivity checks:</p>
+<ul>
+<li><strong>Sobolev <code>r*</code> sensitivity is negligible, whereas width and depth are
+  decisive at Category 1.</strong> Restoring the omitted <code>||Delta^2 V||^2 ~ 2^35</code>
+  Sobolev factor in <code>r*</code> (§16.1, p. 68) adds only <code>0.02–0.03</code> bits to
+  <code>Estimate B</code>. Even adding both the paper's <code>+1.3</code>-bit Theorem 31.6
+  modified-filter cost and the full <code>+5</code>-bit uncertainty band leaves all three
+  unbounded G-cost totals (<code>79.63</code>, <code>89.42</code>, <code>97.42</code>) below AES (<code>83.4</code>,
+  <code>115.6</code>, <code>148.0</code>). By contrast, under <strong>DW-cost</strong> (<code>depth * width</code>) at
+  <code>MAXDEPTH = 2^64</code>, Category 1 (<code>2^106</code>) is <strong>9 bits above</strong> AES-128
+  (<code>2^97</code>), while Categories 3 and 5 (<code>2^122</code> and <code>2^138</code>) remain 39 and 87
+  bits below AES (<code>2^161</code> and <code>2^225</code>).</li>
+<li><strong>Sharp asymptotic contrast with <a href="SQIsign-4.html">SQIsign-4</a>.</strong> In
+  <code>SQIsign-4</code>'s classical <code>p^(1/3+o(1))</code> attack, charging <code>O(m^(1/2))</code>
+  2D-mesh access latency on <code>m = p^(1/3)</code> storage pushes time complexity back
+  to exponential <code>p^(1/2+o(1))</code>. Here, even charging a full <code>sqrt(W)</code> 2D-mesh
+  factor on every gate gives <code>L_p[1/2, sqrt(3/8) + 1/(2*sqrt(6))] =
+  L_p[1/2, sqrt(2/3)] ~ L_p[1/2, 0.8165]</code> (and even full unbounded space-time
+  <code>G * W</code> is <code>L_p[1/2, 5/(2*sqrt(6))]</code>), which remains <strong>asymptotically
+  subexponential</strong> and still keeps Categories 3 and 5 (<code>108.4</code> and <code>119.9</code>)
+  below AES-192 and AES-256 under <code>G * sqrt(W)</code>.</li>
+<li><strong>Large concrete-to-asymptotic gap.</strong> Comparing <code>Estimate B</code> against the
+  leading <code>L_p[1/2, sqrt(3/8)]</code> term (<code>30.90</code>, <code>40.00</code>, <code>47.10</code>) shows a
+  <code>42.4–44.0</code>-bit concrete overhead factor (and <code>20.9–26.1</code> bits above
+  <code>L_p[1/2, 1/sqrt(6)]</code> in qubits), reflecting why the counted circuit relies
+  heavily on unproved concrete optimizations relative to Theorem D.</li>
+</ul>
+<h2 id="example-based-algebraic-consistency-check-of-theorem-fs-section-8-core">Example-based algebraic consistency check of Theorem F's Section 8 core</h2>
+<p>Although verifying the full 157-page quantum proof is outside the scope of an
+automated check, we ran an example-based quaternion-lattice algebraic
+consistency check over <code>B_{p,infty}</code> for the classical orientation-descent
+formulas of Section 8 (which underlie both Step 7 of Algorithm 6.2 and
+Theorem F):</p>
+<ul>
+<li><strong>Lemmas 8.3 and 8.4 (dimension-8 skew-matrix identities):</strong> For three
+  small supersingular primes <code>p in {23, 47, 71}</code> (including miniature
+  SQIsign-shaped primes <code>23 = 3 * 2^3 - 1</code> and <code>47 = 3 * 2^4 - 1</code>, <code>D = 1</code>),
+  solving the Step-2 norm equation <code>n * b^2 + p * (y . y) = D * N^2</code> and
+  forming the <code>8 x 8</code> quaternion matrices <code>J = J(b * nu, [y])</code> and
+  <code>J' = J(0, [y'])</code> satisfies the stated algebraic identities verbatim:
+  <code>J^dag = -J</code>, <code>(J')^dag = -J'</code>, <code>J^2 = -D * N^2 * I_8</code>,
+  <code>J*J' + J'*J = -2*p * I_8</code>, <code>J'_{11} = 0</code>, <code>(J'*J)_{11} = -p</code>, and scalar
+  tangent action <code>dJ = b * d(nu) * I_8</code>.</li>
+<li><strong>Proposition 8.5 (dual-lattice inclusion in a quaternion-lattice model):</strong>
+  Proposition 8.5 proves the dual-lattice inclusion
+  <code>(M^+)^# &lt;= (2*D)^(-1) * M^+</code> and bounded-degree generation (polarized
+  degree <code>&lt;= 4 * g^2 * D^2</code>), not a universal determinant identity. In an
+  example-based <code>g = 2</code>, <code>D = 1</code> quaternion-lattice model at five small primes
+  <code>p in {11, 19, 23, 47, 71}</code> (modeling the descended sublattice
+  <code>M_U^+ = {w in O_0^2 : J * w = N * w * J_0}</code> with scaled Gram form
+  <code>&lt;w_1, w_2&gt;_U = &lt;w_1, w_2&gt; / N</code>, without geometrically constructing or
+  verifying the polarized abelian-surface quotient), the matched-tangent
+  lattice (<code>dJ_U = +dJ_0</code>) satisfies <code>(M_U^+)^# &lt;= (1/2) * M_U^+</code> (<code>2 * G^(-1)</code>
+  is integral) with observed Gram determinant <code>16</code> (<code>p</code>-free across all five
+  examples). By contrast, flipping the sign (<code>dJ_U = -dJ_0</code>) violates the
+  <code>(2*D)^(-1)</code> inclusion (denominators of <code>2 * G^(-1)</code> divisible by <code>p</code>,
+  determinant <code>16 * p^4</code>: <code>234,256</code> through <code>406,586,896</code>), and the non-scalar
+  signature-<code>(1,1)</code> control <code>[[0, -1], [1, 0]]</code> on <code>E_0^2</code> yields determinant
+  <code>16 * p^2</code> as noted on p. 34 of the paper.</li>
+</ul>
+<p>This example-based check tests only the symbolic quaternion-lattice algebra of
+Section 8 at small primes; it does <strong>not</strong> construct the polarized geometric
+quotient, verify Theorem F's saturation/theta-model steps, verify the 157-page
+quantum Brandt-filter or discretization proofs (Sections 7, 11–14, 17–33), or
+validate the counted circuits of <code>Estimate B</code>.</p>
+<h2 id="major-unresolved-gaps-and-limitations">Major unresolved gaps and limitations</h2>
+<ol>
+<li><strong>Zero human proof verification:</strong> The 157-page paper carries Hexagon's
+   <code>"Human understanding: no parts"</code> tag. Subtle defects anywhere in the
+   8-dimensional level-2 theta arithmetic (§§19–23), Rankin–Selberg commutator
+   trace (§28), binary-quadratic-form Sobolev discretization (§29), or
+   approximate singular-vector amplification error composition (§§12, 30–32)
+   could invalidate either the asymptotic bound or its exponent.</li>
+<li><strong>Explicitly non-rigorous <code>Estimate B</code> (Section 1.4 and Table 6):</strong> The
+   paper notes that <em>"Estimate B is not rigorous and not covered by Theorem E"</em>
+   and differs from Theorem D in every step:
+   - Correctness of the counted arithmetic circuits (§§16.3–16.4, including
+     the <code>B_ell</code> Gauss-sum/Eisenstein-<code>G_1</code> list circuit and <code>G^flat V^flat</code>
+     filter circuit) is <strong>not proved</strong>.
+   - Step-2 composite-degree runs (<code>N</code> from <code>p^0.14</code> to <code>p^0.99</code>) lie
+     <strong>outside Corollary 30.15's proved range</strong>, taking <code>mu</code>, <code>mu'</code>, and
+     <code>omega</code> from Dickman/Buchstab heuristic models.
+   - The eigenvalue filter degree <code>k</code> lies <strong>outside Theorem 28.12's proved
+     range in all runs</strong> (§16.1 drops <code>log N</code> and commutator constants using an
+     independent-eigenvalue heuristic; the modified Theorem 31.6 filter still
+     needs an unproved <code>(Divisors)</code> hypothesis in §31.4 and adds <code>1.2–1.3</code> bits).
+   - Consecutive-step errors are assumed orthogonal without proof, no circuits
+     are compiled or simulated, and the stated exponent uncertainty is <code>+-5</code>.</li>
+<li><strong>Massive logical width and idealized G-cost:</strong> <code>2^42</code>–<code>2^58</code> logical
+   qubits (<code>2^42</code>–<code>2^74</code> at <code>MAXDEPTH = 2^64</code>) under free all-to-all
+   connectivity and zero idle-qubit or surface-code routing overhead contrasts
+   sharply with AES Grover (<code>~3,000–6,700</code> logical qubits). At
+   <code>MAXDEPTH = 2^64</code>, DW-cost already reverses Category 1 (<code>2^106</code> vs <code>2^97</code>),
+   and NIST's strictest tier <strong><code>MAXDEPTH = 2^40</code> is not analyzed at all</strong>.</li>
+<li><strong>Unproved analytic hypothesis:</strong> Theorems A, D, and E remain conditional on
+   GRH for Rankin–Selberg <code>L</code>-functions of weight-2 holomorphic newforms.</li>
+</ol>
+<h2 id="classification-and-reproduction">Classification and reproduction</h2>
+<p>This is rated <strong>Low / Lead</strong> under the project's classification policy
+(matching our concrete-margin <code>Lead</code> reports such as <a href="SQIsign-4.html">SQIsign-4</a>,
+where unresolved modeling and verification gaps prevent declaring a category
+break). The potential impact is architectural and far stronger than
+<code>SQIsign-4</code> if the asymptotic theorem holds up, because subexponential
+<code>L_p[1/2, sqrt(3/8)]</code> scaling would force <code>log p</code> to grow as <code>Omega~(lambda^2)</code>
+even under 2D-mesh latency. <strong>Upgrade criterion:</strong> independent human
+verification of Theorem A/D/E and compiled or rigorously substantiated
+concrete circuits under NIST's <code>MAXDEPTH</code> categories would justify escalating
+this finding directly to <strong>High</strong> (with remaining width/depth gaps) or
+<strong>Critical</strong> (if below-category key recovery is established under NIST's
+evaluation criteria).</p>
+<p>Run the offline verification check with:</p>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_23.py
+</code></pre>
+<p>The script verifies the pinned specification and NIST call hashes, §8.2.1
+quantum-baseline anchors, three-tree C prime pins and Theorem D hypotheses,
+Equation (15.1) recomputation of Table 4's nine <code>G_it</code> values and Table 5's
+four Step-2 rows (with partial recomputation of the totals combining the five
+remaining Table 5 rows and success factor, plus sensitivity comparisons using
+Section 15.2's paper-supplied <code>MAXDEPTH = 2^64</code> widths), the example-based
+quaternion-lattice consistency checks for Section 8 (Lemmas 8.3–8.4 and
+Proposition 8.5's <code>(2*D)^(-1)</code> dual-lattice inclusion), and the registered
+external-source metadata (pass <code>--paper-pdf PATH</code> to also SHA-256-verify and
+anchor-check a local copy of the 157-page Hexagon PDF).</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-23
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>
