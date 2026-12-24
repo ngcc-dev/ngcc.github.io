@@ -269,6 +269,7 @@ Exploitation: Honest signatures are at statistical distance at least 0.577 (VDOO
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-11
 Original source: [GitHub issue #168](https://github.com/ngcc-dev/ngcc-harness/issues/168)
+Follow-up source: [GitHub issue #388](https://github.com/ngcc-dev/ngcc-harness/issues/388)
 
 Each diagonal polynomial contains its variable x_k only in A_k(x)·x_k, where A_k = Σ_{i<k} α_{i,k} x_i is a secret linear form (§4.3, physical p. 7). When Algorithm 2 line 4 (p. 8) meets A_k = 0, the equation has q solutions or none; `solve_diagonal_eq` picks x_k at random or fails (`vdoo_sign.c:42–56`), and the signer redraws the vinegar and then the salt (`:177–196`, `:274–289`); §4.5 (p. 8) redraws the salt. Either way a preimage y is output with weight q^−z(y), where z(y) counts the A_k(y) that vanish. Among signatures Pr[A_k = 0] is 1/241 at q = 16 and 1/65281 at q = 256, not 1/q. Since y = T·s, each A_k(T·s) is a secret linear form of the signature.
 
@@ -277,6 +278,8 @@ The main security claim (§5.7, p. 19) simulates signing by sampling a uniform s
 Through the API, A_k(T·s) = 0 held in 22 of 4,800 signature–equation pairs at VDOO-128 and 0 of 3,000 at VDOO-256, against 305 and 13 for uniform s and 270 and 11 for another key's forms. Every signature verified.
 
 The forms are hidden, and learning one is a noisy hidden-hyperplane problem with no known efficient solver: the reduction is incomplete, but no EUF-CMA attack follows.
+
+Extended on 2026-12-24: Section 5.7's *Main security claim* (physical p. 19) copies an unconditional EUF-CMA bound while citing MAYO's Theorem 6 (`[10]`, [ePrint 2021/1144](https://eprint.iacr.org/2021/1144)), which assumes `Q_s·B < 1` and carries the factor `(1 − Q_s·B)^−1` for a bound `B` on the signing restarting probability. In VDOO, under the uniform model, a single diagonal-layer attempt (`solve_diagonal_eq`, `vdoo_sign.c:42–46` across all six trees; §7.4, physical p. 22) already hits the `A_k = 0, B_k ≠ t_k` retry branch with probability `1 − ((q^2 − q + 1)/q^2)^d ≈ 0.619431` at VDOO-128 (`q = 16, d = 16`) and `0.038236` at VDOO-256/-512 (`q = 256, d = 10`). Because VDOO's signer retries up to 100 vinegar attempts and up to 100 salts per signing query (`vdoo_sign.c:177–196, 274–289`), those per-attempt rates are not per-signing-query failure probabilities and do not establish a query cutoff by plugging directly into MAYO's `Q_s·B < 1` condition; rather, they show that §5.7 cannot import MAYO Theorem 6 verbatim without a VDOO-specific reduction covering its multi-attempt retry loop and resulting signature bias. No forgery or key recovery follows.
 
 Fix: Bound the real-versus-simulated distance in the proof, or sign so that signatures are provably close to uniform preimages.
 

@@ -11,8 +11,9 @@ Layer: Implementation
 Affected: Duet-768 reference implementation
 Discovery: Trivial
 Exploitation: Out-of-bounds stack read of 8 bytes on every absorbed block; the value is unused and the digest is unaffected
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; independently reported by LK-PQC-Hunter (NGCC CryptHash Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-11-17
+Follow-up source: [LK-PQC-Hunter's CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/GCS6TUORGGWWMAV2KCPKCPP34JC5BL4S/), posted after this entry was published
 
 `sigma_permutation` copies the block into locals and reads `block[17]` (`CryptHash_Duet-768.c:288`), but its argument is the 17-word array `SigmaMi[WORDS_r]` (`:377,385`), whose last valid index is 16. The value `w17` is never used. An unoptimized build under AddressSanitizer stops with a stack-buffer-overflow read of size 8 at that line for any message; UndefinedBehaviorSanitizer reports it at `-O1` and `-O2`, where the dead load is otherwise removed. The digest and the known-answer tests are unaffected.
 

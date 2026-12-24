@@ -365,3 +365,57 @@ This entry assesses only the parameter-set impact of `hexagon:2612.05516v1` on S
 ### Reproducing
 
 Compare Table 8 (§7.2) of `sign-27-spec.pdf` against Table 1, Theorem D and §15.2 of `hexagon:2612.05516v1` and [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html), verifying that all four primes have the form `c_0·2^f − 1` and are squares modulo 3 or 7 (`5·2^248−1 ≡ 1 mod 3`, `9·2^309−1 ≡ 1 mod 7`, `27·2^500−1 ≡ 2 mod 7`, `113·2^1016−1 ≡ 1 mod 3`).
+
+## sign-27-14: The Level 5 optimized broadwell field squaring gf27500_square drops five end-of-row carries, returning wrong square roots
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: SQIsignTriangle Optimized_Implementation Level 5 (broadwell field backend `gf27500_square`, `fp_sqrt`, `fp2_sqrt`); the unsubmitted Level 3 header (`gf65376.h`) carries three analogous dropped carries; Levels 1, 2 and 6 and all four Reference_Implementation trees are unaffected
+Discovery: Moderate
+Exploitation: Wrong-result optimized field arithmetic causing `fp_sqrt` and `fp2_sqrt` to return wrong roots at Level 5 (`35/49,943` small positive squares `< 100,000`, `483/483` negative squares `-1..-1000`, `33/1,000` `fp2_sqrt(0+ki)` including `0+3i` and `0-3i`); no keygen, signing or verification failure trigger, forgery or key recovery is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-24
+Original source: [GitHub issue #385](https://github.com/ngcc-dev/ngcc-harness/issues/385)
+
+All four `Optimized_Implementation` trees (`lvl1`, `lvl2`, `lvl5`, `lvl6`) set `SQISIGN_BUILD_TYPE broadwell` in their wrapper `CMakeLists.txt` (selecting `SQISIGN_GF_IMPL_BROADWELL`), whereas all four `Reference_Implementation` trees set `ref`. In the upstream SQIsign `nist-v2` broadwell header `src/gf/broadwell/lvl5/include/gf27500.h`, `gf27500_square` (`:1068–1285`) terminates five off-diagonal accumulation rows with `(void)inner_gf27500_adc(cc, eK, 0, &eK)` at lines `1123` (`e13`), `1138` (`e12`), `1150` (`e11`), `1159` (`e10`) and `1165` (`e9`), discarding the outgoing carry instead of propagating it to `e14`.
+
+`gf27500_square` is invoked 503 times per call to `gf27500_sqrt` (`gf27500.c:636, 638, 640, 652`), which implements `fp_sqrt` (`lvl5/fp.c:13`, discarding the verification flag) and underlies `fp2_sqrt` (`lvlx/fp2.c:93`), reached from `basis.c:18, 71`, `xisog.c:35`, and `theta_isogenies.c:751, 753, 835–837`. Under both GCC 15.2 and Clang 21.1.8 (`-O3 -std=c11 -funroll-loops -DNDEBUG`), `fp_sqrt(9)` and `fp_sqrt(-7)` return wrong roots, `35/49,943` small positive squares `< 100,000` fail, `483/483` negative squares `-1..-1000` fail, and `33/1,000` calls to `fp2_sqrt(0 + ki)` (`1 <= k <= 1000`) fail (including `0 + 3i` and `0 - 3i`). Reference `lvl5` and a 5-carry-patched broadwell copy return `0` wrong roots across all checks. The unsubmitted Level 3 header `lvl3/include/gf65376.h:896, 904, 909` carries three analogous dropped carries (`4/50,073` positive squares `< 100,000`, `490/490` negative squares `-1..-1000`), while `lvl1`, `lvl2` and `lvl6` `*_square` routines are clean. No keygen, signing or verification failure trigger is known at Level 5.
+
+Fix: Propagate all five end-of-row carries to `e14` in `gf27500_square` (or call assembly `fp_sqr` from `gf27500_sqrt`), and apply the same propagation to the three rows in `gf65376.h`.
+
+### Reproducing
+
+```sh
+sh sign-27/reproduce_broadwell_field_carries.sh
+```
+
+The script checks the broadwell build configuration (when wrapper `CMakeLists.txt` files are present) and exact buggy header lines, then compiles standalone C drivers directly with `gcc -O3 -std=c11 -funroll-loops -DNDEBUG` (no CMake or GMP required) to verify the Level 5 `fp_sqrt`/`fp2_sqrt` wrong-root counts against both Reference and 5-carry-patched broadwell controls (together with the `sign-27-15` `*_mul_small` checks). It requires x86_64 with BMI2/ADX and runs in about 9 seconds.
+
+## sign-27-15: The Level 1 and Level 5 optimized broadwell mul_small routines reuse a stale carry, diverging from reference on Level 1 basis hints
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: SQIsignTriangle Optimized_Implementation Level 1 (`gf5248_mul_small`) and Level 5 (`gf27500_mul_small`), which both build the broadwell field backend; the unsubmitted Level 3 header (`gf65376.h`) carries the same defect; Level 2, Level 6 and all four Reference_Implementation trees are unaffected
+Discovery: Moderate
+Exploitation: Wrong-result optimized field arithmetic adding `+R^{-1} mod p` after `fp_encode` on canonical `fp_decode` inputs (at Level 1 from `x >= 52` on reduced `< p_1` inputs and `x = 51` via `gf5248_decode`'s partial reduction; at Level 5 from `x >= 152`), causing the internal helper `ec_curve_to_basis_2f_from_hint` at Level 1 to diverge from the reference backend on handpicked canonical decoded curve values with `hint_P` in `{51..127} \ {64}`; no valid generated hint, forgery, key recovery or end-to-end signature failure is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; compiled C verification, Level 1 broadwell backend audit and internal basis.c divergence witness by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-24
+Original source: [GitHub issue #387](https://github.com/ngcc-dev/ngcc-harness/issues/387)
+
+All four `Optimized_Implementation` trees (`lvl1`, `lvl2`, `lvl5`, `lvl6`) set `SQISIGN_BUILD_TYPE broadwell` in their wrapper `CMakeLists.txt` (including Level 1, which #387 left unchecked), whereas all four `Reference_Implementation` trees set `ref`. In the upstream SQIsign `nist-v2` broadwell headers, `gf5248_mul_small` (`src/gf/broadwell/lvl1/include/gf5248.h:475`), `gf27500_mul_small` (`lvl5/include/gf27500.h:557`) and the unsubmitted `gf65376_mul_small` (`lvl3/include/gf65376.h:501`) begin their fold-back addition chain with the stale carry `cc` that was already added into `d4`, `d8` or `d6`, whereas `lvl2/include/gf9309.h:224` and `lvl6/include/gf1131016.h:477` start from `0`.
+
+Whenever `cc = 1`, the Montgomery-form output is `+1` too large, decoding via `fp_encode` to `A·x + R^{-1} mod p` (`R_1 = 2^256`, `R_5 = 2^512`). Compiled C tests on shipped broadwell (GCC 15.2 and Clang 21.1.8, `-O3 -std=c11 -funroll-loops -DNDEBUG`) confirm `+R_1^{-1}` errors on canonical `fp_decode` inputs at Level 1 from `x >= 52` for reduced `< p_1` Montgomery inputs (`x = 52, 127` yield `+R_1^{-1}`; `x = 51` is clean on reduced `< p_1` inputs, though `gf5248_decode`'s partial reduction `< p_1 + 2^244` also allows a canonical `x = 51` trigger, while `x <= 50` is strictly clean for all `fp_decode` inputs) and from `x >= 152` at Level 5 (`x = 151` strictly clean; `x = 152` and `x = 0x7fffffff` yield `+R_5^{-1}`), with Reference and fold-from-0 patched controls exact.
+
+Callers (`fp2x.h:22–25`, `basis.c:246, 372`) pass `start = 128` (a power of 2, never setting `cc`) and 7-bit `hint_P in 1..127`: thus Level 5 canonical inputs are unreached by current callers (`127 < 152`), **but Level 1 `basis.c:372` reaches `hint_P in {51..127} \ {64}`** (`{52..127} \ {64}` even for reduced `< p_1` Montgomery values, plus `51` via `gf5248_decode`'s partial reduction). On unmodified Level 1 broadwell versus reference code, calling the internal helper `ec_curve_to_basis_2f_from_hint` directly with handpicked canonical decoded curve values and hints (`E.A = (L1_CANON_x52, 1)` with `hint_P = 52`, `E.A = (L1_CANON_x127, 2)` with `hint_P = 127`, and `E.A = (L1_CANON_x51, 9)` with `hint_P = 51`) produces an internal Opt-versus-Ref divergence, while controls (`hint_P = 50` and `hint_P = 64`) agree and a fold-from-0 patched broadwell build matches reference bit-for-bit across all cases; this witness does not establish a valid generated hint or an end-to-end keygen, signing or verification failure.
+
+Fix: Initialize the fold-back carry-in to `0` in `gf5248_mul_small`, `gf27500_mul_small` and `gf65376_mul_small`, matching the Level 2 and Level 6 headers.
+
+### Reproducing
+
+```sh
+sh sign-27/reproduce_broadwell_field_carries.sh
+```
+
+The script checks the broadwell build configuration and exact header lines, then compiles standalone C drivers directly with `gcc -O3 -std=c11 -funroll-loops -DNDEBUG` to verify the Level 1 and Level 5 `*_mul_small` `+R^{-1}` errors and the Level 1 internal `ec_curve_to_basis_2f_from_hint` divergence against both Reference and fold-from-0 patched broadwell controls (together with `sign-27-14`). It requires x86_64 with BMI2/ADX and runs in about 9 seconds.

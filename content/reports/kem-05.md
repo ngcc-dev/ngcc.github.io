@@ -94,3 +94,34 @@ NGCC_LONG=1 sh kem-05/reproduce_concurrent_drbg.sh
 ```
 
 The script builds BIKE-MLThre-128 with the Makefile flags and the ICCS DRBG serialised, and runs 2,000 concurrent `kem_enc` pairs against 1,000 serial and 1,000 locked pairs. Every detected ciphertext must yield the encapsulator's key from public data. It takes under a minute; `NGCC_LONG=1` adds 200 concurrent key-generation pairs (about 3.5 minutes in all).
+
+## kem-05-4: On x86-64 the optimized fixed-point threshold network compares biased logits with a signed mask and fails to return argmax
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: BIKE-MLThre-128, -256 and -512 optimized x86-64 (and i386) implementations (`Implementations/optimization/bike_kem_ml/`, built with `-DBIKE_MLTHRE_ENABLED=1 -DBIKE_MLTHRE_DELTA_ENABLED=1`) and `model/export_mlp_to_fixed_c.py`; the float reference implementation and AArch64/portable builds are unaffected
+Discovery: Moderate
+Exploitation: Every x86-64 decapsulation computes `mlthre_model_predict_delta` with inverted mixed-sign logit comparisons (`2,000/2,000` model probe vectors and `100%` of active ML iterations across 128/256/512 disagree with true argmax); zero honest-weight KEM decapsulation failures or shared-secret divergences occurred across 5,530 honest trials and all 30 KAT records, and no nominal-weight DFR degradation or attack is established
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-24
+Original source: [GitHub issue #384](https://github.com/ngcc-dev/ngcc-harness/issues/384)
+
+In the optimized BIKE-MLThre decoder, `mlthre_model_predict_delta` (`Implementations/optimization/bike_kem_ml/src/decode/mlthre_model.c:1191–1234`) is intended to implement the specification's residual threshold selector `ΔT_i = D_sec[argmax_k z_{i,k}]` (specification §1.4–§1.5, §2.4 Table 6, §3.2 Assumption A3 / Theorem 2). Its constant-time argmax loop initializes `best_logit = INT32_MIN` (`:1196–1197`) and updates the running maximum using `ct_gt_i32_mask(logit, best_logit)` (`:1227–1230`). That helper biases both signed 32-bit logits by `0x80000000U` to map signed order to unsigned order and then calls `~secure_l32_mask(uy, ux)` (`:1176–1181`), expecting an unsigned comparison on `uint32_t`.
+
+In `include/internal/utilities.h:158–187`, `secure_l32_mask` is unsigned on AArch64 (`:160–167`, `cmp; cset HI`) and in the portable fallback (`:181–186`, 64-bit unsigned subtraction), but its `__x86_64__` / `__i386__` inline assembly (`:168–180`) uses signed `cmp; setl` instead of unsigned `setb`. Applying a signed comparison to values already XORed with `0x80000000U` flips the sign bit a second time and cancels the bias, reducing `ct_gt_i32_mask(x, y)` to unsigned `(uint32_t)x > (uint32_t)y`. All mixed-sign comparisons are therefore inverted, and non-negative logits (`0x00000000..0x7fffffff`) can never beat the initial `best_logit = INT32_MIN` (`0x80000000`) or any negative logit (`0x80000000..0xffffffff`), so the loop selects the largest negative logit rather than the true maximum whenever mixed-sign logits occur. Both optimized decoder paths invoke `mlthre_model_predict_delta` (`src/decode/decode.c:466,473` for levels 128/256 and `:752,760` for level 512), and the model exporter `model/export_mlp_to_fixed_c.py:133–138` emits the same `ct_gt_i32_mask` helper. Other callers of `secure_l32` and `secure_l32_mask` in the codebase pass non-negative values `< 2^19` and are unaffected; the reference implementation (`Implementations/reference/mlthre_model.c:1353–1357`) uses floating-point `>` and is also unaffected.
+
+Observed behavior on x86-64:
+- Standalone `argmax_check` (verified with GCC 15.2 and Clang 21.1.8): 3 of 5 direct probes of `ct_gt_i32_mask` are inverted (`-1 > 1` returns `ffffffff`, `1 > -1` returns `00000000`, `INT32_MIN > 5` returns `ffffffff`), and `2,000/2,000` fixed-point model probe vectors disagree with true signed `argmax`, versus 5/5 right probes and `0/2,000` disagreements on the portable unsigned control (and AArch64 assembly uses unsigned `cset hi`).
+- End-to-end KATs and honest-weight decapsulations: all 30 KAT records (10 per level, matching the README SHA-256 digests) and 5,530 honest decapsulation trials (5,000 at 128-bit, 500 at 256-bit, 30 at 512-bit) produced 0 shared-secret failures in both shipped and argmax-fixed builds, even though 100% of active ML threshold calls returned the wrong correction (`delta = -1` vs `0` at 128/256 because the baked-in weights are the 512-bit model; wrong-sign `+1`/`+2` vs `-1`/`0` at 512-bit).
+- Elevated-weight probe (`SECURITY_BITS=128`, 500 trials per weight): at `t = 170`, the shipped build failed `265/500` (53.0%) versus `198/500` (39.6%) with argmax fixed; with the level-128 model regenerated via `export_mlp_to_fixed_c.py --model model/aws_l1_mlthre_mlp_1000.json`, failures at `t = 170` were `171/300` (57.0%) shipped versus `8/300` (2.7%) fixed. Because elevated weights are outside nominal `t = 134` and no nominal-weight DFR violation or attack is established, severity is Low.
+
+Fix: Replace signed `setl` with unsigned `setb` in `secure_l32_mask` (`include/internal/utilities.h:172`, and analogously in `secure_l32`), or implement `ct_gt_i32_mask` with a dedicated signed comparison / portable unsigned helper, and update `model/export_mlp_to_fixed_c.py:133–138`.
+
+### Reproducing
+
+```sh
+sh kem-05/reproduce_mlthre_argmax.sh
+```
+
+The script checks the cited lines in `mlthre_model.c`, `utilities.h`, `decode.c`, and `export_mlp_to_fixed_c.py`, runs `argmax_check` on the shipped x86-64 helper (3/5 probes inverted, `2,000/2,000` model vectors wrong) against the portable unsigned control (5/5 right, `0/2,000` wrong), and builds the optimized `SECURITY_BITS=128` KEM directly against `bike_kem_ml/` with `-DVERBOSE=1` for 10 deterministic round trips, confirming `0/10` shared-secret failures in both builds while `20/20` active ML threshold calls return `delta=-1` (shipped) versus `delta=0` (fixed).

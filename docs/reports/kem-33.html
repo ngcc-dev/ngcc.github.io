@@ -351,6 +351,29 @@ NGCC_LONG=1 sh kem-33/reproduce_tie_dfr.sh
 <pre><code class="language-sh">sh kem-33/reproduce_opt_short_inputs.sh
 </code></pre>
 <p>The script checks the six wrappers by source and builds optimized <code>qube-1/3/4/5</code> and reference QUBE-128 outside the tree with AddressSanitizer. It requires a clean full-length round trip, the two over-reads with return 0 and the unique byte recovery in 16 sessions per optimized set, and −2 from the reference. About 55 seconds on two jobs.</p>
+<h2 class="issue-heading" id="kem-33-13-gcc-compiles-the-optimized-reed-muller-find_peaks-mask-into-branches-on-bits-4-to-6-of-every-decoded-symbol">kem-33-13: GCC compiles the optimized Reed-Muller find_peaks mask into branches on bits 4 to 6 of every decoded symbol</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>QUBE-128, -256, -384 and -512 optimized x86 implementations (qube-1, qube-3, qube-4 and qube-5, plus unbuilt qube-6, qube-7 and qube-8) built with GCC at the submitted CMake flags; reference builds, Clang builds and GCC -O2 builds are unaffected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Secret-dependent conditional jumps and instruction-count variation on bits 4–6 of every decoded Reed-Muller symbol during decapsulation (13/11/8 fewer instructions per block for values 2/3/4 across all seven optimized parameter trees); no wall-clock timing channel or key recovery demonstrated</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-24</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/383">GitHub issue #383</a></p>
+<p>During decapsulation, <code>crypto_kem_dec</code> calls <code>qube_pke_decrypt</code> (<code>src/common/kem.c:223</code>), which calls <code>code_decode</code> (<code>src/x86/qube-*/qube.c:265</code>) and <code>reed_muller_decode</code> (<code>src/common/code.c:52</code>). All seven optimized x86 parameter trees (<code>qube-1</code>, <code>qube-3</code>, <code>qube-4</code>, <code>qube-5</code> built by <code>CMakeLists.txt</code>, plus unbuilt <code>qube-6</code>, <code>qube-7</code> and <code>qube-8</code>) share the same HQC-derived <code>find_peaks</code> loop (<code>src/x86/qube-*/reed_muller.c:225–229</code>): for <code>i</code> from 7 down to 0, it computes <code>message_mask = (-(int16_t)(_mm256_testz_si256(bitmap, bitmap) == 0)) &gt;&gt; 15</code> and updates <code>message ^= message_mask &amp; (message ^ (unsigned)i &lt;&lt; 4)</code>.</p>
+<p>At the submitted <code>CMakeLists.txt</code> flags (<code>-O3 -march=x86-64 -mavx2 -mtune=native -flto -fomit-frame-pointer -std=c99 -mavx -mavx2 -mbmi -mpclmul</code>), GCC 15.2 unrolls the loop and converts the masked update back into <code>vptest</code> / <code>sete</code> followed by three <code>test</code> + <code>je</code>/<code>jne</code> conditional jumps on bits 4–6 of every decoded symbol. Under Valgrind memcheck across all 256 byte values, <code>reed_muller_decode</code> triggers 16,320 / 31,680 / 46,080 / 68,160 errors from 3 contexts at <code>find_peaks</code> (<code>reed_muller.c:228</code>) across <code>qube-1/3/4/5</code> (and 31,680 / 46,080 / 68,160 for <code>qube-6/7/8</code>; 22,848 / 44,352 / 64,512 / 95,424 under <code>-flto</code> when GCC flips the branch polarity), and full <code>crypto_kem_dec</code> hits the same <code>find_peaks</code> sites in <code>qube-1/3/4/5</code>. Under Valgrind Callgrind, every decoded block whose bits 4–6 equal 2, 3 or 4 executes 13, 11 or 8 fewer instructions across all seven trees than blocks with values 0, 1, 5, 6 or 7. Reference <code>qube-128</code>, Clang 21.1.8 <code>-O3</code> and GCC <code>-O2</code> builds report 0 memcheck errors and constant instruction counts.</p>
+<p>No wall-clock timing channel or key recovery is demonstrated, hence Low.</p>
+<p>Fix: Insert a compiler value barrier (<code>__asm__("" : "+r"(message_mask));</code>) after <code>message_mask</code> at <code>src/x86/qube-*/reed_muller.c:227</code>; verified under GCC 15.2 <code>-O3</code>, this removes the jumps, drops Valgrind memcheck errors to 0, and gives constant Callgrind instruction counts across all eight symbol groups.</p>
+<h3 id="reproducing_12">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-33/reproduce_rm_find_peaks_branch.sh
+NGCC_LONG=1 sh kem-33/reproduce_rm_find_peaks_branch.sh
+</code></pre>
+<p>The script checks the cited lines in all seven optimized trees, verifies the GCC <code>-O3</code> disassembly, Valgrind memcheck errors at <code>find_peaks</code> (<code>reed_muller.c:228</code>) standalone (with and without <code>-flto</code>) and inside full <code>crypto_kem_dec</code>, and Callgrind <code>Ir</code> deltas (<code>-13/-11/-8</code>) on <code>qube-1</code> (<code>NGCC_LONG=1</code> adds <code>qube-3/4/5/6/7/8</code> and full <code>crypto_kem_dec</code> for <code>qube-3/4/5</code>), against reference <code>qube-128</code>, GCC <code>-O2</code>, value-barrier-patched and x86-64 Clang controls.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

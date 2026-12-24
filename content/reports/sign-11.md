@@ -264,3 +264,32 @@ NGCC_LONG=1 sh sign-11/reproduce_thash_alloc_graft.sh
 ```
 
 The driver, adopted from the issue, re-signs one message with the DRBG reset and one WOTS-chain allocation failing at each of 4 leaves of the 384f layer-10 subtree (about 25 seconds). `NGCC_LONG=1` uses 8 leaves, runs the grafting forgery and checks 512f (about 5 minutes).
+
+## sign-11-12: Specification Table 1.1 produces a 36-byte address in ADRS.setCounter and Table 1.2 reads 4 bytes in compressed ADRS.getLayerAddress
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: FlexTree specification §1.6 Tables 1.1 and 1.2 (physical p. 27), affecting FlexTree-160 and FlexTree-256 compressed-address algorithms (Algorithms 12 and 13) when implemented verbatim; the shipped C implementations are unaffected
+Discovery: Moderate
+Exploitation: Specification interoperability defect; verbatim implementation of Table 1.2's ADRS.getLayerAddress() returns an out-of-range layer index >= 2^24 at every layer >= 1 (and nonzero on >99.9998% of layer-0 calls) in Algorithms 12 and 13, breaking FlexTree-160/256 signing and verification; no forgery or security weakness follows
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Date: 2026-12-24
+Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PMB75PVJONUFHUDQZ3OZC3K7J5ORHFOI/)
+
+Section 1.6 of `sign-11-spec.pdf` contains two verified errata in its address member-function tables on physical/printed p. 27:
+
+- **Table 1.1 Row 9 (`ADRS.setCounter(i)`).** Defines `ADRS ← ADRS[0 : 28] ∥ toByte(i, 4) ∥ ADRS[28 : 32]`, which produces a 36-byte string instead of a 32-byte address and places the 4-byte counter at `[28 : 32]` instead of `[24 : 28]`. This contradicts Figure 1.11 (p. 26), Table 1.1's own `ADRS.counterIncrement()` and `ADRS.getCounter()` (both operating on `ADRS[24 : 28]`), and Table 1.2's compressed `ADRS.setCounter(i)` (`ADRS ← ADRS[0 : 14] ∥ toByte(i, 4) ∥ ADRS[18 : 22]`, preserving 22 bytes). No printed algorithm in the specification invokes `ADRS.setCounter` directly: Algorithm 9 (`Sign_OTS`, p. 30) uses `counterIncrement()` and `getCounter()`, and Algorithm 10 (`pkFromSig_OTS`, p. 31) extracts `ctr` without setting it in `rootHashAddr`.
+- **Table 1.2 Row 9 (`i ← ADRS.getLayerAddress()`).** On the 22-byte compressed address `ADRS^c` specified for `FlexTree-160` and `FlexTree-256` (§1.6 p. 26 and §1.12 p. 45), `layerAddr` occupies 1 byte at `ADRS[0 : 1]` (`setLayerAddress(i)` writes `toByte(i, 1) ∥ ADRS[1 : 22]`) and `treeAddr` occupies 8 bytes at `ADRS[1 : 9]` (`setTreeAddress(i)` writes `ADRS[0 : 1] ∥ toByte(i, 8) ∥ ADRS[9 : 22]`). Row 9 nevertheless defines `i ← toInt(ADRS[0 : 4], 4)` instead of `toInt(ADRS[0 : 1], 1)`. Unlike `setCounter`, `ADRS.getLayerAddress()` is invoked directly by Algorithm 12 (`Sign_XMSS`, p. 33 line 1) and Algorithm 13 (`pkFromSig_XMSS`, p. 34 line 8) to index the per-layer tree height `h_i`. Under big-endian `toInt` (Algorithm 1, p. 12), every layer `j >= 1` yields `j · 2^24 + toInt(ADRS[1 : 4], 3) >= 16,777,216` (always outside the valid layer range `0 <= i < d`, where `d ∈ {9, 10, 17}`), and layer `0` yields `idxTree >> 40`, which is nonzero on `1 − 2^{−(h − h_0 − 40)} > 99.9998%` of messages (`h − h_0 = 59, 63, 60, 64` for `FlexTree-160s`, `-160f`, `-256s`, and `-256f`). Because every hypertree signature traverses layers `0` through `d − 1`, a verbatim implementation of the specification fails on 100% of `FlexTree-160` and `FlexTree-256` signatures and verifications.
+
+The shipped C implementations (all 16 reference and optimized trees) are unaffected: every tree defines `SPX_OFFSET_COUNTER 24` (`sm3_offsets.h:18`, used in `merkle.c` and `wots.c`), passes per-layer heights explicitly via `merkle_tree_heights[SPX_D]` (`sign.c`), and uses full 32-byte addresses (`SPX_ADDR_BYTES = 32` in `params/params-flextree-*.h:26`) rather than implementing 22-byte compressed `ADRS^c` (already noted in `sign-11/pseudocode.md`).
+
+Fix: Change Table 1.1 `ADRS.setCounter(i)` to `ADRS ← ADRS[0 : 24] ∥ toByte(i, 4) ∥ ADRS[28 : 32]` and Table 1.2 `ADRS.getLayerAddress()` to `i ← toInt(ADRS[0 : 1], 1)`.
+
+### Reproducing
+
+```sh
+python3 -B sign-11/reproduce_adrs_table_errata.py
+```
+
+The script checks `sign-11/sign-11-spec.pdf` pp. 26–27, 33–34 and 45 via `pdftotext` for both Table 1.1 and Table 1.2 errata and the `ADRS.getLayerAddress()` call sites in Algorithms 12 and 13, simulates both operations to verify the 36-byte output, the `>= 2^24` layer-1+ indices and the `1 − 2^{−(h − h_0 − 40)}` layer-0 failure rates, and verifies `SPX_OFFSET_COUNTER 24`, `SPX_ADDR_BYTES 32`, and `merkle_tree_heights[SPX_D]` across all 16 shipped C trees. It takes under 1 second.

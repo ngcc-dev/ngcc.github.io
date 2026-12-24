@@ -32,14 +32,15 @@
 <tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
 <tr><th>Scope</th><td>side-channel</td></tr>
 <tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
-<tr><th>Affected</th><td>TriQ-KEM reference implementations, 128/256/384/512</td></tr>
+<tr><th>Affected</th><td>TriQ-KEM reference and optimized (AVX2) implementations, 128/256/384/512</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
 <tr><th>Exploitation</th><td>Secret-seed-dependent execution trace; key recovery not demonstrated</td></tr>
-<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; optimized-tree verification by Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
 <tr><th>Date</th><td>2026-09-23</td></tr>
 </table></div>
-
+<p>Follow-up source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/382">GitHub issue #382</a></p>
 <p><code>crypto_kem_dec</code> decrypts with a persistent PKE seed. The decryption path calls <code>triq_dk_pke_from_string</code> on every decapsulation, which regenerates the private support using <code>vect_sample_fixed_weight1</code>. Its sampler rejects out-of-range or duplicate positions and fetches more XOF bytes when extra draws exhaust a block (<code>src/ref/vector.c:61-91</code>). Thus the same public ciphertext can take seed-dependent work. The FO validity selection remains masked, but does not hide this earlier trace. No key-recovery attack is claimed; see <code>constant_time.md</code>.</p>
+<p>Extended on 2026-12-24: All four <code>Optimized_Implementation/TriQ-KEM-{128,256,384,512}</code> trees (<code>SEED_BYTES = 16/32/48/64</code>) share the same secret-dependent re-expansion path during decapsulation: <code>src/common/kem.c:192</code> (with the masked FO selection running later at <code>:205–211</code>) → <code>src/opt/triq_pke.c:218</code> → <code>src/opt/parsing.c:19–22</code> → <code>src/opt/vector.c:188–192</code> → <code>vect_generate_random_support1</code> (<code>src/opt/vector.c:70–101</code>, branching on secret-derived draws at <code>:78</code>, <code>:80–83</code>, <code>:87</code>, <code>:89</code>, <code>:91</code>, and <code>:93–99</code>). Under Valgrind memcheck at the §VI-B flags (<code>-std=c99 -O3 -mavx -mavx2 -mbmi -mpclmul</code>), marking only the PKE seed <code>dk_pke</code> in <code>dk</code> undefined during <code>kem_dec</code> produced 1,192 / 2,587 / 4,148 / 5,807 errors across TriQ-KEM-128/256/384/512 with GCC 15.2 and 1,232 / 2,732 / 4,388 / 6,169 errors with Clang 21.1.8, hitting <code>vect_generate_random_support1</code> (<code>vector.c:78/89/94/95</code>), while unmarked runs and runs marking only <code>sigma</code> reported 0 errors (<code>ss_equal=1</code> in every case).</p>
 <p>Constant-time fix (moderate, hence Medium): store the expanded support in the private key instead of re-deriving it on every decapsulation, which changes the key format and storage, or sample it with a fixed number of draws and constant-time duplicate handling. Both are well-known techniques with moderate cost.</p>
 <h3 id="reproducing">Reproducing</h3>
 <p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
@@ -53,6 +54,11 @@ cc -std=c99 -O3 -ffunction-sections -fdata-sections -Wl,--gc-sections \
 &quot;$ct_dir/repro&quot;
 </code></pre>
 <p>The witness observes one XOF fetch for seed byte 0 and multiple fetches for seed byte 11 on this build. The full source path is <code>src/common/kem.c:192</code> → <code>src/ref/triq_pke.c:176</code> → <code>src/ref/parsing.c:19-22</code> → <code>src/ref/vector.c:61-91</code>.</p>
+<p>For the optimized trees:</p>
+<pre><code class="language-sh">sh kem-37/reproduce_opt_support_sampler.sh
+NGCC_LONG=1 sh kem-37/reproduce_opt_support_sampler.sh
+</code></pre>
+<p>The script checks the source lines and <code>SEED_BYTES</code> in all four optimized trees, compiles TriQ-KEM-128 (<code>NGCC_LONG=1</code> adds -256, -384 and -512) at the submitted <code>-O3</code> AVX2 flags with GCC (and x86-64 Clang if present), and runs Valgrind memcheck on unmarked, <code>dk_pke</code>-marked and <code>sigma</code>-marked decapsulations, requiring <code>ss_equal=1</code>, 0 errors on both controls, and <code>vector.c:78/89/94/95</code> hits when <code>dk_pke</code> is marked.</p>
 <h2 class="issue-heading" id="kem-37-2-fo-re-encryption-leaks-the-decrypted-message-through-sampler-timing">kem-37-2: FO re-encryption leaks the decrypted message through sampler timing</h2>
 
 <div class="table-wrap"><table class="meta issue-meta">
@@ -252,6 +258,29 @@ NGCC_LONG=1 sh kem-37/reproduce_tie_dfr.sh
 <pre><code class="language-sh">sh kem-37/reproduce_alloc_failure.sh
 </code></pre>
 <p>For each of the eight trees, built outside the tree with the Makefile flags, the script fails the first or second allocation inside <code>crypto_kem_keypair</code>, <code>hash_i</code>, <code>crypto_kem_enc</code>, <code>hash_g</code> or <code>hash_j</code>, selected by caller, and compares the results with keys computed from public data; unfaulted runs are the controls. About 25 seconds.</p>
+<h2 class="issue-heading" id="kem-37-9-gcc-compiles-the-optimized-reed-muller-find_peaks-mask-into-branches-on-bits-4-to-6-of-every-decoded-symbol">kem-37-9: GCC compiles the optimized Reed-Muller find_peaks mask into branches on bits 4 to 6 of every decoded symbol</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>side-channel</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>TriQ-KEM-128, -256, -384 and -512 optimized implementations built with GCC at the submitted -O3 AVX2 flags; reference builds, Clang builds and GCC -O2 builds are unaffected</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>Secret-dependent conditional jumps and instruction-count variation on bits 4–6 of every decoded Reed-Muller symbol during decapsulation (13/11/8 fewer instructions per block for values 2/3/4 at TriQ-KEM-128, and 10/7/5 at 256/384/512); no wall-clock timing channel or key recovery demonstrated</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-24</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/383">GitHub issue #383</a></p>
+<p>During decapsulation, <code>crypto_kem_dec</code> calls <code>triq_pke_decrypt</code> (<code>src/common/kem.c:192</code>), which calls <code>code_decode</code> (<code>src/opt/triq_pke.c:241</code>) and <code>reed_muller_decode</code> (<code>src/common/code.c:52</code>). In all four optimized trees, <code>find_peaks</code> attempts a branchless update of bits 4–6 of each decoded symbol (<code>src/opt/reed_muller.c:186–190</code>): for <code>i</code> from 7 down to 0, it computes <code>message_mask = (-(int16_t)(_mm256_testz_si256(bitmap, bitmap) == 0)) &gt;&gt; 15</code> and updates <code>message ^= message_mask &amp; (message ^ (unsigned)i &lt;&lt; 4)</code>.</p>
+<p>At the submitted Makefile flags (<code>-std=c99 -O3 -mavx -mavx2 -mbmi -mpclmul</code>), GCC 15.2 unrolls the loop, turns the mask expression back into control flow, and emits <code>vptest</code> / <code>sete</code> followed by <code>test</code> + <code>je</code> (TriQ-KEM-128) or <code>test</code> + <code>jne</code> (TriQ-KEM-256/384/512) conditional jumps on the peak group index for rows 2, 3 and 4. Under Valgrind memcheck over all 256 codeword byte values, <code>reed_muller_decode</code> triggers 20,160 / 43,008 / 72,576 / 91,392 errors from 3 contexts at <code>find_peaks</code> (<code>src/opt/reed_muller.c:189</code>) across TriQ-KEM-128/256/384/512, and full <code>kem_dec</code> hits the same <code>find_peaks</code> sites. Under Valgrind Callgrind, every decoded block whose bits 4–6 equal 2, 3 or 4 executes 13, 11 or 8 fewer instructions at TriQ-KEM-128 (10, 7 or 5 fewer at TriQ-KEM-256/384/512) than blocks with values 0, 1, 5, 6 or 7. Reference builds, Clang 21.1.8 <code>-O3</code> builds and GCC <code>-O2</code> builds produce 0 memcheck errors and constant instruction counts.</p>
+<p>This is a local secret-dependent microarchitectural branch and instruction-count leak inside the PKE decoder on every decapsulation, without a demonstrated wall-clock timing distinguisher or key recovery, hence Low.</p>
+<p>Fix: Insert a compiler value barrier (<code>__asm__("" : "+r"(message_mask));</code>) immediately after computing <code>message_mask</code> at <code>src/opt/reed_muller.c:188</code>, or compute the mask without a boolean comparison that GCC folds back into branches; verifying the one-line value barrier with GCC 15.2 <code>-O3</code> removes all three jumps, drops Valgrind memcheck errors to 0, and gives constant Callgrind instruction counts across all eight symbol groups.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-37/reproduce_rm_find_peaks_branch.sh
+NGCC_LONG=1 sh kem-37/reproduce_rm_find_peaks_branch.sh
+</code></pre>
+<p>The script checks the cited lines in all four optimized trees, verifies the GCC <code>-O3</code> disassembly (<code>vptest</code>/<code>sete</code>/<code>test</code>/<code>je</code> or <code>jne</code>), Valgrind memcheck errors at <code>find_peaks</code> (<code>reed_muller.c:189</code>) both standalone and inside full <code>kem_dec</code>, and Callgrind <code>Ir</code> deltas per block on TriQ-KEM-128 (<code>NGCC_LONG=1</code> adds -256, -384 and -512), against reference, GCC <code>-O2</code>, value-barrier-patched and x86-64 Clang controls.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

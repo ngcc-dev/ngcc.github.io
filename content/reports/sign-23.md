@@ -14,7 +14,7 @@ Exploitation: Equivalent-key recovery and accepted fresh-message forgeries from 
 Credit: Martin Feussner, with OpenAI Codex (Daybreak Blue) assistance
 Date: 2026-09-25
 Original source: [Feussner's pqc-forum post and attached analysis](https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/5ao-Ebsa_Ow/m/zwYJk_Q-BAAJ)
-Follow-up source: [Shuttle team's 2026-10-12 PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6QGKAFIAP7LBTXJKXAQA4S6DTJPXJPUG/)
+Follow-up source: [Shuttle team's 2026-10-12 PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/6QGKAFIAP7LBTXJKXAQA4S6DTJPXJPUG/); [Shuttle team's 2026-12-23 revision summary](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MOKMS6LOZQQ56XNWD5ZN7TBWJHBBITBN/)
 
 Additional reference: [Xiong and Wang, ePrint 2026/2232, 2026-09-29 revision, §7](https://eprint.iacr.org/archive/2026/2232/1790653241.pdf)
 
@@ -22,7 +22,7 @@ Figure 1, Eq. (8), and §4.1.1 define `p_v(y)` as the probability of returning `
 
 ### Proposed fixes
 
-The team confirms that the submitted Algorithm 22 and reference code reversed the intended transition. It reports changing the final update to `y−flag·v` in revised materials. This change is recorded without evaluating the revised candidate.
+The team confirms that the submitted Algorithm 22 and reference code reversed the intended transition and reports changing the final update to `y−flag·v` in revised materials. In its 2026-12-23 revision summary, it additionally reports an updated branch (`NGCC_SUF`, commit `07a0b96`) with an internal covariance test of the corrected iterative rejection sampler. These revisions are recorded without evaluating them.
 
 ### Reproducing
 
@@ -43,10 +43,15 @@ Discovery: Trivial
 Exploitation: Signer and verifier depend on the particular external RBG stream; the frozen ICCS build is internally consistent
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-10-03
+Follow-up source: [Shuttle team's 2026-12-23 revision summary](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MOKMS6LOZQQ56XNWD5ZN7TBWJHBBITBN/)
 
 In the ICCS path, `xof256_init` resets an external `DRNG_ctx` from protocol input and `xof256_squeeze` reads its output (`symmetric.c:73–86`). Shuttle uses this wrapper for public expansion, commitments, challenges and signing/verification transcripts (`sign.c:319,423,702,714`; `polyvec.c:109–135`). The exact ICCS DRBG stream is consequently part of signature interoperability.
 
 The specification makes this choice itself: under the default NGCC mode its unified XOF "collapses onto a single SM3 Hash-DRBG" supplied by the API, and the squeeze schedule is pinned to that DRBG's generate calls (physical p. 109). The reliance on the external RBG's determinism is therefore in the design, not only in the code. The alternate SHAKE path supplies a defined XOF and is outside this finding. The ICCS mode should likewise use a scheme-defined XOF rather than reset an external RBG.
+
+### Proposed fixes
+
+In its 2026-12-23 revision summary, the Shuttle team reports replacing the external DRBG wrapper with a scheme-defined XOF having no error path in branch `NGCC_SUF` (commit `07a0b96`), while stating in its same-day `sign-23-3` PKC Forum reply that default NGCC mode continues to use the interim SM3 Hash-DRBG until NGCC selects a standard hash/XOF. These statements are recorded without evaluating commit `07a0b96`.
 
 ### Reproducing
 
@@ -64,7 +69,7 @@ Discovery: Moderate
 Exploitation: Exact `s1` recovery, public key completion and an accepted fresh-message forgery from publicly detected seed collisions and from a multi-target seed enumeration, both in a reduced-width (20- and 24-bit) seed build of the submitted SHUTTLE-128 code; for SHUTTLE-256 and -512 the multi-target search costs about 2^192 and 2^448 seed trials after 2^64 signatures, shown on those trees at 16 bits. No full-width search was run
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; SHUTTLE-256 and -512 multi-target extension by Xifeng Jin (CertiK), with AI assistance
 Date: 2026-10-17
-Follow-up source: [Jin's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/X2BARL4ZPJCZUHYWUIELNTNA52YPLBRR/)
+Follow-up source: [Jin's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/X2BARL4ZPJCZUHYWUIELNTNA52YPLBRR/); [Shuttle team's 2026-12-23 PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/AHKFBRPSRXTXZMHZIY3DWAGUNSRQQFGY/)
 
 Algorithm 2 line 10 (physical p. 17) derives the masking seed as `seed_y ← ExpandSigningSeeds(K || rnd || µ || IntegerToBytes(κ, 4), λ/8)`, which is 128 bits for SHUTTLE-128. All three SHUTTLE-128 trees squeeze `SEEDBYTES = LAMBDA/8 = 16` bytes (`params.h:125`, `polyvec.c:116–137`). `seed_y` alone determines the mask `y = SampleY(seed_y)` (`sign.c:461–468`) and the whole rejection-sampling coin stream `0x09 || seed_y` (`sign.c:516–526`). The rejection sampler adds `±s̃ · X^j` for each `j` in the challenge support (`irs.c:301–399`), so every transmitted response component is exactly `z_i = y′_i + s_i · e`, where `y′ = CompressY(y)`, `e` is a ±1 polynomial on the challenge support and `s_0 = 1`. The specification sizes the transcript hashes at 2λ bits for up to `2^{λ/2}` signing queries (p. 13) and allows `q_s < 2^80` signing queries (p. 70), but leaves the masking seed at λ bits.
 
@@ -78,7 +83,9 @@ Extended on 2026-11-15, following Xifeng Jin's forum post: the multi-target rout
 
 ### Proposed fixes
 
-Jin's post reports that the team's revised branch at commit `5169f62` still squeezes λ/8 bytes for `seed_y` and that the same route applies there. We checked only that `ref/params.h` and `ref/polyvec.c` at that commit keep `SEEDBYTES = LAMBDA/8`. The revised code is not evaluated here.
+Jin's post reports that the team's revised branch at commit `5169f62` still squeezes λ/8 bytes for `seed_y` and that the same route applies there. We checked only that `ref/params.h` and `ref/polyvec.c` at that commit keep `SEEDBYTES = LAMBDA/8`.
+
+In its 2026-12-23 PKC Forum response, the Shuttle team confirms both the collision and multi-target routes and reports a proposed fix in branch `NGCC_SUF` (commit `07a0b96`) widening both `seed_y` and the Round-1 λ-bit KeyGen seed ξ (Algorithm 1, physical p. 15; `params.h:125`) to 2λ bits. The team also notes that default NGCC mode's interim 440-bit SM3 Hash-DRBG state still caps SHUTTLE-512 enumeration at about `2^440/Q_S` (while SHAKE256 mode does not). Neither revised commit is evaluated here.
 
 ### Reproducing
 
@@ -100,11 +107,15 @@ Exploitation: A caller-supplied public or secret key shorter than its declared l
 Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; secret-key extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-19
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/RJJWZ7MBZCXXDMQMUOIUWNPNPA7ENHB7/)
-Follow-up source: [GitHub issue #238](https://github.com/ngcc-dev/ngcc-harness/issues/238)
+Follow-up source: [GitHub issue #238](https://github.com/ngcc-dev/ngcc-harness/issues/238); [Shuttle team's 2026-12-23 PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/WL7VH7KJVMOIJU4ZRQURKIHIXP6M64UJ/)
 
 `sig_verify` discards `pk_len_bytes`, and `unpack_pk` (`packing.c:154`) reads the fixed-size public key. Each of the nine trees, built with its own Makefile flags and AddressSanitizer, reads past a valid public key held in a heap buffer one byte short and declared at that length; the full-length buffer verifies cleanly. Callers that pass complete keys are unaffected.
 
 Extended on 2026-12-12: `sig_sign` casts `sk_len_bytes` to `void` as well (`SIG_AlgorithmInstance.c:130–131`, all nine trees). `crypto_sign_signature_rnd` unpacks the fixed `CRYPTO_SECRETKEYBYTES` layout (`sign.c:389`), ending with the e′ polynomials (`packing.c:281`). In all nine trees, a secret key one byte short, in a heap buffer of exactly the declared length, is read past its end at `packing.c:281` from `sig_sign`; full-length keys sign and verify cleanly. The secret key is the key owner's own input.
+
+### Proposed fixes
+
+In its 2026-12-23 PKC Forum response, the Shuttle team confirms the missing length checks and reports adding upfront key-length and `NULL` checks across all nine implementations together with revised §2.4.3 and Algorithms 11, 13, and 33 in branch `NGCC_SUF` (commit `07a0b96`). This revision is recorded without evaluation.
 
 ### Reproducing
 
@@ -125,12 +136,17 @@ Exploitation: A local branch-trace observer learns 2 bits of each transition uni
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-06
 Original source: [GitHub issue #121](https://github.com/ngcc-dev/ngcc-harness/issues/121)
+Follow-up source: [Shuttle team's 2026-12-23 revision summary](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MOKMS6LOZQQ56XNWD5ZN7TBWJHBBITBN/)
 
 Signing seeds the iterative rejection sampler from `seedY` (`sign.c:521–526`) and decodes one 18-byte block per nonzero challenge coefficient (`irs.c:443–450`). `sampler_u_decode` takes the segment index `j` from the top 2 bits of the 57-bit mantissa (`sampler_u.c:123–129`) and evaluates ApproxLog on it (`:157`). The row fetch reads all four table rows through a `volatile` pointer and ORs each under `shuttle_log_eqmask(j, sel)` (`approx_log.h:186–204`, `approx_log_poly.h:42–47`), whose comment says the flag is "never [consumed] by a conditional jump". The specification lists per-signature randomness as secret, states that the scan reveals no address (physical p. 35) and that no control flow depends on secrets (p. 95), and audits Clang builds (Table 14, p. 98).
 
 Clang 21.1.8 compiles the masked scan into one compare and conditional jump per segment: `cmpq $0x1`, `$0x2`, `$0x3` against `j`, each followed by `jne`, in the reference builds at `-O2`, and the same sequence inlined into `sign_internal` in the optimized builds at `-O3 … -flto`. With the secret key marked undefined during signing, Valgrind's memcheck reports these jumps in all six x86 builds and none in the GCC builds; all signatures verify. In an isolated benchmark of `sampler_u_decode`, Clang code took 1–2 cycles longer for `j = 3` than for `j = 0`; this was not measured through `sig_sign`.
 
 Fix: read the mask through a `volatile` local at `approx_log.h:196`, as the issue proposes, and likewise in the `_x2` twin.
+
+### Proposed fixes
+
+In its 2026-12-23 revision summary, the Shuttle team reports replacing secret selects with branch-free selects guarded by compiler value barriers, adding a Valgrind taint gate across the Reference and AVX2 trees under `gcc` and `clang`, and adding a static disassembly branch check in branch `NGCC_SUF` (commit `07a0b96`). This revision is recorded without evaluation.
 
 ### Reproducing
 
@@ -150,6 +166,7 @@ Discovery: Moderate
 Exploitation: If one fixed-size DRBG allocation fails, SHUTTLE-256 key generation returns a key pair anyone can reproduce, a signature reveals s1 to anyone, or a verifier accepts a keyless signature; no way to force the failure is shown
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-12-06
+Follow-up source: [Shuttle team's 2026-12-23 revision summary](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MOKMS6LOZQQ56XNWD5ZN7TBWJHBBITBN/)
 
 In the ICCS build `xof256_init` casts the status of `init_random_number` to `void` (`symmetric.c:77`). `SM3_DRNG_Instantiate` zeroes the context and returns if its `seed_material` allocation fails (`drng.c:243–249`), so the next squeeze outputs one public constant, whatever the input. Three calls matter:
 - **Key generation.** `expand_seeds` (`polyvec.c:99–111`, `sign.c:246`): at SHUTTLE-256 the constant candidate passes the norm window (`:300`), so the key pair is fixed, although Algorithm 1 derives it from the seed ξ (physical p. 15). The other levels retry.
@@ -161,6 +178,10 @@ Failing only that allocation (55, 165 or 1089 bytes at SHUTTLE-256) made four ke
 Every full-key result needs a failure of a fixed-size buffer in the contest `drng.c`, so the entry is Medium although the key is long-term.
 
 Fix: Propagate the DRBG statuses and fail key generation, signing and verification on error.
+
+### Proposed fixes
+
+In its 2026-12-23 revision summary, the Shuttle team reports replacing the external DRBG-based XOF wrapper with an error-free, scheme-defined XOF in branch `NGCC_SUF` (commit `07a0b96`). This revision is recorded without evaluation.
 
 ### Reproducing
 
@@ -180,6 +201,7 @@ Discovery: Moderate
 Exploitation: A local branch- or cache-trace observer learns how many candidates were rejected before each mask coefficient, about 1.5·10^-6 bits on its sign; no key recovery or forgery demonstrated
 Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-12-06
+Follow-up source: [Shuttle team's 2026-12-23 revision summary](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MOKMS6LOZQQ56XNWD5ZN7TBWJHBBITBN/)
 
 SampleY draws each mask coefficient by rejection from candidates `256x + y` (`polyvec.c:495–624`). `gauss_finalize` computes `keep = accept ∧ ¬(cand = 0 ∧ sgn)` without branches (`sampler.c:272–283`), but its caller branches on `keep` and stores to `dst[coefcnt++]` (`polyvec.c:574–577`, `:610–616`); the optimized trees do the same (`polyvec.c:1006–1007`, `:1078–1079`; AVX-512 `:994`, `:1066`). The specification treats sampler acceptance values derived from `seed_y` as secret and claims that no control flow or address depends on secrets, allowing only the rejection count, which it argues is independent of the emitted value (physical p. 95).
 
@@ -188,6 +210,10 @@ That independence fails here. `sgn` is the sign bit of the output being drawn an
 With only the master seed K marked undefined during signing, Valgrind's memcheck reports the branch in reference and optimized SHUTTLE-256 under GCC 15 and Clang 21 with the Makefile flags; all signatures verify. A replica of the chunk sampler built from the tree's own functions reproduced `sample_y` exactly. Over 8,000 draws a rejection preceded 11.046% of negative outputs and 10.976% of the others (z = 5.5); even and odd indices did not differ (z = 0.5). No timing was measured, and no way to turn these biases into a key is known.
 
 Fix: Draw the zero-fold bit per candidate rather than per output, so the count is independent of the mask; a branch-free compaction would also hide the pattern.
+
+### Proposed fixes
+
+In its 2026-12-23 revision summary, the Shuttle team notes its 2026-10-12 zero-fold change and reports branch-free output signs in vectorized SampleY together with a Valgrind taint gate in branch `NGCC_SUF` (commit `07a0b96`). These revisions are recorded without evaluation.
 
 ### Reproducing
 
@@ -208,12 +234,17 @@ Exploitation: Messages longer than 8192 bytes cannot be signed, and the verifier
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-12
 Original source: [GitHub issue #237](https://github.com/ngcc-dev/ngcc-harness/issues/237)
+Follow-up source: [Shuttle team's 2026-12-23 revision summary](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MOKMS6LOZQQ56XNWD5ZN7TBWJHBBITBN/)
 
 The specification computes µ ← Hmsg(tr ∥ M) for an arbitrary-length message M ∈ {0,1}* and notes that µ may be precomputed for large or streamed messages (§2.3.3, physical pp. 12–13). The call requires every signature key pair to handle messages of up to 2^63 bits. All nine trees share one `sign.c`, which stages `0x06 ∥ tr ∥ M` in a stack buffer of `1 + CHALLENGESEEDBYTES + MU_STAGE_CAP` bytes for a one-shot XOF absorb, with `MU_STAGE_CAP` = 8192 (`sign.c:360`). `sign_internal` and `crypto_sign_verify` return −4 for any longer message (`:418–419`, `:707–710`); the comment above the constant places streaming absorb out of scope (`:356–359`).
 
 At all three levels the reference signer, built with its Makefile flags, signed and verified 0- and 8192-byte messages and returned −4 for 8193 and 65,536 bytes. The same sources with only the cap raised to 2^17 compute Hmsg as specified. They signed both lengths and verified the signatures, which the submitted verifier rejected with −4. The limit fails closed on both sides: nothing is truncated or aliased, and no forgery follows.
 
 Fix: Absorb `0x06 ∥ tr` and then M incrementally through the XOF interface in both functions, and remove the staging buffer and its cap.
+
+### Proposed fixes
+
+In its 2026-12-23 revision summary, the Shuttle team confirms the 8192-byte message cap and reports arbitrary-length `Sign` and `Verify` in branch `NGCC_SUF` (commit `07a0b96`). This revision is recorded without evaluation.
 
 ### Reproducing
 
@@ -222,3 +253,39 @@ sh sign-23/reproduce_message_cap.sh
 ```
 
 The witness checks that the nine `sign.c` copies are identical and builds the three reference sets and a raised-cap copy outside the tree. It requires the refusals, the raised-cap round trips and the submitted verifier's −4, and takes about 6 seconds.
+
+## sign-23-9: Section 4's concrete security bounds omit Q_S and B factors, evaluate reprogramming at α = 2λ − 2, and leave the Rényi log-approximation term unfinished
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: SHUTTLE-128, -256 and -512 Round-1 specification Section 4 (§4.1.4, §4.2.2, §4.2.3; Theorems 3, 4 and 5)
+Discovery: Moderate
+Exploitation: Proof gap only; at Q_S = 2^80 the stated Q_S·β^B and ROM reprogramming terms miss 2^-λ at all three levels (and even at Q_S = 2^64), while the SHUTTLE-128 QROM reprogramming term reaches 0.29 (0.43 combined across Theorems 4 and 5); no concrete forgery or parameter change follows
+Credit: Shuttle team (Long_Chen, PKC Forum disclosure); independent Round-1 verification and concrete bound evaluation by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-24
+Original source: [Shuttle team's 2026-12-23 revision summary](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MOKMS6LOZQQ56XNWD5ZN7TBWJHBBITBN/)
+
+Section 4 of the submitted Round-1 specification (`sign-23-spec.pdf`, where physical and printed page numbers coincide) leaves three concrete accounting shortfalls in its UF-CMA / sUF-CMA reduction bounds at the NGCC `Q_S = 2^80` signing-query evaluation budget:
+
+1. **Omitted `Q_S` in restart-cap selection `B` (§4.2.2, p. 76; Theorems 4–5, pp. 81–83).** §4.2.2 (p. 76) chooses `B = 5 / 9 / 18` for SHUTTLE-128, -256, and -512 solely from `β^B < 2^{-λ}` with `β = 2^{-30}` (`β^B = 2^{-150} / 2^{-270} / 2^{-540}`), omitting the `Q_S` factor that multiplies `β^B` in Theorem 4 (p. 81; proof Eq. (9), p. 82) and Theorem 5 (p. 83). At `Q_S = 2^{80}`, `Q_S·β^B = 2^{-70} / 2^{-190} / 2^{-460}`, missing `2^{-λ}` by `58 / 66 / 52` bits; even at the operational per-key minimum `Q_S = 2^{64}`, `Q_S·β^B = 2^{-86} / 2^{-206} / 2^{-476}` (missing `2^{-λ}` by `42 / 50 / 36` bits). Keeping `Q_S·β^B < 2^{-λ}` at `Q_S = 2^{80}` requires `B ≥ 7 / 12 / 20` (`B ≥ 7 / 11 / 20` at `Q_S = 2^{64}`).
+2. **Reprogramming terms evaluated at the stated min-entropy `α = 2λ − 2` (§4.2.3, pp. 87–88; Theorems 3–5, pp. 77, 81, 83).** §4.2.3 (pp. 87–88) bounds `α = H_∞(w_h, w_0)` solely via the `n`-bit low-bit marginal `H_∞(w_0) > n − 2 = 2λ − 2` (`254 / 510 / 1022` bits) and explicitly states this is "the value `α` used in Theorems 3–5" (p. 88). Evaluated with that stated `α` and `B = 5 / 9 / 18`:
+   - In the classical ROM (`2^{-α}·B·Q_S·(B·Q_S + Q_H + 1)` per theorem at `Q_H = 2^λ`), each theorem's reprogramming term is `2^{-43.68} / 2^{-170.83} / 2^{-425.83}` at `Q_S = 2^{80}` (missing `2^{-λ}` by `84.32 / 85.17 / 86.17` bits) and `2^{-59.68} / 2^{-186.83} / 2^{-441.83}` even at `Q_S = 2^{64}` (missing by `68.32 / 69.17 / 70.17` bits).
+   - In the QROM (`2^{-α/2}·3 B Q_S·√(B Q_S + Q_H + 1)` in Theorems 3–4, plus Theorem 5's half-weighted term giving `1.5×` combined, evaluated at `Q_S = 2^{80}` and the NGCC quantum targets `Q_H = 2^{λ_q}` with `λ_q = 80 / 128 / 256`), SHUTTLE-128 reaches `2^{-1.80}` (`0.2870`, about `0.29`) in Theorem 4 alone and `2^{-1.22}` (`0.4306`, about `0.43`) combined across Theorems 4 and 5 (crossing `1` at `Q_H = 2^{84.77}` for `Q_S = 2^{80}`, or at `Q_S = Q_H = 2^{80.81}`, and rising to `0.4640` single / `0.6961` combined if `B` is raised to `7`; even at `Q_S = 2^{64}` the single term is `2^{-19.09}`). SHUTTLE-256 reaches `2^{-106.25}` (`2^{-105.66}` combined, missing `2^{-128}`), while SHUTTLE-512 stays below target at `2^{-297.25}`.
+3. **Rényi prefactor `∏_{k=1}^6 M_k^{B Q_S e_k}` and incomplete §4.1.4 (§4.1.4, pp. 70–74; Theorems 3–4, pp. 77, 81; §4.2.3, pp. 88–90).** §4.1.4 (p. 70) budgets `R_{2λ}(D_out ∥ D_tar) ≤ 1 + 2^{-82}` for `q_s < 2^{80}` without the `B` factor appearing in Theorems 3–4's `B Q_S e_k` exponent (pp. 77, 79, 81), hardcodes Rényi order `α = 2λ = 512` ("For `λ ≤ 256`", pp. 70, 72–74) even for SHUTTLE-512 (`2λ = 1024`, doubling the p. 72 table's `R_{2λ} − 1` from `2^{-83.74}` to `2^{-82.74}`, and `2^{-82.56}` under Table 10's exact `r / B_k = 825 / 292.76` through Lemmas 3 and 5), and leaves the logarithm-approximation step `M_5` explicitly unfinished (`"(to be completed)"`, p. 74; allocated without evaluation on p. 90). With `B = 5 / 9 / 18` at `Q_S = 2^{80}`, `M_1..M_3` at the §4.2.3 orders `(2λ+1, 2λ−1, 2λ)` already inflate `∏_{k=1}^3 M_k^{B Q_S e_k}` by `2^{0.44} / 2^{2.61} / 2^{8.18}` using the p. 71 tabulated `δ_τ^{int}` (`2^{0.44} / 2^{2.62} / 2^{8.19}` without `e_k`, and `2^{0.44} / 2^{2.66} / 2^{8.69}` from Table 10's exact `r / B_k`; rising to `2^{0.61} / 2^{3.48} / 2^{9.09}` or `2^{0.62} / 2^{3.54} / 2^{9.66}` exact at `B = 7 / 12 / 20`, and `2^{4.03} / 2^{7.28} / 2^{14.58}` under §4.2.3's headline caps `1+2^{-82}`, `1+2^{-84}`, `1+2^{-82}`), before `M_4`, unfinished `M_5`, and the `e_6` exponent loss (`(1 − e_6)λ = 2.97 / 2.99 / 2.99` bits).
+
+Because `B` is purely a proof parameter (the submitted signer is unbounded) and the full commitment `(w_h, w_0)` has substantially higher min-entropy than `w_0` alone, these are concrete proof-accounting gaps in Section 4 within the `2^{80}` evaluation budget rather than a forgery or parameter break. Under `security/REPORT_CLASSIFICATION.md`, the finding is classified as `High / Proof gap`.
+
+Fix: Re-derive the §4 concrete bounds at `Q_S = 2^{80}` with `B ≥ 7 / 12 / 20`, a tighter min-entropy bound on `(w_h, w_0)`, the true Rényi order `2λ = 1024` for SHUTTLE-512, per-query Rényi accounting, and a completed concrete `M_5` bound.
+
+### Proposed fixes
+
+In its 2026-12-23 revision summary, the Shuttle team states that the revised `Shuttle_Specification.pdf` in branch `NGCC_SUF` (commit `07a0b96`, Appendix A item 9) re-derives the §4 bounds at `Q_S = 2^{80}` with `B = 8 / 12 / 21`, a stopped-sequence per-query Rényi lemma, and new min-entropy, derived-coin, and collapsed-tail lemmas without changing the scheme parameters. This revision is recorded without evaluation.
+
+### Reproducing
+
+```sh
+python3 -B sign-23/reproduce_sec4_proof_bounds.py
+```
+
+The script verifies the cited Round-1 passages in `sign-23/sign-23-spec.pdf` (pp. 51, 70–74, 76–77, 81–83, and 88–90) via `pdftotext` and evaluates all `Q_S·β^B`, ROM/QROM reprogramming, and Rényi `M_1..M_3` bounds above at `Q_S = 2^{80}` and `Q_S = 2^{64}`. It needs `pdftotext` and runs in under a second.

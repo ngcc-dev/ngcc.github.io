@@ -280,3 +280,43 @@ sh sign-34/reproduce_pairgen_rng_fail.sh
 ```
 
 The script checks `keygen/pairgen.c` byte-identity and cited lines across all six trees, then builds unmodified and patched copies of Reference `yuanyang-1024` (`-DNGCC_KATS -Wl,--wrap=get_random_number`) and Optimized `yuanyang-512` in documented OS-RNG mode (without `-DYUANYANG_FORCE_SOFTWARE_RANDOMNESS`, with an `LD_PRELOAD` `getrandom()` `EIO` shim). It confirms byte-identical normal keys (`fa=-1`), initial-failure hangs (`SIGALRM` exit `124`) vs patched `rc=-3`, the `yuanyang-1024` `fa=1` `seed=3800` maximal-real-subfield key (`h_sym=f_sym=g_sym=511/511`, `[512]=0`, working sign/verify) vs patched `rc=-3`, `fa=3` phase reuse (`3/20` `rc=0` at `calls=4`, `17/20` hang vs `20/20` `rc=-3` patched), and clean `sig_sign` `rc=-3` controls. It takes about 6 seconds.
+
+## sign-34-10: The Delta2 weight dot product branches on the sign of each secret operand on every signature
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: YuanYang.DSA-512, -1024 and -2048 reference and optimized (including AVX2) implementations (all six trees)
+Discovery: Moderate
+Exploitation: Secret-dependent zero-check and sign branches execute twice per coefficient (2d sign bits of the secret-key Jacobi map applied to public err = (-s1, -s2) on every returned signature); no timing channel or key recovery demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-24
+Original source: [GitHub issue #386](https://github.com/ngcc-dev/ngcc-harness/issues/386)
+
+Every signing attempt evaluates the Delta2 quadratic-form weight in `yuanyang_sign_ntt_delta2_weight()` (`sign_ntt.c`), accumulating the dot product `err0 · action0 + err1 · action1` over `i = 0 .. d − 1` into separate unsigned 128-bit positive and negative accumulators via `dot_add_i32_i64()` (or `dot_add_i64_i64()` in Reference `yuanyang-2048`). For each pair `(a, b) = (err[i], action[i])`, the helper executes an early-return zero check `if (a == 0 || b == 0)` and a sign branch `if (sign)` choosing whether to add `|a|·|b|` to `neg` or `pos`. Because `err0 = lattice0_ntt = v0` and `err1 = lattice1_ntt − challenge = v1 − challenge` (`sign.c:405–408` in Optimized 512), and an accepted signature outputs `s1 = −v0` and `s2 = challenge − v1` (`sign.c:516–517`) with `s2` publicly reconstructed during verification (`vrfy.c:69–79`), the vector `err = (−s1, −s2)` is public on every returned signature. By contrast, `action = (action0, action1)` is computed by the Jacobi recurrence from `Sigma_delta`, which is stored in the secret key (`5,632` of `15,584` bytes in `yuanyang-512`). Whenever `err[i] ≠ 0`, both the zero check on `action[i]` and the sign branch on `(err[i] < 0) ^ (action[i] < 0)` directly branch on secret-key-derived values.
+
+The defect is present across all six submitted trees, including the AVX2 path because `sign_ntt_avx2.c:35` `#include`s `sign_ntt.c` directly (note that Optimized `yuanyang-2048` uses `dot_add_i32_i64` at `:129`, correcting issue #386's table; only Reference `yuanyang-2048` uses `dot_add_i64_i64` at `:135`):
+
+| Tree | Helper (`sign_ntt.c`) | Zero-check / sign branch lines | Call sites | AVX2 include |
+| --- | --- | --- | --- | --- |
+| Reference 512 | `dot_add_i32_i64` `:133` | `:145`, `:152` | `:1250–1251` | — |
+| Reference 1024 | `dot_add_i32_i64` `:135` | `:147`, `:154` | `:1227–1228` | — |
+| Reference 2048 | `dot_add_i64_i64` `:135` | `:147`, `:154` | `:1205–1206` | — |
+| Optimized 512 | `dot_add_i32_i64` `:127` | `:134`, `:141` | `:1217–1218` | `sign_ntt_avx2.c:35` |
+| Optimized 1024 | `dot_add_i32_i64` `:129` | `:136`, `:143` | `:1206–1207` | `sign_ntt_avx2.c:35` |
+| Optimized 2048 | `dot_add_i32_i64` `:129` | `:136`, `:143` | `:1193–1194` | `sign_ntt_avx2.c:35` |
+
+Disassembly (`objdump -d -l`) of Optimized `yuanyang-512` built with the submitted Makefile flags (`-Ofast -march=native -flto` with `-DYUANYANG_HAVE_AVX2_IMPL=1`) confirms conditional jumps (`test`/`je` at `sign_ntt.c:134` and `cmp`/`je` at `:141`) in the compiled AVX2 path. Under Valgrind 3.26 memcheck on an AVX2 build (`-Ofast -march=x86-64-v3 -flto`, since Valgrind 3.26 rejects host AVX-512 `%zmm` instructions emitted by `-march=native`), marking the `5,632`-byte `Sigma_delta` tail of `sk` undefined produces **2,040 errors** (`1,019` zero-check + `1,019` sign + `2` `u128_cmp`) under both GCC 15.2 and Clang 21.1.8, against `0` errors unmarked and `1` error on a planted undefined-branch control. Reference `yuanyang-512` at `-O2` hits `:145`/`:152` under both compilers (`2,040` errors in Clang 21.1.8; `2,040` errors in `dot_add_i32_i64` + `u128_cmp` plus `div_pow2_i64_rne` at `sign_ntt.c:734` in GCC 15.2). Replacing `dot_add_i32_i64()` with a branch-free masked accumulation and `u128_cmp()` with a borrow-based comparison (plus masked clamping of the weight in `yuanyang_sign_ntt_delta2_weight()`) eliminates all `2,040` `sign_ntt.c` memcheck errors (`0` in `dot_add_i32_i64` and `u128_cmp`, leaving only the single downstream Delta2 scalar clamp/acceptance decision outside `sign_ntt.c`) and yields byte-identical 561-byte verifying signatures. The two `u128_cmp` errors belong to the single-bit Delta2 sign decision already analyzed in `sign-34-4` and are cleared by the same fix.
+
+YuanYang.DSA makes no constant-time claim, no timing or microarchitectural channel was measured, and no recovery of `Sigma_delta` or `(f, g)` from the `2d` sign bits has been demonstrated. Because the fix is local and branch-free and no attack is shown, this finding is Low.
+
+Fix: accumulate `prod & neg_mask` into `neg` and `prod & ~neg_mask` into `pos` unconditionally without the zero-check or sign branches in `dot_add_i32_i64`/`dot_add_i64_i64`, and compute `u128_cmp` and the nonpositive weight clamp without secret-dependent branches.
+
+### Reproducing
+
+```sh
+sh sign-34/reproduce_delta2_dot_branch.sh
+NGCC_LONG=1 sh sign-34/reproduce_delta2_dot_branch.sh
+```
+
+The script verifies the exact source lines across all six trees (including `sign_ntt_avx2.c:35`), builds Optimized `yuanyang-512` at the submitted `-Ofast -march=native -flto` flags to confirm conditional jumps at `sign_ntt.c:134` and `:141` via `objdump -d -l`, and builds unmodified and branch-free patched copies at `-Ofast -march=x86-64-v3 -flto` (`-DYUANYANG_HAVE_AVX2_IMPL=1`) for Valgrind memcheck across modes 0 (`0` errors), 9 (`1` planted error), and 1 (`2,040` errors unmodified vs `0` errors in `sign_ntt.c` patched, with byte-identical verifying 561-byte signatures). `NGCC_LONG=1` also checks x86-64 Clang on Optimized `yuanyang-512` and both GCC and Clang on Reference `yuanyang-512` at `-O2`. It takes about 30 seconds (`NGCC_LONG=1`: about 65 seconds).

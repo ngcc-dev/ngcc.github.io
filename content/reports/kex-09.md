@@ -8,13 +8,16 @@ Archive: [TriQ-KEX.zip](https://www.niccs.org.cn/niccs/Proposal/Public-Key%20Cry
 Severity: Medium
 Status: Confirmed
 Layer: Side-channel
-Affected: TriQ-KEX reference implementations (128, 256, 384, 512)
+Affected: TriQ-KEX reference and optimized implementations (128, 256, 384, 512)
 Discovery: Trivial
 Exploitation: Secret-seed-dependent control flow and work on each decapsulation; key recovery not demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; optimized-tree sibling flagged in GitHub issue #382 by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-09-23
+Follow-up source: [GitHub issue #382](https://github.com/ngcc-dev/ngcc-harness/issues/382)
 
 `crypto_kem_dec()` passes the persistent secret PKE seed to `triq_pke_decrypt()`, which calls `triq_dk_pke_from_string()` on every decapsulation. That function expands the seed through `vect_sample_fixed_weight1()`. Its support sampler repeats on rejected or duplicate secret-derived positions (`vector.c:69-90`), and refills an XOF buffer when the extra draws cross its boundary. Thus otherwise identical decapsulation calls perform a secret-key-dependent number of loop iterations and XOF calls. The four reference variants share the same sampler. This is a secret-dependent timing/control-flow leak, not an established full-key attack; see `constant_time.md` for the data-flow trace.
+
+Extended on 2026-12-24: All four `Optimized_Implementation/TriQ-KEX-{128,256,384,512}` trees share the same secret-seed-dependent sampler on both the static KEM decapsulation path (`KEX_AlgorithmInstance.c:404–463` → `src/common/kem.c:156`) and the ephemeral wKEM decapsulation path (`KEX_AlgorithmInstance.c:228`) → `src/opt/triq_pke.c:183` (128/256/384) / `:218` (512) → `src/opt/parsing.c:19–22` → `src/opt/vector.c:70–101,188–192`. Independent Valgrind memcheck verification at the submitted Makefile flags confirmed secret-dependent branches in `vect_generate_random_support1` across all four parameter sets when only `dk_pke` is marked undefined (GCC 15.2: 1,192 / 2,605 / 4,153 / 5,785 errors; Clang 21.1.8: 1,232 / 2,732 / 4,390 / 6,136 errors; 0 errors unmarked and 0 errors with only `sigma` marked), and in a full `TriQ-KEX-128` KEX session (`kex_ss_equal=1`, 2,384 GCC / 2,465 Clang errors vs 0 unmarked).
 
 Constant-time fix (moderate, hence Medium): store the expanded support in the private key instead of re-deriving it on every decapsulation, which changes the key format and storage, or sample it with a fixed number of draws and constant-time duplicate handling. Both are well-known techniques with moderate cost.
 
@@ -34,6 +37,15 @@ cc -std=c99 -O3 -ffunction-sections -fdata-sections -Wl,--gc-sections \
 ```
 
 The witness counts XOF fetch calls in the unmodified reference sampler. It prints `CONFIRMED` after finding two secret seeds (first byte 0 and 11 in this build) that require different call counts. An extra fetch performs another XOF invocation and allocation, making the paths observably different without a statistical timing test.
+
+For the optimized trees:
+
+```sh
+sh kex-09/reproduce_opt_support_sampler.sh
+NGCC_LONG=1 sh kex-09/reproduce_opt_support_sampler.sh
+```
+
+The script checks the source call chain across all four optimized trees and runs Valgrind memcheck on optimized `TriQ-KEX-128` (`NGCC_LONG=1` adds -256, -384 and -512) KEM decapsulation and a full `TriQ-KEX-128` KEX session (both static and ephemeral wKEM seeds), with unmarked and `sigma`-only controls.
 
 ## kex-09-2: FO re-encryption leaks the decrypted message through sampler timing
 
@@ -323,3 +335,32 @@ NGCC_ESTIMATOR_PYTHON=/path/to/python-with-numpy-scipy sh kex-09/reproduce_multi
 ```
 
 The script checks the parameters, ciphertext randomness and static encapsulations in all eight trees against the TriQ-KEM files. It then runs the hash-pinned DS-DOOM estimator through `security/reproduce_code_multi_instance.py` and reports the four crossings with their above-target controls; it exits 77 when the estimator cannot be downloaded.
+
+## kex-09-12: GCC compiles the optimized Reed-Muller find_peaks mask into branches on bits 4 to 6 of every decoded symbol
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: TriQ-KEX-128, -256, -384 and -512 optimized implementations built with GCC at the submitted -O3 AVX2 flags (static KEM decapsulation and ephemeral wKEM decryption); reference builds, Clang builds and GCC -O2 builds are unaffected
+Discovery: Moderate
+Exploitation: Secret-dependent conditional jumps and instruction-count variation on bits 4–6 of every decoded Reed-Muller symbol during static KEM and ephemeral wKEM decapsulation (13/11/8 fewer instructions per block for values 2/3/4 at TriQ-KEX-128, and 10/7/5 at 256/384/512); no wall-clock timing channel or key recovery demonstrated
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-24
+Original source: [GitHub issue #383](https://github.com/ngcc-dev/ngcc-harness/issues/383)
+
+All four optimized TriQ-KEX trees carry `src/opt/reed_muller.c` byte-identical per level to TriQ-KEM (`kem-37-9`), reachable during every session through both static `crypto_kem_dec` (`KEX_AlgorithmInstance.c:404–463` → `src/common/kem.c:156`) and ephemeral wKEM `triq_wkem_dec` (`KEX_AlgorithmInstance.c:228`) → `triq_pke_decrypt` (`src/opt/triq_pke.c:194` at 128/256/384, `:241` at 512) → `code_decode` (`src/common/code.c:52`). In `find_peaks` (`src/opt/reed_muller.c:186–190`), the loop that computes `message_mask = (-(int16_t)(_mm256_testz_si256(bitmap, bitmap) == 0)) >> 15` and updates `message ^= message_mask & (message ^ (unsigned)i << 4)` is intended to be branchless.
+
+At the submitted Makefile flags (`-std=c99 -O3 -mavx2 -mpclmul -mbmi2` for TriQ-KEX-128 and -256; `-std=c99 -O3 -mavx -mavx2 -mbmi -mpclmul` for -384 and -512), GCC 15.2 unrolls the loop and compiles the mask update into `vptest` / `sete` followed by `test` + `je` (128) or `test` + `jne` (256/384/512) conditional jumps on bits 4–6 of every decoded symbol. Under Valgrind memcheck across all 256 byte values, `reed_muller_decode` reports 20,160 / 43,008 / 72,576 / 91,392 errors from 3 contexts at `find_peaks` (`src/opt/reed_muller.c:189`), and a full `TriQ-KEX-128` KEX session hits the same `find_peaks` branch sites. Under Valgrind Callgrind, blocks with bits 4–6 equal to 2, 3 or 4 execute 13, 11 or 8 fewer instructions at TriQ-KEX-128 (10, 7 or 5 fewer at -256, -384 and -512) than blocks with values 0, 1, 5, 6 or 7. Reference builds, Clang 21.1.8 `-O3` builds and GCC `-O2` builds report 0 memcheck errors and constant instruction counts.
+
+No wall-clock timing distinguisher or key recovery is demonstrated, hence Low.
+
+Fix: Insert a compiler value barrier (`__asm__("" : "+r"(message_mask));`) after `message_mask` at `src/opt/reed_muller.c:188`; under GCC 15.2 `-O3` this removes the jumps, drops Valgrind memcheck errors to 0, and gives constant Callgrind instruction counts across all eight groups.
+
+### Reproducing
+
+```sh
+sh kex-09/reproduce_rm_find_peaks_branch.sh
+NGCC_LONG=1 sh kex-09/reproduce_rm_find_peaks_branch.sh
+```
+
+The script checks the cited lines in all four optimized trees, verifies the GCC `-O3` disassembly, Valgrind memcheck errors at `find_peaks` (`reed_muller.c:189`) standalone and in a full `TriQ-KEX-128` KEX session, and Callgrind `Ir` deltas on TriQ-KEX-128 (`NGCC_LONG=1` adds -256, -384 and -512), against reference, GCC `-O2`, value-barrier-patched and x86-64 Clang controls.
