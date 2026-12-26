@@ -252,3 +252,37 @@ NGCC_LONG=1 sh hash-19/reproduce_xof_int_overflow.sh
 ```
 
 The witness builds all four reference and optimized XOF trees with the harness flags and at `-O0`, requires `rc = 0` with no byte written at the first failing length and at `INT_MAX`, checks a 4,096-bit control, and requires the full stream one bit shorter (`NGCC_LONG=1` adds the ~256 MiB boundary control for `-O0`). It needs about 260 MB of memory and takes about 26 seconds.
+
+## hash-19-10: MoFang-512 and MoFang-256-XOF domain encodings collide under the MDP final-block permutation
+
+Severity: Medium
+Status: Confirmed
+Layer: Design
+Affected: MoFang-512 and MoFang-256-XOF specification (§2.6, Table 7, Algorithm 5); reference and optimized implementations
+Discovery: Moderate
+Exploitation: Trivial; for every single-block message (0–1,151 bits), MoFang-512(M) exposes 512 of 576 bits of MoFang-256-XOF's block-1 chaining state and MoFang-256-XOF(M, 256) equals 256 bits of MoFang-512's block-1 chaining state; combined with hash-19-8, MoFang-256-XOF(M, 512)[32..63] equals MoFang-512(pad(M) ‖ M)[0..31]; no single-profile collision or preimage shown
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) in `hash-19/pseudocode.md` (Discrepancy 2, 2026-09-21); independently reported with runtime witness by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #400](https://github.com/ngcc-dev/ngcc-harness/issues/400)
+
+Section 2.6 (*Domain separation*) and Table 7 (physical p. 16) place a 4-bit domain encoding in the low four bits of the 576-bit IV (`0110` for `MoFang-512` and `0111` for `MoFang-256-XOF`, with the remaining 572 IV bits zero) and explicitly require that *"The domain encoding should be different from the last permutation in MDP construction to avoid losing its functionality."* Algorithm 5 (`MoFang-256/512(M, ℓ)`, physical p. 17) applies the MDP final-block permutation `I ← CF(I ⊕ 1_n, M_s)` (line 11). Both reference and optimized implementations do the same in `hash_MDP`: `state[2][2] = 6` (`MoFang-512/CryptHash_AlgorithmInstance.c`, reference `:225`, optimized `:230`), `state[2][2] = 7` (`MoFang-256-XOF/CryptHash_AlgorithmInstance.c`, reference `:222`, optimized `:230`), and `if (t == blocks - 1) state[2][2] ^= 1;` (reference `:229`/`:226`, optimized `:234`/`:234`).
+
+Because `0110 ⊕ 0001 = 0111` and `0111 ⊕ 0001 = 0110`, the two domain encodings differ in exactly the bit flipped by the MDP final-block permutation. For every single-block message `M` (`0 ≤ |M| ≤ 1,151` bits), the final-block chaining input of `MoFang-512` is bit-for-bit identical to the initial chaining value of `MoFang-256-XOF`, and vice versa:
+
+`MoFang-256-XOF(M, 256) = MSB_256(CF(IV_0110, pad(M)))` and `MoFang-512(M) = MSB_512(CF(IV_0111, pad(M)))`.
+
+Across five single-block test messages (`0`, `1`, `24` (`"abc"`), `576`, and `1,151` bits) in both the reference and optimized implementations (which agree `5/5`), `MoFang-256-XOF(M, 256)` matched `MSB_256` of `MoFang-512`'s block-1 chaining value `5/5` (prefix `d1f467f7e5414fc2b908a91caa512c89` for `"abc"`), and `MoFang-512(M)` matched `MSB_512` of `MoFang-256-XOF`'s block-1 chaining value `5/5` (prefix `69c6a986bec10c2153c5183d90e85c5e` for `"abc"`). Loading the eight public 64-bit words of `MoFang-512(M)` plus only the single truncated 64-bit word `state[2][2]` (`cv_xof[2][2] ^ 1`) and compressing block 2 (`pad("XYZ")`) reproduced unmodified `MoFang-256-XOF(pad(M) ‖ "XYZ", 256)` bit-for-bit on `5/5` cases in both reference and optimized builds. Thus, given a single-block secret-prefix `MoFang-512(K ‖ m)` digest and one `MoFang-256-XOF(pad(K ‖ m) ‖ M_2, 256)` query, only the 64-bit word `state[2][2]` remains unknown; a modeled `2^64` offline search (not executed) would recover the complete 576-bit `MoFang-256-XOF` chaining value and predict arbitrary continuations, below the 128-/256-bit XOF claims (§3, Table 8, p. 20).
+
+In addition, when combined with `hash-19-8` (where `MoFang-256-XOF`'s continuation squeeze reuses `K = pad(M)` rather than `0`), unmodified shipped `CryptHash` exhibits a direct public-API output collision: `MoFang-256-XOF(M, 512)[32..63]` equals `MoFang-512(pad(M) ‖ M)[0..31]` bit-for-bit on `5/5` single-block messages in both reference and optimized builds (prefix `e73900e7e461a3d6b19ba906c83d1b85` for `"abc"`). The core chaining-value collision holds independently of `hash-19-8` under exact Algorithm 5.
+
+As controls, `MoFang-256` (`0101 ⊕ 0001 = 0100`) is disjoint on `5/5` cases, and multi-block messages (`1,152` and `1,200` bits) do not collide (`2/2` disjoint). This finding is distinct from `hash-19-2`, which concerns `MoFang-768` and `MoFang-1024` under Hirose DBL's intra-compression `L ⊕ 1` flip in `hash_MDPH` / Algorithm 6 (whose MDP `⊕ 2` maps `{1010, 1011, 1111}` to disjoint `{1000, 1001, 1101}`). Like `hash-19-2`, it violates cross-profile domain separation and MDP length-extension isolation without by itself yielding a single-profile collision or preimage.
+
+Fix: Assign DM domain encodings whose images under the MDP final-block permutation are disjoint from the domain set (for example, choosing even domain values when `π = ⊕ 1`, or changing `π` to a bit mask outside the domain set such as `⊕ 8`).
+
+### Reproducing
+
+```sh
+sh hash-19/reproduce_mdp_domain_collision.sh
+```
+
+The witness checks the domain constants and builds clean shared libraries for reference and optimized `MoFang-512`, `MoFang-256-XOF`, and `MoFang-256` (plus a `-Dstatic=` probe library for reference `MoFang_BC_1_DM`), verifying both chaining-value directions, cross-profile length extension, the combined public-API output equality, Ref/Opt agreement, and the `MoFang-256` and multi-block controls in about one second.

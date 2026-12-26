@@ -465,3 +465,31 @@ sh kex-05/reproduce_loom512_acc_wrap.sh
 ```
 
 Builds both `Reference_Implementation/LoomKEX-512` and `Optimized_Implementation/LoomKEX-512` in a temporary directory, verifies the `(7633, 3834)` wrap witness against a `(1, 1)` control, checks operand ranges across 10 honest handshakes, and confirms `10/10` explicit `-3` pass-3 aborts with `0` silent mismatches when a wrap delta is injected at each wrappable site.
+
+## kex-05-17: loom_prf_derive swaps key K and chaining value against Algorithm 16 and Section 2.3
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: LoomKEX-128, -256 and -512 across all six submitted trees (byte-identical `loom/prf_mac.c` in Reference and Optimized, affecting both default ICCS/SM3 and optional SHAKE builds)
+Discovery: Trivial
+Exploitation: Derived MAC keys `mkI` and `mkR` diverge from both Algorithm 16 `KDF+` and §2.3 prose on `kex-05-spec.pdf` p. 13, failing MAC verification (`-11`) in pass 4 / pass 3 against any peer implementing either specification formula; shipped peers remain self-consistent and no confidentiality or authentication break follows
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) in `kex-05/pseudocode.md` (Discrepancies #2 and #9); independently reported with runtime witness by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #422](https://github.com/ngcc-dev/ngcc-harness/issues/422)
+
+On physical page 13 of `kex-05-spec.pdf`, Algorithm 16 (`KDF+(K, salt)`) specifies key-first chained derivation `SS = KDF(K, salt ‖ 0x01)`, `mkI = KDF(K, SS ‖ salt ‖ 0x02)`, and `mkR = KDF(K, mkI ‖ salt ‖ 0x03)`, while the §2.3 prose ("AKE key derivation") on the lower half of the same page omits chaining (`mkI = KDF(K, salt ‖ 0x02)`, `mkR = KDF(K, salt ‖ 0x03)`), contradicting Algorithm 16.
+
+All six submitted LoomKEX trees share a byte-identical `loom/prf_mac.c` (SHA-256 `2f6b676c...`), which runs identically under both the default ICCS/SM3 backend (`loom/symmetric.h:49` maps `shake256` to `weaver_iccs_hash_kr`) and the optional `-DLOOM_USE_SHAKE=1` build. In `loom_prf_derive` (`loom/prf_mac.c:26–62`), step 1 computes `SS = XOF(K ‖ N_I ‖ N_R ‖ 0x01)` (`:26–34`, matching the specification), but steps 2 and 3 transpose key `K` and the chaining value, computing `mkI = XOF(SS ‖ K ‖ N_I ‖ N_R ‖ 0x02)` (`:38–41`) and `mkR = XOF(mkI ‖ K ‖ N_I ‖ N_R ‖ 0x03)` (`:52–55`). Line 52 also copies `mki` using `LOOM_KEM_SSBYTES` rather than `LOOM_MACBYTES` (currently equal at 16, 32, and 64 bytes).
+
+Direct tests across all six builds (`LoomKEX-{128,256,512}` × `{ICCS/SM3, SHAKE}`) confirmed that `SS` matches the specification (`6/6`), whereas `mkI` and `mkR` match neither Algorithm 16 (`0/6`) nor §2.3 prose (`0/6`) and match the swapped order (`6/6`); `loom_mac_verify` returned `0` for shipped tags and `-1` for Algorithm 16 and §2.3 prose tags. In a complete four-pass `LoomKEX-128` ICCS handshake, shipped peers completed with matching shared secrets (`r4 = 1`, `ss_eq = 1`), whereas an initiator deriving keys per Algorithm 16 or §2.3 prose was rejected by the unmodified responder at `kex_generate_pass4_msg_b` with MAC error `-11`. This finding is distinct from `kex-05-10` (`loom/loom.c:build_DTBS` signature transcript ordering).
+
+Fix: Reconcile Algorithm 16 and §2.3 prose on page 13 of the specification, update `loom/prf_mac.c:38–55` to match the normative order, and copy `mki` with `LOOM_MACBYTES` at line 52.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_prf_derive_swap.sh
+```
+
+The script checks `loom/prf_mac.c:36–56` in all six trees, builds and tests `loom_prf_derive` and `loom_mac_verify` across `LoomKEX-{128,256,512}` in both default ICCS/SM3 and SHAKE builds against Algorithm 16, §2.3 prose, and swapped references (with `SS` as the matching control), and runs a full four-pass `LoomKEX-128` ICCS handshake confirming MAC rejection (`-11`) against Algorithm 16 and §2.3 prose initiators. It takes about 3 seconds.

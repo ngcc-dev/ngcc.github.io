@@ -305,3 +305,38 @@ sh kem-17/reproduce_rejection_threshold.sh
 ```
 
 The witness checks all eight `parameters.h` files and `PKE_HEP_QC.c` in source, runs the boundary test and exhaustive 24-bit audit on unmodified `common/vector.c` across all four sets (with HEP-QC-1, -3 and -5 as controls), draws 40,000 weight-261 HEP-QC-7 vectors empirically, compares 200 real-XOF key generations against the floor threshold, and computes the exact without-replacement divergences. It takes about 6 seconds.
+
+## kem-17-12: Unsynchronized cold-start initialization in code_generator_matrix() corrupts public keys across threads
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: HEP-QC-1, -3, -5 and -7; reference and x86_64 implementations (shared `common/code.c` and byte-identical `PKE_HEP_QC.c` and `KEM_HEP_QC.c`); purely single-threaded and already-warmed processes are unaffected
+Discovery: Trivial
+Exploitation: Concurrent cold-start key generation silently returns `rc = 0` with a corrupted `G_mask` whose honest encrypt/decrypt or encapsulate/decapsulate round-trip fails (96/480 PKE and 116/480 KEM failures in `ref`, 98/480 PKE and 104/480 KEM failures in `x86_64` at shipped `-O3` without sanitizers, vs 0/480 in warm and single-thread controls); `s = x + y·h` is unaffected and no secret key, plaintext or shared secret is exposed
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #399](https://github.com/ngcc-dev/ngcc-harness/issues/399)
+
+`code_generator_matrix()` in `common/code.c:64–84` (shared across all four parameter sets and both `ref` and `x86_64` trees) lazily initializes the file-scope concatenated-code generator matrix `static uint64_t G[MSG_BIT][VEC_N_SIZE_64];` (`:64`) behind an unsynchronized `static uint8_t status = 0;` (`:65`). On first entry, it checks `if(status == 1) return;` (`:67–68`), zeroes the entire matrix with `memset(G, 0, sizeof(G));` (`:70`), and prematurely sets `status = 1;` at `:71` before the `for` loop (`:73–83`) populates the `MSG_BIT` rows via `code_encode(G[row], msg_words)` (`:81`). `hep_qc_pke_keygen()` (`ref/PKE_HEP_QC.c:59–63`, byte-identical to `x86_64/PKE_HEP_QC.c`) calls `code_generator_matrix()` (`:61`), `code_generator_matrix_randomized_permuted()` (`:62`, which copies `G[i][j]` unsynchronized at `common/code.c:183–190`) and `matrix_mul_binary_u8_u64(G_mask, t, intermediate_matrix)` (`:63`). `kem_keygen()` (`ref/KEM_HEP_QC.c:79,107`, byte-identical to `x86_64/KEM_HEP_QC.c`) calls `hep_qc_pke_keygen()` and returns `0`.
+
+When multiple threads enter key generation concurrently on a cold process, racing threads observe `status == 1` while `G` is still all-zero or partially populated, bake the incomplete rows into `G_mask`, and silently return `rc = 0` with a corrupted public key whose honest round-trips fail (causing honest `kem_dec` to fall back to implicit rejection `ss_bar`). In `hep_qc_pke_keygen()` (`PKE_HEP_QC.c:47–70`), `s = x + y·h` is computed independently of `G` and stays completely intact (`0` `s` mismatches across every corrupted key observed). Because encryption computes `u = r1 + r2·h` and `v = m·G_mask + s·r2 + e` (`PKE_HEP_QC.c:132–140`) with full-strength `s·r2 + e` noise, zeroing or corrupting `G_mask` breaks message decodability rather than exposing `x`, `y`, `m` or `ss1`; an all-zero `G` leaves only the 64 random tail columns in `G_mask`, revealing strictly less structure about `(t, p)` than a healthy public key (compare `kem-17-4`). Concurrent `kem_keygen` also shares the unsynchronized global `shake256_prng_ctx` (`common/symmetric.c:16`), producing duplicate `dk_pke` across threads even after warm-up; that unseeded global PRNG is already covered at Critical by `kem-17-1` and `kem-17-3`, whereas `code_generator_matrix()` is independent and reproduces directly through `hep_qc_pke_keygen()` with distinct per-thread seeds.
+
+On unmodified `hep-qc-1` built at shipped flags (`-std=c99 -O3 -pthread`, without sanitizers and with `-Wl,--wrap=get_random_number` mutex serialization, using a fresh `fork()`ed cold process per trial):
+
+- `ref/hep-qc-1`: `pke_cold_race` (`60 × 8` threads) hit `54/60` trials with **96/480 (20.0%)** PKE round-trip failures (`96` `pk` mismatches, `0` `s` mismatches, `95` keys with all-zero code columns, `1` key with all `17,664` code columns zero, `0` crashes), and `kem_cold_race` (`60 × 8`) hit `50/60` trials with **116/480 (24.2%)** KEM round-trip failures (`116` keys with zero columns, max `6,480`, `0` crashes).
+- `x86_64/hep-qc-1`: `pke_cold_race` (`60 × 8`) hit `55/60` trials with **98/480 (20.4%)** PKE round-trip failures (`99` `pk` mismatches, `0` `s` mismatches, `98` keys with zero columns, max `11,712`, `0` crashes), and `kem_cold_race` (`60 × 8`) hit `49/60` trials with **104/480 (21.7%)** KEM round-trip failures (`104` keys with zero columns, `1` with all `17,664` code columns zero, `0` crashes).
+- All single-thread controls (`20 × 1` PKE and KEM) and pre-warmed controls (`60 × 8` PKE and KEM) in both `ref` and `x86_64` had `0` crashes, `0` round-trip failures, `0` `pk`/`s` mismatches and `0` zero columns.
+- Secondary ThreadSanitizer check (`-O1 -g -fsanitize=thread -pthread`, 4 threads on `code_generator_matrix()` + `code_generator_matrix_randomized_permuted()`): warm control passed (`rc = 0`, `0` warnings), while cold start exited `rc = 66` with `10` data-race warnings (`common/code.c:71`, `memset`, `common/reed_muller.c:70,73,75,77`).
+
+Only the cold-start window is affected; purely single-threaded and pre-warmed processes are unaffected, and the ICCS API makes no thread-safety promise. Because no crash, forgery or secret disclosure occurs, this is rated Low.
+
+Fix: Populate `G` once via `pthread_once` / C11 `call_once` (setting the completion flag only after all `MSG_BIT` rows are encoded) or precompute `G` as a `static const` table.
+
+### Reproducing
+
+```sh
+sh kem-17/reproduce_codegen_init_race.sh
+```
+
+The script verifies `common/code.c:64–84,183–190` and byte-identical `ref`/`x86_64` `PKE_HEP_QC.c` and `KEM_HEP_QC.c`, then compiles unmodified `ref` and `x86_64` `hep-qc-1` at shipped `-O3` without sanitizers (with mutex-serialized `get_random_number`). For both trees it runs single-thread, pre-warmed and cold-start concurrent PKE and KEM keygen trials, confirming `rc = 0` corrupted `G_mask` round-trip failures with intact `s` (`s_mm = 0`) on cold start and zero failures in all controls.

@@ -267,3 +267,67 @@ Section 8.1 (physical p. 60) and Table 8.2 (p. 69) of `kem-31-spec.pdf` treat th
 ### Reproducing
 
 Compare §8.1 and Table 8.2 of `kem-31-spec.pdf` against `hexagon:2612.05516v1` and [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html), and verify QIMEN-PIKE's exact prime bit-lengths, `C` versus `2·deg φ` bounds, and sublattice scales from the Chapter 5 / Table 8.1 parameters.
+
+## kem-31-11: Key generation runs variable-time GMP and secret-dependent branches on ideal.norm and ideal.lattice
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: Reference (Implementations/Implementations) and Optimized (Implementations/Optimized_Implementation) QIMEN-PIKE across all three parameter sets (NGCC-1, NGCC-2, NGCC-3)
+Discovery: Moderate
+Exploitation: Local branch, call-count, and variable-time GMP execution trace of secret key-generation ideal data during one-shot key generation; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance.
+Date: 2026-12-26
+Original source: [GitHub issue #439](https://github.com/ngcc-dev/ngcc-harness/issues/439)
+
+In all six submitted compressed QIMEN-PIKE trees (Reference and Optimized × NGCC-1/2/3), live `kem_keygen` (`src/pike/ref/pikex_compressed/pike_compressed.c:115,158–160,178,191–193`) initializes `scalar` to `0` at `:115` and omits `ibz_mul(&scalar, &TORSION_ODD_MINUS, &TORSION_ODD_PLUS)` before calling `quat_lideal_create_from_primitive(&ideal, &tau, &scalar, &MAXORD_O0, &QUATALG_PINFTY)` at `:192` (unlike the unbuilt uncompressed variant `src/pike/ref/pikex/pike.c:156`, which sets `scalar = C_1·C_2`; `pike_compressed.c` only assigns `scalar` later at `:208`). Because `quat_lideal_create_from_primitive` (`src/quaternion/ref/generic/ideal.c:53`) computes `ibz_gcd(&lideal->norm, &lideal->norm, N)`, `ideal.norm` becomes the full secret-dependent integer `q·(A − q)·C_1·C_2` rather than the public constant `C_1·C_2`.
+
+`pike_compressed.c:193` then passes `ideal` into `id2iso_ideal_to_isogeny_odd` (`src/id2iso/ref/id2isox/id2iso.c:251–295`), which calls `id2iso_ideal_to_kernel_dlogs_odd` (`:111–236`) and `ibz_to_digit_array` (`:281–294` -> `ibz_to_digits`, `src/intbig/ref/generic/intbig.c:740–766`, branching on `mpz_size` at `:744,749`). Inside `id2iso_ideal_to_kernel_dlogs_odd`, `quat_lideal_generator` (`:127`) invokes `quat_lideal_generator_coprime` (`ideal.c:180–245`), a variable-trip 4D lattice search with early exit `goto fin;` (`:231–232`) and variable-time GMP divisions/GCDs; `:158–183` calls variable-time GMP `ibz_gcd(&tmp, norm, &TORSION_ODD_PRIMEPOWERS[i])` (`:160`), `if (!ibz_is_one(&tmp))` (`:162`), `ibz_div` (`:177`), and `while (!ibz_is_one(&tmp))` (`:179`); `:189–200` performs GMP `ibz_mod`/`ibz_gcd` and a secret-dependent column switch `if (ibz_cmp(&tmp, &ibz_const_one))` (`:195`) from `mat[*][0]` to `mat[*][1]` (`:197–198`); and `:219–229` runs GMP `ibz_crt` (`mpz_gcdext`/`mpz_invert`). Disassembly confirms that all variable-time GMP calls and conditional branches remain across GCC and Clang `-O2`, `-O3`, and `-Os` builds.
+
+Across 15 live honest NGCC-1 keys (Reference `-O2`, with live reachability also confirmed in Optimized `-O3 -mbmi2 -madx`), `ideal.norm` varied between `10` limbs (`639` bits, `1/15` keys) and `11` limbs (`643–645` bits, `14/15` keys), `quat_lideal_generator_coprime` executed `14–60` GCD calls (`14, 18, 41, 49, 60` across the 15 keys), and the `id2iso.c:195` column switch fired `0/3` times in `9/15` keys and `1/3` time in `6/15` keys. As a control on honest keys, `isog.degree` stayed constant at `(5, 46, 55)` in `15/15` keys (so taint hits at `id2iso.c:162,179` arise from taint propagating through `ibz_gcd`, while `ibz_gcd` at `:160` itself runs variable-time GMP on the secret `ideal.norm`).
+
+Standalone Valgrind Memcheck taint runs (`--error-limit=no`, NGCC-1, GCC `-O2` and Clang `-O2`) confirm `0` errors from `0` contexts on the untainted control, `7,046` errors (`984` contexts, GCC `-O2`) when tainting only `ideal.norm` limbs (`scalar = 0`), and `8,825` errors (`1,151` contexts, GCC `-O2`) / `8,837` errors (`1,306` contexts, Clang `-O2`) when setting `scalar = C_1·C_2` as in `pike.c:156` (making `ideal.norm` the public 6-limb constant) and tainting only `ideal.lattice.basis`. Restoring `scalar = C_1·C_2` alone therefore does not eliminate the side-channel leakage.
+
+Appendix B of `kem-31-spec.pdf` (physical p. 81) claims constant-time execution only for the finite-field layer, not the quaternion/GMP key-generation routines. Although key generation is one-shot (unlike per-signature leakage in `sign-26-8` and `sign-27-10`) and no physical timing channel or key recovery has been demonstrated, replacing the variable-trip 4D lattice generator search and GMP GCD/CRT/column-switch pipeline with fixed-width constant-time arithmetic requires a moderate algorithmic rewrite, setting the rating at Medium (parallel to `sign-26-8` and `sign-27-10`; other variable-time keygen GMP calls such as `represent_integer` at `pike_compressed.c:178` and `ibz_gcd` at `:152` remain outside this entry's scope).
+
+Fix: Compute `scalar = TORSION_ODD_MINUS * TORSION_ODD_PLUS` before `quat_lideal_create_from_primitive` (matching `pike.c:156`) so `ideal.norm` is public, and replace `quat_lideal_generator_coprime`, `id2iso_ideal_to_kernel_dlogs_odd`, and `ibz_to_digits` with fixed-width constant-time arithmetic and branchless column selection.
+
+### Reproducing
+
+```sh
+sh kem-31/reproduce_keygen_gmp_leak.sh
+```
+
+The witness verifies the cited lines in both Reference and Optimized trees (and `pike.c:156`), runs 15 live honest NGCC-1 Reference (plus 2 Optimized when BMI2/ADX are available) `kem_keygen` calls via link-time `--wrap` to observe variable `ideal.norm` limb/bit counts, variable `quat_lideal_generator_coprime` GCD counts, variable `id2iso.c:195` column switches, and constant honest `isog.degree = (5, 46, 55)`, checks `objdump` disassembly under GCC and Clang, and runs standalone Valgrind Memcheck taint tests (untainted control, `ideal.norm` taint, and `ideal.lattice` taint with `scalar = C_1·C_2` restored).
+
+## kem-31-12: Decapsulation ibz_sqrt_mod_2e branches on every lifted secret bit with per-bit GMP heap allocations
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Reference (Implementations/Implementations) and Optimized (Implementations/Optimized_Implementation) QIMEN-PIKE across all three parameter sets (NGCC-1, NGCC-2, NGCC-3)
+Discovery: Moderate
+Exploitation: Local branch, execution, or allocator trace of per-bit GMP heap allocations inside decapsulation prior to Fujisaki–Okamoto re-encryption validation; no wall-clock timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance.
+Date: 2026-12-26
+Original source: [GitHub issue #434](https://github.com/ngcc-dev/ngcc-harness/issues/434)
+
+Across all six submitted QIMEN-PIKE implementations (Reference and Optimized × NGCC-1/2/3), live `kem_dec` (`src/ngcc/common/KEM_AlgorithmInstance.c:227` -> `decrypt` in `src/pike/ref/pikex_compressed/pike_compressed.c:949–961`, executed before the Fujisaki–Okamoto re-encryption check at `KEM_AlgorithmInstance.c:245`) calls `ibz_sqrt_mod_2e(&res, &ressqr, TORSION_PLUS_EVEN_POWER)` at `pike_compressed.c:950`, and conditionally a second time at `:959` when `res^2 != ressqr (mod 2^e)` (`if (test != 0)` at `:956`). The exponent `TORSION_PLUS_EVEN_POWER` is `162`, `260`, and `514` at NGCC-1, NGCC-2, and NGCC-3 (`159`, `257`, and `511` lifting iterations).
+
+`ibz_sqrt_mod_2e` (`src/intbig/ref/generic/intbig.c:1242–1282`, byte-identical in Reference and Optimized) lifts `sqrt(a) mod 2^e` bit-by-bit in `for (int i = 4; i <= e; i++)` (`:1254`). For each lifted bit `j = i - 2` (`j = 2..e-2`), `if (!ibz_is_zero(&x_squared))` (`:1263–1270`) conditionally invokes `ibz_init(&quarter_N)` (`__gmpz_init`), `ibz_div_2exp(&quarter_N, &N, 2)` (`__gmpz_tdiv_q_2exp`, performing a dynamic GMP heap `malloc`), `ibz_add`, and `ibz_finalize(&quarter_N)` (`__gmpz_clear`, heap `free`) whenever bit `j` of the lifted root `r ≡ 1 (mod 4)` is `1`. As a secondary implementation bug, `:1281` returns `0` unconditionally, contradicting its `@returns 1 if square root exists and was computed, 0 otherwise` comment at `:1237`.
+
+In `pike_compressed.c:917–950`, `ressqr = dlog_{r1}(r2)` depends directly on the long-term secret scalars `(q, α, β)` applied to the ciphertext points (mixing long-term and ciphertext scalars on honest ciphertexts, and evaluating directly to `(q^2 α β)^(-1) mod 2^a` on a chosen ciphertext with `E_B = E_{AB}` and `(Ppls_B, Qpls_B) = (Ppls_{AB}, Qpls_{AB})`, reached before FO validation). Disassembly across seven GCC and Clang `-O2`/`-O3`/`-Os` builds confirms that the conditional branch at `intbig.c:1263` and conditional `__gmpz_init`/`__gmpz_clear` calls are preserved in every build.
+
+Standalone calls to `ibz_sqrt_mod_2e` instrumented with `mp_set_memory_functions` across `e ∈ {162, 260, 514}` confirm one dynamic GMP heap `malloc` and `free` per lifted `1`-bit (`4` allocations for `s = 0x1` at `e = 162` up to `505` allocations for `s = 0x5a3c9e17` at `e = 514`, with every call returning `0`). Standalone Valgrind Memcheck runs at `e = 162` tainting only `ressqr` limbs report `629` errors across all four GCC/Clang `-O2`/`-O3` builds, citing `intbig.c:1263`, against `0` errors on the untainted control. In end-to-end NGCC-1 `kem_dec`, 15 honest trials (Reference `-O2`) split into `6/15` one-call executions (`73..97` `__gmpz_init`, `75..99` GMP heap allocations) and `9/15` two-call executions via `pike_compressed.c:956` (`236..246` `__gmpz_init`, `239..249` allocations). Holding a single public ciphertext `ct` fixed and varying only the secret key, honest `sk1` (`rc = 0`) ran `1` call / `73` inits / `75` allocs, a 1-bit-modified `sk2` (`sk[25] ^= 0x04`, `rc = -1`) ran `2` calls / `260` inits / `263` allocs (matching `1 / 73` vs `2 / 260` in Optimized `-O3 -mbmi2 -madx`), and an independent honest `sk3` (`rc = -1`) ran `2` calls / `252` inits / `255` allocs.
+
+Appendix B of `kem-31-spec.pdf` (p. 81) makes its constant-time claim only for the finite-field layer, not the GMP `intbig` layer. Because no wall-clock/cache timing channel or key/message recovery has been demonstrated end-to-end (within `~98M`-cycle NGCC-1 decapsulation) and the repair is local (a fixed-width branchless Hensel lift plus constant-time sign selection), this is rated Low (consistent with `kem-31-5`).
+
+Fix: Replace `ibz_sqrt_mod_2e` with an allocation-free, fixed-width, branchless Hensel lift over `uint64_t[ceil(e/64)]` (and return the documented success status), and replace the `if (test != 0)` fallback at `pike_compressed.c:955–961` with constant-time selection.
+
+### Reproducing
+
+```sh
+sh kem-31/reproduce_dec_sqrt_mod_2e_leak.sh
+```
+
+The witness audits `intbig.c:1237,1242–1282`, `pike_compressed.c:950,959`, `KEM_AlgorithmInstance.c:227,245`, and `TORSION_PLUS_EVEN_POWER` across both Reference and Optimized trees, measures standalone `ibz_sqrt_mod_2e` `__gmpz_init` and GMP heap allocation counts across `e ∈ {162, 260, 514}` (and verifies `ret = 0`), checks GCC/Clang disassembly and Valgrind Memcheck taint errors (`629` vs `0` control at `e = 162`), and runs end-to-end NGCC-1 Reference and Optimized `kem_dec` on a fixed public ciphertext across distinct secret keys.

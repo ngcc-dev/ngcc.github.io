@@ -343,3 +343,33 @@ sh sign-14/reproduce_sf_deterministic_reuse.sh
 ```
 
 The standalone POSIX shell witness checks the cited source lines across all 16 trees and verifies identical `pk`/`sk` sizes and `L_f < L_s / 2` across all four levels from `parameters.h`. It builds unmodified Reference `Lynxer-160s` and `Lynxer-160f` in a temporary directory, runs the `ρ = 0^20` same-key same-message recovery and fresh-message forgery check against untouched `sig_verify` on both `160s` and `160f` (with wrong-message controls), and runs the randomized NGCC `sig_sign` negative control. It takes about 15 seconds.
+
+## sign-14-13: Reference AES and Rijndael routines use secret-indexed S-box table lookups and a secret-key memcmp cache check
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Lynxer-160s/f, -256s/f and -384s/f reference implementations (byte-identical `enc.c` across six of eight reference trees); reference Lynxer-512s/f (SHACAL-2) and all optimized trees (AES-NI) are unaffected
+Discovery: Trivial
+Exploitation: Secret-indexed 256-byte `.rodata` table lookups (`aes_sbox`) and a secret-key `memcmp` branch execute on BAVC, VOLE, PRG and TCCR seeds during every signing call (`8,491,289` Valgrind errors in end-to-end `Lynxer-160f` `sig_sign` at `-O2`, `8,491,947` at `-O3`, versus `0` untainted and `0` in `Lynxer-512f` `enc.c`); no physical cache-timing attack or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #403](https://github.com/ngcc-dev/ngcc-harness/issues/403)
+
+All eight Reference Lynxer trees (`Reference_Implementation/Lynxer-{160,256,384,512}{s,f}`) ship a byte-identical `enc.c` (SHA-256 prefix `d43fb0c3044ed914`). For `csp ∈ {160, 256, 384}`, `enc()` (`enc.c:553–584`) implements AES-192, AES-256 and Rijndael-256 using a 256-byte lookup table `static const bf8_t aes_sbox[256]` (`:46–63`) indexed directly by secret key and cipher-state bytes in `sub_bytes()` (`:74–80`, lookup at `:77`, called from `aes_encrypt()` at `:237,244`) and `sub_words()` (`:122–127`, lookups at `:123–126`, called from `expand_key()` at `:158,162`). Before encrypting, `enc()` also branches on a secret-key-dependent `memcmp(key_cache, key, keylen) != 0` check at `:566` (the same unsynchronized static key-schedule cache behind `sign-14-8`). During `sig_sign`, `enc()` is called on secret BAVC, VOLE, PRG and TCCR seeds from `prg.c:42,47` (`prg_aes_counter_mode`, `160/256`), `tccr.c:43` (`tccr_hash_nblock2`, reached from `prg.c:86,91` for `384` and `bavc.c:58,63`), `bavc.c:90` (`prg_2_lambda` leaf commitments) and `vole.c:36,41` (`convert_to_vole`). (`sig_keygen` evaluates Lynx and does not invoke `enc()`.) By contrast, `Lynxer-512{s,f}` dispatches `csp == 512` directly to ARX `shacal2_encrypt()` (`enc.c:554–557`), and `Optimized_Implementation` implements AES/Rijndael via AES-NI (`avx2/aes_impl.cpp`).
+
+Disassembly of `enc.o` confirms that `aes_sbox` remains a 256-byte `.rodata` table accessed via secret-indexed byte loads across GCC 15.2 (`-O2`, `-O3`, `-Os`, and the shipped Makefile `-O3 -march=native`) and Clang 21.1.8 (`-O2`, `-O3`, `-Os`). By contrast, compiling `Optimized_Implementation/Lynxer-256f/avx2/aes_impl.cpp` at its shipped `-O3 -std=c++23 -march=x86-64 -mavx2 -maes -mpclmul` emits AES-NI instructions (`aesenc`/`aeskeygenassist`, `3,021`–`4,587` depending on mnemonic grouping) and `0` S-box symbols.
+
+Under Valgrind 3.26.0 Memcheck (`ctgrind`, tainting only the secret key or seed), isolated cipher and PRG calls report `224` (`aes192`), `276` (`aes256`), `560` (`rij256`), `406` (`prg(160)`), `502` (`prg(256)`) and `655` (`prg(384)`) errors under GCC `-O2` (`224`, `276`, `560`, `407`, `504`, `656` under Clang `-O2`), hitting `enc.c:77`, `:123–126`, `:158`, `:162`, `:237`, `:244` and `:566`, versus `0` errors for untainted `prg(256)` and `0` errors for tainted `prg(512)` (SHACAL-2). In end-to-end `Lynxer-160f` `sig_sign()` (`-DXOF_PSEUDO`, tainting only the secret OWF key half `sk + 20`), the untainted control produces `0` errors while the tainted run produces `8,491,289` errors (`83` contexts) at `-O2` (and `8,491,947` at `-O3`), directly hitting `enc.c:77` and `:566` via `bavc.c`, `prg.c`, `tccr.c` and `vole.c`; `Lynxer-512f` produces `0` hits in `enc.c`, `owf.c`, `quicksilver.c`, `prg.c` or `tccr.c`.
+
+`sign-14-spec.md` makes no constant-time claim for Reference `enc.c`. No physical cache-timing attack or key recovery is demonstrated, and two factors keep the remediation within Low (matching `sign-28-10`, `sign-21-8`, and `sign-05-2`): (1) `Optimized_Implementation` already ships a constant-time AES-NI fast path (`avx2/aes_impl.cpp`, verified `0` S-box symbols) on x86-64 and Reference `Lynxer-512{s,f}` already uses ARX `shacal2_encrypt()`, so the leak is confined to the non-fast reference block-cipher file rather than the protocol or advertised fast path; and (2) all three affected primitives (AES-192, AES-256 and Rijndael-256) sit behind the single standalone `enc()` entry point (`enc.c:553–584`), where replacing `aes_sbox[256]` in `sub_bytes()`/`sub_words()` with a standard portable bitsliced `GF(2^8)` S-box circuit (e.g., Boyar–Peralta or Käsper–Schwabe) and removing the `enc.c:566` cache `memcmp` (already required for `sign-14-8`) is confined to `enc.c` with zero protocol, caller, format, or KAT changes. Hence Low.
+
+Fix: Replace the table-driven AES-192, AES-256 and Rijndael-256 implementation in Reference `enc.c` with a constant-time bitsliced implementation (or AES-NI where available), and remove the static key-schedule cache and its secret-key `memcmp` at `enc.c:566` (matching `sign-14-8`).
+
+### Reproducing
+
+```sh
+sh sign-14/reproduce_ref_aes_sbox_leak.sh
+```
+
+The standalone shell witness verifies byte-identical `enc.c` across all eight Reference trees, checks `.rodata` `aes_sbox` and indexed byte loads across GCC (`-O2`, `-O3`, `-Os`, `-O3 -march=native`) and x86-64 Clang (`-O2`, `-O3`, `-Os`) against an Optimized `Lynxer-256f/avx2/aes_impl.cpp` AES-NI control, and runs Valgrind Memcheck on isolated `aes192`/`aes256`/`rij256`/`prg(160,256,384)` (with untainted and `prg(512)` SHACAL-2 controls) and end-to-end `Lynxer-160f` `sig_sign()`. It takes about 25 seconds.

@@ -323,3 +323,29 @@ sed -n '17,23p' "$d/rounding.c"; sed -n '388,394p' "$d/sign.c"
 ```
 
 This is a source witness.
+
+## sign-06-13: Ignoring fill_squeeze failure on the second squeeze block causes a heap-buffer-overflow read and silent key generation
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: COMPASS-SIG-384 and COMPASS-SIG-512 reference and optimized implementations (all 4 trees; byte-identical `symmetric-shake.c`); COMPASS-SIG-128 and COMPASS-SIG-256 consume one block in `poly_uniform_eta` and are controls
+Discovery: Moderate
+Exploitation: If the candidate-owned 288-byte `realloc` inside the second `fill_squeeze` call fails during `sig_keygen`, `shake256_squeeze` reads 112 bytes past the 160-byte `squeeze_buf` and `sig_keygen` returns 0 with a working key pair whose tail secret coefficients (~32 of 512 per polynomial) are sampled from out-of-bounds heap memory; ~480 of 512 coefficients still derive from secret `rhoprime`, so no public-data key recovery or forgery is shown, and no remote trigger for the allocation failure is shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance (2nd-call `realloc(non-NULL, 288)` non-crashing heap OOB read and silent `rc=0` keygen in COMPASS-SIG-384/512 established during audit verification)
+Date: 2026-12-26
+Original source: [GitHub issue #467](https://github.com/ngcc-dev/ngcc-harness/issues/467)
+
+All eight per-level COMPASS-SIG trees share a byte-identical `symmetric-shake.c`. Inside `fill_squeeze` (`symmetric-shake.c:11–30`), growing `state->squeeze_buf` executes `uint8_t *nb = realloc(state->squeeze_buf, want); if (!nb) return -1;` (`:21–22`), yet `shake128_squeeze` (`:119–121`) and `shake256_squeeze` (`:206–208`) discard that return value and immediately execute `memcpy(out, state->squeeze_buf + state->squeeze_pos, outlen)`. Failing the first `realloc(NULL, want)` or the unchecked `malloc(2048)` / `malloc(1024)` / `stream_extra` refill allocations (`:96,101,185,188,260,282`) crashes immediately with `SIGSEGV` and is not filed on its own. However, in `COMPASS-SIG-384` (`N = 512, L = 6, K = 5`) and `COMPASS-SIG-512` (`N = 512, L = 7, K = 7`), `poly_uniform_eta` (`poly.c:786–824`, called from `crypto_sign_keypair` at `sign.c:45–46`) unconditionally calls `shake256_squeezeblocks(buf, 1, &state)` twice for every secret polynomial (`s1` and `s2`) — 11 times per key generation at 384 and 14 times at 512. The first call allocates a 160-byte `squeeze_buf` and advances `squeeze_pos` to `136`; the second invokes `fill_squeeze(state, 272)` -> `realloc(state->squeeze_buf, 288)`. When that candidate-owned fixed-size `realloc` fails, `fill_squeeze` returns `-1` while leaving the original 160-byte `squeeze_buf` intact at `squeeze_pos = 136`, so `memcpy(out, state->squeeze_buf + 136, 136)` reads 24 remaining valid bytes plus 112 out-of-bounds heap bytes past the end of the chunk. This defect is distinct from `sign-06-8`: the failing allocation is candidate-owned in `symmetric-shake.c:21` and persists even if `auxfunc.c` is replaced by a zero-allocation XOF (whereas the sustained `auxfunc.c:pseudoXOF` OOM rejection-loop hang also noted in `#467` shares `sign-06-8`'s root cause).
+
+Across all four `COMPASS-SIG-384` and `COMPASS-SIG-512` reference and optimized trees built with GCC and Clang at `-O2` and shipped `-O3`, failing `realloc(non-NULL, 288)` (either all 11/14 calls or only the first call, with zero `auxfunc.c` faults) caused `sig_keygen` to return `0` without crashing, producing a distinct working key pair (`sig_sign == 0`, `sig_verify == 0`, cross-verify against the honest key `-1`) whose tail `s1` and `s2` coefficients (~32 of 512 per polynomial) came from out-of-bounds heap memory (`COMPASS-SIG-128` had 0 hits and identical keys). Painting bytes `[160..319]` past the 160-byte `squeeze_buf` with `0x00`, `0x55`, and `0xAA` shifted `s1[490..511]` (`-1/0/+1`) from balanced honest controls to overwhelmingly `-1`, `0`, and `+1` respectively and produced distinct working public keys. Under AddressSanitizer (`-O1 -g -fsanitize=address`), unfaulted `sig_keygen` reported zero OOB reads while failing `realloc(non-NULL, 288)` immediately aborted with `AddressSanitizer: heap-buffer-overflow` `READ of size 136` in `shake256_squeeze` (`symmetric-shake.c:207`, `0 bytes after 160-byte region`). Because roughly 480 of 512 coefficients per secret polynomial still derive from secret `rhoprime`, no public-data key recovery or forgery is shown, so this is Low.
+
+Fix: Propagate `fill_squeeze` failure (and all allocation failures in `symmetric-shake.c`) through `shake*_squeeze`, `poly_uniform_eta`, and `crypto_sign_keypair`, failing closed instead of reading past an unresized buffer, or replace `symmetric-shake.c` with a fixed-state streaming XOF that performs no heap allocation.
+
+### Reproducing
+
+```sh
+sh sign-06/reproduce_fill_squeeze_oob_keygen.sh
+```
+
+The standalone script audits all 8 per-level trees, verifies non-crashing `rc = 0` working keygen on unmodified-heap all-hit and single-shot `realloc(non-NULL, 288)` failures across all 4 `COMPASS-SIG-384`/`512` reference and optimized trees at `-O3` (with `COMPASS-SIG-128` as a 0-hit control), verifies controlled out-of-bounds heap-paint dataflow into `s1[490..511]`, and confirms the 136-byte OOB read (`0 bytes after 160-byte region`) under AddressSanitizer.

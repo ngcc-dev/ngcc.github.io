@@ -252,27 +252,35 @@ pdftotext -f 12 -l 12 -layout sign-07/sign-07-spec.pdf - | grep -A20 'Algorithm 
 
 This is a specification witness for Algorithms 2 and 3; the counterexample follows by hand from lines 2, 4 and 8.
 
-## sign-07-9: Rejected verifications leak the message buffer, and verification reads past a short signature
+## sign-07-9: Rejected verifications leak the message buffer, and the reference API wrapper ignores key and signature lengths
 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: CS-128, -256 and -512; all six trees by source for the leak, the reference API wrapper for the signature length (the optimized tree has no wrapper)
+Affected: CS-128, -256 and -512; all six trees by source for the leak, the reference API wrapper for the key and signature lengths (the optimized tree has no wrapper)
 Discovery: Trivial
-Exploitation: Unbounded memory growth in a long-running verifier fed invalid signatures, and an out-of-bounds read of a caller-supplied signature shorter than its encoded fields; no disclosure shown
-Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
+Exploitation: Unbounded memory growth in a long-running verifier fed invalid signatures, and out-of-bounds reads of caller-supplied signature, public-key or secret-key buffers shorter than expected (page-boundary crash); no disclosure or forgery shown
+Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; extension to public- and secret-key lengths by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
 Date: 2026-11-19
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/GJYAU25KUS55A23YWEK6BP6HGH4XI76I/)
+Follow-up source: [GitHub issue #423](https://github.com/ngcc-dev/ngcc-harness/issues/423)
 
 `CS_Verify` allocates `buf = malloc(len + HBYTES)` (`cs.c:157`) and frees it only on the accepting path; its four `return false` exits (decoding failure, the two norm bounds and the challenge mismatch) leak it. At all three levels, 100 rejected verifications of a 28-byte message, by challenge mismatch or by a decoding failure, left 100 blocks of 60, 92 or 156 bytes; 100 accepted ones left none.
 
 The reference `sig_verify` passes the signature to `CS_Verify` without its length. Honest signatures end in unused padding (11, 17 and 23 bytes in the run), so a buffer one byte short of the full length is not over-read, but a buffer one byte shorter than the bytes the rANS fields occupy, declared at that length, is read past its end in `sigDecode` under AddressSanitizer. Callers that pass complete honest signatures are unaffected by this part.
 
+Extended on 2026-12-26: the same reference wrapper `SIG_AlgorithmInstance.c` (byte-identical across CS-128, CS-256 and CS-512; absent from the optimized trees) also ignores `sk_len_bytes` in `sig_sign` (`:46–53`) and `pk_len_bytes` in `sig_verify` (`:55–61`), forwarding `sk` directly to `CS_Sign` (`:52`, calling `skDecode` at `cs.c:79` and `encodings.c:145`) and `pk` directly to `CS_Verify` (`:60`, calling `pkDecode` at `cs.c:161` and `encodings.c:45`). Passing a 1-byte-short public key (`PUBLICKEYBYTES - 1`: 975, 1759 or 4287 bytes) to `sig_verify` or a 1-byte-short secret key (`SECRETKEYBYTES - 1`: 1887, 3967 or 7807 bytes) to `sig_sign` crashed with `SIGSEGV` against a `PROT_NONE` guard page under unsanitized GCC `-O2` in all 6/6 combinations, and triggered an AddressSanitizer `heap-buffer-overflow` `READ of size 1` inside `SimpleBitUnpack` at `conversion.c:130` (`b == 10`, CS-128), `conversion.c:120` (`b == 9`, CS-256) and `conversion.c:145` (`b == 11`, CS-512). All 3/3 full-length key controls (`976`/`1888`, `1760`/`3968` and `4288`/`7808` bytes) succeeded cleanly under both guard pages and AddressSanitizer. No secret disclosure or forgery follows.
+
+Fix: Free `buf` on every error exit of `CS_Verify`, and reject calls where `pk_len_bytes != PUBLICKEYBYTES`, `sk_len_bytes != SECRETKEYBYTES`, or `sn_len_bytes != SIGNATUREBYTES` in `SIG_AlgorithmInstance.c`.
+
 ### Reproducing
 
 ```sh
 sh sign-07/reproduce_verify_memory.sh
+sh sign-07/reproduce_short_key_oob_read.sh
 ```
+
+The first script measures the per-rejection heap leak and the short-signature over-read; the second tests all 6 short-key (`pklen - 1`, `sklen - 1`) cases and 3 full-length controls across the three reference trees under both `PROT_NONE` guard pages (`-O2`) and AddressSanitizer.
 
 ## sign-07-10: The CS-512 module-LWE parameters fall below 512 bits against the dual-hybrid attack
 
@@ -316,11 +324,11 @@ Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian
 Date: 2026-12-03
 Original source: [GitHub issue #60](https://github.com/ngcc-dev/ngcc-harness/issues/60)
 
-Each rANS section of the signature begins with a 2-byte count of its bytes. `sigEncode` bounds the count by the section size (`encodings.c:1472, 1484, 1491`). `sigDecode` copies the count from the signature and passes it to `decode_rans` unchecked (`:1520` or `:1526`, `:1537`, `:1544`). `decode_rans` sets `buf_end = buf + len` (`:1420`), and the decoder keeps reading while its pointer is below that end (`rans.h:145–147`). With a count of 0xFFFF, only the number of symbols stops it.
+Each rANS section of the signature begins with a 2-byte count of its bytes. `sigEncode` bounds the count by the section size (`encodings.c:1472, 1484, 1491`). `sigDecode` copies the count from the signature and passes it to `decode_rans` unchecked (`:1520` or `:1526`, `:1537`, `:1544`). `decode_rans` sets `buf_end = buf + len` (`:1420`), and `RansDecAdvance` checks `*pptr < end` only on entry before renormalizing (`rans.h:145–149`; see also `sign-07-14`). With a count of 0xFFFF, `buf_end` lies far past the signature, so only the number of symbols stops it.
 
 We set the `z2` count of an honest signature to 0xFFFF, zeroed that section, and gave the decoder a valid initial state. Placed so that it ends at an inaccessible page, the crafted signature crashed `CS_Verify` in all six trees, while the honest signature in the same position verified. With zero-filled memory after it, verification read 811, 1,761 and 2,906 bytes past the signature at CS-128, -256 and -512 and then rejected it. AddressSanitizer reports a heap-buffer-overflow read in `decode_rans` on an exactly sized heap copy. By source, the `z0` and `z1` counts are equally unchecked; only `z2` was exercised. The read length depends on the bytes that follow. The data read only steers the decoder, and the result is a rejection.
 
-Fix: Before decoding, reject any count larger than its section size minus 2 or smaller than 4.
+Fix: Before decoding, reject any count larger than its section size minus 2 or smaller than 4, and enforce `ptr < end` on every renormalization iteration in `RansDecAdvance` (see `sign-07-14`).
 
 ### Reproducing
 
@@ -363,3 +371,59 @@ sh sign-07/reproduce_verify_challenge_fault.sh
 The witness checks the macro and seed derivation in all six trees, builds each reference set with `malloc` wrapped, signs eight ordinary/faulted pairs back to back, and solves every same-mask pair for s from public data, compared with the key. A run without failures is the control. About 8 seconds.
 
 The second script fails the input copy of the verifier's challenge hash in one verification per level and checks the forgery against three controls; about 5 seconds.
+
+## sign-07-13: The MSIS_2B security assumption in Theorem 4.1 and Lemma 4.1 falls below the 128-, 256- and 512-bit classical targets
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: CS-128, CS-256 and CS-512 parameters (Tables 3 and 4, `params.h`) and the security reductions of Theorem 4.1 (`sUF-CMA` via Lemma 4.3) and Lemma 4.1 (classical ROM); EUF-CMA `MSIS_B` and quantum targets are not below target
+Discovery: Moderate
+Exploitation: Modeled `MSIS_2B` infinity-norm costs are 2^109.21, 2^232.92 and 2^484.72 in Table 4 classical core-SVP (reproduced as 2^109.21, 2^233.02 and 2^484.72 in `lattice-estimator` ADPS16/LGSA) and 2^136.90, 2^255.71 and 2^504.40 in MATZOV/GSA gate-count; no forgery or second-signature attack follows
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #411](https://github.com/ngcc-dev/ngcc-harness/issues/411)
+
+Section 5.2 of `sign-07-spec.pdf` (physical p. 35 / printed p. 34) claims that CS-128, CS-256 and CS-512 correspond to approximately 128, 256 and 512 bits of classical core-SVP security strength, referring to Table 4. Theorem 4.1 (physical pp. 30–31 / printed pp. 29–30) bounds `sUF-CMA` advantage using `MSIS_{n,q,k,ℓ+1,2B2'}` from Lemma 4.3's Computational Unique Response (CUR) proof (physical pp. 29–30 / printed pp. 28–29), and Lemma 4.1 (physical p. 26 / printed p. 25) incurs the same factor-of-2 norm loss when reducing `BSTMSIS_{B2'}` to `MSIS_{2B2'}` in the classical ROM (although §4.3 models `BSTMSIS_{B2'}` directly as `MSIS_{B2'}`). Across all six `params.h` files and `cs.c:165,206`, the verification infinity-norm bounds `(B0', B1', B2') = (B0 - N, B1 - τ, B2 - τ + α/4 + 1 + τ·2^{β-1})` match Table 3 (physical p. 24 / printed p. 23): `(110, 2756, 2812)` at CS-128 (`2B2' = 5624`), `(263, 5341, 7358)` at CS-256 (`2B2' = 14716`), and `(241, 12675, 12550)` at CS-512. At CS-512, `B1' = 12675 > B2' = 12550`, so the actual infinity-norm bound on `z - z'` in Lemma 4.3 is `2B1' = 25350` rather than `2B2' = 25100`.
+
+Table 4 (physical p. 33 / printed p. 32) itself reports the parenthesized `2B` infinity-norm classical core-SVP strengths as `109.21` (`b = 374`, `−18.79` bits below 128), `232.92` (`b = 797`, `−23.08` bits below 256), and `484.72` (`b = 1660`, `−27.28` bits below 512), while bolding only the larger `B` figures (`128.81`, `267.47`) and the CS-512 dual entry. Independent modeling with `lattice-estimator` commit `53da598` (`SIS.lattice`, `m = (k + ℓ + 1)n`, infinity norm) reproduces the ADPS16/LGSA core-SVP costs as `2^109.21` (`β = 374`), `2^233.02` (`β = 798`, vs Table 4's `232.92` at `b = 797`), and `2^484.72` (`β = 1660` at `2B1' = 25350`, confirming Table 4 used `2B1'`; `2B2' = 25100` gives `2^485.60`, `β = 1663`). Under the estimator's default MATZOV/GSA gate-count model, CS-128 exceeds 128 at `2^136.90` (`β = 375`), whereas CS-256 (`2^255.71`, `β = 798`, `−0.29` bits) and CS-512 (`2^504.40`, `β = 1681` at `2B1'`, `−7.60` bits; `2^505.56`, `β = 1685` at `2B2'`, `−6.44` bits) still fall below target. By contrast, the EUF-CMA `MSIS_B` controls (`B2' = 2812`, `7358`, and `B1' = 12675`) exceed 128, 256 and 512 in both models (`2^128.77`/`2^157.35`, `2^267.47`/`2^290.07`, `2^548.67`/`2^560.81`), and Table 4's quantum `MSIS_2B` entries (`95.86`, `204.47`, `425.46`) all exceed the 80-, 128- and 256-bit quantum targets.
+
+All lattice costs above are modeled heuristic estimates rather than full-size attacks. As with `sign-07-10`, no EUF-CMA forgery or second-signature attack follows: solving homogeneous `MSIS_{2B}` neither forges on a fresh message nor directly yields a second valid signature on an already-signed message, because shifting an honest `z` by a nonzero `x` with `‖x‖_∞ ≤ 2B` still requires `z + x` to lie inside the verification box of half-width `B`. Table 4's CS-128 dual entry `119.94` (`b = 445`) is a typographical misprint for `0.292 × 445 = 129.94` and is excluded from this finding per prior 2026-12-03 triage.
+
+Fix: Adjust parameters so `MSIS_{2B}` meets the claimed 128-, 256- and 512-bit classical targets (and use `max(B0', B1', B2') = B1'` explicitly at CS-512 in Lemma 4.3), or scope the headline security claim to EUF-CMA under `BSTMSIS_B` and state the `sUF-CMA` reduction slack explicitly.
+
+### Reproducing
+
+```sh
+python3 -B sign-07/reproduce_table4_msis_2b_gap.py
+```
+
+The script verifies `params.h`, `conversion.h` and `cs.c` across all six trees, checks `B0'`, `B1'`, `B2'`, `2B1'` and `2B2'`, checks Table 4's `0.292 · b` core-SVP shortfalls (and Table 4 text when `sign-07-spec.pdf` and `pdftotext` are present), and prints the saved `lattice-estimator` (`53da598`) ADPS16/LGSA and MATZOV/GSA figures. Passing `--live-estimator` with a Sage Python environment and `LATTICE_ESTIMATOR_PATH` pinned at commit `53da598` recomputes those estimates live.
+
+## sign-07-14: RansDecAdvance checks its buffer bound only on entry, causing a 1-byte out-of-bounds read on valid rANS counts
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: CS-128, CS-256 and CS-512; all six reference and optimized trees (`rans.h` and `encodings.c` are byte-identical across all six)
+Discovery: Moderate
+Exploitation: A full-length `SIGNATUREBYTES` signature with a valid in-bounds `z2` count (`POLYZ2_PACKEDBYTES - 2`: 153, 163 or 938) reads 1 byte past the signature buffer, crashing `CS_Verify` with `SIGSEGV` at a page boundary; with 1 byte of slack it always rejects (`0/256` tail-byte values accepted); no disclosure, oracle or forgery follows
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #398](https://github.com/ngcc-dev/ngcc-harness/issues/398)
+
+Separate from `sign-07-11`'s unchecked section counts in `sigDecode` (`encodings.c`), `RansDecAdvance` (`rans.h:145–149`) checks `*pptr < end` only once before entering its renormalization loop: `if (x < RANS_BYTE_L && *pptr < end) { uint8_t* ptr = *pptr; do x = (x << 8) | *ptr++; while (x < RANS_BYTE_L); *pptr = ptr; }`. Because the loop condition does not recheck `ptr < end`, a renormalization step that begins at `*pptr == end - 1` and still has `x < RANS_BYTE_L` (`2^23`) after shifting the final in-bounds byte reads one more byte from `end`.
+
+In `sigDecode` (`encodings.c:1509–1548`), the `z2` section starts at `SIGNATUREBYTES - POLYZ2_PACKEDBYTES` (1393, 2999 and 5035 bytes), so the valid maximum count `cnt = POLYZ2_PACKEDBYTES - 2` (153, 163 and 938 bytes — which passes the count validation recommended for `sign-07-11`) places `buf_end = buf + cnt` at `sig + SIGNATUREBYTES` (`encodings.c:1420`). Setting `z2`'s initial state to `0x20000000` followed by zero bytes drives the decoder to renormalize two bytes from `buf_end - 1`, reading `sig[SIGNATUREBYTES]`. Every symbol across all nine decoder tables (`dsyms_z0`, `dsyms_hb_z1`, `dsyms_z2` at all three levels) has `freq >= 1`, so whenever `*pptr < end` holds on entry, `x >= 2^23` guarantees `freq * (x >> scale_bits) >= 2^12` and at most two shifts per call, bounding the over-read past `buf_end` to at most 1 byte whenever `cnt <= section_size - 2`. (`RansDecInit` at `rans.h:111–126` also reads `ptr[0..3]` without checking `end - ptr >= 4`, though for full-length signatures `POLYZ2_PACKEDBYTES - 2 >= 153` keeps `cnt < 4` inside `SIGNATUREBYTES`.)
+
+Across all six trees (`Reference_Implementation` and `Optimized_Implementation` for CS-128, CS-256 and CS-512), under both GCC `-O2` and `/usr/bin/clang -O2`, placing the crafted full-length signature immediately before a `PROT_NONE` guard page (`slack = 0`) crashed `CS_Verify` with `SIGSEGV`, while an honest signature at `slack = 0` was accepted. With `slack = 1`, `CS_Verify` rejected cleanly for all 256 tail-byte values (`0/256` accepted) because `decode_rans` subsequently fails `size_used != len` (`encodings.c:1436`). Under AddressSanitizer (`-O1 -g -fsanitize=address`), all six trees reported `heap-buffer-overflow` `READ of size 1` at `rans.h:147` (`0 bytes after` the `SIGNATUREBYTES`-byte buffer), while honest controls passed cleanly. A patched-loop control adding `&& ptr < end` to `rans.h:147` rejected the crafted signature cleanly at `slack = 0` in all six trees.
+
+Fix: Enforce `ptr < end` on every iteration of `RansDecAdvance` (`rans.h:147`), fail decoding if the input ends before `x >= RANS_BYTE_L`, and verify `end - *pptr >= 4` in `RansDecInit` (`rans.h:111–126`), alongside the count bounds of `sign-07-11`.
+
+### Reproducing
+
+```sh
+sh sign-07/reproduce_rans_advance_oob_read.sh
+```
+
+The script checks `rans.h` and `encodings.c` in all six trees and tests GCC `-O2` and `/usr/bin/clang -O2` guard-page crashes, `slack = 1` rejection across all 256 tail-byte values, AddressSanitizer `READ of size 1` at `rans.h:147`, honest controls, and a patched-loop control. It takes about 15–20 seconds.

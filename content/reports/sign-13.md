@@ -114,33 +114,37 @@ python3 sign-13/reproduce_ggm_multitarget.py leaf
 
 The script checks the unindexed H0 call in all 16 `vector_com.c` files, the leaf PRG input in `hash.h`, and the text of Algorithms 4 and 14 and Section 2.3.4. It signs once with each of the eight `lib/*.so` libraries, confirms τ distinct published leaf commitments (with honest-verify and bit-flip-reject controls) and prints the costs. It then builds a temporary GreatWall128s copy whose PRG keys are truncated to 20 bits, and recovers a hidden leaf seed in 32/32 genuine openings by searching all τ commitments at once. A single-target control runs about `(τ+1)/2` times slower, a wrong-IV control recovers nothing, and every result is checked against ground truth. The default run takes about 1 minute, and `NGCC_LONG=1` extends the recovery to 128f, 192f and 256f.
 
-## sign-13-5: Reference field multiplication branches on bits of key-derived values
+## sign-13-5: Reference field arithmetic and optimized 128/192/256 reduction branch on bits of key-derived values
 
 Severity: Low
 Status: Confirmed
 Layer: Side-channel
-Affected: All eight reference implementations; the optimized implementations multiply with carry-less multiplication instructions
+Affected: All eight reference implementations and the six optimized GreatWall-128s/f, -192s/f and -256s/f implementations; optimized GreatWall-512s/f uses branchless masked reduction in `block521_mul` and is unaffected
 Discovery: Moderate
-Exploitation: Key-dependent instruction count and branch trace in every signing call; no key recovery demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: Key-dependent instruction count and branch trace in key generation and every signing call across all eight reference trees and the six optimized 128/192/256 trees; no key recovery demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; optimized 128/192/256 `reduce_clmul` extension by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
 Date: 2026-11-15
+Follow-up source: [GitHub issue #405](https://github.com/ngcc-dev/ngcc-harness/issues/405)
+
 Signing recomputes the Pylon witness from the secret key on every call: `faest_compute_witness` applies two field inversions, each a fixed square-and-multiply chain, to a state derived from `sk` (`faest.c:150–290`, inversions at `:171,184`). In the reference trees the field multiplication is `ref_gf_mul`, which adds a shifted copy of one operand only `if ((b[word] >> bit) & 1u)`, and `ref_reduce_poly`, which skips every zero bit of the product (`block_impl.h:70–102`). The file is identical in all eight reference trees.
 
 The exponent is public, so the sequence of multiplications is fixed, but the work inside each depends on the bits of secret intermediate values. Three GreatWall128s keys with the same public `owf_iv` took 3,214,814, 3,316,325 and 3,216,520 instructions for one public-key computation, and the same key repeats exactly. A branch-trace observer sees the operand bits themselves. The values are fixed per key, so each signature repeats the same trace. No recovery was attempted.
 
 The reference AES also uses a table S-box (`aes_impl.c:6,39`) on secret tree seeds in the 128-, 192- and 256-bit sets.
 
-Constant-time fix (easy, hence Low): add under a mask and reduce without the skip, as a portable fallback for the carry-less code in the optimized trees.
+Extended on 2026-12-26: The six optimized 128-, 192- and 256-bit implementations (`Optimized_Implementation/GreatWall{128,192,256}{f,s}/block_impl.h`, byte-identical across all eight optimized trees) multiply with `_mm_clmulepi64_si128` but keep the same bit-by-bit branching modular reduction loop `if (t[word] & mask)` in `reduce_clmul137` (`:241`), `reduce_clmul197` (`:437`) and `reduce_clmul263` (`:763`), called on every squaring and multiplication inside `block{137,197,263}_pow_bin` (`:323,327`, `:544,548`, `:911,915`) during `block{137,197,263}_mersenne_inverse{1,2}` in `faest_compute_witness` (`faest.c:144,157`, `:187,202`, `:235,250`). Because `faest_compute_witness` operates directly on `sk->sk` during `faest_pubkey` and every `faest_sign` call (`faest.c:491`), the branch executes on secret key-derived bits across all six trees. Disassembly of standalone `block*_mersenne_inverse1` and real `faest.o` confirms `2` conditional jumps at `block_impl.h:{241,437,763}` across GCC 15.2 (`-O2`, `-O3`, shipped `-O3` with and without `-flto`) and Clang 21.1.8 (`-O2`, `-O3`, `-Os`), plus `1` at GCC `-Os` (where `block137_pow_bin` faults at runtime due to `sign-13-8`), versus `0` in `block521_mul`. Under Valgrind 3.26.0 Memcheck (`ctgrind`), standalone `block{137,197,263}_mersenne_inverse1` reports `42,172`, `87,983` and `148,600` secret-branch errors across GCC `-O2/-O3` (with and without `-flto`) and Clang `-O2/-O3/-Os` versus `0` untainted and `0` in the branchless `GreatWall512{f,s}` `block521_mul` control (`block_impl.h:629–637`, masked `select` at `:631`). In full `faest_pubkey` compiled with the shipped optimized GCC `-O3` flags, tainting only the secret `sk` half (`sk_packed[0..GREATWALL_FIELD_BYTES-1]`, leaving public `owf_iv` untainted) produces `85,091` (`GreatWall128f`), `185,107` (`GreatWall192f`) and `306,254` (`GreatWall256f`) conditional-branch errors across both inversions (`42,922`, `97,127` and `157,657` when only `mersenne_inverse2`'s input is tainted) versus `0` untainted, hitting `block_impl.h:{241,437,763}`. Single-call Callgrind `Ir` of `faest_pubkey` across three distinct valid keys sharing one public `owf_iv` varies by `Δ = 3,888` (`1,745,058`–`1,748,946`, `GreatWall128f`), `Δ = 7,257` (`4,572,973`–`4,580,230`, `GreatWall192f`) and `Δ = 4,143` (`6,320,129`–`6,324,272`, `GreatWall256f`) in the witness (and `Δ = 2,128`, `8,973`, `2,147 Ir` on another key triple), while `GreatWall512f` shows `0` reduction branches in `block521_mul` and `Δ = 0 Ir` (`141,759,604` across three keys). Note that `sign-13-spec.md` (line 1017) explicitly disclaims physical side-channel resistance at the algorithmic level; no physical timing channel or key recovery is demonstrated.
+
+Fix: In both the reference `ref_gf_mul`/`ref_reduce_poly` and the optimized `reduce_clmul{137,197,263}`, replace the bit-test branches with branchless masked XORs (as `block521_mul` already does at `block_impl.h:629–637`) or carry-less polynomial reduction.
 
 ### Reproducing
 
 ```sh
 d=sign-13/Implementations/Reference_Implementation/GreatWall128s
 sed -n '70,95p' "$d/block_impl.h"; grep -n 'mersenne_inverse' "$d/faest.c" | head -2
-grep -c ref_gf_mul sign-13/Implementations/Optimized_Implementation/GreatWall128s/block_impl.h
+sh sign-13/reproduce_opt_reduce_clmul_branches.sh
 ```
 
-This is a source witness; the last command prints 0 for the optimized tree. The instruction counts above came from a callgrind run of `faest_pubkey` on fixed keys and are not part of the witness.
+The first commands check the reference `block_impl.h` and `faest.c` lines. The shell witness verifies identical `block_impl.h` and `faest.c` across all eight optimized trees, disassembles standalone `block{137,197,263,521}_mersenne_inverse1` across GCC (`-O2`, `-O3`, `-Os`, shipped `-O3` with and without `-flto`) and x86-64 Clang (`-O2`, `-O3`, `-Os`) plus `faest.o` across all four levels, runs Valgrind Memcheck on standalone inversions (with untainted and `block521_mul` controls) and full `GreatWall{128,192,256}f` `faest_pubkey`, and confirms nonzero single-call Callgrind `Ir` variation across three valid keys per level sharing one public `owf_iv`. It takes about 25 seconds.
 
 ## sign-13-6: Verification leaks the commitment tree when a signature sets a grinding bit of the challenge
 

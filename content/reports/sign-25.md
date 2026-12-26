@@ -366,3 +366,41 @@ Under Rankin–Selberg GRH, Theorem A/E (`L_p[1/2, sqrt(3/8)]` logical gates, `L
 ### Reproducing
 
 Compare §4.1 and §4.2 of `sign-25-spec.pdf` against `hexagon:2612.05516v1` and [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html), verifying `log2(f·2^a·3^b − 1)` for the eight submitted parameter sets.
+
+## sign-25-13: hash_to_challenge ignores pseudohash failures, leaves malloc unchecked, and copies one byte of counter
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All sixteen SQIsign2D2 instances (Levels 1, 2, 3 and 5; eff and sec; compressed and uncompressed), reference and optimized implementations
+Discovery: Trivial
+Exploitation: Under memory pressure (RLIMIT_AS), sig_sign silently returns 0 with an invalid signature rejected by both honest and RLIMIT_AS-bounded uncompressed verifiers, leaks a safe-linked glibc heap pointer and up to 5–51 bytes of freed commit() scratch into compressed sig->chall on -sec sets (0 secret-key matches) or hangs indefinitely, and crashes with SIGSEGV if buf or temp allocation fails; no new forgery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance.
+Date: 2026-12-26
+Original source: [GitHub issue #390](https://github.com/ngcc-dev/ngcc-harness/issues/390)
+
+Across all sixteen submitted SQIsign2D2 source trees (Reference and Optimized × Levels 1, 2, 3, and 5 × `eff` and `sec`), `void hash_to_challenge(...)` (`sqisign/sign.c:309–352` in Reference Level1-eff; `:311–354` in the other 15 trees; called from `protocols_sign_internal` at `:757`/`:760` and `protocols_verif_internal` at `:1039,1204`, `:1042,1207`, or `:1041,1210`) contains three error-handling and serialization defects:
+
+1. **Discarded `pseudohash()` error returns:** both calls to `pseudohash(...)` (`:338,340` in Reference Level1-eff; `:340,342` in the other 15 trees) ignore the return status from `auxfunc.c` (`pseudohash_{512,768,1024}` at `auxfunc.c:224–432`, byte-identical across all 16 trees). Each `pseudohash_*` routine allocates two simultaneous message-sized buffers and returns `MEMORY_ALLOCATION_FAILED` (`-2`) or `HASH_FAILED` without modifying `temp`. When the initial message-sized `pseudohash` fails, `hash_to_challenge` continues on uninitialized or stale heap bytes in `temp` — discarding `(E_com, pk, message)` — either iterating `HASH_num_iter − 1` times on the four `-eff` sets (`HASH_num_iter ∈ {32, 256, 512, 128}`) or copying raw unhashed `temp & res` straight into `out` on the four `-sec` sets (`HASH_num_iter = 1` in `ec_arithmetic/include/klpt_constants.h`).
+2. **Unchecked `malloc()` calls and `void` return:** neither `buf = malloc(...)` (`:316`/`:318`) nor `temp = malloc(...)` (`:333`/`:335`) checks for `NULL`, immediately dereferencing `NULL` (`SIGSEGV`) on allocation failure, and `hash_to_challenge` returns `void` so signing and verification cannot propagate failure.
+3. **One-byte `counter` copy:** `memcpy(buf + FP2_ENCODED_BYTES + FP2_ENCODED_BYTES + length, &counter, 1)` (`:337`/`:339`) copies only the lowest-addressed byte of `size_t counter`. Modeled under uniform digests across the eight parameter sets (`p_rej = 1 − 3^b / 2^bitlen(3^b) ∈ [0.2278, 0.4710]`), little-endian 256-iteration wrap has probability at most `2^-278.0` (`Level2-sec`). On big-endian targets (note `intbig.c:492` carries `#ifdef TARGET_BIG_ENDIAN`), `&counter` reads constant `0x00` for `counter < 2^56`, so any first-iteration rejection (`22.8%–47.1%` of calls) enters an infinite loop.
+
+Direct `hash_to_challenge()` unit tests (`-Wl,--wrap=malloc`, Reference Level1-eff and Level1-sec at shipped `-O2 -DNDEBUG` flags) confirm deterministic unfaulted output across `0x33` vs `0x77` heap priming, `SIGSEGV` (`signal 11`) when `buf` or `temp` allocation fails, stale-heap hashing when message-sized `pseudohash` fails on Level1-eff (`HASH_num_iter = 32`), and verbatim raw-heap challenge output plus an infinite hang (`SIGALRM` under `0xFF` priming) on Level1-sec (`HASH_num_iter = 1`).
+
+End-to-end `SIG_AlgorithmInstance` tests under a real `RLIMIT_AS = 180 MiB` limit with zero fault injection and 64 MiB attacker-chosen messages (`m1 = 'A'*64M`, `m2 = 'B'*64M`, running each call in a fresh child process to avoid `sign-25-1` stale-stack effects) confirmed:
+- Unlimited controls (1 MiB messages) pass `sig_keygen = 0`, `sig_sign(m1) = 0`, `sig_verify(m1) = 0`, and `sig_verify(m2) = -1` across Level1-eff and Level1-sec (`COMPRESSED = 0, 1`).
+- Under `RLIMIT_AS = 180 MiB`, `buf` and `temp` succeed while `auxfunc.c:232` fails `cascade_0200_msg`, and `sig_sign(m1)` silently returns `0` across all four Level1-eff/Level1-sec (`COMPRESSED = 0, 1`) builds.
+- Both unfaulted `sig_verify` and `RLIMIT_AS`-bounded `sig_verify` reject (`-1`) on `m1` and `m2` across all four builds: in fresh `sig_sign` processes `temp` (64 B) reuses a dirty tcache chunk left by `commit()` (43–48/64 nonzero bytes starting with a per-process ASLR safe-linked glibc heap pointer), whereas in fresh `sig_verify` processes `temp` is all-zero (`0/64` nonzero), so signer and verifier disagree on the fallback challenge.
+- On the four `-sec` sets (`HASH_num_iter = 1`) in compressed mode (`pack.c:235–238` serializes `sig->chall` of `17, 21, 33, 67` bytes directly), real `RLIMIT_AS = 180 MiB` either leaks a safe-linked glibc heap pointer in `sig->chall[0..7]` and up to 5–51 bytes of freed `commit()` heap scratch (observed on Level1-sec and `5/5` Level3-sec trials, including 17 freed scratch bytes in `sig->chall[16..32]` on trial 0, with `0` 4-byte matches against `sk`) or hangs indefinitely when the uninitialized top word satisfies `(out & res) >= THREEpF` (observed on Level2-sec and Level3-sec, hitting `SIGALRM` after 15 s and `>3.1M` `auxfunc.c:232` OOM messages).
+
+Because the faulted signature is rejected by honest verifiers and by `RLIMIT_AS`-bounded uncompressed verifiers (no secret-key bytes are exposed, and compressed mode already admits unconditional message retargeting without OOM under `sign-25-3`), and every non-crash wrong-result or hang path originates from allocation failure in contest helper `auxfunc.c` (while candidate-owned `buf`/`temp` OOM only causes `SIGSEGV`), this is rated Low (matching the `sign-27-12` precedent).
+
+Fix: Check `buf` and `temp` against `NULL`, check the return value of every `pseudohash()` call, change `hash_to_challenge()` to return an error status propagated by `protocols_sign_internal` and `protocols_verif_internal` (returning failure instead of `0` and clearing partial outputs), and encode `counter` in fixed-width little-endian form (e.g., 4 or 8 bytes) instead of copying 1 byte of `&counter`.
+
+### Reproducing
+
+```sh
+sh sign-25/reproduce_hash_to_challenge_oom.sh
+```
+
+The script verifies `hash_to_challenge`, `HASH_num_iter`, and `auxfunc.c` across all 16 reference and optimized trees, prints the exact analytical `p_rej` and `p_rej^256` table across all eight parameter sets, runs direct `hash_to_challenge()` fault-injection tests on Reference Level1-eff and Level1-sec (deterministic control, `buf`/`temp` `SIGSEGV`, stale-heap output, and Level1-sec verbatim raw-heap output + `SIGALRM` hang), and runs zero-fault-injection `RLIMIT_AS = 180 MiB` end-to-end `SIG_AlgorithmInstance` checks on Reference Level1-eff (uncompressed) and Level1-sec (uncompressed and compressed) in fresh child processes. It needs `gcc`, `python3`, and GMP and takes about 25 seconds.

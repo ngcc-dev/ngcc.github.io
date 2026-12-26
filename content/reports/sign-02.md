@@ -254,3 +254,39 @@ sh sign-02/reproduce_bit_y2_reuse.sh
 ```
 
 The witness checks the `check_reject_sample_z0z1` and four later rejection branches across all six `sign-02` trees (and all six embedded BiT copies in `kex-03` when present), verifies the exact §6.1 collision probabilities and Lemma 2 entropy deficits, and runs 300 BiT-128 and 200 BiT-256 Reference signatures with read-only linker wrappers against a patched full-`y` control: unmodified runs observe `1,147/1,147` (`224/300` signatures, max streak `19`) and `129/129` (`81/200` signatures, max streak `5`) verbatim `y_2` reuse on `z_0`/`z_1` retries with `0` reuse on later retries and `0` `w_1` collisions, while the patched control observes `0/1,072` and `0/126` reuse with altered signature digests. About 4 seconds.
+
+## sign-02-9: AVX2 rejection sampling uses secret-dependent fast-accept skips, `tzcnt` loops, indexed loads, lazy XOF refills and short-circuiting
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: All three AVX2 optimized implementations (`Optimized_Implementation/BiT-{128,256,512}-avx2/sample.c`), plus all three embedded AVX2 BiT copies in CreTAKE (`kex-03/Implementations/Optimized_Implementation/Common/primitives/sig/BiT-{128,256,512}/sample.c`); the three Reference trees share the scalar per-coefficient rejection branches previously noted in `sign-02/constant_time.md`
+Discovery: Trivial
+Exploitation: Secret-dependent SIMD fast-accept skips, sparse `tzcnt` loops, secret-indexed coefficient loads, lazy XOF initialization/refills and polynomial short-circuiting execute on secret intermediate `z` and strictly secret `c*s` / `c*e` products in every signing attempt (`+21,017` to `+39,690` Callgrind `Ir` on a single boundary coefficient in the default SM3 build); no physical timing or cache attack or key recovery demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) for the prior Reference `sample.c` triage in `sign-02/constant_time.md`; Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance for the AVX2 `sample.c` finding and dynamic reproduction
+Date: 2026-12-26
+Original source: [GitHub issue #431](https://github.com/ngcc-dev/ngcc-harness/issues/431)
+
+In all three AVX2 trees (`Optimized_Implementation/BiT-{128,256,512}-avx2/sample.c`), `reject_sample_coeffs_pool` (`:291` / `:158` / `:154`), `reject_sample_coeffs_sparse_pool` (`:383` / `:248` / `:244`), `check_reject_sample_z0z1` (`:456` / `:321` / `:319`, called from `sign.c:159` / `:152` / `:151`) and `check_reject_sample_z2` (`:486` / `:347` / `:345`, called from `sign.c:174` / `:164` / `:163`) implement triangular rejection sampling with five layered secret-dependent control-flow and memory-access patterns:
+
+1. an AVX2 fast-accept bitmap (`_mm256_movemask_epi8` -> `vpmovmskb`) that skips entire 16- or 8-coefficient blocks whenever `if (mask == 0xFFFFFFFFu) continue;` (`BiT-128-avx2/sample.c:328–330`, `BiT-256-avx2:196–198`, `BiT-512-avx2:192–194`);
+2. a sparse `while (fail_bits)` loop extracting set-bit indices via `__builtin_ctz(fail_bits)` (`tzcnt`/`bsf`) only for boundary coefficients (`BiT-128-avx2:332–336`, `BiT-256-avx2:200–204`, `BiT-512-avx2:196–200`);
+3. secret-indexed loads `z->coeffs[idx]` and `v[idx]` (`BiT-128-avx2:339–340`) followed by per-coefficient branches on `val >= gamma1`, `val < beta2` and the acceptance ratio (`:342, 348, 349, 364, 366, 372`);
+4. lazy XOF stream initialization and refill (`if (pos + 3 > REJECT_POOL_BYTES)` / `if (!st_inited)`), which in the default SM3 build (`BIT_USE_SHAKE == 0`) runs zero XOF calls when all coefficients fast-accept and initializes/squeezes a stateful SM3 stream upon the first boundary coefficient; and
+5. polynomial-level short-circuiting (`if (!rej && reject_sample_coeffs_pool(...))` in `check_reject_sample_z0z1` at `:477–480` / `:338–341` / `:336–339` and `check_reject_sample_z2` at `:505–507` / `:363–365` / `:361–363`).
+
+These branches operate both on secret intermediate `z` (never published on rejected signing attempts) and on strictly secret `v = c*s` / `c*e` (never published even on accepted signatures). The exact same AVX2 rejection code is embedded in all three Optimized BiT copies inside CreTAKE (`kex-03/Implementations/Optimized_Implementation/Common/primitives/sig/BiT-{128,256,512}/sample.c`), while the three Reference trees (`Reference_Implementation/BiT-{128,256,512}/sample.c`, previously noted in `sign-02/constant_time.md`) share the scalar per-coefficient fast-accept skip, boundary branches, on-demand XOF refill and polynomial short-circuit loops (`reject_sample_coeffs` at `:124/:114/:100`, `check_reject_sample_z0z1` at `:235/:238/:224`, `check_reject_sample_z2` at `:263/:263/:249`). `sign-02-spec.md` §5.3 (lines 1197–1231) notes that implementations should treat these intermediate values as sensitive without claiming the submitted code is already physically hardened.
+
+Disassembly of `sample.o` across all three AVX2 trees confirms `vpmovmskb` (`1`–`3`) and `tzcnt`/`bsf` (`1`–`2`) across GCC 15.2 (`-O2`, shipped `-O3 -march=x86-64 -mavx2 -fomit-frame-pointer`, `-Os`) and Clang 21.1.8 (`-O2`, `-O3`, `-Os`). Under Valgrind 3.26.0 Memcheck (`ctgrind`) on `check_reject_sample_z0z1`, an untainted boundary control reports `0` errors across all three sets, tainting `z.vec[1].coeffs` (with one boundary coefficient) reports `22` (`BiT-128-avx2`), `70` (`BiT-256-avx2`) and `134` (`BiT-512-avx2`) errors under GCC `-O2`/`-O3` (`23`, `71`, `135` under Clang `-O3`), and keeping `z` concrete at a boundary value while tainting only strictly secret `c_s.vec[0].coeffs[0]` reports `1` error on every set under both compilers (matching Reference `BiT-128`'s `0` control, `259` tainted `z` and `1` tainted `c_s`). Under Callgrind on shipped GCC `-O3` (default SM3 backend), moving a single coefficient of `z.vec[1]` from the fast-accept interior to the boundary triggers lazy SM3 XOF initialization/squeeze and jumps instruction count by `+21,017` to `+21,208 Ir` (`BiT-128-avx2`), `+21,099` to `+21,290 Ir` (`BiT-256-avx2`) and `+39,499` to `+39,690 Ir` (`BiT-512-avx2`) (whole-binary vs toggled `check_reject_sample_z0z1` `Ir`).
+
+Although no physical wall-clock timing or cache trace on full `sig_sign` and no key recovery were demonstrated, making rejection sampling constant-time has no established local repair: removing the fast-accept skip, sparse `tzcnt` loops, and lazy XOF consumption requires a substantial constant-time rewrite that unconditionally evaluates every coefficient and squeezes 3 bytes per coefficient across every polynomial (increasing XOF volume from ~45 B to 768–3,072 B per polynomial and changing KATs). Under the side-channel remediation-burden floor (material rewrite using known moderate-cost techniques), this is rated Medium.
+
+Fix: Evaluate every coefficient of every polynomial unconditionally without `vpmovmskb` skips, `tzcnt` sparse loops, or polynomial short-circuiting; replace per-coefficient branches with constant-time masked arithmetic; and unconditionally consume fixed-size XOF randomness per coefficient (updating both Reference and AVX2 trees and regenerating KATs).
+
+### Reproducing
+
+```sh
+sh sign-02/reproduce_avx2_reject_sample_leak.sh
+```
+
+The standalone shell witness checks the cited patterns in all three `sign-02` AVX2 trees (and the three embedded `kex-03` AVX2 copies when present), verifies `vpmovmskb` and `tzcnt`/`bsf` in `sample.o` across GCC and x86-64 Clang (`-O2`, `-O3`, `-Os`), and runs `check_reject_sample_z0z1` across `BiT-{128,256,512}-avx2` under Valgrind Memcheck (`control=0`, `secret_z=22/70/134` GCC and `23/71/135` Clang, `secret_cs=1`) and Callgrind (`+21,208` / `+21,290` / `+39,690 Ir` on a single boundary coefficient). It takes about 12 seconds.

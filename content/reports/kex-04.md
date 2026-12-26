@@ -258,3 +258,31 @@ sh kex-04/reproduce_dkex512_acc_wrap.sh
 ```
 
 The script checks the cited lines, builds `Reference_Implementation/DKEX-256` (negative control), `Reference_Implementation/DKEX-512`, and `Optimized_Implementation/DKEX-512` (official `-DDKE_NTT512_PACKED` flags) in a temporary directory, verifies `(7633, ±3834)` and `(8149, ±3834)` wraps against `(1, 1)` and DKEX-256 controls, prints exact discrete-convolution rates, confirms the pass-3 signature gate (`rc = -1`, `0` accumulator calls on 1-bit flipped `sigma_B`) and `sk_e` erasure, confirms 100% uninjected natural 1-slot wrap CPA failures across 10 real Optimized ephemeral keys (`269/269` on the witness's fixed seeds), verifies 500 honest Optimized sessions (`0` natural wraps), and confirms `10/10` raw call-index and `512/512` exhaustive single-slot silent session-key disagreements (`rc = 0`) across all 4 call sites (`20/20` in Reference) versus `0/50` (`0/20`) clean controls. It takes about 12 seconds.
+
+## kex-04-10: Transcript domain-separation labels absorb trailing NUL bytes against Algorithms 16 and 17
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: DKEX-128, -256 and -512 across all 12 submitted trees (`ADKEX_parameters.h` and `adkex_derand.c` are byte-identical across Reference, Optimized, AArch64_NEON, and Cortex-M4)
+Discovery: Trivial
+Exploitation: Full three-pass public-API exchanges between the submitted code and a specification-literal 15-byte-label peer fail responder signature verification in pass 3 (`rc = -1`, `0/10` in both directions at all three levels versus `10/10` self-interop controls); interoperability and conformance defect only, no confidentiality or authentication break
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) in `kex-04/pseudocode.md` (Discrepancy 2); independently reported with runtime witness by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #415](https://github.com/ngcc-dev/ngcc-harness/issues/415)
+
+Section 2.4 Algorithms 16–17 and Figure 1 (`kex-04-spec.pdf`, physical pp. 18–20) define the transcript binder as `T ← H(LABEL_A, LABEL_B, pk_A, pk_B, M_1, M_2; N)` with 15-byte ASCII labels `LABEL_A = "DKEX-KSIG-l-A"` and `LABEL_B = "DKEX-KSIG-l-B"` for `l ∈ {128, 256, 512}`, without 128-bit padding or trailing NUL terminators.
+
+Across all 12 submitted DKEX trees, `ADKEX_parameters.h` defines those exact 15-character string literals (`:26–27`, `:33–34`, `:40–41`; `strlen = 15`, `sizeof = 16`) while setting `#define ADKEX_LABEL_BITS 128` (16 bytes, `:119`, `:121`). Consequently, `adkex_derand.c:22–23` executes `memcpy(p, ADKEX_LABEL_A, ADKEX_LABEL_BITS / 8)` and `memcpy(p, ADKEX_LABEL_B, ADKEX_LABEL_BITS / 8)`, copying each literal's trailing `0x00` NUL terminator into `buf` at offsets `15` and `31`. (The copy stays within the 16-byte string literals and does not read out of bounds; by contrast, sibling `kex-01` uses 16-byte labels `"ADKEX-KEMTLS-{128,256,512}"` and absorbs no NUL byte.)
+
+Cross-interoperability testing via `RTLD_LOCAL` shared libraries running full three-pass public-API sessions (`kex_init_a` through `kex_derive_ss_b`) between unmodified (`ADKEX_LABEL_BITS = 128`) and specification-literal (`ADKEX_LABEL_BITS = 120`) peers confirmed `0/10` completions in both directions (`ship(A) <-> spec15(B)` and `spec15(A) <-> ship(B)`) at `DKEX-128`, `DKEX-256`, and `DKEX-512` (every session rejected in `kex_generate_pass3_msg_a` with `rc = -1`), while both self-interop controls (`ship <-> ship` and `spec15 <-> spec15`) passed `10/10` at every level. The submitted code remains internally consistent, and no confidentiality or authentication weakness follows, hence Low.
+
+Fix: Either set `ADKEX_LABEL_BITS = 120` in `ADKEX_parameters.h` (matching Algorithms 16–17 and updating KATs) or document the 16-byte NUL-terminated label encoding explicitly in §2.4 (preserving KATs).
+
+### Reproducing
+
+```sh
+sh kex-04/reproduce_transcript_nul_labels.sh
+```
+
+The script checks the cited lines in all 12 DKEX trees, confirms `strlen = 15`, `sizeof = 16`, `ADKEX_LABEL_BITS = 128`, and `0x00` bytes at transcript offsets 15 and 31, and builds `RTLD_LOCAL` shared libraries for unmodified and 15-byte-label `DKEX-{128,256,512}` peers to verify `10/10` self-interop controls versus `0/10` cross-interop (`rc = -1` in pass 3) in both directions. It takes about 3 seconds.

@@ -176,3 +176,35 @@ sh hash-11/reproduce_additional_reversal.sh
 ```
 
 The script shows that the shipped file does not compile, then builds it with the header skipped, alongside the reference `CryptHash`. It compares their digests and those of the engine called directly, and tests byte-0 and byte-1 pairs at 1 to 300 bytes. It takes a few seconds.
+
+## hash-11-8: 64-bit wrap in (msg_len_bits + 7) / 8 bypasses calloc and underflows msg[-1] in pad_message
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All seven Garnet reference C files (`Garnet_512.c`, `Garnet_512_{512,640,768,896}.c`, `Garnet_768.c`, `Garnet_1024.c`) and `Additional_Implementation/hash_garnet_universal.c` (when built with `-DCRYPTHASH_GARNET_H`)
+Discovery: Trivial
+Exploitation: A caller declaring `msg_len_bits` in `[2^64 − 7, 2^64 − 1]` (even with `msg = NULL`) bypasses `calloc`, underflows `temp_msg[-1]`, and triggers glibc `SIGABRT` (Garnet-512) or `SIGSEGV` (Garnet-768/1024) under `-O2` and AddressSanitizer heap-buffer-overflow on all eight files; such a ~2 EiB message cannot be held in memory
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #447](https://github.com/ngcc-dev/ngcc-harness/issues/447)
+
+In all seven reference C implementations under `Garnet/Implementations/API_CryptHash/Implementations/Reference_Implementation/Garnet/`, `CryptHash_{512,768,1024}` compute `size_t msg_len_bytes = (msg_len_bits + 7) / 8;` in 64-bit unsigned arithmetic (`Garnet_512.c:649`, `Garnet_512_512.c:731`, `Garnet_512_640.c:734`, `Garnet_512_768.c:735`, `Garnet_512_896.c:735`, `Garnet_768.c:863`, `Garnet_1024.c:902`) and allocate `calloc(msg_len_bytes + 256, 1)`. `Additional_Implementation/hash_garnet_universal.c:1334` performs the same computation in `CryptHash()`.
+
+For the seven declared lengths `msg_len_bits ∈ [2^64 − 7, 2^64 − 1]`, `msg_len_bits + 7` wraps modulo `2^64` to `[0, 6]`, collapsing `msg_len_bytes` to `0` and `alloc_size` to `256` bytes. In the reference wrappers, `calloc(256, 1)` succeeds and `memcpy` is skipped (even when `msg == NULL`). `pad_message()` then computes `byte_num = (int)(bit_len / 8 + 1) = (int)(2^61) = 0` and reads and writes `msg[byte_num - 1]` = `msg[-1]` (`Garnet_512.c:516,520,522`; `Garnet_512_{512,640,768,896}.c:590–599`; `Garnet_768.c:676,693,695`; `Garnet_1024.c:703,720,722`; `hash_garnet_universal.c:457,463,466`), underflowing 1 byte before the 256-byte heap block.
+
+Under AddressSanitizer (`allocator_may_return_null=1`), all seven reference files return `0` on the `0`-bit control, return `-1` cleanly at the pre-wrap boundary `2^64 − 8` (`calloc` fails with no memory error), and report `heap-buffer-overflow` (`READ of size 1`, `1 bytes before 256-byte region`) in `pad_message` at both `2^64 − 1` and `2^64 − 7` with `msg = NULL`. `Additional_Implementation/hash_garnet_universal.c` does not compile as shipped (`conflicting types for 'CryptHash'`, `hash-11-7`); built with `-DCRYPTHASH_GARNET_H` under ASan, `msg_len_bits = 2^64 − 1` hits the same 1-byte underflow before the caller's 256-byte heap buffer (`0`-bit control `rc = 0`).
+
+Under plain `-O2` without sanitizers (stock glibc), across all seven wrap lengths `[2^64 − 7, 2^64 − 1]` with `msg = NULL`, `Garnet-512` aborts `7/7` with `SIGABRT` (glibc detects the corrupted chunk-size header byte on `free(temp_msg)`), while `Garnet-768` and `Garnet-1024` crash `7/7` with `SIGSEGV` because their absorb loops (`Garnet_768.c:787`, `Garnet_1024.c:812`) compare against 64-bit `u64 byte_num = 2^61` without an `(int)` cast and read past the 256-byte heap block into an unmapped page (`0`-bit control `rc = 0`, `2^64 − 8` control `rc = -1`).
+
+This defect is distinct from `hash-11-3` (32-bit `int byte_num` truncation on real 2–4 GiB messages): widening `byte_num` to `uint64_t`/`size_t` alone does not prevent the 64-bit wrap in `(msg_len_bits + 7) / 8` from bypassing `calloc`. Because a `~2^64`-bit (~2 EiB) message cannot be held in memory, only a caller declaring a length it does not supply reaches this path, so the severity is Low.
+
+Fix: Compute `msg_len_bytes = (msg_len_bits / 8) + ((msg_len_bits % 8) != 0)`, check for overflow before adding `256`, and widen `byte_num` in `pad_message` and the absorb loops to `uint64_t`/`size_t` (also addressing `hash-11-3`).
+
+### Reproducing
+
+```sh
+sh hash-11/reproduce_msg_bits_wrap_underflow.sh
+```
+
+The witness builds all seven reference C files and `Additional_Implementation/hash_garnet_universal.c` (`-DCRYPTHASH_GARNET_H`) under AddressSanitizer, verifying the `0`-bit and `2^64 − 8` controls alongside the `2^64 − 1` and `2^64 − 7` `pad_message` underflows, and runs plain `-O2` checks across all seven wrap lengths `[2^64 − 7, 2^64 − 1]` for `Garnet-512` (`SIGABRT` `7/7`), `Garnet-768` (`SIGSEGV` `7/7`), and `Garnet-1024` (`SIGSEGV` `7/7`). It takes a few seconds.

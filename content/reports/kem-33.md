@@ -389,3 +389,62 @@ NGCC_LONG=1 sh kem-33/reproduce_rm_find_peaks_branch.sh
 ```
 
 The script checks the cited lines in all seven optimized trees, verifies the GCC `-O3` disassembly, Valgrind memcheck errors at `find_peaks` (`reed_muller.c:228`) standalone (with and without `-flto`) and inside full `crypto_kem_dec`, and Callgrind `Ir` deltas (`-13/-11/-8`) on `qube-1` (`NGCC_LONG=1` adds `qube-3/4/5/6/7/8` and full `crypto_kem_dec` for `qube-3/4/5`), against reference `qube-128`, GCC `-O2`, value-barrier-patched and x86-64 Clang controls.
+
+## kem-33-14: Optimized KEM truncates H(pk) to untagged SM3-256, omits FO domain tags, and overwrites dead SHA3 calls
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized QUBE-128, -256, -384 and -512 (`qube-1/3/4/5`, plus unbuilt `qube-6/7/8`, all sharing `src/common/kem.c`); the 256-bit `H(pk)` truncation affects QUBE-384 and -512 (`qube-4/5/7/8`); all five reference trees (`qube-128/192/256/384/512`) are unaffected
+Discovery: Trivial
+Exploitation: At QUBE-384 and -512, `H(pk)` is permanently capped at 128-bit collision and 256-bit second-preimage resistance (breaking key-binding MAL-BIND-K-PK at 2^128 offline SM3 evaluations even under an ideal `pseudohash`); across all seven optimized trees, missing §1.5 domain tags (`0x02`/`0x03`/`0x04`) and reordered `G`/`J` inputs break specification conformance and reference interoperability; no single-key honest-key IND-CCA2 break is shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #395](https://github.com/ngcc-dev/ngcc-harness/issues/395)
+
+The specification requires all hash primitives to be domain-separated by a distinct trailing tag (§1.5, physical p. 8), defines `(k, ρ_c) = G(m ‖ σ ‖ H(pk))` and `k* = J(ρ_k ‖ c ‖ H(pk))` (Figs. 5–6, pp. 9–10), and assigns `SM3-512` (48- and 64-byte truncated outputs) to `H` and `J` at QUBE-384 and QUBE-512 (Table 3, p. 11). All five reference trees follow this in `src/common/symmetric.c` (`QUBE_DOMAIN_{H,G,J} = 0x02, 0x03, 0x04`, `append_domain`, and `pseudohash(512)` whenever the output length exceeds 32 bytes).
+
+The optimized `src/common/kem.c` (shared by all seven optimized trees `qube-1/3/4/5/6/7/8`) deviates in three ways:
+- **Truncated `H(pk)`:** Both `crypto_kem_enc` (`:144`) and `crypto_kem_dec` (`:233`) unconditionally call `sm3hash(256, ek, 8*kem_get_pk_len_bytes(), hash_ek_kem)` and copy only 32 bytes of `hash_ek_kem` into `G` (`:148, 238`) and `J` (`:250`), never calling `pseudohash(512)` for `H(pk)`. Even if the contest's provisional `pseudohash` is replaced by an ideal hash, `H(pk)` at QUBE-384 (`qube-4/7`) and QUBE-512 (`qube-5/8`) stays permanently capped at 256 bits (128-bit collision resistance, 256-bit second-preimage resistance). Because QUBE derives `K` solely from `(m, H(pk), salt)` without hashing the ciphertext `c`, two attacker-chosen keys colliding under `SM3-256` yield identical `(K, θ)` for the same `(m, salt)` at `2^128` offline SM3 work (breaking MAL-BIND-K-PK), though single-key honest-key IND-CCA2 is unaffected because `qube_pke_encrypt` uses `pk` directly.
+- **Missing domain tags and reordered `G`/`J` inputs:** Across all seven optimized trees, `H`, `G`, and `J` omit the trailing `0x02`/`0x03`/`0x04` bytes, `G` hashes `m ‖ H32(pk) ‖ salt` instead of `m ‖ salt ‖ H(pk) ‖ 0x03` (`:146–151, 236–240`), and `J` hashes `sigma ‖ H32(pk) ‖ u ‖ v ‖ salt` instead of `rho_k ‖ c ‖ H(pk) ‖ 0x04` (`:248–255`). Because `H`, `G`, and `J` have strictly disjoint input byte lengths (`3,310–33,996` B vs `64–112` B vs `3,335–35,270` B) and `pseudohash` appends internal domain bytes, no direct cross-domain collision occurs between them, but specification conformance and reference interoperability are broken.
+- **Dead SHA3 calls overwritten in-place:** `crypto_kem_enc` (`:140–141`) invokes legacy HQC SHA3 wrappers `hash_h` (SHA3-256) and `hash_g` (SHA3-512) and immediately overwrites both output buffers in-place with untagged `sm3hash(256)` and `pseudohash(...)` (`:144–151`), whereas `crypto_kem_dec` comments those calls out (`:226–230`).
+
+Live link-time wrapping (`--wrap=sm3hash,pseudohash,hash_h,hash_g`) across unmodified `qube-1/3/4/5` confirmed all three behaviors on every healthy encapsulation and decapsulation (100% in-place overwrite of `hash_h` and `hash_g` in `enc`, untagged `sm3hash(256)` on exact `pk`, reordered `G` and `J` with 32-byte `H(pk)`), while reference controls `qube-128/256/384/512` emitted tagged `0x02`/`0x03`/`0x04` inputs, Figs. 5–6 ordering, and `pseudohash(512)` for `H(pk)` at QUBE-384 and -512. This entry is distinct from `kem-33-6` (`SEED_BYTES = 32` and `qube-5`'s 768-bit `G` output), `kem-33-8` (ignored `pseudohash` OOM leaving stale `hash_g` / zero `K_bar`), and `kem-33-15` (`SALT_BYTES = 16`).
+
+Fix: Remove the dead `hash_h`/`hash_g` calls in `Optimized_Implementation/src/common/kem.c`, compute `H(pk)` with Table 3's `SM3-512` (`48`/`64` B) at QUBE-384 and -512, append the §1.5 trailing tags `0x02`/`0x03`/`0x04`, and order `G` and `J` inputs as in Figs. 5–6 (matching `Reference_Implementation/qube-*/src/common/symmetric.c`).
+
+### Reproducing
+
+```sh
+sh kem-33/reproduce_opt_fo_hash_truncation.sh
+```
+
+The script checks the cited lines across all seven optimized trees and five reference trees, then builds unmodified optimized `qube-1/3/4/5` and reference controls `qube-128/256/384/512` in a temporary directory with `sm3hash`, `pseudohash`, `hash_h`, and `hash_g` wrapped, verifying the untagged 256-bit `H(pk)`, missing `0x02`/`0x03`/`0x04` tags, reordered `G`/`J` inputs, and in-place overwritten SHA3 outputs against the conforming reference controls. It takes about 10 seconds and skips (exit 77) without gcc or x86-64 AVX2/BMI1/PCLMULQDQ.
+
+## kem-33-15: Optimized x86 headers hardcode SALT_BYTES to 16 across all higher security levels
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized x86 QUBE-256, -384 and -512 (`qube-3/4/5`, built by `CMakeLists.txt`, plus unbuilt `qube-6/7/8`); optimized QUBE-128 (`qube-1`) matches `λ/8 = 16`, and all five reference trees (`qube-128/192/256/384/512`) are unaffected
+Discovery: Trivial
+Exploitation: Ciphertexts and `G`/`J` salt inputs are truncated by 16, 32 and 48 bytes relative to the specification (§1.6, Fig. 6, Table 5) and reference implementation, breaking wire-format interoperability and reducing the salt birthday collision threshold to 2^64; single-challenge IND-CCA2 is unaffected and maximum salt multiplicity stays <= 2 with overwhelming probability even at 2^80 ciphertexts
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) in `kem-33/pseudocode.md` / `fixing_cost.md`; independently reported with runtime verification by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #394](https://github.com/ngcc-dev/ngcc-harness/issues/394)
+
+The specification defines ciphertext length as `⌈r/8⌉ + (L + λ)/8` bytes (§1.6, physical pp. 8–9), parses `σ ∈ B^{λ/8}` in `QUBE.KEM.Decaps` (Fig. 6, p. 10), and lists Table 5 sizes `3,287 / 6,362 / 10,423 / 20,633 / 33,846` bytes (`λ/8 = 16, 24, 32, 48, 64` bytes, p. 12). All five reference trees implement `#define SALT_BYTES PARAM_SECURITY_BYTES` (`Reference_Implementation/qube-*/src/ref/parameters.h:39`).
+
+Every optimized x86 parameter header instead hardcodes `#define SALT_BYTES 16` (`Optimized_Implementation/src/x86/qube-{1,3,4,5,6,7,8}/parameters.h:64`), even though `PARAM_SECURITY_BYTES` at line 26 is `32`, `48`, and `64` for `qube-3/6`, `qube-4/7`, and `qube-5/8`. This fixed 16-byte salt propagates directly into `ciphertext_kem_t.salt` (`src/x86/data_structures.h:33`), `CRYPTO_CIPHERTEXTBYTES` (`api.h:15`) and `kem_get_ct_len_bytes()` (`src/common/kem_qube.c:38–41`), ciphertext serialization (`src/x86/parsing.c:54, 67`), and `G`/`J` hashing (`src/common/kem.c:138–151, 236–259`). Probes linked against all 12 unmodified trees confirmed `salt = struct_salt = ct_tail = 16` (`-16 / -32 / -48` bytes relative to `PARAM_SECURITY_BYTES` across `qube-3/4/5/6/7/8`, versus `0` across all five reference sets and `qube-1`), and live `kem_enc`/`kem_dec` runs on `qube-1/3/4/5` confirmed `G` absorbs exactly 16 salt bytes (`64 / 80 / 96 / 112` bytes total).
+
+A 128-bit salt leaves single-challenge IND-CCA2 intact. Under one public key with `T` honest ciphertexts, birthday salt collisions begin around `T ≈ 2^64` (expected colliding pairs `≈ 2^31` at `T = 2^80`), narrowing the §3.3 (p. 23) multi-ciphertext hardening margin; however, because each encapsulated message `m ∈ {0,1}^λ` is independent, a salt collision does not expose `m` or `K`, and at `T = 2^80` the maximum number of ciphertexts sharing any 128-bit salt satisfies `Pr[max >= 3] <= 2^128 · C(2^80, 3) / 2^384 ≈ 2^-18.6`, bounding salt multiplicity to `<= 2` (at most a 1-bit passive speedup). The concrete consequence is wire-format incompatibility and narrowed hardening margin, hence Low. Distinct from `kem-33-6` (`SEED_BYTES = 32`), `kem-33-10` (`PARAM_N1N2 > PARAM_N`), and `kem-33-14`.
+
+Fix: Define `#define SALT_BYTES PARAM_SECURITY_BYTES` in `Optimized_Implementation/src/x86/qube-{1,3,4,5,6,7,8}/parameters.h:64`.
+
+### Reproducing
+
+```sh
+sh kem-33/reproduce_opt_salt_truncation.sh
+```
+
+The script checks the cited headers and serialization lines across all seven optimized trees and five reference trees, links a probe against unmodified `kem_qube.c` and headers across all 12 trees confirming `SALT_BYTES`, `sizeof(ciphertext_kem_t.salt)`, and `kem_get_ct_len_bytes()` tail lengths (`-16/-32/-48` B on `qube-3/4/5/6/7/8` vs `0` on all five reference sets), and on x86-64 AVX2 hosts runs `qube-1/3/4/5` through `kem_enc`/`kem_dec` to confirm `G` absorbs 16 salt bytes. It takes about 10 seconds.

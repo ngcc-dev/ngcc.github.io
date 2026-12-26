@@ -250,3 +250,29 @@ sh kem-40/reproduce_encrypt_drng_init.sh
 ```
 
 The witness wraps `malloc` and `init_random_number` so that only the encryption DRBG's seed allocation fails, with unfaulted controls under the same keys; about 10 seconds.
+
+## kem-40-11: Unreduced input in public_key_from_pair triggers SIGFPE in mod_inv during key generation
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: yuanyang-512, -1024 and -2048, reference and optimized implementations (all 6 trees share byte-identical `kem-keygen.c` and `poly_inv_ntt.c`)
+Discovery: Moderate
+Exploitation: Key-generation-only denial of service (`SIGFPE` divide-by-zero crash) with zero attacker control over `f`; floating-point circular-FFT dynamic programming numerically estimates honest `kem_keygen` guaranteed leading-coefficient `SIGFPE` rates of `2^-45.84` (512), `2^-47.72` (1024), and `2^-73.77` (2048), all above `2^-80`
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance (honest `kem_keygen` numerical FFT DP estimates computed during audit verification)
+Date: 2026-12-26
+Original source: [GitHub issue #419](https://github.com/ngcc-dev/ngcc-harness/issues/419)
+
+Across all six `kem-40` reference and optimized trees, `public_key_from_pair` (`kem-keygen.c:36–53`, called from `yy_kem_keygen` at `:167`) loads the sampled secret polynomial via `tmp[i] = (int16_t) f[i]+YUANYANG_Q;` (`:42`) without reducing modulo `q`, and passes `tmp` directly to `poly_inv_xn1_q(f_inv, tmp, YUANYANG_D)` (`:44`). For every nonnegative `f[i] >= 0`, `tmp[i]` lies in `[q, q + 5]`, violating the `[0, q - 1]` precondition of `partial_ntt_inplace` (`poly_inv_ntt.c:322–357`) and its single-subtraction `mod_add`/`mod_sub` helpers (`:56–72`). Whenever an evaluation entry remains equal to `q` in a position read as a leading coefficient, `poly_deg` (`:141–147`, testing `a[n - 1] == 0`) treats `q` as nonzero and `poly_divrem` (`:150–177`) calls `mod_inv(q)` (`:167`), which computes `a %= m` (`0`) followed by `q = m / a` (`:114–119`), raising `SIGFPE`.
+
+Built with the submitted Makefile flags (`-std=c99 -Ofast -fopenmp`), all six reference and optimized trees terminated with `SIGFPE` (exit 136) on the in-support odd-parity input `f = 1` (`eval >= q`: 8/16/8; `eval == q`: 7/15/7 at 512/1024/2048), and `yuanyang-512` likewise terminated with `SIGFPE` on a realistic odd-parity single-entry `eval == q` witness (`eval_ge_q = 1`, `eval_eq_q = 1`), while properly reduced `[0, q - 1]` controls succeeded (`rc = 0`) and satisfied `f * f_inv == 1 mod (x^d + 1, q)`. Because each butterfly layer in `partial_ntt_inplace` combines disjoint subsets of independent `ring_sampler` draws and the symmetric CDT PMF satisfies `P(f_i odd) = 1/2` identically (leaving single-lane marginals unchanged when conditioned on odd parity), a floating-point circular-FFT dynamic program — cross-checked with exact sparse convolution on layers L0–L1 (matching to 6 significant figures) and against 20,000 live C `ring_sampler` draws at layers L0–L2 of `yuanyang-512` (DP `37.0312 / 1.0171 / 0.002003` vs live C draws `36.9827 / 1.0176 / 0.002150`) — numerically estimates per-`f`-draw rates in honest `kem_keygen`: `E[#(eval >= q)] = 1.9377e-13 (2^-42.23)`, `E[#(eval == q)] = 1.2715e-13 (2^-42.84)`, and guaranteed leading-coefficient `SIGFPE` rate `2^-45.84` (`1.5893e-14`) for `yuanyang-512`; `2^-43.17`, `2^-43.72`, and `2^-47.72` (`4.3198e-15`) for `yuanyang-1024`; and `2^-70.38`, `2^-70.77`, and `2^-73.77` (`6.1963e-23`) for `yuanyang-2048`. (These figures are IEEE-754 `float64` numerical estimates rather than a symbolic or arbitrary-precision proof.) All three estimated rates exceed `2^-80`, though `f` is drawn purely from the DRBG with zero attacker control and the sole consequence is key-generation process termination, hence Low.
+
+Fix: Reduce `tmp[i]` into `[0, YUANYANG_Q - 1]` in `public_key_from_pair` (`tmp[i] = (uint16_t)(f[i] < 0 ? (int)f[i] + YUANYANG_Q : (int)f[i])`), and guard `a == 0` in `mod_inv` (`poly_inv_ntt.c:114`).
+
+### Reproducing
+
+```sh
+sh kem-40/reproduce_keygen_mod_inv_sigfpe.sh
+```
+
+The standalone script audits all 6 trees, confirms `SIGFPE` (exit 136) vs reduced `rc = 0` controls at shipped `-std=c99 -Ofast -fopenmp` on `f = 1` across all 6 trees and on a realistic odd-parity single-entry `eval == q` witness at `yuanyang-512`, validates layers L0–L2 against 20,000 live C `ring_sampler` draws, and runs the floating-point FFT dynamic program numerically estimating all three honest `kem_keygen` rates.

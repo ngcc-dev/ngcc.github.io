@@ -780,3 +780,151 @@ sh kex-03/reproduce_opt_polarlac512_psi9.sh
 ```
 
 The script verifies the source lines across `kex-03` Optimized, Reference, negative controls and standalone `kem-30` (when present), audits all eight `kex-03` `POLARLAC-*` `poly.c` `llr_table`s (`256/257` diff on Opt `POLARLAC-512`, `0` on the other seven), runs an exhaustive 128-entry LUT test on `sample_ternary_9_128_avx2`, compares Opt vs Ref `PKE_KeyGen` weights and `KEM_SK_BYTES`, runs 20 agreeing handshakes on all four affected Optimized 512 instances and a Reference control, checks differential `PKE_Decrypt` and `CreTAKE-K2K-PLAC512` `twopke_dec` divergence against a `Patched-Opt` (`llr_table`-only) causal control, and verifies the variance, noise-drop and Binomial-vs-Hypergeometric arithmetic; by default it prints the recorded calibrated `lattice-estimator` (`53da598`) figures from the offline Sage run without invoking Sage (about 6 seconds). Set `NGCC_RUN_ESTIMATOR=1` with `LATTICE_ESTIMATOR_PATH` and a Sage Python to recompute `EspJouKha20` live.
+
+## kex-03-26: Unchecked input lengths cause stack-buffer-overflow writes in three optimized ZEN KEX responders
+
+Severity: High
+Status: Confirmed
+Layer: Implementation
+Affected: Optimized_Implementation CreTAKE-K2K-ZEN128 (`pka_len_bytes`), CreTAKE-K2S-ZEN128-BiT128 (`m1_len_bytes`), and CreTAKE-K2S-ZEN256-BiT256 (`m1_len_bytes`); the other 47 Reference and Optimized `KEX_AlgorithmInstance.c` files are not affected by this unchecked stack write
+Discovery: Trivial
+Exploitation: Deterministic attacker-controlled stack-buffer-overflow WRITE in `kex_generate_pass2_msg_b` via oversized `pka_len_bytes` or unauthenticated `m1_len_bytes`; at shipped `-O3` without ASan, unfortified GCC silently overwrites adjacent stack `pkb` (`rc=1`, `m2_same=1`, `stb_same=0` even with `-fstack-protector-strong`) and smashes the stack canary at `+8192`/`+16384`, while default Clang emits unprotected `memcpy@plt` crashing with `SIGSEGV` at `+8192`; no end-to-end RCE exploit constructed
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #430](https://github.com/ngcc-dev/ngcc-harness/issues/430)
+
+Auditing all 50 `KEX_AlgorithmInstance.c` files (25 Reference and 25 Optimized) shows that **exactly 3** Optimized ZEN files copy caller-supplied `pka_len_bytes` or `m1_len_bytes` into fixed-size stack arrays inside `kex_generate_pass2_msg_b` with no upper-bound check:
+
+- `Optimized_Implementation/CreTAKE128/CreTAKE-K2K-ZEN128/KEX_AlgorithmInstance.c:180,191`: declares `ALIGN32 unsigned char pk_a[PAD32(PKI_LEN)] = {0};` (`PKI_LEN = 615`, `PAD32(615) = 640` bytes) and executes `memcpy(pk_a, pka, pka_len_bytes);` (`:191`). Furthermore, `twokem_enc` at `:195` returns `-2` when `pka_len_bytes != 615`, which `kex_generate_pass2_msg_b` ignores, returning `1` with zeroed `k_i` and `ct_a`.
+- `Optimized_Implementation/CreTAKE128/CreTAKE-K2S-ZEN128-BiT128/KEX_AlgorithmInstance.c:127,135`: declares `unsigned char tpk[TPK_LEN];` (`TPK_LEN = 615` bytes) and executes `memcpy(pkb, skb, PKR_LEN);` (`:134`) immediately followed by `memcpy(tpk, m1, m1_len_bytes);` (`:135`).
+- `Optimized_Implementation/CreTAKE256/CreTAKE-K2S-ZEN256-BiT256/KEX_AlgorithmInstance.c:127,135`: declares `unsigned char tpk[TPK_LEN];` (`TPK_LEN = 1229` bytes) and executes `memcpy(pkb, skb, PKR_LEN);` (`:134`) immediately followed by `memcpy(tpk, m1, m1_len_bytes);` (`:135`).
+
+All 47 other `KEX_AlgorithmInstance.c` files avoid this write overflow: the other 10 K2S files (6 Reference plus Optimized `K2S-PLAC{128,256,512}` and `K2S-ZEN512`) heap-allocate `tpk = calloc(m1_len_bytes, 1)`, Reference `K2K-ZEN*` and Optimized `K2K-ZEN256` pass `pka` directly, Optimized `K2K-ZEN512` copies fixed `PKI_LEN` (`:175`), and all 50 `kex_derive_ss_b` implementations validate `if (stb_len_bytes != K_LEN) return -1;` before copying.
+
+Under AddressSanitizer (passing validly allocated 32-byte-aligned source buffers so only the stack destination overflows; compiling `ZEN_128/poly.c` without ASan only in the two `ZEN_128` builds so `kex-03-13` does not mask healthy controls, and full ASan on all C files in `K2S-ZEN256-BiT256`), healthy exact-length (`+0`) calls succeed cleanly on all three instances (`rc = 1`, `m2_same = 1`, `stb_same = 1`, zero ASan errors). Increasing the length by `+64` triggers stack WRITE overflows on all three: `WRITE of size 679` overflowing `'pk_a'` (`:180`) at `KEX_AlgorithmInstance.c:191` in `CreTAKE-K2K-ZEN128`, `WRITE of size 679` overflowing `'tpk'` (`:127`) at `:135` in `CreTAKE-K2S-ZEN128-BiT128`, and `WRITE of size 1293` overflowing `'tpk'` (`:127`) at `:135` in `CreTAKE-K2S-ZEN256-BiT256`. The Reference `CreTAKE-K2S-ZEN128-BiT128` control at `+64` under full ASan runs cleanly (`rc = 1`, `m2_same = 1`, `stb_same = 1`).
+
+At the shipped Makefile flags without ASan (`-O3 -march=x86-64 -mavx2 -mtune=native -fomit-frame-pointer -std=c99`), impact extends beyond process termination even under stack canaries:
+
+- **Ubuntu default GCC 15.2** (implicit `-D_FORTIFY_SOURCE=3` emitting `__memcpy_chk`) aborts (`rc = 134`) on oversized lengths across all three instances.
+- **Unfortified GCC 15.2** (`-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0`, with `-fstack-protector-strong` active): in both `K2S-ZEN128-BiT128` (`+64` to `+4096`) and `K2S-ZEN256-BiT256` (`+64` to `+8192`), `memcpy(tpk, m1, m1_len_bytes)` silently overwrites neighboring stack variable `pkb` (placed above `tpk` below the stack canary), returning `rc = 1` with identical wire reply (`m2_same = 1`) and an attacker-corrupted responder session key (`stb_same = 0`) without crashing or tripping the canary; at `+8192` (`ZEN128`) and `+16384` (`ZEN256`) it smashes the stack canary (`rc = 134`, `SIGABRT`; or crashes at `ret` with `SIGSEGV` without a stack protector). `K2K-ZEN128` returns `rc = 1`, `m2_same = 0`, `stb_same = 0` at `+64` and smashes the canary at `+8192`.
+- **Default `/usr/bin/clang` (`21.1.8`)** at exact shipped `-O3` flags (no `-U_FORTIFY_SOURCE` needed) on `K2S-ZEN128-BiT128` emits unprotected `memcpy@plt` with no stack canary, silently overflowing at smaller sizes and crashing with `SIGSEGV` (`rc = 139`) at `+8192`.
+
+In `K2S-ZEN128-BiT128` and `K2S-ZEN256-BiT256`, `m1` and `m1_len_bytes` arrive directly from an unauthenticated initiator before any signature or key verification, making this a pre-authentication attacker-controlled stack write with demonstrated in-frame cryptographic-state corruption and unprotected return-frame overwrite, hence High. This is distinct from `kex-03-5` (discarded lengths causing OOB reads on truncated messages) and `kex-03-13` (fixed 16-byte `ZEN_128` packing overruns and alignment faults; here all buffers are 32-byte aligned, healthy controls succeed, and `ZEN_256` triggers the overflow inside `KEX_AlgorithmInstance.c` before any ZEN packing runs).
+
+Fix: Reject mismatched lengths before any `memcpy`—require `pka_len_bytes == PKI_LEN` (and check `twokem_enc`'s return code) in `CreTAKE-K2K-ZEN128`, and require `m1_len_bytes == TPK_LEN` in `CreTAKE-K2S-ZEN128-BiT128` and `CreTAKE-K2S-ZEN256-BiT256`, returning `-1` on mismatch.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_opt_zen_stack_overflow.sh
+```
+
+The script audits all 50 `KEX_AlgorithmInstance.c` files, confirms ASan stack-buffer-overflow WRITEs on all three affected Optimized ZEN instances against healthy `+0` and Reference `+64` controls, and verifies both silent `pkb` corruption (`rc=1`, `m2_same=1`, `stb_same=0` under unfortified GCC `-O3 -fstack-protector-strong`) and canary/`SIGSEGV` crashes under GCC and `/usr/bin/clang` shipped `-O3` builds. About 12 seconds.
+
+## kex-03-27: All twelve CreTAKE-S2S initiators invoke CPA-only decryption before signature verification
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 12 `CreTAKE-S2S-*` `KEX_AlgorithmInstance.c` files (6 Reference and 6 Optimized across `ePLAC` and `eZEN` at 128-, 256- and 512-bit levels); all 12 `CreTAKE-K2S-*` files verify before decrypting
+Discovery: Trivial
+Exploitation: Unauthenticated forged `m2` reaches secret-dependent CPA-only decoders in both `ePLAC` (`Decode_m`, `poly.c:327/332`) and `eZEN` (`SimpleDecoding` `t2[idx]`, `pke.c:186`) prior to `sig_verify`, leaving `sta` unzeroed on `rc = -1`; no black-box IND-CCA/IND-AA oracle, measured side-channel trace, or long-term key recovery is shown
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) in `kex-03/pseudocode.md` (2026-09-21); independently reported with runtime verification by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #406](https://github.com/ngcc-dev/ngcc-harness/issues/406)
+
+`kex-03-spec.pdf` §3.1.4 Figure 4 (`CreTAKE-S2S`, physical p. 11 / printed p. 10) specifies `Der_init` as regenerating `(\tilde{sk}, \tilde{pk}) := wGen(G(sk_i, \tilde{r}))` (line 2), verifying `if Ver(pk_j, \tilde{pk} || \tilde{c}, \sigma_j) = 0: return \perp` (lines 3–4), and only then invoking `\tilde{k} = wDecaps(\tilde{sk}, \tilde{c})` (line 5). §5.1.4 Theorem 4 (physical p. 26 / printed p. 25) proves black-box IND-AA assuming `wKEM` is IND-CPA and `SIG` is EUF-CMA.
+
+Auditing all 24 `CreTAKE-S2S-*` and `CreTAKE-K2S-*` `KEX_AlgorithmInstance.c` files shows that **12/12 `CreTAKE-S2S-*`** files invert Figure 4 by calling CPA-only `PKE_Decrypt` or `pke_dec` on attacker-controlled `ct_tilde` **before** calling `sig_verify`, and only call `secure_bzero(sta, ...)` after `sig_verify == 0`:
+
+- All 6 `CreTAKE-S2S-BiT*-ePLAC*` (Reference and Optimized, 128/256/512): `PKE_Decrypt` at line `196`, `sig_verify` at line `200`, `secure_bzero(sta, ...)` at line `207`.
+- Reference `CreTAKE-S2S-BiT{128,256,512}-eZEN*` and Optimized `CreTAKE-S2S-BiT{256,512}-eZEN*` (5 files): `pke_dec` at line `189`, `sig_verify` at line `193`, `secure_bzero(sta, ...)` at line `200`.
+- `Optimized_Implementation/CreTAKE128/CreTAKE-S2S-BiT128-eZEN128/KEX_AlgorithmInstance.c`: `pke_dec` at line `195`, `sig_verify` at line `199`, `secure_bzero(sta, ...)` at line `206`.
+- All **12/12 `CreTAKE-K2S-*`** controls call `sig_verify` before `PKE_Decrypt` / `pke_dec`.
+
+Instrumenting `PKE_Decrypt`/`pke_dec` and `sig_verify` via `-Wl,--wrap` and passing a forged `m2` (corrupted `ct_tilde` and corrupted `sig`) into two consecutive `kex_derive_ss_a` calls confirms `rc1 = -1, rc2 = -1, dec_seq = 1, ver_seq = 2, dec_cnt = 2, sta_preserved = 1, ssa_untouched = 1` on Reference `S2S-BiT128-ePLAC128`, Optimized `S2S-BiT128-ePLAC128`, and Reference `S2S-BiT128-eZEN128`. By contrast, Reference `K2S-PLAC128-BiT128` and `K2S-ZEN128-BiT128` controls report `dec_seq = 0, ver_seq = 1, dec_cnt = 0` (decryption is never reached).
+
+Running under Valgrind Memcheck with the initiator's ephemeral state `sta` marked undefined (`VALGRIND_MAKE_MEM_UNDEFINED`) on a forged `m2` confirms that unauthenticated ciphertexts reach secret-dependent CPA decoders in **both** primitive families before `sig_verify` returns `-1`:
+
+- Reference `S2S-BiT128-ePLAC128`: reports secret-dependent `Conditional jump or move depends on uninitialised value(s)` inside `Decode_m (poly.c:327)` (followed by the `:332` `llr_table` lookup) via `PKE_Decrypt (pke.c:233) <- kex_derive_ss_a (KEX_AlgorithmInstance.c:196)`.
+- Reference `S2S-BiT128-eZEN128`: reports secret-dependent `Use of uninitialised value of size 8` inside `pke_dec (pke.c:186)` (`t2[idx] = t1[i] & 1` in ZEN `SimpleDecoding`) via `kex_derive_ss_a (KEX_AlgorithmInstance.c:189)`.
+- Reference `K2S-PLAC128-BiT128` and `K2S-ZEN128-BiT128` controls: report zero decryption Memcheck events on forged `m2`. (`PKE_KeyGen` / `pke_keygen_derand` executes before `sig_verify` even in Figure 4 line 2, so keygen taint events are inherent to Figure 4 rather than caused by this inversion.)
+
+Both `PKE_Decrypt` and `pke_dec` return `void`, write only to local stack `k_tilde`, and leave `ssa` and `*ssa_len_bytes` unmodified when `sig_verify` fails (`return -1`), so there is no black-box IND-CCA / decryption-failure oracle, no contradiction of Theorem 4's black-box IND-AA claim, and no exposure of the long-term BiT signing key (`tsk` is ephemeral, and `PKE_Decrypt` does not invoke `sample_screened_poly` from `kex-03-21`). However, because `sta` is left unzeroed on `return -1`, a caller that retries `kex_derive_ss_a` after rejection lets an unauthenticated peer feed repeated chosen ciphertexts into the secret-dependent CPA decoder under the same `tsk`; in Optimized `S2S-BiT128-eZEN128`, `pke_dec` also runs `kex-03-13`'s 16-byte stack overrun prior to `sig_verify`. Previously noted qualitatively in `kex-03/pseudocode.md` discrepancy #3 and distinct from `kex-03-22` (which covers PolarLAC's `llr_table` cache lookup itself).
+
+Fix: Move `sig_verify` ahead of `PKE_Decrypt` / `pke_dec` in all 12 `CreTAKE-S2S-*` `KEX_AlgorithmInstance.c` files (matching Figure 4 and `CreTAKE-K2S`), and zeroize ephemeral key material (`tsk`, `k_tilde`, and `sta` on abort) before returning.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_s2s_decrypt_before_verify.sh
+```
+
+The script audits all 12 S2S and 12 K2S `KEX_AlgorithmInstance.c` files, runs `--wrap` call-order and `sta`-persistence checks on forged `m2` across Reference/Optimized S2S and Reference K2S controls, and (when Valgrind and `<valgrind/memcheck.h>` are installed) verifies pre-authentication secret-dependent Memcheck reports in both `ePLAC` (`Decode_m`, `poly.c:327`) and `eZEN` (`pke_dec`, `pke.c:186`) with clean K2S controls. About 7 seconds.
+
+## kex-03-28: Optimized embedded PolarLAC headers hardcode a 32-byte FO rejection seed, breaking SK length interop and halving 512-bit rejection seeds
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 4 `Optimized_Implementation` embedded PolarLAC `params.h` headers (`POLARLAC-128`, `-256`, `-512`, `-512-Star`), shifting SK sizes across 7 Optimized CreTAKE instances (`K2K-PLAC128`, `K2S-PLAC128-BiT128`, `S2K-BiT128-PLAC128`, `K2K-PLAC512`, `K2S-PLAC512-BiT512`, `S2K-BiT512-PLAC512`, `K2K-PLAC512Star`) and shrinking `twokem.c`'s `buf_rej` in both `K2K-PLAC512` and `K2K-PLAC512Star`; `POLARLAC-256` (`PKE_MESSAGE_BYTES = 32`), all 4 Reference embedded headers, and all 20 standalone `kem-30` headers are unaffected
+Discovery: Trivial
+Exploitation: Cross-tree `kem_dec` rejects Reference/Optimized secret keys with `-3` at 128, 512, and 512-Star (`+16`, `-32`, and `-32` B SK drift), and 512-bit FO implicit-rejection seeds `z` are halved from 512 to 256 bits (offline recovery in `2^256` classical hash calls reduces `FO^not_perp` to `FO^perp` without breaking IND-CCA2 or IND-AA)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #455](https://github.com/ngcc-dev/ngcc-harness/issues/455)
+
+`kex-03-spec.pdf` §5.2 Table 2 (*"Parameter Sets of PolarLAC"*, physical p. 27 / printed p. 26) specifies PolarLAC CCA secret-key sizes of `1570`, `3140`, `6276`, and `6682` bytes for `128`, `256`, `512`, and `512*` (`PKE_SECRET_KEY_BYTES + PKE_PUBLIC_KEY_BYTES + PKE_MESSAGE_BYTES`). Auditing all 28 PolarLAC `params.h` headers across `kex-03` (4 Reference + 4 Optimized) and standalone `kem-30` (20 headers across Reference x86, Optimized x86, and ARM `SM3`/`SHAKE`) shows that all 20 standalone `kem-30` headers and all 4 `kex-03` Reference headers define `#define KEM_REJECT_SEED_BYTES PKE_MESSAGE_BYTES`, whereas all 4 `kex-03` Optimized embedded headers hardcode `#define KEM_REJECT_SEED_BYTES 32`:
+
+- `Optimized_Implementation/Common/primitives/kem/POLARLAC-128/params.h:47` (`MESSAGE_LEN_BYTES = 16`, SK `1586` vs `1570`, `+16` B);
+- `Optimized_Implementation/Common/primitives/kem/POLARLAC-256/params.h:46` (`MESSAGE_LEN_BYTES = 32`, SK `3140 == 3140`, `0` B control);
+- `Optimized_Implementation/Common/primitives/kem/POLARLAC-512/params.h:46` (`MESSAGE_LEN_BYTES = 64`, SK `6244` vs `6276`, `-32` B);
+- `Optimized_Implementation/Common/primitives/kem/POLARLAC-512-Star/params.h:45` (`MESSAGE_LEN_BYTES = 64`, SK `6650` vs `6682`, `-32` B).
+
+(All 8 `kex-03` `POLARLAC-*/KEM_AlgorithmInstance.h` headers—Ref `:43–44`, Opt `:46–47`—also retain stale `"32-byte reject seed"` docstring text.)
+
+Because `KEM_AlgorithmInstance.c` uses `KEM_REJECT_SEED_BYTES` in `derive_reject_key` (`:80`), draws `KEM_REJECT_SEED_BYTES * 8ULL` bits in `kem_keygen` (`:133`), and enforces `if (sk_len_bytes != kem_get_sk_len_bytes() || ...) return -3;` in `kem_dec` (`:191`), the hardcoded `32` shifts `SKI_LEN` and/or `SKR_LEN` across **7 Optimized CreTAKE instances** (`K2K-PLAC128`, `K2S-PLAC128-BiT128`, `S2K-BiT128-PLAC128` by `+16` B; `K2K-PLAC512`, `K2S-PLAC512-BiT512`, `S2K-BiT512-PLAC512`, and `K2K-PLAC512Star` by `-32` B; the `S2S` instances use BiT keys and CPA PKE only). It also shrinks `twokem.c`'s `buf_rej` in **both** 512-bit K2K Optimized instances: `K2K-PLAC512/twokem.c:131,162–164` (`5152` vs Ref `5184` B) and `K2K-PLAC512Star/twokem.c:132,163–165` (`5972` vs Ref `6004` B).
+
+Loading compiled Reference and Optimized shared libraries for all four embedded PolarLAC sets via `dlopen` confirms `self = 1/1` across all four families, `opt_dec(ref_sk) = -3` and `ref_dec(opt_sk) = -3` for `128`, `512`, and `512-Star` (vs `0` on the `256` control), and that flipping `osk[osk_len - 1]` changes the implicit-rejection key on an invalid ciphertext (`opt_rej_tail_live = 1`) in all four sets, confirming exactly 32 bytes (256 bits) of `reject_seed` enter `derive_reject_key`. Full `CreTAKE-K2K-PLAC512Star` KEX builds likewise confirm `sk_len = 6650`, `buf_rej = 5972` in Optimized vs `sk_len = 6682`, `buf_rej = 6004` in Reference (`agree = 1` on both).
+
+On the 512-bit sets (`POLARLAC-512` and `POLARLAC-512-Star`), delivered KEM/KEX outputs (`64`/`128` B), keygen seeds (`64` B), and encapsulation messages (`64` B) remain full 512-bit widths; only the implicit-rejection seed `z` is halved to 256 bits. Given one invalid-ciphertext decapsulation `H(z || c_0)`, offline search recovers `z` in `2^256` classical hash calls (`~2^128` Grover iterations plus oracle circuit cost). Crucially, recovering `z` does **not** break IND-CCA2 of PolarLAC or IND-AA / IND-StAA of CreTAKE: valid challenge ciphertexts are independent of `z`, so knowing `z` only distinguishes rejected ciphertexts, reducing implicit-rejection `FO^{\not\perp}` to explicit-rejection `FO^{\perp}`, which remains IND-CCA2 secure (and `kex-03-11` already breaks `twokem_dec`'s rejection-key contract in `O(1)` time on `K2K-PLAC512` and `K2K-PLAC512Star`). This is distinct from `kex-03-6` (shared-secret KAT mismatch across all 13 PolarLAC pairs) and `kex-03-11` (`pseudoXOF` truncation in `twokem.c`), and extends beyond `kex-03-25`'s passing note, which scoped its fix exclusively to `POLARLAC-512` and explicitly excluded `POLARLAC-128` and `POLARLAC-512-Star`.
+
+Fix: Change `#define KEM_REJECT_SEED_BYTES 32` to `#define KEM_REJECT_SEED_BYTES PKE_MESSAGE_BYTES` in all four `Optimized_Implementation/Common/primitives/kem/POLARLAC-{128,256,512,512-Star}/params.h` headers, update the `"32-byte reject seed"` docstring in all eight `KEM_AlgorithmInstance.h` files, and regenerate affected KATs.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_opt_polarlac_reject_seed.sh
+```
+
+The script audits all 8 `kex-03` PolarLAC `params.h` headers (plus all 20 standalone `kem-30` headers when present), all 8 `KEM_AlgorithmInstance.h` docstrings, and all 13 PolarLAC CreTAKE pairs; builds shared libraries for all 4 Ref/Opt embedded PolarLAC KEMs to test cross-tree `kem_dec` (`-3` vs `0`) and live `reject_seed` tails via `dlopen`; and compares Ref vs Opt `CreTAKE-K2K-PLAC512Star` `sk_len` and `buf_rej`. About 3 seconds.
+
+## kex-03-29: Reference PolarLAC-512-Star inverse NTT wraps int16_t on indices 0..7, breaking K2K-PLAC512Star cross-implementation agreement
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: `Reference_Implementation/Common/primitives/kem/POLARLAC-512-Star/ntt.c` and `CreTAKE-K2K-PLAC512Star` (`pke.c:82`, `twopke.c:41`); `Optimized_Implementation/Common/primitives/kem/POLARLAC-512-Star` dispatches to `INTT_AVX2_Lazy`, which does not wrap indices `0..7`
+Discovery: Moderate
+Exploitation: Deterministic `+114 mod 769` bias per `mq_poly_intt` call (`+228 mod 769` in `twopke_enc`/`twopke_dec`) causes `0/20` silent cross-implementation key disagreement (`rc_ok = 20/20`) between Reference `CreTAKE-K2K-PLAC512Star` and an exact-INTT peer (`20/20` self-agreement controls); injecting `±114` or `±228` on all 8 affected indices yields `0/1,000` `twopke_dec` failures across all 16 configurations (no self-session failure or DFR break)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #410](https://github.com/ngcc-dev/ngcc-harness/issues/410)
+
+This is the CreTAKE counterpart of `kem-30-7` in CreTAKE's code-identical embedded Reference `POLARLAC-512-Star` copy (`Reference_Implementation/Common/primitives/kem/POLARLAC-512-Star/ntt.c`, differing from standalone `kem-30` only in its line-5 comment). `CreTAKE-K2K-PLAC512Star` (`kex-03-spec.pdf` §3.2.1, §3.2.3, Figure 8, Table 2 physical p. 27 / printed p. 26) instantiates `twopke` over exact ring arithmetic in $R_{769} = \mathbb{Z}_{769}[x]/(x^{1024} + 1)$ with claimed DFR $2^{-328}$ (§3.2.3) / $2^{-545}$ (Table 2).
+
+In `Reference_Implementation/Common/primitives/kem/POLARLAC-512-Star/ntt.c:107–133`, `mq_poly_intt` accumulates 7 butterfly stages (`len = 8..512`, summing 128 canonical `[0, 768]` coefficients produced by `poly_accumulate_ntt_product`) in unreduced `int16_t` (`a[j] = (t + a[j + len]);` at `:119`) before final Montgomery scaling `a[j] = fqmul(a[j], fn[127]);` (`fn[127] = 655`, `:18,130`). Because the mean 128-term sum is `49,152 > 32,767`, indices `0..7` wrap modulo `2^16` on virtually every honest call (exact probability of zero wrap per index `2^-35.81`), subtracting $2^{16} = R$ and adding $(-R \cdot 655 \cdot R^{-1}) \equiv -655 \equiv +114 \pmod{769}$ (`+228 mod 769` on all-`768`, sum `98,304`). In `CreTAKE-K2K-PLAC512Star/twopke.c:41`, `twopke_enc` calls `PKE_Encrypt` twice (`:75–76`), injecting `+114 + 114 = +228 mod 769` into `c3[0..7]`, and `twopke_dec` calls `poly_intt_to_coeff` twice (`:121,128`), subtracting `228 mod 769`, so the bias cancels in `ref<->ref` sessions. `Optimized_Implementation/Common/primitives/kem/POLARLAC-512-Star/ntt.c:41–51` dispatches `mq_poly_intt` to `INTT_AVX2_Lazy`, which reduces intermediate sums and does not wrap `0..7`.
+
+Unit checks on `mq_poly_intt` verify exact `0 / +114 / +228 mod 769` boundary shifts at sums `32767 / 32768..98303 / 98304` and `1600/1600` `+114 mod 769` diffs on indices `0..7` (`0` diffs on `8..1023`) across 200 random canonical vectors. In a 20-trial `CreTAKE-K2K-PLAC512Star` handshake matrix (`--wrap=mq_poly_intt`, shipped `-std=c99 -O2 -DBIT_USE_SHAKE=0 -DRL_KEM_USE_CONJ_NTT_REJECTION=0`), `ref<->ref` and `exact<->exact` each agree `20/20` (`rc_ok = 20/20`), whereas `ref<->exact` and `exact<->ref` agree `0/20` while every KEX call still returns success (`rc_ok = 20/20`, silent disagreement). Optimized `CreTAKE-K2K-PLAC512Star` self-interop agrees `20/20` (`rc_ok = 20/20`, `sk_l = 6650`, see `kex-03-28`).
+
+To test whether a rare single-side non-wrap can cause an honest self-session failure (in contrast to `kex-03-14` and `kex-03-15`, both Medium), we injected `delta ∈ {+114, -114, +228, -228} mod 769` simultaneously into `k ∈ {1, 2, 4, 8}` indices of `0..7` inside `twopke_dec` (`--wrap=Decode_m`) over `1,000` honest `twopke` ciphertexts per configuration (`16,000` decodings total). Every configuration yielded **`0/1,000` decoding failures**: the `[1024, 512]` polar code absorbs the bias completely, leaving no self-session failure, no DFR-target break, and no secret-dependent reaction. Distinct from `kex-03-6` (which recorded cross-tree KAT mismatches across all 13 PolarLAC pairs without isolating a Reference arithmetic defect).
+
+Fix: Accumulate butterfly sums in `int32_t` or reduce `a[j]` modulo `RL_KEM_Q = 769` before `int16_t` overflow in `Reference_Implementation/Common/primitives/kem/POLARLAC-512-Star/ntt.c:119`, and regenerate `CreTAKE-K2K-PLAC512Star` KATs to match exact $R_{769}$ arithmetic.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_k2k_plac512star_intt_wrap.sh
+```
+
+The script checks the cited `ntt.c` and `twopke.c` lines, verifies `mq_poly_intt` boundary and 200-vector `+114 mod 769` wrap diffs, runs the 20-trial `CreTAKE-K2K-PLAC512Star` `ref`/`exact` handshake matrix plus an Optimized self-control, and runs the 16-configuration (`16,000`-trial) `twopke_dec` error-injection DFR control. About 8 seconds.

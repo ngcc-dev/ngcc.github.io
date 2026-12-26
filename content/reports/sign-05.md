@@ -456,3 +456,59 @@ sh sign-05/reproduce_wrong_pk_key_recovery.sh
 ```
 
 The standalone script audits all 28 reference and optimized trees, builds inside a temporary directory directly from `sign-05/Implementations/Reference_Implementation/`, runs the unmodified controls on `uBlockith-d3-256f` and `SM4th-EM-d2-128f-loose` (including the `u_star_1 · Δ^2` check), and executes all three end-to-end key-recovery witnesses under fresh randomness (~13 s total).
+
+## sign-05-16: Withdrawn — SM4th-d3 unsynchronized prover/verifier globals show no independent unmodified-API failure
+
+Severity: Info
+Status: Withdrawn
+Layer: Implementation
+Affected: None through the unmodified API (withdrawn); all 8 SM4th-d3-128{s,f}-{loose,tight} trees (4 reference and 4 optimized) contain the unsynchronized sm4th_sm4_128.c globals, but sign-05-1 masks them from unmodified sig_sign/sig_verify
+Discovery: Trivial
+Exploitation: None through the unmodified public API (0/60 signing and 0/60 verification failures once g_bavc_scratch and g_vole_scratch are isolated, because sign-05-1 omits a0_tilde from chall_3); concurrent API failures appear only after patching sig_impl.c to bind a0_tilde per specification
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #396](https://github.com/ngcc-dev/ngcc-harness/issues/396)
+
+Withdrawn on 2026-12-26. All 8 `sm4th_d3_128{f,s}_{loose,tight}` trees (4 reference, 4 optimized) keep per-call prover/verifier mode and challenge values in three unsynchronized file-scope globals in `sm4th_sm4_128.c`: `g_sm4_current_delta`, `g_sm4_current_delta_sq`, and `g_sm4_norm_verifier_mode` (lines 61–63 in reference `sm4th_d3_128f_loose`, 63–65 in reference `tight` and optimized `loose`, and 65–67 in optimized `tight`). `sm4_128_prover` writes `g_sm4_norm_verifier_mode = 0` (`:774`), `sm4_128_verifier` writes `g_sm4_norm_verifier_mode = 1`, `g_sm4_current_delta = bf_delta`, and `g_sm4_current_delta_sq = bfSSS_sqr(bf_delta)` (`:1283–1285`), and the shared `sm4_norm_*` constraint helpers read those globals during execution (`:263,265,384,669,707,1314`). All 8 `sm4th_em_d2_128*` trees have no such globals, and the 12 `ublockith*`/`vistrutith*` trees do not compile `sm4th_sm4_128.c`. This race is distinct from `g_bavc_scratch` and `g_vole_scratch` (`sign-05-7` and `sign-05-11`) and remains intact after those caches are isolated.
+
+Built with the submitted Makefile flags (`-O3 -flto=auto -DNDEBUG` reference; `-O3 -march=native -flto=auto -mpclmul -DNDEBUG` optimized) without sanitizer and without calling `bavc.c` or `vole.c`, isolated two-thread concurrent `sm4_128_prover` + `sm4_128_verifier` runs corrupted 499/500 reference (498/500 optimized) prover `(a0_tilde, a1_tilde, a2_tilde)` outputs and 1/500 reference (2/500 optimized) verifier `a0_tilde` outputs; concurrent `sm4_128_verifier` + `sm4_128_verifier` runs corrupted 500/1,000 verifier `a0_tilde` outputs in both trees (272+228 reference, 259+241 optimized), versus 0/60 mismatches in single-threaded controls.
+
+In unmodified code, however, `sign-05-1` omits `a0_tilde` from `hash_challenge_3_init`/`hash_challenge_3` (`sig_impl.c:104–113,457–468,654–679`), so corrupting `(a1_tilde, a2_tilde)` in the prover or `a0_tilde` in the verifier does not cause unmodified `sig_verify` to reject on its own; unmodified public-API failures in the original report were therefore driven by `g_bavc_scratch`/`g_vole_scratch` (`sign-05-7`/`sign-05-11`). In public-API isolation on reference `sm4th_d3_128f_loose` (`-O3 -flto=auto -DNDEBUG`, DRBG mutex-serialized, `g_bavc_scratch` and `g_vole_scratch` made `_Thread_local`, `sm4th_sm4_128.c` unmodified), unmodified `sig_impl.c` gave 0/60 `sig_sign` rejections and 0/60 `sig_verify` failures despite emitting invalid QuickSilver proofs. Only after patching `sig_impl.c` to bind `a0_tilde` into `chall_3` per specification (`SM4th.Sign` physical p. 60, `SM4th.Verify` p. 63) did racing the three `sm4th_sm4_128.c` globals corrupt 25/80 `rc = 0` `sig_sign` outputs (rejected by single-threaded `sig_verify`) and fail 55/80 concurrent honest `sig_verify` calls in sign+verify and 80/160 (49+31) in verify+verify, with 0/80 forged unsigned-message acceptances (making those three globals `_Thread_local` eliminated all failures: 0/80 sign, 0/80 SV, 0/160 VV, 0/80 forged). Under the concurrency classification policy (rate what concurrent calls through the unmodified API do at shipped flags), because no independent unmodified-API failure is shown without patching `sig_impl.c`, this ID is withdrawn and retained as `Info` to record the latent globals for hardening when `sign-05-1` is repaired.
+
+Fix: When repairing `sign-05-1`, pass `verifier_mode`, `delta`, and `delta_sq` in a stack-local context struct through `sm4_128_prover`, `sm4_128_verifier`, and the `sm4_norm_*` helpers instead of file-scope globals.
+
+### Reproducing
+
+```sh
+sh sign-05/reproduce_sm4_norm_global_race.sh
+```
+
+The standalone script audits all 28 trees (confirming 8 `sm4th_d3_128*` trees with the globals, 8 `sm4th_em_d2*` trees without them, and 12 non-SM4 trees), runs isolated concurrent `sm4_128_prover`/`sm4_128_verifier` checks with single-threaded controls at shipped `-O3 -flto=auto -DNDEBUG` without sanitizer, and runs public-API isolation builds confirming `0` unmodified-API failures due to `sign-05-1` masking alongside the patched-`sig_impl.c` failures and clean TLS controls.
+
+## sign-05-17: uBlockith and Vistrutith batch-H1 scratch global races under concurrent calls and strips OOM checks under NDEBUG
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: 10 of 28 Chinith trees (reference and optimized `ublockith_d3_256f`, `ublockith_em_d3_256f`, `ublockith_em_d3_256s`, `vistrutith_d3_512f`, `vistrutith_d3_512s`); reference `ublockith_d3_256s` guards the global under undefined `SM3_ACCE` and is unaffected in shipped builds, and the other 17 trees omit it
+Discovery: Trivial
+Exploitation: Concurrent `bavc_commit`, `sig_sign`, or `sig_verify` calls silently corrupt H1 commitment digests, returning status 0 with invalid signatures and failing honest verification; 0 forged unsigned-message acceptances and no key exposure shown; under shipped `-DNDEBUG`, a `pseudohash` OOM also strips `assert(h1_rc == 0)` and makes `sig_sign` return 0 with an invalid signature
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-26
+Original source: [GitHub issue #443](https://github.com/ngcc-dev/ngcc-harness/issues/443)
+
+Across 10 of 28 Chinith trees — both reference and optimized `ublockith_d3_256f`, `ublockith_em_d3_256f`, `ublockith_em_d3_256s`, `vistrutith_d3_512f`, and `vistrutith_d3_512s` — `bavc.c` keeps batch-H1 scratch memory in unsynchronized file-scope globals `g_h1_batch_scratch` and `g_h1_batch_scratch_cap` (`ublockith_d3_256f/bavc.c:28–29`), reserved via `bavc_h1_batch_scratch_reserve` (`:31–42`) and written by `h1_finalize_batch4_same_len_portable` (`:47–91`, called from `bavc_commit_em` at `:418` and `bavc_reconstruct_em` at `:863`). Unlike `g_bavc_scratch` and `g_vole_scratch` (`sign-05-7` and `sign-05-11`), `g_h1_batch_scratch` lives in distinct functions, breaks concurrent `bavc_commit` and `sig_sign` (which `sign-05-7` never touches), and persists after `g_bavc_scratch` and `g_vole_scratch` are isolated. An eleventh file containing the symbol, `Reference_Implementation/ublockith_d3_256s/bavc.c:31–46`, guards it inside `#ifdef SM3_ACCE` which is undefined in shipped Makefiles (and `auxfunc_acce.h` is absent in that tree), so only 10/28 trees are active in shipped builds (verified 0/40 concurrent mismatches on reference `ublockith_d3_256s`); the remaining 17 trees omit `g_h1_batch_scratch`.
+
+Built at shipped `-O3 -DNDEBUG` (plus `-march=native` on optimized) without sanitizer, two-thread concurrent `bavc_commit` calls (which never touch `g_bavc_scratch` or `g_vole_scratch`) corrupted `bavc.h` in 364/400 calls on reference `ublockith_d3_256f`, 394/400 on optimized `ublockith_d3_256f`, and 74/80 on reference `vistrutith_d3_512f`, against 0/20 in single-threaded controls, 0/40 on reference `ublockith_d3_256s`, and 0/400 when `g_h1_batch_scratch` and its capacity were made `_Thread_local`. In public-API isolation on reference `ublockith_d3_256f` (DRBG mutex-serialized, `g_bavc_scratch` and `g_vole_scratch` made `_Thread_local` so only `g_h1_batch_scratch` raced), concurrent `sig_sign` + `sig_sign` returned `rc = 0` with invalid signatures rejected by single-threaded `sig_verify` in 59/60 calls, concurrent `sig_verify` + `sig_verify` failed 40/60 honest verifications (22/30 + 18/30), and concurrent honest + unsigned-message `sig_verify` accepted 0/30 forged messages; making `g_h1_batch_scratch` `_Thread_local` reduced all failure counts to 0/60, 0/60, and 0/30. Because `g_h1_batch_scratch` buffers only leaf commitments hashed into `bavc.h` (never `sd`, `u`, or the witness), no signing-key leakage or forgery occurs.
+
+Additionally, all shipped `sign-05` Makefiles default to `-DNDEBUG`, which strips `assert(p)` (`bavc.c:39`) and `assert(h1_rc == 0)` (`:448,479,527,558,960,974`) after `h1_finalize_batch4_same_len_dispatch`. On reference `ublockith_d3_256f` at `-O3 -DNDEBUG`, failing one `auxfunc.c:232` `pseudohash` allocation (`16,384–17,000` bytes) during `sig_sign` caused `sig_sign` to return `0` with an invalid signature (unfaulted `sig_verify` returned `-1`), while the same failure in `sig_verify` failed closed (`-1`).
+
+Fix: Allocate the batch-H1 scratch buffer per call (or on the stack/context) instead of in file-scope globals, and check both allocation and `h1_finalize_batch4_same_len_dispatch` return codes explicitly rather than via `assert()`.
+
+### Reproducing
+
+```sh
+sh sign-05/reproduce_h1_batch_scratch_race.sh
+```
+
+The standalone script audits all 28 trees (10 active, 1 `#ifdef SM3_ACCE`-guarded, 17 absent), runs direct `bavc_commit` concurrency and controls at shipped `-O3 -DNDEBUG` without sanitizer, runs public-API isolation on reference `ublockith_d3_256f` with a full TLS control, and confirms the `-DNDEBUG`-stripped `assert(h1_rc == 0)` `pseudohash` OOM behavior.
