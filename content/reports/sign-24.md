@@ -73,10 +73,15 @@ Exploitation: Source inspection and execution profiling establish repeatable con
 Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-10-17
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/DIUN6YFVFWQRI556USJFCCEELQ5FXGXR/)
+Follow-up source: [Sigurd team's 2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/)
 
 Every signing operation calls `sig_build_public_state_direct`, which expands the secret `e_seed` into the long-term error vector `e` and evaluates the public matrix on it. Inside the public-matrix loop, all six submitted implementations branch on `e_bits[col]` before conditionally updating `y_bits` (`Reference_Implementation/Sigurd-128/sig_core.c:567,589–592`; corresponding reference lines 573,595–598 at 256/512; optimized lines 2271–2274, 2120–2123 and 2324–2327). The branch condition is therefore secret and repeats under every signature made with one key. Replacing the conditional update with a masked or unconditional XOR is a local implementation change.
 
 The forum post reports callgrind profiles in which the body count changes when only the secret portion of a hybrid key changes and remains stable across messages and signing randomness for one key. Its statement that this count equals the Hamming weight of `e` is not literal: `random_e` sets exactly one position in each six-coordinate block, so the weight is fixed. Because the secret branch is nested under the public matrix-bit branch, the count is instead a public-matrix-weighted function of the secret support. This correction does not remove the secret-dependent control flow. No externally observable timing or cache channel, and no route from the aggregate counts to key recovery, was demonstrated; the finding is Low under the side-channel policy.
+
+### Proposed fixes
+
+In their [2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/) (`github.com/QinLangT/Sigurd`, commit `c699fa02ee`), the Sigurd team reports replacing secret-dependent branches and secret-indexed writes on `e` across all six trees (`sig_build_public_state_direct`, `embed_e_raw`, `random_e`, and `generate_y`) with branchless/masked arithmetic. This section records the team's announcement without evaluating commit `c699fa02ee`.
 
 ### Reproducing
 
@@ -122,10 +127,15 @@ Exploitation: Out-of-bounds read of a caller-supplied short signature during ver
 Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-11-20
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/66R4HUTQO7P5PO3U52BC4QAHECJVPOUJ/)
+Follow-up source: [Sigurd team's 2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/)
 
 `sig_verify` passes the caller's signature length to `sig_deserialize_signature` (`SIG_AlgorithmInstance.c:571` in the reference Sigurd-128). That function first requires only the root hashes, two raw polynomials and 4 bytes (`:359`): 108, 452 and 1,156 bytes at the three levels. It then unpacks `2*SIGMA_REPETITIONS + 6 + N_PRIME_LEN` more polynomials and the 4-byte proof-hash count at fixed offsets (`:364–392`) before it checks the length again (`:398`). That prefix is 8,468, 22,500 and 84,932 bytes, so any signature length between the two bounds is read out of bounds. The other five trees have the same code.
 
 Under AddressSanitizer, signatures in heap buffers of exactly the entry bound, and one byte short of the fixed prefix, gave heap-buffer-overflow reads in all six trees. An honest Sigurd-128 signature verified at full length and overflowed when cut to 108 bytes. Lengths below the entry bound and the full prefix were rejected cleanly. Only signature bytes are read out of bounds; the destination arrays are fixed-size. Callers that pass complete signatures are unaffected.
+
+### Proposed fixes
+
+In their [2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/) (`github.com/QinLangT/Sigurd`, commits `38b05c9fa8` and `c699fa02ee`), the Sigurd team reports validating the full fixed prefix plus the `opennum * RAW_POLY_BYTES` opening block (including the new 4-byte `mask_nonce` in Sigurd-256 and -512) at entry to `sig_deserialize_signature` across all six trees. This section records the team's announcement without evaluating those commits.
 
 ### Reproducing
 
@@ -144,13 +154,17 @@ Exploitation: In the optimized implementation, while other threads verify a genu
 Credit: LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool; optimized-tree crashes and altered-message acceptance by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; extension to signing by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-23
 Original source: [LK-PQC-Hunter's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/5BVPSZDVXABUO5JUUZF6RAK76OPLE5A3/)
-Follow-up source: [GitHub issue #239](https://github.com/ngcc-dev/ngcc-harness/issues/239)
+Follow-up source: [GitHub issue #239](https://github.com/ngcc-dev/ngcc-harness/issues/239); [Sigurd team's 2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/)
 
 The reference `RS_encode` copies its input into one static workspace, encodes in place and copies the result out (`g_rs_workspace`, `Sigurd-128/sig_core.c:55,640–745`); the verifier calls it on the signature's `w` polynomial (`:1071`). The optimized `sig_verify` runs the whole verifier on a static `g_cached_verifier_workspace` and reads a static per-key cache (`SIG_AlgorithmInstance.c:70–74,622,664,679`). Nothing locks this state. The ICCS API does not promise thread safety.
 
 With four threads each verifying its own honest signature, about 77% of verifications failed in the reference Sigurd-128 and about 90% in the optimized tree, with the submitted flags and with GCC 15.2 and Clang 21.1. Every single-thread control passed. The optimized tree also terminated: `sig_hash_ctx_update` aborts on its capacity check (`sig_core.c:193–197`), and a worker thread segfaulted in `raw_collect_nonzero_terms` (`:347`). When all threads shared one key and genuine signature, the optimized tree accepted that signature for a message with one bit flipped 27 times in 28,000 such calls; single-threaded, all 27 were rejected. With different keys in the threads, and in the reference tree, no altered input was accepted. Whether other messages can be accepted the same way was not tested.
 
 Extended on 2026-12-12: signing uses the same kind of state. The reference signer encodes v̂′ and ê′ through `RS_encode` (`Commitment_Raw`, `sig_core.c:929–947`). The optimized `sig_sign` runs `Prover` on the static `g_cached_prover_workspace` and, when the caller's key is the cached one, reads the static `g_sign_state_cache`, which a call with another key rewrites (`SIG_AlgorithmInstance.c:71,73,515–524,541,548,558`). With the ICCS DRBG serialised, the reference Sigurd-128 returned status 0 with an invalid signature in 1,999–2,000 of 2,000 two-key calls released together, 333–345 of 2,000 free-running, and every one-key call. With one key and two messages, the optimized signer gave about half of all calls the byte-identical signature that the other thread received, valid only for that thread's message; with two keys it returned 403–640 invalid signatures per 2,000 free-running calls. No output verified under the other key for the caller's message, or under the caller's key for a message of an overlapping call of the other thread (4,000 reference and 6,000 optimized two-key calls). One thread returned only valid signatures.
+
+### Proposed fixes
+
+In their [2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/) (`github.com/QinLangT/Sigurd`, commit `c699fa02ee`), the Sigurd team reports moving optimized per-call workspaces and key caches into thread-local storage cleaned up via `pthread_key` destructors, guarding one-time initialization with `pthread_once` / atomics, eagerly initializing read-only tables in `sig_run_self_test()`, replacing Sigurd-512's static `g_open_selection_pool` with a stack array, and serializing `drng_algorithm` access across all six trees. This section records the team's announcement without evaluating commit `c699fa02ee`.
 
 ### Reproducing
 
@@ -172,6 +186,7 @@ Exploitation: Each rejected signature that fails a Merkle group leaves one (Sigu
 Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; plain-build crashes by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-12-04
 Original source: [GitHub issue #65](https://github.com/ngcc-dev/ngcc-harness/issues/65)
+Follow-up source: [Sigurd team's 2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/)
 
 `Commitment_Open_Verifier_Raw` starts one thread per Merkle group, 2 at Sigurd-128 and 8 at Sigurd-512. Each thread gets a pointer into the local arrays `tasks[]` and `w_encoded_open[]` (Sigurd-128 `sig_core.c:1635,1637,1675,1696`; Sigurd-512 `:1532,1534,1571,1592`). The join loop returns 0 at the first failed group without joining the later threads (`:1714–1724`; Sigurd-512 `:1610–1620`). Those threads keep their stacks mapped for the life of the process. They can still read `tasks[]`, and write `tasks[i].success`, after the frame that holds them has returned. A full-length signature whose opened values are altered fails group 0, since no challenge hashes those values. At Sigurd-128, a genuine signature checked against another message also leaks a thread every time.
 
@@ -184,6 +199,10 @@ With the Makefile's `OPT_CFLAGS` under GCC 15.2 and Clang 21.1:
 No verdict changed in 2,000 interleaved rounds per compiler. No crash was seen at Sigurd-512, whose threads finished before the call returned. The stray write is a 4-byte 0 or 1 into reused stack, and no effect beyond the crash was shown.
 
 Fix: join every launched thread before testing any `tasks[i].success`.
+
+### Proposed fixes
+
+In their [2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/) (`github.com/QinLangT/Sigurd`, commit `c699fa02ee`), the Sigurd team reports unconditionally calling `pthread_join()` on every launched Merkle-group worker thread in `Commitment_Open_Verifier_Raw` before returning on failure. This section records the team's announcement without evaluating commit `c699fa02ee`.
 
 ### Reproducing
 
@@ -205,6 +224,7 @@ Exploitation: A key-free forgery needs about 2^253.4 (Sigurd-256) or 2^509.4 (Si
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; scaled end-to-end forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-12-11
 Original source: [GitHub issue #174](https://github.com/ngcc-dev/ngcc-harness/issues/174)
+Follow-up source: [Sigurd team's 2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/)
 
 The regularity proof (Algorithm 5.2, physical pp. 25–26) checks an identity of degree B = 6 in the challenge Δ ∈ F_{2^ιτ}. Lemma 5.2 (p. 26) gives soundness error (B+1)/2^ιτ, but the parameter rule asks only ιτ ≥ λ (p. 15), and Table 2 (p. 30) takes ιτ = λ = 256 and 512. Δ is hashed from the response coefficients G (reference Sigurd-256 `sig_core.c:1929–1932`, identity at `:1954`; the other trees match).
 
@@ -213,6 +233,10 @@ A forger solves He = y from the public key for a binary e that is not block-regu
 At full size, such an e passed the opening and syndrome checks and failed only the identity, which a planted G' satisfies at exactly its six roots. With Δ restricted to GF(2^16) in copies of signer and verifier, grinding hit a root after 12,398 (Sigurd-256) and 2,625 (Sigurd-512) trials, and both trees' scaled verifiers accepted the forgery. The margin counts hash calls; charging the roughly 13 or 33 SM3 compressions per trial would close it.
 
 Fix: Require ιτ ≥ λ + ⌈log2(B+1)⌉, by enlarging τ or grinding three bits before Δ.
+
+### Proposed fixes
+
+In their [2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/) (`github.com/QinLangT/Sigurd`, commit `c699fa02ee`), the Sigurd team reports adding 3-bit proof-of-work grinding on a 4-byte little-endian `mask_nonce` serialized after `G_coeffs_raw` (`(fs_value_mask[0] & 0xE0) == 0`, `+4` bytes to signature size) across reference and optimized Sigurd-256 and -512, regenerating KATs and planning to update the specification. This section records the team's announcement without evaluating commit `c699fa02ee`.
 
 ### Reproducing
 
@@ -234,6 +258,7 @@ Exploitation: With the encoder replaced by the specified single code, the submit
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance; end-to-end witness recovery and forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
 Date: 2026-12-11
 Original source: [GitHub issue #179](https://github.com/ngcc-dev/ngcc-harness/issues/179)
+Follow-up source: [Sigurd team's 2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/)
 
 Algorithm 4.1 (physical p. 19) commits to one Reed–Solomon codeword padded with Q_VC + r random coordinates, which Appendix A.2 (pp. 52–53) needs to hide the Q_VC opened symbols and U(z); here r is the extension degree, 1 in Sigurd's hybrid F_sVOLE^(2^ιτ, 1, n+B) (p. 26), so p. 53 asks for uniformity over Q_VC + 1 values. Table 2 (p. 30) gives TAIL_LEN = 175, 193 and 293, of which tΣ + 5 are masks that other signature fields fix: aux_s through p_poly_s and the syndrome (Sigurd-128 `sig_core.c:1593`), r̂ through G = E + ζF (`:1441–1448`). That leaves 160, 172 and 256 padding coefficients against Q_VC = 160, 171 and 256, as `EXTRA_RANDOM_TAIL = opennum` sets at Sigurd-128 and -512 (`sig_core.h:43`, `:62`; optimized `:28`, `:42`).
 
@@ -242,6 +267,10 @@ At those two sets the dual weights λ_x = 1/(x^j0 · Π_{y≠x}(x − y)) over t
 In the submitted reference code with only `RS_encode` replaced by one code of length N at g^(p+1), a solver given the public key, messages and signatures recovered the witness for three keys per set; its fresh-message forgeries were accepted, and moving one witness block made a forgery reject. Sigurd-256 (172 coefficients) and a Sigurd-128 copy with 161 cancel all but one padding monomial, and their systems are inconsistent. The submitted 32-chunk encoder is not one code; this defect remains once the encoding follows Algorithm 4.1.
 
 Fix: Pad with Q_VC + 1 coefficients at Sigurd-128 and -512 (TAIL_LEN 176 and 294), as Sigurd-256 does.
+
+### Proposed fixes
+
+In their [2026-12-27 update](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XU73L6V76RN3FAY7AVZ37HGQLOSVCCXA/) (`github.com/QinLangT/Sigurd`, commit `c699fa02ee`), the Sigurd team reports updating `EXTRA_RANDOM_TAIL` to `opennum + 1` in reference and optimized Sigurd-128 and -512 (`TAIL_LEN` 176 and 294; Sigurd-512 `group_size` 2478 → 2480), regenerating all six KAT files, and planning to update Table 2 in the revised specification. This section records the team's announcement without evaluating commit `c699fa02ee`.
 
 ### Reproducing
 
