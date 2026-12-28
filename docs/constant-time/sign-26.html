@@ -17,7 +17,7 @@
 
 <!-- synchronized report: sign-26/constant_time.md -->
 <h1 id="constant-time-review-26-sqisign2d-push12">Constant-time review — 26 SQIsign2d-push1/2</h1>
-<p>Scope: reference implementation, representative instance only: <code>Implementations/sqisign2d_lvl1/src/sqisigndim2/ref/sqisigndim2x/sign.c</code>. Other instances and optimized implementations have not been proven source-equivalent. This is a source-level triage, not a constant-time certification.</p>
+<p>Scope: initial source triage covered the representative reference instance <code>Implementations/sqisign2d_lvl1/src/sqisigndim2/ref/sqisigndim2x/sign.c</code>; the dated checks below extend across all four <code>sqisign2d_lvl{1..4}</code> trees. This is a targeted review, not a constant-time certification.</p>
 <p>Secret: ideal/isogeny trapdoor, signing randomness and intermediate quaternion/curve values. Public: verification key, challenge and final signature.</p>
 <ul>
 <li>Branch/loop trace: <code>Implementations/sqisign2d_lvl1/src/sqisigndim2/ref/sqisigndim2x/sign.c:690</code> — The sampling search <code>while (!found &amp;&amp; count &lt; 50)</code> processes a secret response candidate; no concrete timing/key-recovery witness has been established.</li>
@@ -25,6 +25,8 @@
 </ul>
 <p>Assessment: Every signature computes a Hermite normal form over the secret ideal with GMP's variable-time extended Euclid, filed from the source as <code>sign-26-8</code> (Medium, because the repair is not local). The rest of the GMP-based quaternion arithmetic on the secret ideal is also variable-time and is not rated. A compiler/architecture-specific timing and cache test is still needed before claiming constant-time behavior or exploitable leakage.</p>
 <p>Recheck the cited source line and its caller before reusing this result. A timing claim requires controlled same-public-input tests with changed secret state and a public-value control.</p>
+<p>Checks of 2026-12-28:
+- Compiled prime-field subtraction (<code>fp_{13178,191118,263156,527324}.c</code>, all four levels): under GCC 15.2.0 with the candidate's shipped CMake Release flags (<code>.cmake/flags.cmake:28–31</code>: <code>-O3 -std=c99 -fvisibility=hidden -funroll-loops</code>) or static <code>-O2</code>/<code>-O3</code> (Level-1 static <code>-O2</code> in the registered witness; static <code>-O3</code> in separate audit runs), <code>fiat_p*_sub</code> inlines <code>fiat_p*_cmovznz_u64</code>/<code>addcarryx_u64</code> and compiles into secret-dependent conditional borrow branches (<code>je</code>; <code>2/4/4/9</code> Valgrind errors on Levels 1–4, with Level-1 <code>objdump</code> confirming <code>2</code> <code>je</code> jumps), propagating to <code>28,086/18,360/9,216</code> errors in Level-1 <code>xDBLMUL</code>/<code>xMUL</code>/<code>ec_ladder3pt</code> under GCC <code>-O2 -funroll-loops</code>. By contrast, NGCC harness <code>-O2 -fPIC -shared</code> builds without <code>-fvisibility=hidden</code> (prebuilt <code>lvl1..4</code> <code>.so</code> disassembly plus Level-1 dynamic Valgrind control), Clang 21.1.8 (4-level CMake Release and Level-1 EC Valgrind controls; branchless <code>cmov</code> disassembly in separate audit runs), and a Level-1 1-line inline-asm barrier in <code>fiat_p13178_cmovznz_u64</code> remain branchless (<code>0</code> errors in tested runs). Filed as <code>sign-26-14</code> (Low); no timing measurement has been made.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -352,3 +352,59 @@ sh kem-18/reproduce_stale_encaps_key.sh
 ```
 
 The witness wraps `malloc` to fail the (`MSG_BYTES` + `HASH_BYTES` + 4)-byte allocation of `pseudoXOF` in the second encapsulation. It requires Mallory to predict the Alice–Bob key in that run only. It takes about 10 seconds.
+
+## kem-18-11: `sample_vector` decodes 16-bit XOF words big-endian instead of Algorithm 7's little-endian order
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Loong128, Loong256, Loong384 and Loong512; reference, optimized and additional (AVX2) implementations (all twelve trees share the same `sample_vector` decoding expression)
+Discovery: Trivial
+Exploitation: None demonstrated; an implementation following Algorithm 7 produces a different public matrix `A`, fails KEM cross-interoperability (0/10 in both directions) with the submitted code, and does not reproduce the submitted KATs, while the sampled distribution over `Z_8191` remains strictly uniform
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (first noted qualitatively as Discrepancy 2 in `kem-18/pseudocode.md`, 2026-09-21; 0/10 end-to-end KEM cross-interoperability experiment added during audit verification); independently reported across all twelve trees with exhaustive 65,536-pair verification by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #480](https://github.com/ngcc-dev/ngcc-harness/issues/480)
+
+Algorithm 7 (`SampleVec`, `kem-18-spec.pdf`, PDF/printed p. 11, line 3) decodes each two-byte XOF chunk in little-endian order, `x ← bytes[i] + 2^8 · bytes[i + 1]`, accepting `x < 65528` (`8·q`) and reducing modulo `q = 8191`. In all twelve submitted trees (`{Reference,Optimized,Additional}_Implementation/Loong{128,256,384,512}`), `sample_vector` writes `uint16_t x = ((uint16_t)  (buf[i + 1]|buf[i] << 8));` directly beneath a comment stating `(little-endian)` (`poly.c:120` in the reference and additional trees, `:119` in the optimized trees). Because `<<` binds tighter than `|`, `buf[i]` is shifted into the high byte and decoded big-endian instead — an exact twin of `kem-09-9`.
+
+Over uniform XOF bytes, swapping the two bytes of each pair is a bijection on `{0, …, 65535}`. In live builds at the makefile flags (`-O3 -march=native -fomit-frame-pointer`) across all twelve unmodified trees, exhaustive evaluation over all 65,536 byte pairs confirmed: asymmetric inputs such as `{0x01, 0x02}` return the big-endian value `258` rather than Algorithm 7's `513` (while symmetric controls such as `{0x12, 0x12}` agree on `4626`); `65,280/65,536` pairs (every asymmetric pair, exact because `q = 8191` is prime and `gcd(255, 8191) = 1`) diverge from Algorithm 7 little-endian; `0/65,536` diverge from big-endian; `7` pairs are rejected by little-endian yet accepted by big-endian and `7` vice versa (`{0xFF, 0xFF}` is rejected by both); and `65,528` pairs are accepted, hitting every residue in `[0, 8190]` exactly `8` times.
+
+In end-to-end KEM interoperability tests added during audit verification across Loong128, Loong256, Loong384 and Loong512 (10 seeds each), unmodified Reference, Optimized and Additional implementations agreed `10/10` on `pk`, `ct` and decapsulated `ss`, and an Algorithm 7 little-endian patched reference peer was `10/10` self-consistent, whereas unmodified builds and the little-endian peer disagreed on `10/10` public keys and ciphertexts and achieved `0/10` cross-interoperability in both directions. This defect is independent of `kem-18-12`: it affects `poly.c` across all four matrix blocks `A1..A4`, whereas `kem-18-12` affects how `KEM_Loong.c` slices `A2..A4`; fixing either alone still leaves `0/10` specification interoperability.
+
+Fix: Change `buf[i + 1]|buf[i] << 8` to `(uint16_t)buf[i] | ((uint16_t)buf[i + 1] << 8)` in `sample_vector` (`poly.c` across all twelve trees), or update Algorithm 7 if the submitted KATs are normative. Changing the code invalidates existing KATs.
+
+### Reproducing
+
+```sh
+sh kem-18/reproduce_sample_vector_endian.sh
+```
+
+The audit verification script checks `poly.c` across all twelve trees, runs the exhaustive 65,536-pair `sample_vector` test on all twelve builds at shipped flags (`-O3 -march=native -fomit-frame-pointer`), and runs the 10-seed end-to-end KEM cross-interoperability experiment across Loong128..512 against an Algorithm 7 little-endian patched peer alongside Reference/Optimized/Additional and self-consistency controls. It takes about 22 seconds.
+
+## kem-18-12: Flat `sample_vector` call diverges from Algorithm 19/20 four-slice matrix sampling (and Reference `poly.c` loops to `4*len` on a `3*len` buffer)
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Primary four-slice divergence: Loong128, Loong256, Loong384 and Loong512 across all twelve reference, optimized and additional (AVX2) trees (`KEM_Loong.c:70–72,121–123`). Secondary `4*len` loop bound: reference implementation only, all four parameter sets (`poly.c:118`)
+Discovery: Trivial
+Exploitation: None demonstrated; an implementation following Algorithms 19 and 20 derives different `A2`, `A3` and `A4` blocks and fails KEM cross-interoperability (0/10 in both directions) with the submitted code while the distribution of `A` remains uniform; the secondary reference `4*len` loop causes an ASan heap-buffer-overflow read on direct rejection-heavy `sample_vector` calls but is practically unreachable via the public `kem_*` API under random XOF (requiring `> xlen/2` rejections at rate `2^-13`, probability ~`2^-177,062` to `2^-1,278,656`)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance (secondary reference `4*len` loop bound previously noted qualitatively as Discrepancy 3 in `kem-18/pseudocode.md`, 2026-09-21)
+Date: 2026-12-28
+Original source: [GitHub issue #481](https://github.com/ngcc-dev/ngcc-harness/issues/481)
+
+Algorithms 19 (`kem-18-spec.pdf`, p. 16, lines 3–7) and 20 (p. 17, lines 2–6), using Algorithms 7–9 (pp. 11–12), expand `x ← XOF(ρ)` to `3·xlen = 3·(k1²N + 2k1k2N + k2²N²)` bytes and sample the four blocks `A1`, `A2`, `A3`, `A4` via four separate calls at 3-byte-per-element offsets: `x`, `x + 3k1²N`, `x + 3(k1²N + k1k2N)`, and `x + 3(k1²N + 2k1k2N)` (note a minor specification notation quirk: Algorithm 8 defines `SampleMat(bytes, k)` with two arguments whereas Algorithm 19 line 7 and Algorithm 20 line 6 write `SampleMat(..., k2N, k2N)` with three). In all twelve submitted trees (`{Reference,Optimized,Additional}_Implementation/Loong{128,256,384,512}`), `indcpa_keypair` (`KEM_Loong.c:70–72`) and `indcpa_encrypt` (`KEM_Loong.c:121–123`) instead allocate `uint8_t x[3*xlen]` and issue a single flat `sample_vector(x, A, xlen);` call.
+
+At shipped makefile flags (`-O3 -march=native -fomit-frame-pointer`) across Loong128..512, direct block-level comparison confirms two effects: with zero rejections, flat sampling agrees identically (`0` diffs) with a packed `2*...`-offset four-slice control yet diverges from Algorithm 19/20's `3*...`-offset sampling across `A2`, `A3` and `A4` (`0` diffs in `A1`; ~`99.98%` of entries differ in `A2..A4`); once even a single rejection occurs in `A1` (analytic rate `96.58%`, `99.97%`, `99.9997%` and `99.999999%` across Loong128..512 at per-pair rejection rate `2^-13`), flat sampling shifts all subsequent block boundaries and diverges from packed `2*...` across `A2..A4` as well. In 10-seed end-to-end KEM tests across Loong128..512, unmodified Reference, Optimized and Additional implementations agree `10/10`, and an Algorithm 19/20 four-slice patched peer (retaining the same `poly.c` byte order to isolate this finding from `kem-18-11`) is `10/10` self-consistent, whereas unmodified builds and the four-slice peer disagree on `10/10` public keys and ciphertexts and fail cross-interoperability `0/10` in both directions. The sampled matrix `A` remains uniformly distributed over `Z_8191`.
+
+A secondary defect affects only the four reference trees: `Reference_Implementation/Loong{128,256,384,512}/poly.c:118` loops `for (size_t i = 0; i < 4*len && count < len; i += 2)`, whereas Optimized (`poly.c:117`), Additional (`poly.c:118`), Algorithm 7 line 2 (`i < 3t`) and callers (`uint8_t x[3*xlen]`) all bound the input buffer at `3*len` bytes. Under AddressSanitizer on a direct `sample_vector(buf, out, 2)` call with a 6-byte (`3*len`) `0xFF`-filled heap buffer, all four reference trees abort with `heap-buffer-overflow` `READ of size 1` at `poly.c:120` (while a `0x00`-filled buffer exits cleanly and all eight optimized and additional trees exit `0` on `0xFF`). Through the public `kem_*` API under random XOF output, reaching byte `3*xlen` requires more than `xlen/2` rejections at rate `2^-13` (probability ~`2^-177,062` at Loong128 down to ~`2^-1,278,656` at Loong512), so the over-read is practically unreachable via the public API; the primary Low finding rests on the 100% public-API Algorithm 19/20 interoperability divergence.
+
+Fix: Replace the single `sample_vector(x, A, xlen)` call in `indcpa_keypair` and `indcpa_encrypt` across all twelve `KEM_Loong.c` files with four `sample_vector` calls at Algorithm 19/20's `3*...` offsets (if specification conformance is desired; KAT outputs will change), and tighten the reference `poly.c:118` loop guard from `4*len` to `3*len` to match Optimized, Additional and Algorithm 7.
+
+### Reproducing
+
+```sh
+sh kem-18/reproduce_sample_matrix_flat_slices.sh
+```
+
+The script verifies `KEM_Loong.c` and `poly.c` across all twelve trees, runs block-level 0-rejection and 1-rejection comparisons and 10-seed end-to-end KEM cross-interoperability tests across Loong128..512 at shipped flags against an Algorithm 19/20 four-slice peer (with Reference/Optimized/Additional and self-consistency controls), and runs the AddressSanitizer direct `sample_vector` check across all twelve trees (`4/4` Reference abort with `READ of size 1` at `poly.c:120`; `8/8` Optimized/Additional and `0x00` controls exit `0`). It takes about 21 seconds.

@@ -235,3 +235,33 @@ sh kem-12/reproduce_ctl3329_calloc_oom.sh
 ```
 
 The witness verifies the `kem3329.c` and `api.c` OOM sites across Reference and Optimized `CTL-3329-2048` (plus byte-identical `中文资料` copies and zero dynamic allocations in `kem257.c`/`kem769.c`), builds unmodified Reference (`-O2`), unmodified Optimized (`-O3 -mavx2`), and a patched Reference control in a temporary directory with `-Wl,--wrap=calloc,--wrap=malloc,--wrap=free`, and verifies the unfaulted controls, Optimized `calloc`-only NTT fast-path control, single-shot `kem_enc` all-zero `c1` + passive `Q1 = No` check, `kem_dec` FO re-encryption fault (honest and crafted), `kem_keygen` all-zero `pk`, persistent `calloc(2048, 4)` hangs (`alarm(2)` -> exit `124`), and immediate `rc = -1` / `0` hangs on the patched Reference control. It needs `gcc`, `python3`, AVX2, GMP, and libquadmath, and takes about 15 seconds.
+
+## kem-12-9: CTL-3329-2048 exact decryption branches on secret polynomial magnitudes and centered remainders
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: CTL-3329-2048 Reference_Implementation (`kem3329.c`) and Optimized_Implementation (`kem3329.c`, where `-DCTL_AVX2=1` is enabled by default in the shipped `Makefile`), plus byte-identical `中文资料` copies; `CTL-257-512` (`kem257.c`) and `CTL-769-1024` (`kem769.c`) lack both helpers and are unaffected
+Discovery: Moderate
+Exploitation: Local branch, instruction-count, or microarchitectural trace of secret centered remainders and polynomial magnitude thresholds during CTL-3329-2048 decapsulation prior to Fujisaki–Okamoto re-encryption validation; no wall-clock timing attack or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #499](https://github.com/ngcc-dev/ngcc-harness/issues/499)
+
+Distinct from `kem-12-3` (which documented Reference `ctl_encrypt_3329`'s schoolbook zero-skip and key-generation Euclidean inversion while noting that Optimized encryption is flat), `CTL-3329-2048`'s exact decryption path branches on secret-derived values in both Reference and Optimized builds. Public `kem_dec` (`KEM_AlgorithmInstance.c:132`) calls `ctl_3329_2048_decapsulate` (`api.c:735` -> `ctl_decrypt_3329`), which unconditionally executes `ctl_decrypt_3329_exact` (Reference `kem3329.c:514`, Optimized `:672`) before the Fujisaki–Okamoto re-encryption comparison (`api.c:764–775`). The `中文资料` Reference and Optimized copies of `kem3329.c` are byte-identical to the English copies (SHA-256 `aff9c1a1...` Reference, `c959d9d7...` Optimized), and `kem257.c` and `kem769.c` contain neither helper.
+
+Two secret-dependent control-flow sites occur in `ctl_decrypt_3329_exact`:
+- **`center_mod_i64` (Reference `kem3329.c:19–32`, called at `:346,360`; Optimized `:27–40`, called at `:504,518`):** reduces each of the `2,048` secret coefficients of `c'` (`m = 6,658`) and `c''` (`m = 429,527,554`) via `y = x % m; if (y <= -h) y += m; else if (y > h) y -= m;`. Disassembly confirms secret-dependent conditional jumps across GCC (`-O2` and `-O3`: `2` jumps; `-Os`: `4` jumps plus `2` hardware `idiv` instructions for `x % m`) and Clang `21.1.8` (`-O2`, `-O3`, and `-Os`: `4` jumps).
+- **`poly_mul_negacyclic_i64` magnitude-threshold dispatch (Optimized `kem3329.c:127–149`):** scans `max|a|` and `max|b|` and branches at `:141` (`if (maxa <= 32767 && maxb <= 32767 && poly_mul_negacyclic_i64_avx2_small(...))`) between the AVX2 inner kernel and the scalar blocked fallback. Correcting issue #499's framing of `-DCTL_AVX2=1` as merely opt-in, `-DCTL_AVX2=1` is enabled by default in all submitted Optimized `CTL-3329-2048/Makefile` builds (both English and `中文资料`: `-O3 -march=x86-64 -mavx2 -mtune=native -flto=auto -fomit-frame-pointer -std=c99 -w -DCTL_AVX2=1 -DCTL_X86_ASM=1`). Disassembly confirms `cmp $0x7fff` followed by `jg`/`jle` at `:141` under GCC `-O3` (including `-flto=auto`) and Clang `21.1.8` `-O3`. Across five honest keys, `max|w|` sat just above `32,767` (`35,349–36,702`, versus `max|f,g| <= 3`, `max|F,G| <= 56`, `max|c| = 208`; `36,495` on the witness key), so `6/10` calls use AVX2 and `4/10` fall back to scalar; crossing `max|w| <= 32,767` switches calls 7–8 (`cp*w`, `f*w`) to AVX2 (`8/10` AVX2 calls), reducing Callgrind executed instructions by `75.7M` (`247,018,909` -> `171,269,525`, `-30.7%`).
+
+Valgrind Memcheck (ctgrind) runs tainting only `sk.{f, g, F, G, w}` (with untainted controls reporting `0` errors / `0` contexts and identical outputs `rc = 0`, `match = 1`) confirm secret-dependent branches across all tested builds: shipped Optimized GCC `-O3 -mavx2 -DCTL_AVX2=1 -DCTL_X86_ASM=1` (direct `ctl_decrypt_3329`, full `ctl_3329_2048_decapsulate`, and `-flto=auto`) reports `4,109` errors across `15` contexts (`2` at `center_mod_i64:34` and `13` at `poly_mul_negacyclic_i64:141`); Optimized without AVX2 (`-O2`) and Reference `-O2` direct `ctl_decrypt_3329` report `4,096` errors across `2` contexts (`center_mod_i64:26`; full Reference `ctl_3329_2048_decapsulate` additionally triggers `kem-12-3`'s schoolbook zero-skip for `4,198,400` errors across `3` contexts); Optimized AVX2 Clang `21.1.8` `-O3` reports `8,205` errors across `17` contexts (`4` `center_mod_i64` and `13` `poly_mul_negacyclic_i64`). Because the fix is local and no timing attack or key recovery has been demonstrated, this finding is rated Low.
+
+Fix: Replace `center_mod_i64` with fixed magic-multiply reduction and branchless arithmetic-shift sign masks, and replace the runtime `maxa`/`maxb <= 32767` check in `poly_mul_negacyclic_i64` with static per-call-site dispatch (based solely on public worst-case coefficient bounds) or a single constant-time multiplier.
+
+### Reproducing
+
+```sh
+sh kem-12/reproduce_ctl3329_decrypt_branches.sh
+```
+
+The witness checks the cited lines and default `-DCTL_AVX2=1` `Makefile` flag across Reference, Optimized, and `中文资料` `CTL-3329-2048` trees (and confirms `kem257.c`/`kem769.c` lack both helpers), verifies GCC `-O2`/`-O3`/`-Os` (including `2` `idiv` instructions at `-Os`) and Clang `-O3` disassembly via `objdump`, checks the live `6/10` vs `8/10` AVX2 dispatch jump across `max|w| <= 32,767`, and runs Valgrind Memcheck on Reference `-O2` and shipped Optimized `-O3 -mavx2 -DCTL_AVX2=1` decapsulation against `0/0` untainted controls. It needs `gcc`, `objdump`, `valgrind` (with `<valgrind/memcheck.h>`), AVX2, GMP, and libquadmath, and takes about 21 seconds.

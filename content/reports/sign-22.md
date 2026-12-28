@@ -377,3 +377,72 @@ NGCC_LONG=1 sh sign-22/reproduce_sm3_xof_realloc_oom.sh
 ```
 
 The script checks the cited source lines across all 8 Rhyme-SM3 trees and all 8 Rhyme-SHAKE control trees, then builds reference `Rhyme-SM3-128`, optimized `Rhyme-SM3-128` (`-DUSE_AVX2_SM3`), reference `Rhyme-SM3-256` and the reference `Rhyme-SHAKE-128` control in a temporary directory with `-Wl,--wrap=realloc` and runs all four paths and controls (~10 seconds). `NGCC_LONG=1` runs all 8 Rhyme-SM3 trees (~70 seconds).
+
+## sign-22-14: Key-generation basis solver runs variable-time Lehmer division, secret-dependent branching, and secret-sized heap reallocations on accepted keys
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: Rhyme-SM3 and Rhyme-SHAKE, all four levels (128, 256, 384 and 512), reference and optimized implementations (all 16 trees share byte-identical `src/keygen/{kg_main.c,kg_solver.c,kg_zint.c,kg_ntt.c,kg_primes.c}`)
+Discovery: Moderate
+Exploitation: Local branch, hardware-division, call-count, and allocator traces directly on the accepted `rc = 0` key-generation attempt (`1` vs `2` `zi_gcd` calls and `1.87–1.89 MB` vs `8.60–8.77 MB` realloc volume across accepted keys); no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #495](https://github.com/ngcc-dev/ngcc-harness/issues/495)
+
+All 16 submitted Rhyme trees (`Reference_Implementation` and `Optimized_Implementation` × `Rhyme-{SM3,SHAKE}-{128,256,384,512}`) share byte-identical key-generation solver sources `src/keygen/{kg_main.c,kg_solver.c,kg_zint.c,kg_ntt.c,kg_primes.c}` (SHA-256 prefixes `b7ce0a59a5cd9821`, `49a3a9605e165df9`, `4610bb5c4568ee4c`, `ce22cadb847e1149`, and `cb160ec70fabc76b`). `sig_keygen` -> `crypto_sign_keypair` (`src/sign.c:249`) -> `rhyme_keygen_basis` dispatches `kg_solve_coprime_descent` (`kg_main.c:108`) in 13 of 16 shipped Makefiles (all 8 Reference trees, all 4 Optimized SM3 trees, Optimized `Rhyme-SHAKE-256`, and the uniform harness build) and passes `-DUSE_DP1_CHECK` to dispatch `kg_check_dp1_coprime` (`kg_main.c:106`) in 3 Optimized SHAKE Makefiles (`128`, `384`, `512`). Both paths execute the same variable-time multi-precision solver machinery on the secret candidate basis `cols`:
+
+- **Dynamic-width heap-growing integer arithmetic and Lehmer hardware division:** `zi_reserve` (`kg_zint.c:10`) grows limb buffers dynamically with `realloc` to secret-dependent bit lengths; `kg_zint.c:50–90,416–444` perform variable-length loops; and `zi_gcd` (`kg_zint.c:465–515`) runs Lehmer GCD with hardware unsigned division `uint64_t q = u / w2;` at `kg_zint.c:504`. Disassembly (`objdump -d`) confirms `1` hardware `div` instruction in `zi_gcd` under GCC `-O2` (audit run), `-O3`, and shipped Optimized `-O3 -march=native -mavx2`, and `2` hardware `div` instructions under Clang 21.1.8 `-O2` (audit run) and `-O3` (the standalone witness checks GCC `-O3`, Optimized GCC `-O3 -march=native -mavx2`, and Clang `-O3`).
+- **Secret-dependent Gaussian elimination, dynamic CRT convergence, and early-exit minor folding:** `det_mod` (`kg_solver.c:76–91`) searches for nonzero pivots modulo `p` on secret matrix entries; `kg_ntt.c:13–22,50–54` uses variable-time `% p` and conditional branches; CRT resultant reconstruction skips primes where any NTT evaluation is zero and terminates once `stable >= 4` (`kg_solver.c:917` in descent, `:1122` in DP1); and minor folding terminates early (`coprime_early = 1`, `kg_solver.c:951` / `:1143`) as soon as the running GCD reaches `1` (skipping roughly 48% of remaining resultant work when the first two minors are already coprime).
+
+Crucially, per-attempt instrumentation confirms that this leakage operates directly on the **accepted `rc = 0` key-generation attempt**, distinguishing it from zero-bit rejected-candidate leaks. Wrapping `kg_solve_coprime_descent`, `zi_gcd`, and `realloc` across Reference `Rhyme-SM3-128` keys (GCC `-O3`, every key verified with `sig_sign`/`sig_verify` `rc = 0`), accepted `rc = 0` attempts split cleanly between `1` `zi_gcd` call (`6,781–6,800` reallocs, `1.87–1.89 MB` across separate audit sweeps) and `2` `zi_gcd` calls (`13,007–13,147` reallocs, `8.60–8.77 MB`); the standalone witness's 6-key sweep records `5` keys with `1` `zi_gcd` at `1.87–1.88 MB` versus `1` key with `2` `zi_gcd` at `8.77 MB`.
+
+Under Valgrind 3.26 Memcheck tainting only `seed[SEEDBYTES]` inside `rhyme_keygen_basis` (untainted controls `0` errors from `0` contexts across all builds), the standalone witness run on Reference `Rhyme-SM3-128` (GCC `-O3`, single-attempt seed) reports `4,440,300` errors across `117` contexts inside `kg_zint.c`, `kg_solver.c`, and `kg_ntt.c`, while separate full-matrix audit runs across full Reference/Optimized GCC `-O2`/`-O3` and Clang 21.1.8 `-O2`/`-O3` key generations report `20.8M–59.0M` errors across `99–183` contexts in the same solver files.
+
+Although key generation is one-shot, `sign-22-spec.pdf` makes no constant-time claim, and no physical timing channel or key recovery has been demonstrated, replacing the ~1,700-LOC dynamic-`realloc` `zint`/solver core (`kg_zint.c` + `kg_solver.c`), Lehmer hardware-`div` GCD, secret-pivoting `det_mod`, dynamic CRT convergence loop (`stable >= 4`), and `coprime_early` minor-folding skip (~48% observed speedup when the first two minors are coprime) with fixed-width, allocation-free constant-time big-integer arithmetic, Bernstein–Yang divsteps, fixed-prime-count CRT, and branchless elimination over all minors requires a moderate algorithmic rewrite rather than a local patch. As an expected, unmeasured cost estimate, these constant-time replacements eliminate the `coprime_early` fast path and dynamic CRT early exit and increase worst-case key-generation latency and static stack/scratch footprint by a moderate factor (fixed upper-bound limb widths and full minor/prime evaluation rather than dynamic allocation and early termination). Under the remediation-burden floor (parallel to `kem-31-11` and `sign-26-8`), this finding is rated Medium.
+
+Fix: Replace the dynamic-width `zint` arithmetic, Lehmer `div` GCD, secret-pivoting `det_mod`, data-dependent CRT termination, and `coprime_early` minor-folding early exit with fixed-width, allocation-free constant-time big-integer arithmetic, constant-time Bernstein–Yang divsteps, fixed-prime-count CRT, and branchless determinant/coprimality evaluation over all minors.
+
+### Reproducing
+
+```sh
+sh sign-22/reproduce_keygen_solver_sidechannel.sh
+```
+
+The script verifies byte-identity of all five `src/keygen/*.c` files, cited lines, and Makefile solver dispatch across all 16 trees, confirms hardware `div` in `zi_gcd` via `objdump` under GCC (`-O3` and `-O3 -march=native -mavx2`) and Clang `-O3`, instruments 6 Reference `Rhyme-SM3-128` key generations (GCC `-O3`) with `--wrap` to observe the accepted `rc = 0` key split (`5` keys with `1` `zi_gcd` at `1.87–1.88 MB` vs `1` key with `2` `zi_gcd` at `8.77 MB`, every key signing and verifying cleanly), and runs Valgrind Memcheck on Reference `Rhyme-SM3-128` (GCC `-O3`) `rhyme_keygen_basis` comparing untainted (`0/0`) against tainted `seed` (`4,440,300` errors / `117` contexts; the broader `-O2`, Optimized, and Clang Valgrind runs were separate full-matrix audit runs). It takes about 13 seconds.
+
+## sign-22-15: Signing reductions in `creduce` (shipped GCC `-O2`/`-O3`) and `zpntt.c` (Clang `-O2`/`-O3`) compile to secret-dependent branches
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Rhyme-SM3 and Rhyme-SHAKE, all four levels (128, 256, 384 and 512), reference and optimized implementations (all 16 trees share byte-identical `include/reduce.h` and `src/zpntt.c`)
+Discovery: Moderate
+Exploitation: Local branch traces on strictly secret per-signature masking polynomials in `creduce` (`include/reduce.h:21`, shipped GCC `-O2`/`-O3`) and long-term secret basis/mask polynomials in `zpntt.c:17,22,25` (Clang `-O2`/`-O3`) during every signature; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #508](https://github.com/ngcc-dev/ngcc-harness/issues/508)
+
+All 16 submitted Rhyme trees (`Reference_Implementation` and `Optimized_Implementation` × `Rhyme-{SM3,SHAKE}-{128,256,384,512}`) share byte-identical `include/reduce.h` (SHA-256 prefix `db742e0d621ed395`) and `src/zpntt.c` (SHA-256 prefix `99d8db1d5fab0e11`). Distinct from `sign-22-14` (keygen) and `sign-22/constant_time.md`'s existing GCC `-Os` division lead, compiler code generation turns routine modular reductions during `sig_sign` into secret-dependent conditional jumps under both major compilers on disjoint helpers:
+
+- **GCC (`-O2` harness and shipped `-O3` / `-O3 -march=native -mavx2` across all 16 trees):** `creduce` (`include/reduce.h:21`, `if (t > Q / 2) t -= Q;`, whereas line `:22` lowers to `cmovl`) compiles to conditional jumps (`jg`/`jle` in `rhyme128_ntt`, invoked via `src/ntt.c:60–61,80–81,93–96` inside `compute_w` at `src/sign.c:51–63`) operating on strictly secret per-signature masking polynomials `y1` and `y_rest = 2·B′·X′ + e`. In addition, `freeze2q` (`include/reduce.h:36`, called via `pack_w` at `src/packing.c:82`) emits 1 conditional-branch context on `w` (secret on rejected signing iterations and publicly derivable on the accepted iteration). Under GCC, `src/zpntt.c` compiles branchlessly (`0` Valgrind headers).
+- **Clang 21.1.8 (`-O2` and `-O3`, Reference and Optimized):** Clang compiles `include/reduce.h` branchlessly (`0` headers), but lowers the ternary modular reductions in `zpntt_mont_mul`, `addm`, and `subm` (`src/zpntt.c:17,22,25`) to conditional jumps (`ja`/`jb` in `rhyme128_zpntt_fwd`) operating on long-term secret `B.row_small`/`s_tail` and secret mask `X`.
+
+Disassembly (`objdump -d -l`) confirms conditional jumps at `reduce.h:21` (and reports `:36`) in Optimized `Rhyme-SM3-128` at exact shipped GCC flags (`-O3 -march=native -mavx2 -DUSE_AVX2_SM3`) and at `zpntt.c:17,22,25` in Reference `Rhyme-SM3-128` under Clang `-O3`. Under Valgrind 3.26 Memcheck on `sig_sign` (`Rhyme-SM3-128`, after warming lazy `zpntt_init`/rANS tables and tainting only secret bytes `sk + CRYPTO_PUBLICKEYBYTES`; untainted controls `0` errors on Reference GCC `-O3` and Reference Clang `-O3` in the witness, and across all builds in separate audit runs):
+
+- Reference GCC `-O2` (harness default; run by the witness under `NGCC_LONG=1`): `0` `zpntt.c`, `20` `reduce.h:21` (`creduce`), `1` `reduce.h:36` (`freeze2q`) error headers.
+- Reference GCC `-O3` (shipped) and Optimized GCC `-O3 -march=x86-64-v3 -mavx2 -DUSE_AVX2_SM3` (default witness runs): `0` `zpntt.c`, `12` `reduce.h:21`, `1` `reduce.h:36` error headers.
+- Reference Clang 21.1.8 `-O2` (`NGCC_LONG=1`) and `-O3` (default witness run; Optimized Clang `-O3` verified in a separate audit run): `24` (`-O2`) and `72` (`-O3`) `zpntt.c:17,22,25` error headers, `0` `reduce.h` headers.
+
+Replacing the conditional updates in `creduce`/`freeze`/`freeze2q` (`include/reduce.h`) and `zpntt_mont_mul`/`addm`/`subm` (`src/zpntt.c`) with bit-masking protected by a compiler barrier (`__asm__ volatile("" : "+r"(mask))`) reduces both `reduce.h` and `zpntt.c` Valgrind headers to `0` on Reference `Rhyme-SM3-128` under both GCC `-O3` and Clang `-O3` while emitting byte-identical verifying signatures (`rc = 0`, `vrc = 0`). Because remediation is local and no physical timing channel or key recovery has been demonstrated, this finding is rated Low.
+
+Fix: Implement `creduce`, `freeze`, and `freeze2q` in `include/reduce.h` and `zpntt_mont_mul`, `addm`, and `subm` in `src/zpntt.c` using arithmetic bit-masks with an optimization barrier (or verified branchless constant-time select primitives) so neither GCC nor Clang re-introduces conditional jumps.
+
+### Reproducing
+
+```sh
+sh sign-22/reproduce_sign_creduce_zpntt_branches.sh
+NGCC_LONG=1 sh sign-22/reproduce_sign_creduce_zpntt_branches.sh
+```
+
+The script verifies `include/reduce.h` and `src/zpntt.c` byte-identity and cited lines across all 16 trees, checks `objdump -d -l` conditional jumps for shipped Optimized `Rhyme-SM3-128` GCC (`reduce.h:21`, reporting `:36`) and Reference `Rhyme-SM3-128` Clang `-O3` (`zpntt.c:17,22,25`), and runs Valgrind Memcheck on `Rhyme-SM3-128` `sig_sign` across Reference GCC `-O3` and Clang `-O3` untainted controls (`0` errors), Reference/Optimized GCC `-O3` (`12` `reduce.h:21` + `1` `reduce.h:36`, `0` `zpntt.c`), Reference Clang `-O3` (`72` `zpntt.c`, `0` `reduce.h`), and a local branchless barrier patch on Reference `Rhyme-SM3-128` (`0`/`0` under both GCC `-O3` and Clang `-O3` with byte-identical verifying signatures). It takes about 37 seconds (`NGCC_LONG=1` adds Reference GCC `-O2` and Reference Clang `-O2` tainted runs).

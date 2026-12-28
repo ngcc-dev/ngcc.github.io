@@ -359,3 +359,38 @@ Under Rankin–Selberg GRH, Theorem A/E (`L_p[1/2, sqrt(3/8)]` logical gates, `L
 ### Reproducing
 
 Compare §5.1 and §5.2 of `sign-26-spec.pdf` against `hexagon:2612.05516v1` and [SQIsign-23](https://ngcc.dev/nist/reports/SQIsign-23.html), verifying `log2(2^e1·3^e2 − 1)` for `(e1, e2) ∈ {(131, 78), (191, 118), (263, 156), (527, 324)}`.
+
+## sign-26-14: GCC compiles Fiat-Crypto fiat_p*_sub into secret-dependent conditional branches across all four levels
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: SQIsign2D-push1/2 Levels 1–4 (`Implementations/sqisign2d_lvl{1..4}/src/gf/ref/lvl{1..4}/fp_{13178,191118,263156,527324}.c`, byte-identical across all four copies) when built with GCC using the candidate's shipped CMake Release flags (`.cmake/flags.cmake:28–31`: `-O3 -std=c99 -fvisibility=hidden -funroll-loops`) or static/executable `-O2`/`-O3` builds (Level-1 static `-O2` in the registered witness; static `-O3` in separate audit checks); NGCC harness `-O2 -fPIC -shared` builds (without `-fvisibility=hidden`) and Clang 21.1.8 builds remained branchless in tested runs
+Discovery: Moderate
+Exploitation: Local branch-trace observer observes secret-dependent borrow branches in `fp_sub` → `fiat_p*_sub` across elliptic-curve scalar multiplications (`xDBLMUL`, `xMUL`, `ec_ladder3pt`) and isogeny routines called on secret curves and scalars during key generation and signing; no timing measurement or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #496](https://github.com/ngcc-dev/ngcc-harness/issues/496)
+
+All four submitted `sqisign2d_lvl{1..4}` trees contain byte-identical copies of the Fiat-Crypto prime-field sources `fp_13178.c` (SHA-256 `34f3f89a...`), `fp_191118.c` (`f3f80ad1...`), `fp_263156.c` (`735ee4db...`), and `fp_527324.c` (`320f32e7...`) (the archived repository file digests differ from those listed in issue #496, while the cited source lines match exactly). In each file, `fp_sub` (`:1871`, `:3418`, `:5502`, `:21339`) calls `fiat_p*_sub` (`:908`, `:1693`, `:2750`, `:11153`), which performs a multi-limb subtraction with borrow, passes the top borrow bit into `fiat_p*_cmovznz_u64` (`:137`) to form an all-zeros or all-ones mask, and adds the masked prime `p` via `fiat_p*_addcarryx_u64` (`:62`, `:66`). Signing and key generation invoke `fp_sub` throughout elliptic-curve and isogeny routines on secret curves and scalars (`src/sqisigndim2/ref/sqisigndim2x/sign.c:329,347–349,387–389,884,921–923`; `doublepath.c:240,291,531,567`).
+
+Whether GCC emits conditional branches depends on symbol visibility and build configuration:
+- **Candidate's shipped CMake Release configuration (`.cmake/flags.cmake:28–31`):** passes `-O3 -std=c99 ... -fvisibility=hidden -funroll-loops`, which disables ELF interposition of the non-static helpers `fiat_p*_cmovznz_u64` and `fiat_p*_addcarryx_u64`. GCC 15.2.0 inlines them into `fiat_p*_sub` and lowers the masked conditional addition of `p` into secret-dependent conditional jump (`je`) instructions across all four levels. Static/executable GCC `-O2` (verified on Level 1 in the registered witness) and `-O3` builds (verified in separate audit runs) exhibit the same lowering.
+- **NGCC harness shared-library build (`sign-26/Makefile` + `api/link_rules.mk`):** compiles with `gcc -O2 -fPIC -funroll-loops -shared` without `-fvisibility=hidden`, leaving `fiat_p*_cmovznz_u64` and `fiat_p*_addcarryx_u64` interposable. Disassembly of prebuilt `sign-26/lib/libSQIsign2D-lvl{1..4}.so` confirms out-of-line calls to `fiat_p*_cmovznz_u64` and `0` non-stack-canary conditional jumps in `fiat_p*_sub`, and a `-O2 -fPIC -funroll-loops -shared` control without `-fvisibility=hidden` produces `0` Valgrind errors on tainted Level-1 inputs.
+
+Live verification under Valgrind memcheck and `objdump` confirmed:
+- **Isolated `fiat_p*_sub` across Levels 1–4 (GCC 15.2.0, shipped CMake Release flags `-O3 -std=c99 -fPIC -fvisibility=hidden -funroll-loops`):** tainting the input field elements yields `2`, `4`, `4`, and `9` conditional-jump errors (`2`, `4`, `4`, and `9` contexts; clean untainted controls `0`) for Levels 1–4 respectively, with `objdump -d` in the witness confirming `2` `je` jumps on the secret borrow bit in Level-1 `fiat_p13178_sub`. GCC static `-O2` on Level 1 likewise yields `2` errors.
+- **Level-1 EC scalar-multiplication propagation (GCC 15.2.0, `-O2 -funroll-loops -DNDEBUG`):** tainting only the secret scalar(s) propagates through `fiat_p13178_sub` to `28,086` errors (`100` contexts) in `xDBLMUL`, `18,360` (`100` contexts) in `xMUL`, and `9,216` (`72` contexts) in `ec_ladder3pt` (clean control `0`).
+- **Controls:** Clang 21.1.8 produces `0` Valgrind errors across all four levels under the exact same CMake Release flags and `0` errors across Level-1 `xDBLMUL`, `xMUL`, and `ec_ladder3pt` (separate audit disassembly confirmed branchless `cmov` emission). On Level 1, adding a single inline-assembly compiler value barrier (`__asm__ volatile("" : "+r"(x2));`) after mask construction in `fiat_p13178_cmovznz_u64` removes both `je` jumps under GCC `-O3 -fPIC -fvisibility=hidden -funroll-loops` (`0` conditional jumps in `objdump -d`, `0` Valgrind errors) with identical field output.
+
+This finding is distinct from `sign-26-8` (Medium, variable-time GMP `mpz_gcdext` in secret-ideal Hermite normal form). The specification makes no constant-time claim. No timing measurement or key recovery was performed.
+
+Fix: Insert a compiler value barrier (such as `__asm__ volatile("" : "+r"(x2));` on GCC/Clang, or a `volatile` mask read) in `fiat_p*_cmovznz_u64` across `fp_13178.c`, `fp_191118.c`, `fp_263156.c`, and `fp_527324.c`, and verify the remaining Fiat-Crypto `cmovznz` callers remain branchless under GCC `-O3 -fvisibility=hidden`.
+
+### Reproducing
+
+```sh
+sh sign-26/reproduce_gcc_fiat_sub_branch.sh
+```
+
+The script verifies all four byte-identical `sqisign2d_lvl{1..4}` trees, `.cmake/flags.cmake`, and prebuilt `sign-26/lib/libSQIsign2D-lvl{1..4}.so` disassembly (when present); builds isolated `fiat_p*_sub` across Levels 1–4 under GCC (and x86 Clang when available) with the shipped CMake Release flags (`-O3 -std=c99 -fPIC -fvisibility=hidden -funroll-loops`), alongside Level-1 `objdump` and Level-1 controls for static `-O2`, `-O2 -fPIC -shared` (without `-fvisibility=hidden`), and the 1-line inline-asm barrier in `fiat_p13178_cmovznz_u64`; and (when GMP is available) verifies Level-1 EC scalar-multiplication propagation (`xDBLMUL`, `xMUL`, `ec_ladder3pt`) under GCC `-O2 -funroll-loops -DNDEBUG` (and Clang when available) via Valgrind memcheck. Static `-O3` builds and Clang `cmov` disassembly were verified in separate audit runs. The script requires `gcc`, `objdump`, `valgrind`, and `valgrind/memcheck.h` (plus GMP for the Level-1 EC propagation check), and runs in about 14 seconds.

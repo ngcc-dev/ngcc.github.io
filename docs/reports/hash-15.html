@@ -35,10 +35,11 @@
 <tr><th>Affected</th><td>Submitted Litchi-XOF and fixed-output Litchi-512, -768 and -1024 reference <code>CryptHash</code> wrappers</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
 <tr><th>Exploitation</th><td>A caller providing a 512- or 768-bit output buffer receives a write beyond it; no secret disclosure or cryptographic break shown</td></tr>
-<tr><th>Credit</th><td>fa1c4 (University of Science and Technology of China)</td></tr>
+<tr><th>Credit</th><td>fa1c4 (University of Science and Technology of China); independently reported post-publication by LK-PQC-Hunter (NGCC CryptHash Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
 <tr><th>Date</th><td>2026-10-20</td></tr>
 </table></div>
-<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/31">NGCC harness issue 31</a></p>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/31">NGCC harness issue 31</a>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/4QM63MB2MFXK6QXXQJ44QAPU45HNZFTZ/">LK-PQC-Hunter's 2026-12-27 UTC CryptHash Forum post</a></p>
 <p>The XOF wrapper accepts <code>digest_len_bits</code>, but passes its fixed <code>DIGEST_BIT_LENGTH = 1024</code> to <code>litchi_xof</code> instead (<code>Litchi-XOF/CryptHash_AlgorithmInstance.c:14–18</code> and its header). A caller requesting 512 bits and allocating the corresponding 64 bytes is therefore written 128 bytes. The output-size argument is not checked or honored. The XOF core can take a variable output length; this is a wrapper error, not an attack on the hash construction.</p>
 <p>The fixed-output wrappers behave the same way. <code>Litchi-512</code>, <code>-768</code> and <code>-1024</code> never read <code>digest_len_bits</code> (<code>CryptHash_AlgorithmInstance.c:14–18</code> in each directory), return 0 and write their full 64, 96 or 128 bytes for 8- and 256-bit requests. This was added on 2026-11-17 after a survey of all hash wrappers.</p>
 <h3 id="reproducing">Reproducing</h3>

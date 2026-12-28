@@ -324,3 +324,76 @@ NGCC_LONG=1 sh kem-38/reproduce_comb_table_race.sh
 ```
 
 The script checks the initialisation in all six trees, builds reference UVW-KEM-128 with the CMake flags, and runs 30 two-thread fresh processes with the row allocations slowed, with single-thread and initialised controls, in about a minute. `NGCC_LONG=1` adds 400 unmodified two-thread processes and 100 single-thread ones, about ten minutes.
+
+## kem-38-12: UVW-KEM decapsulation leaks unzeroed expanded secret keys and ciphertext buffers on rejected ciphertexts
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: UVW-KEM-128, -256 and -512, reference and optimized implementations (`src/` and `include/` are byte-identical between Reference and Optimized at each level; `CMakeLists.txt` differs only by `-march=native` in Optimized)
+Discovery: Trivial
+Exploitation: Each unauthenticated ciphertext rejected early at RS list decoding or the `num_I < k1` check (e.g., `RAND_CT`, `rc = -2`) leaks 0.89 / 3.49 / 13.90 MiB (929,724 / 3,656,892 / 14,572,780 B) of heap memory containing the full unzeroed expanded `private_key_t` (`temp_sk`) plus `kem_ciphertext_t` (`kct`) with zero retries; by contrast, a post-decode `c2`/`d` check failure (`BAD_C2`, `rc = -1`) frees `temp_sk` and leaks only `kct` (1,784 / 3,480 / 6,952 B; `sk_net = 0, kct_net = 1`, alongside the separate `kem-38-6` retry-matrix leak at -256/-512); heap denial of service and secret-key retention on the heap, with no memory disclosure or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #477](https://github.com/ngcc-dev/ngcc-harness/issues/477)
+
+Across all six submitted trees (`{Reference,Optimized}_Implementation/UVW-KEM-{128,256,512}/src/KEM_AlgorithmInstance.c`), decapsulation leaks heap allocations on rejected ciphertexts outside the information-set retry loop:
+
+- **Unzeroed `temp_sk` leak and unchecked `malloc`.** `uvw_pke_dec` allocates `temp_sk = (private_key_t *)malloc(sizeof(private_key_t))` without checking for `NULL` (`:1137` in 128, `:1135` in 256, `:1144` in 512), expands `A`, `G_U`, `G_W`, `G_RS`, `D_perm`, and `D_coeffs`, and returns without freeing or wiping `temp_sk` when `uvw_rs_list_decode` returns `<= 0` (`:1220–1221` / `:1217–1218` / `:1228–1230`) or when `num_I < k1` (`:1243–1244` / `:1270–1271` / `:1271–1272`). Even the normal `free(temp_sk)` path (`:1352` / `:1386` / `:1386`) frees without clearing secret material.
+- **`kct` leak on early returns.** `kem_dec` allocates `kct = (kem_ciphertext_t *)malloc(sizeof(kem_ciphertext_t))` (`:381` / `:377` / `:378`) and omits `free(kct)` on 10 of 10 early returns in UVW-KEM-128 and -256 and 10 of 11 in UVW-KEM-512 (only the `!temp_pk_struct` check at `:453` frees `kct`).
+
+Built with GCC 15.2.0 (`-O3 -funroll-all-loops`) and link-time `malloc`/`free` wrapping after untainted `COMB_TABLE` warmup:
+
+- **UVW-KEM-128:** honest decapsulation leaked `0` B; a single flipped `c2` byte (`ret = -1`) leaked `1,784` B (`kct_net = 1`, `sk_net = 0`); two random ciphertexts (`ret = -2`, `gu_allocs = 0`) leaked `929,724` B/call (`0.89` MiB = `927,940` B `temp_sk` + `1,784` B `kct`), with `temp_sk` ~70% non-zero, matching `FIXED_G_RS`, and byte-for-byte identical across repeat calls.
+- **UVW-KEM-256:** honest decapsulation leaked `729,316` B (strictly `2 × 364,658` B `GU_I1`/`GU_I1_inv` from `kem-38-6`, with `sk_net = 0`, `kct_net = 0`); tampered `c2` (`ret = -1`) leaked `732,796` B (`3,480` B `kct` + `729,316` B retry matrices); two random ciphertexts (`ret = -2`, `gu_allocs = 0`) leaked `3,656,892` B/call (`3.49` MiB = `3,653,412` B `temp_sk` + `3,480` B `kct`), ~85% non-zero and repeat-identical.
+- **UVW-KEM-512:** two random ciphertexts (`ret = -2`, `gu_allocs = 0`) leaked `14,572,780` B/call (`13.90` MiB = `14,565,828` B `temp_sk` + `6,952` B `kct`), ~92% non-zero.
+- **Patched UVW-KEM-128 control:** adding a `NULL` check on `temp_sk`, zeroing and freeing `temp_sk` on all exits of `uvw_pke_dec`, and freeing `kct` on all early exits of `kem_dec` yielded `0` B leaked across honest, tampered-`c2`, and random ciphertexts.
+
+This finding is distinct from `kem-38-6`, which covers only `GU_I1`/`GU_I1_inv` inside the 1,000-attempt retry loop and `free(I1)` UB in UVW-KEM-256 and -512 (and explicitly notes UVW-KEM-128 lacks that retry leak): here all six trees including UVW-KEM-128 leak on arbitrary rejected ciphertexts with zero retries, and fixing `kem-38-6` leaves these leaks untouched. Note also that in the frozen archive `src/` and `include/` are byte-identical between Reference and Optimized at all three levels, while `CMakeLists.txt` differs (`-march=native` in Optimized), so the full implementation directories are not byte-identical. No memory disclosure or key recovery is demonstrated, hence Low.
+
+Fix: Check `temp_sk != NULL` after `malloc` in `uvw_pke_dec`, securely wipe and `free(temp_sk)` on every exit path (including RS-decoding and `num_I < k1` early returns as well as normal completion), and `free(kct)` on every early exit of `kem_dec` (for example via a shared cleanup `goto`).
+
+### Reproducing
+
+```sh
+sh kem-38/reproduce_dec_reject_sk_leak.sh
+NGCC_LONG=1 sh kem-38/reproduce_dec_reject_sk_leak.sh
+```
+
+The standalone script verifies source equivalence and `CMakeLists.txt` differences across all six trees, builds unmodified UVW-KEM-128 and -256 with `malloc`/`free` wrapped, confirms net leaked bytes and unzeroed repeat-identical `temp_sk` contents on honest, tampered-`c2`, and random ciphertexts, and verifies `0` B leaked on a patched UVW-KEM-128 control. `NGCC_LONG=1` adds the live UVW-KEM-512 run (`14,572,780` B/call).
+
+## kem-38-13: Field inversion indexes gf_inv_table and gf_vec_mat_mul skips zero entries on secret values during decapsulation
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: UVW-KEM-128, -256 and -512, reference and optimized implementations (`src/` and `include/`, including `src/gf_math.c`, are byte-identical between Reference and Optimized at each level — not across all six trees: UVW-KEM-128 and -256 share `uint32_t` accumulators in `gf_vec_mat_mul` while UVW-KEM-512 uses `uint64_t` at `gf_math.c:121–131`, giving 2 unique `gf_math.c` hashes across the six trees; `CMakeLists.txt` differs only by `-march=native` in Optimized)
+Discovery: Trivial
+Exploitation: Secret-indexed lookup into an 866 / 1,714 / 3,418 B (`>= 14 / 27 / 54` 64-byte cache lines; lower bounds, as an unaligned table can span one extra line) `.rodata` inversion table on every decapsulation, and secret-dependent zero-scalar skip branch in `gf_vec_mat_mul` on decapsulations that pass the initial RS decode (`KEM_AlgorithmInstance.c:1220–1227` returns early on RS failure before the first matrix multiplication; the full witness exercises an honest `rc = 0` path); no cache timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #509](https://github.com/ngcc-dev/ngcc-harness/issues/509)
+
+Across all six submitted trees (`{Reference,Optimized}_Implementation/UVW-KEM-{128,256,512}/src/gf_math.c`, where `gf_math.c` is byte-identical between Reference and Optimized at each level — with UVW-KEM-128 and -256 sharing `uint32_t` accumulators and UVW-KEM-512 using `uint64_t` at `gf_math.c:121–131`, 2 unique hashes across 6 trees — while `CMakeLists.txt` adds `-march=native` in Optimized), two finite-field primitives expose secret-dependent memory addresses and control flow during decapsulation:
+
+- **Table-lookup inversion (`gf_math.c:101`).** `gf_inv` returns `gf_inv_table[a]`, indexing a `.rodata` table of `866` B (`0x362`, `>= 14` 64-byte cache lines; an unaligned table can span one extra line) for UVW-KEM-128 (`q = 433`), `1,714` B (`0x6b2`, `>= 27` lines) for UVW-KEM-256 (`q = 857`), and `3,418` B (`0xd5a`, `>= 54` lines) for UVW-KEM-512 (`q = 1709`).
+- **Zero-scalar skip (`gf_math.c:126`).** `gf_vec_mat_mul` branches on `if (scalar == 0) continue;` for every entry of the input vector on decapsulations that pass the initial RS decode (`KEM_AlgorithmInstance.c:1220–1227` in UVW-KEM-128 returns early on RS failure before the first `gf_vec_mat_mul` call, and similarly at `:1217–1243` in -256 and `:1228–1256` in -512).
+
+In separate full-matrix audit runs, disassembly confirmed `movzwl` indexed table loads in `gf_inv` and conditional zero-skip branches in `gf_vec_mat_mul` across harness GCC `-O2`, shipped Reference GCC `-O3 -flto -funroll-all-loops`, shipped Optimized GCC `-O3 -funroll-all-loops -march=native`, and Clang 21.1.8 `-O3`. In contrast, `% UVW_Q` in `gf_math.c` emitted `0` hardware divides under GCC `-O2`/`-O3` and Clang `-O2`/`-O3`/`-Os`, emitting hardware divides (`5`) only under non-shipped GCC `-Os`.
+
+Under Valgrind Memcheck in those separate full-matrix audit runs (with `0` errors in all tested untainted controls):
+
+- Isolated `gf_inv` and `gf_vec_mat_mul` reported `1` and `64` secret-dependent errors respectively at all three levels across GCC `-O2`, shipped GCC `-O3 -flto -funroll-all-loops`, and Clang `-O3`.
+- Full UVW-KEM-128 `kem_dec` on an honest ciphertext (`rc = 0`, `match = 1`, tainting only the 35-byte pure-secret `sk` after untainted `COMB_TABLE` warmup) reported `709,091` errors (`58` contexts) under GCC `-O2`, `708,985` (`123` contexts) under shipped GCC `-O3 -flto -funroll-all-loops`, and `708,983` (`39` contexts) under Clang `-O3`. Stack traces confirmed all three active `kem_dec` call sites into `gf_inv` (`gf_math.c:101`) — `uvw_pke_dec` (`KEM_AlgorithmInstance.c:1201`, secret `D_coeffs`), `gf_mat_inverse` (`:1070` via `:1295`, secret `GU_I1`), and `systematic_gaussian_elimination` (`:1423` via `derive_pk_from_seeds:1791`, called from `kem_dec:406`) — together with `8` active contexts at `gf_vec_mat_mul` (`gf_math.c:126`).
+
+The specification (`kem-38-spec.pdf` §4.1, physical p. 30) explicitly states that inverses use precomputed lookup tables and claims branchless execution only for addition and subtraction, without claiming full constant-time decapsulation. This finding is distinct from `kem-38-2` (RS list-decoder retry-bound `-2`/`-1` oracle) and `kem-38-3` (stateful list-decoder timing reaction), and closes the lower-level arithmetic audit item left open in `kem-38/constant_time.md`. No wall-clock timing measurement or key recovery is demonstrated, and the repair to `gf_math.c` is local, hence Low.
+
+Fix: Replace `gf_inv_table[a]` (`gf_math.c:101`) with a fixed-schedule Fermat addition chain (adapting the commented draft at `gf_math.c:69–98` to all three moduli with constant-time Barrett or Montgomery reduction) and remove `if (scalar == 0) continue;` at `gf_math.c:126`. Full `kem_dec` constant-time hardening would additionally require removing secret-indexed `D_perm` accesses and variable-pivot Gaussian elimination (`KEM_AlgorithmInstance.c:1039–1052,1200–1202,1397–1413`) alongside the design-level RS list decoder tracked in `kem-38-2`.
+
+### Reproducing
+
+```sh
+sh kem-38/reproduce_gf_inv_table_leak.sh
+```
+
+Rather than re-running the entire multi-compiler audit matrix above, the faster standalone witness script checks all six trees (`src/`/`include/` Ref/Opt identity at each level, the 2 unique `gf_math.c` hashes across 6 trees, and the cited lines), confirms `nm -S` sizes of `gf_inv_table` (`866 / 1,714 / 3,418` B; `>= 14 / 27 / 54` cache lines) and `objdump` output under GCC `-O3 -funroll-all-loops` (`movzwl` lookup, zero-skip branch, and `0` `% UVW_Q` hardware divides vs divides at non-shipped GCC `-Os`) across all three levels, and runs Valgrind Memcheck on GCC `-O2` isolated `gf_inv`/`gf_vec_mat_mul` (all three levels), optional Clang `-O3` isolated UVW-KEM-128, and GCC `-O2` full UVW-KEM-128 honest (`rc = 0`) `kem_dec` (verifying all three `gf_inv` call sites and `gf_vec_mat_mul`) against `0`-error untainted controls.

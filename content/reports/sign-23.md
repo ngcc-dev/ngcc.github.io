@@ -289,3 +289,44 @@ python3 -B sign-23/reproduce_sec4_proof_bounds.py
 ```
 
 The script verifies the cited Round-1 passages in `sign-23/sign-23-spec.pdf` (pp. 51, 70–74, 76–77, 81–83, and 88–90) via `pdftotext` and evaluates all `Q_S·β^B`, ROM/QROM reprogramming, and Rényi `M_1..M_3` bounds above at `Q_S = 2^{80}` and `Q_S = 2^{64}`. It needs `pdftotext` and runs in under a second.
+
+## sign-23-10: Optimized and Additional N-way DRBG helpers branch on carry propagation over secret seed_y-derived state
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: SHUTTLE-128, -256 and -512 Optimized (AVX2, `-DUSE_AVX2_XOF_NWAY`) and Additional (AVX-512, `-DUSE_AVX512_XOF_NWAY`) implementations in default NGCC SM3 Hash-DRBG mode (run on Optimized SHUTTLE-256; verified by source and object-code disassembly on Additional SHUTTLE-256); Reference builds do not compile `IRS_NWAY_BULK` and instead hit contest `drng.c:182`; non-default `SHA3_MODE` is not affected
+Discovery: Moderate
+Exploitation: Local branch-trace observer learns byte-carry propagation events on secret `seed_y`-derived Hash-DRBG state `V+i` across `SampleY` (`drng_avx2.c:50`, ~2,474–2,476 hits/signature) and `reject_sample` (`irs.c:132`, ~32–33 hits/signature); no timing measurement or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #510](https://github.com/ngcc-dev/ngcc-harness/issues/510)
+Follow-up source: [Shuttle team's 2026-12-23 revision summary](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MOKMS6LOZQQ56XNWD5ZN7TBWJHBBITBN/)
+
+Contrary to the note in issue #510 that Makefiles are absent from the archived submission, all nine submitted Shuttle trees ship self-contained `Makefile`s: all three Optimized `Makefile`s explicitly pass `-O3 -march=x86-64 -mavx2 -mtune=native -flto ... -DUSE_AVX2_XOF_NWAY` and link `drng_avx2.c`, and all three Additional `Makefile`s explicitly pass `-O3 ... -mavx512f ... -flto ... -DUSE_AVX512_XOF_NWAY` and link `drng_avx512.c` (whereas the three Reference `Makefile`s pass `-O2` without those flags).
+
+In default NGCC SM3 Hash-DRBG mode (`!defined(SHA3_MODE)`), the six Optimized and Additional trees share a byte-identical `irs.c` (SHA-256 `ee0f8dc0d638...`, distinct from the three byte-identical Reference copies `a8c0fb9ce11b...`). Under `IRS_NWAY_BULK`, `irs_bulk_fill_nway` (`irs.c:156–217`) forms per-block counter inputs `V+i` from the secret `seed_y`-seeded `DRNG_ctx->V` by calling `irs_inc_bn(data[i], SEEDLEN)` (`:174`), where `irs_inc_bn` (`:128–135`) exits early on the first non-wrapping byte (`if (bn[len - 1]) break;` at `:132–133`). The second call `irs_inc_bn(drng->reseed_counter, SEEDLEN)` (`:216`) increments `reseed_counter` inside `DRNG_ctx` (`drng.h:22–27`): `irs.h:97–104` classifies the whole IRS context as secret, and the `0` Valgrind hits at `irs.c:216` simply reflect that only `seed_y` (or master `K`) was tainted in those tests rather than establishing `reseed_counter` as public. Likewise, Shuttle's candidate-owned N-way DRBG ports `drng_avx2.c` (byte-identical across all three Optimized trees, `6715d91a26a2...`; `inc_Big_Number` at `:46–53`, early-exit branch at `:50–51`, called on secret `data[k]` at `:180`) and `drng_avx512.c` (byte-identical across all three Additional trees, `12bd68fa92ad...`; `inc_Big_Number` at `:44–51`, branch at `:48–49`, called at `:171`) implement the same short-circuiting carry loop for `SampleY`. Because Shuttle bypasses contest `drng.c` by operating directly on `DRNG_ctx->V` in `irs.c` and shipping `drng_avx{2,512}.c`, these candidate-owned branches persist even if contest `api/drng.c` is replaced (in separate audit runs, Reference `-O2` hit contest `drng.c:182` 55 times per signature).
+
+This directly contradicts `sign-23-spec.pdf` §4.4.1 (physical pp. 95–100, including Table 14's dynamic patched-Valgrind claim over the `ref` and `avx2` backends) and `irs.h:97–106`, which classify `seed_y` and the entire IRS context as secret and state that "Every other branch on the IRS path is forbidden".
+
+Building Optimized `SHUTTLE-256` with its exact shipped `Makefile` flags (`-O3 ... -flto ... -DUSE_AVX2_XOF_NWAY`) and running Valgrind memcheck confirmed:
+- **Isolated `reject_sample` (tainting only `seed_y`; clean control `0` errors):** GCC 15.2.0 reports `34` conditional-jump errors in the witness (`33–34` across multi-seed audit runs; `3` contexts, all at `irs.c:132`, `0` at untainted `irs.c:216`, depending on `seed_y` carry lengths); Clang 21.1.8 reports hits at `irs.c:132` (`33` in the witness, alongside `sign-23-5` `approx_log` contexts; `240` total in the witness, `239–240` across audit seeds).
+- **Full `sig_sign` (tainting only master secret `K` at offset `SEEDBYTES + EM*POLYPK_PACKEDBYTES`; clean control `0` errors, all signatures verify):** GCC 15.2.0 reports `2,474` hits at `drng_avx2.c:50` (`SampleY`) and `33` hits at `irs.c:132` (`reject_sample`) in the witness (`2,474–2,476` and `24,574–24,593` total across multi-seed audit runs, including `sign-23-7` and contest `drng.c:182`; `0` at untainted `irs.c:216`); Clang 21.1.8 reports `2,474` hits at `drng_avx2.c:50` and `32` hits at `irs.c:132` in the witness (`2,474–2,476` and `23,242–23,274` total across audit runs, including `sign-23-5`, `sign-23-7`, and `drng.c:182`).
+- **Additional AVX-512 `SHUTTLE-256`:** `objdump -d -l` on object files built with the shipped AVX-512 `Makefile` flags confirms conditional jump instructions (`vpcmpneqb`/`kortestd`/`jne` and `addb`/`jne`, `6` conditional jumps at `irs.c:132` and `9` at `drng_avx512.c:48`).
+- **Isolated `reject_sample` controls (`irs.c` only):** Replacing `irs_inc_bn` with a branchless full-width ripple-carry loop eliminates all Valgrind errors on isolated `reject_sample` under GCC `-O3 -flto` (`0` errors) with byte-identical output, and building isolated `reject_sample` with non-default `-DSHA3_MODE` likewise reports `0` errors; both controls exercise isolated `reject_sample` (`irs.c`) only, not `drng_avx2.c:50` or `drng_avx512.c:48`.
+
+This finding is distinct from `sign-23-5` (Clang `ApproxLog` row scan) and `sign-23-7` (`SampleY` accept branch). No timing measurement or key recovery was performed.
+
+Fix: Replace `irs_inc_bn` (`irs.c:128–135`) and `inc_Big_Number` (`drng_avx2.c:46–53`, `drng_avx512.c:44–51`) with branchless full-width ripple-carry increments over all `SEEDLEN` bytes (or replace the DRBG-based XOF with a constant-time scheme-defined XOF).
+
+### Proposed fixes
+
+In its 2026-12-23 revision summary (branch `NGCC_SUF`, commit `07a0b96`), the Shuttle team proposes replacing the external DRBG-based XOF with a scheme-defined XOF. This revision is recorded without evaluating it.
+
+### Reproducing
+
+```sh
+sh sign-23/reproduce_nway_drbg_carry_branch.sh
+```
+
+The script verifies all nine `Makefile`s and source hashes, inspects Additional AVX-512 `SHUTTLE-256` disassembly at `irs.c:132` and `drng_avx512.c:48`, builds Optimized `SHUTTLE-256` with its exact shipped `Makefile` flags under GCC (and x86 Clang when available), and runs Valgrind memcheck on isolated `reject_sample` (clean, tainted, and isolated `irs.c`-only branchless-patch and `-DSHA3_MODE` controls—neither exercises `drng_avx2.c:50` or `drng_avx512.c:48`) and full `sig_sign` (clean and `K`-tainted, verifying signatures). It requires AVX2/BMI2, `gcc`, `objdump`, `valgrind`, and `valgrind/memcheck.h`, and runs in about 13 seconds.

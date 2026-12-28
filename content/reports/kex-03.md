@@ -928,3 +928,42 @@ sh kex-03/reproduce_k2k_plac512star_intt_wrap.sh
 ```
 
 The script checks the cited `ntt.c` and `twopke.c` lines, verifies `mq_poly_intt` boundary and 200-vector `+114 mod 769` wrap diffs, runs the 20-trial `CreTAKE-K2K-PLAC512Star` `ref`/`exact` handshake matrix plus an Optimized self-control, and runs the 16-configuration (`16,000`-trial) `twopke_dec` error-injection DFR control. About 8 seconds.
+
+## kex-03-30: Embedded ZEN `pke_dec` stores decoded bits at secret-selected addresses and key generation indexes `qinv` (scalar and AVX2 `vpgatherdd`)
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: All 24 ZEN-backed CreTAKE instances — 12 Reference and 12 Optimized (`CreTAKE-K2K-ZEN{128,256,512}`, `CreTAKE-K2S-ZEN{128,256,512}-BiT{128,256,512}`, `CreTAKE-S2K-BiT{128,256,512}-ZEN{128,256,512}`, and `CreTAKE-S2S-BiT{128,256,512}-eZEN{128,256,512}`) — via all six embedded `Common/primitives/kem/ZEN_{128,256,512}/` trees (`{Reference,Optimized}_Implementation`)
+Discovery: Moderate
+Exploitation: Secret-selected `t2[idx]` store addresses in `pke_dec` (`128/256/512` Valgrind hits per call under GCC and Clang) and secret-indexed `qinv` lookups during key generation (scalar in Reference `ntt.c`, AVX2 `vpgatherdd` in Optimized `poly.c`); unlike one-shot standalone `kem-41-3`, CreTAKE `K2K`/`S2K`/`S2S` invoke `pke_keygen_derand` twice on every handshake and `K2K`/`K2S`/`S2K` invoke `pke_dec` under static long-term keys (unauthenticated in `K2K` pass 2); no physical timing/cache trace or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance; prior standalone ZEN kem-41-3 mechanism credit to Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance, and platform-tree/qinv extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #526](https://github.com/ngcc-dev/ngcc-harness/issues/526)
+
+This is the embedded CreTAKE counterpart of standalone ZEN `kem-41-3`, matching CreTAKE's dedicated-ID tracking of bundled primitive defects (`kex-03-13`, `kex-03-15`, `kex-03-18`, `kex-03-20` for ZEN; `kex-03-21`–`23`, `kex-03-29` for PolarLAC). All 12 Reference and 12 Optimized ZEN-backed CreTAKE instances include `Common/primitives/kem/ZEN_{128,256,512}` (`primitive_interfaces.h`), whose six embedded trees are code-identical to standalone `kem-41` (Reference `pke.c` differs only in CRLF line endings; Optimized `pke.c` is byte-identical). This finding is distinct from `kex-03-18` (Clang-only `KEM_AlgorithmInstance.c` validity-bit pointer selection, which excludes GCC and `S2S` and does not cover `qinv`) and `kex-03-27` (`S2S` decrypt-before-verify call order only, which excludes `K2K`/`K2S`/`S2K`, Optimized `pke_dec`, and `qinv`).
+
+Two secret-dependent memory-access sites recur across all six embedded ZEN trees:
+
+1. **`pke_dec` secret-selected store address:** `SimpleDecoding` computes `idx = (i & (-mask)) | ((i + ZEN_N4) & (~(-mask)));` followed by `t2[idx] = t1[i] & 1;` at Reference `pke.c:185–186` (`ZEN_128`, `ZEN_256`), `:184–185` (`ZEN_512`) and Optimized `pke.c:249–250` (all three levels). Because `mask` derives from comparing ciphertext-times-secret-key distances, each store selects between two locations `ZEN_N4` elements apart.
+2. **Key generation secret-indexed `qinv` lookup:** Reference `base_inv` indexes `qinv[det]` / `qinv[e]` at `ntt.c:341 / 441 / 440` (attributed in GCC `-O2` DWARF to `:343 / 443 / 442`), while Optimized `poly_baseinv_ntt` issues AVX2 `_mm256_i32gather_epi32(qinv, ...)` gathers at `poly.c:165,169` (`ZEN_128`), `:834,837,1029,1032` (`ZEN_256`), and `:522,525` (`ZEN_512`).
+
+CreTAKE amplifies the exposure relative to standalone `kem-41`: whereas standalone key generation is one-shot, CreTAKE `K2K`, `S2K`, and `S2S` invoke `pke_keygen_derand` (and thus `qinv` / `vpgatherdd`) **twice on every handshake**—once in `kex_generate_pass1_msg_a` (`Init`) and again in `kex_derive_ss_a` (`Der_init`) to regenerate the ephemeral key pair from `G(r, sk_i)` (via `twokem_keygen2_withseed` in `K2K`, directly in `S2K` and `S2S`; `K2S` calls `pke_keygen` once per handshake). Meanwhile, `K2K`, `K2S`, and `S2K` invoke `pke_dec` (via `kem_dec` / `twokem_dec`) under static long-term keys, and in `K2K` pass 2 (`kex_generate_pass2_msg_b`) the responder runs `kem_dec` -> `pke_dec` under static `skb` on an unauthenticated peer ciphertext `ct_j`. (As a minor non-security build note, Optimized `Common/primitives/kem/ZEN_{128,256,512}/Makefile` lists `ntt.c` instead of `ntt.S` in `KEM_LIB_SOURCES` even though only `ntt.S` exists, while `SOURCES` uses `ntt.S`.)
+
+Disassembly (`objdump -d`) at shipped flags (`-O2` Reference; `-O3 -march=x86-64 -mavx2 -fomit-frame-pointer` Optimized) under both GCC 15.2 and Clang 21.1.8 confirms `1` `qinv` load in Reference `base_inv` and `2 / 4 / 2` `vpgatherdd` instructions in Optimized `poly.o` (`ZEN_128 / 256 / 512`). Under Valgrind 3.26.0 Memcheck:
+
+- **Unit `pke_dec` (all 6 trees, GCC & Clang):** untainted controls report `0` errors (`MATCH=1`), while tainting `sk` reports exact `128 / 256 / 512` errors (`MATCH=1`) on all six trees under both compilers: GCC reports `Use of uninitialised value of size 8` at `:186 / :186 / :185` (Ref) and `:250` (Opt), whereas Clang 21.1.8 compiles `t2[idx]` into `Conditional jump or move depends on uninitialised value(s)` at `:185 / :185 / :184` (Ref) and `:249` (Opt).
+- **Unit `pke_keygen_derand` (all 6 trees, GCC & Clang):** untainted controls report `0` errors, while tainting `seed` hits `base_inv` (`ntt.c`) in Reference and `poly_baseinv_ntt` / `_mm256_i32gather_epi32` in Optimized under both compilers (the witness seed produces `132 / 134 / 131` total errors, with the witness script asserting `>= 100` plus the `qinv`/gather site; a separate verification-seed audit run observed `133 / 131 / 133` total errors with `2 / 2 / 2` Ref and `2 / 4 / 2` Opt `qinv` contexts).
+- **Full public-API `CreTAKE-K2K-ZEN128` (GCC, Reference & Optimized):** the untainted handshake control agrees (`eq=1`) with `0` errors and confirms `kg_calls=2` (`pke_keygen_derand` invoked twice); tainting static responder `skb` in unauthenticated `kex_generate_pass2_msg_b` yields `128` errors at `pke.c:186` (Ref) and `pke.c:250` (Opt); tainting static initiator `ska` in `kex_generate_pass1_msg_a` yields `131` errors on the witness seed (the script asserts `>= 100` plus `kex_generate_pass1_msg_a` and the `base_inv` / `poly_baseinv_ntt` or `_mm256_i32gather_epi32` site).
+
+Rated Low (matching `kem-41-3`): evidence is source, disassembly, and Valgrind Memcheck taint with no measured physical timing/cache trace or key recovery demonstrated, and a local constant-time fix exists.
+
+Fix: Write both `t2[i]` and `t2[i + ZEN_N4]` unconditionally with masked values in all six embedded `pke.c` files (removing secret-selected `t2[idx]`), and replace the scalar `qinv` loads (`ntt.c`) and AVX2 `_mm256_i32gather_epi32` gathers (`poly.c`) with a constant-time modular-inversion addition chain modulo `q = 769` (`a^767 mod 769`).
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_zen_pke_qinv_sidechannel.sh
+```
+
+The standalone shell witness audits all 24 ZEN-backed CreTAKE instances (12 Reference + 12 Optimized) and all six embedded `ZEN_{128,256,512}` trees (including parity with standalone `kem-41` when present), checks Reference `base_inv` `qinv` loads (`1/1/1`) and Optimized `poly.o` `vpgatherdd` counts (`2/4/2`) under GCC (and x86-64 Clang when available), runs Valgrind Memcheck on unit `pke_dec` (`0` clean vs exact `128/256/512` tainted errors plus line/message checks) and `pke_keygen_derand` (`0` clean vs `>= 100` tainted errors plus `base_inv` / `poly_baseinv_ntt` or `_mm256_i32gather_epi32` site checks, observing `132/134/131` on the witness seed) across Reference trees (and AVX2 Optimized trees when the host CPU supports AVX2) under GCC (and x86-64 Clang when available), and verifies full public-API `CreTAKE-K2K-ZEN128` under GCC (Reference, plus AVX2 Optimized when supported: `ctrl=0` with `eq=1` and `kg_calls=2`, `pass2_skb=128` at `pke.c:186`/`:250`, and `pass1_ska>=100` hitting `qinv`/gather, observing `131` on the witness seed). The separate verification-seed audit run (`133/131/133` total errors with `2/2/2` Ref and `2/4/2` Opt `qinv` contexts) is not re-executed by this script. It takes about 10 seconds.

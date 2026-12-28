@@ -320,3 +320,78 @@ NGCC_LONG=1 sh sign-34/reproduce_delta2_dot_branch.sh
 ```
 
 The script verifies the exact source lines across all six trees (including `sign_ntt_avx2.c:35`), builds Optimized `yuanyang-512` at the submitted `-Ofast -march=native -flto` flags to confirm conditional jumps at `sign_ntt.c:134` and `:141` via `objdump -d -l`, and builds unmodified and branch-free patched copies at `-Ofast -march=x86-64-v3 -flto` (`-DYUANYANG_HAVE_AVX2_IMPL=1`) for Valgrind memcheck across modes 0 (`0` errors), 9 (`1` planted error), and 1 (`2,040` errors unmodified vs `0` errors in `sign_ntt.c` patched, with byte-identical verifying 561-byte signatures). `NGCC_LONG=1` also checks x86-64 Clang on Optimized `yuanyang-512` and both GCC and Clang on Reference `yuanyang-512` at `-O2`. It takes about 30 seconds (`NGCC_LONG=1`: about 65 seconds).
+
+## sign-34-11: Reference signing NTT normalizers `qntt_norm_i32` and `q2_norm_i32` compile to secret-dependent branches at shipped `-O2` flags
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: YuanYang.DSA-512, -1024 and -2048 reference implementations at shipped GCC `-O2` (and Reference Clang `-O2`/`-O3` for `q2_norm_i32`); shipped Optimized builds (`-Ofast -fopenmp -march=native -flto` and `GENERIC_CFLAGS` `-Ofast -march=x86-64`) auto-vectorize both normalizers branchlessly (Optimized trees branch only under non-shipped `-O2`)
+Discovery: Moderate
+Exploitation: Local branch traces on secret signing polynomials (`z1`, `z2`, `x0`, `x1`, `centered_L`, and rejected-attempt `err0`/`err1`) in `qntt_norm_i32` and `q2_norm_i32` during reference signing; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #505](https://github.com/ngcc-dev/ngcc-harness/issues/505)
+
+All six YuanYang.DSA trees define signed-branching 32-bit NTT normalizers `qntt_norm_i32` (`ntt.c:106/101/106` Ref, `:110/105/105` Opt, included by `ntt_avx2.c:30`) and `q2_norm_i32` (`sign_ntt.c:62/64/64` Ref, `:56/58/58` Opt, included by `sign_ntt_avx2.c:35`) directly beside already-present branchless 64-bit companions `qntt_norm_i64` (commented `"Plus, it's constant time."`) and `q2_norm_i64`. During signing, `qntt_encode_i32` calls `qntt_norm_i32` on strictly secret vectors `z1`, `z2`, `x0`, `x1`, and `centered_L` (plus `err0`/`err1`), while `crt_precompute_i32` calls `q2_norm_i32` on `(x0, x1)`, `(centered0_L, centered1_L)`, and `(err0, err1)` (in a `(f, g, F, G)`-only taint run, `q2_norm_i32` hits `sign_ntt.c:1198–1199` via `delta2_probability_ntt` on `err0`/`err1`, which are secret on rejected attempts and public `(-s1, -s2)` on accepted signatures, whereas full signing also passes strictly secret `x0`/`x1` and `centered0_L`/`centered1_L` at `sign_ntt.c:1074–1075,1098–1099` on every attempt).
+
+**Scope correction vs issue #505:** Issue #505 reported all six trees including Optimized AVX2 by compiling the Optimized tree with non-shipped `-O2`. Auditing the exact shipped Makefiles shows a sharp split:
+
+- **Shipped Reference trees (affected):** All three Reference Makefiles ship GCC `-std=c99 -O2` (matching the uniform harness `-O2`). Disassembly (`objdump -d -l`) confirms conditional jumps in both `qntt_encode_i32` (`qntt_norm_i32`, `js`/`jge`) and `crt_precompute_i32` (`q2_norm_i32`, `jbe`) across `512`, `1024`, and `2048`. Reference Clang 21.1.8 (`-O2`, plus `-O3` in separate audit-matrix runs) eliminates `qntt_norm_i32` branches but still branches in `q2_norm_i32`.
+- **Shipped Optimized trees (not affected at shipped flags):** All three Optimized builds ship GCC `-std=c99 -Ofast -fopenmp -march=native -flto -fomit-frame-pointer` (and `GENERIC_CFLAGS` `-Ofast -march=x86-64`). At both shipped Optimized flag sets, GCC auto-vectorizes both `qntt_norm_i32` and `q2_norm_i32` branchlessly across `512`, `1024`, and `2048` (`0` conditional jumps in `objdump`, `0` Valgrind contexts; separate audit-matrix runs confirmed Optimized Clang `-O2`/`-Ofast` and Reference GCC `-O3` also report `0/0`). Optimized trees exhibit branches in these two helpers only when rebuilt at non-shipped `-O2`.
+
+Under Valgrind 3.26 Memcheck on `yuanyang-512` tainting only `(f, g, F, G)` in `sk` (untainted controls reported `0` errors across the full audit matrix; the standalone witness runs untainted controls on shipped Reference GCC `-O2` and Optimized GCC `-Ofast`):
+
+- Reference GCC `-O2` (shipped): `8` `qntt_norm_i32` + `4` `q2_norm_i32` contexts.
+- Reference Clang 21.1.8 `-O2`: `0` `qntt_norm_i32` + `4` `q2_norm_i32` contexts.
+- Optimized GCC `-Ofast -fopenmp -march=x86-64-v3 -flto` (shipped Opt flags): `0` `qntt_norm_i32` + `0` `q2_norm_i32` contexts.
+- Optimized GCC `-O2` (non-shipped): `8` `qntt_norm_i32` + `4` `q2_norm_i32` contexts.
+
+Delegating `qntt_norm_i32` to `qntt_norm_i64((int64_t)x)` and `q2_norm_i32` to `q2_norm_i64((int64_t)x)` on Reference `yuanyang-512` (GCC `-O2`) eliminates all `qntt_norm_i32` and `q2_norm_i32` Valgrind contexts (`0 + 0`) while emitting byte-identical verifying 561-byte signatures. Distinct from `sign-34-7`, `sign-34-10`, and `sign-34-12` (different module and shipped-tree scope). YuanYang.DSA makes no constant-time claim, no physical timing channel or key recovery has been demonstrated, and the fix is a local one-line delegation per helper -> Low.
+
+Fix: Delegate `qntt_norm_i32(x)` to `qntt_norm_i64((int64_t)x)` in `ntt.c` and `q2_norm_i32(x)` to `q2_norm_i64((int64_t)x)` in `sign_ntt.c` (or replace both with the same branchless mask reduction used in `*_i64`).
+
+### Reproducing
+
+```sh
+sh sign-34/reproduce_ref_ntt_norm_branches.sh
+```
+
+The standalone witness audits `qntt_norm_i32`, `q2_norm_i32`, their branchless `*_i64` companions, AVX2 includes, and Makefiles across all six trees, compares GCC `objdump -d -l` across `512`/`1024`/`2048` (confirming conditional jumps in Reference `-O2` vs `0/0` in shipped Optimized `-Ofast -fopenmp -march=native -mavx2` and `GENERIC_CFLAGS` `-Ofast -march=x86-64`), and runs Valgrind Memcheck on `yuanyang-512` across untainted controls (`0` on shipped Reference GCC `-O2` and Optimized GCC `-Ofast`), shipped Reference GCC `-O2` (`8 + 4`), optional Reference x86-64 Clang `-O2` when available (`0 + 4`), shipped Optimized GCC `-Ofast -fopenmp -march=x86-64-v3 -flto` (`0 + 0`), non-shipped Optimized GCC `-O2` (`8 + 4`), and patched Reference GCC `-O2` (`0 + 0`, byte-identical 561-byte verifying signature). The additional Reference Clang `-O3`, Optimized Clang `-O2`/`-Ofast`, Reference GCC `-O3`, and extra untainted controls were established in separate audit-matrix runs. It takes about 51 seconds.
+
+## sign-34-12: GCC compiles `fpr_to_q63` and `berexp` clamps to secret-dependent branches across all reference and optimized builds
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: YuanYang.DSA-512, -1024 and -2048 reference (`-O2`) and optimized (`-Ofast -fopenmp -march=native -flto`) builds under GCC (all six trees); Clang 21.1.8 (`-O2`/`-O3`/`-Ofast`) compiles both helpers branchlessly
+Discovery: Moderate
+Exploitation: Local branch traces on secret RingSamp centers (`berexp`) and secret Delta2 exponents (`delta2_probability_ntt` -> `fpr_expm_p62` -> `fpr_expm_p63` -> `fpr_to_q63`) across all six GCC-built trees; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #506](https://github.com/ngcc-dev/ngcc-harness/issues/506)
+
+Unlike `sign-34-11`, GCC emits secret-dependent conditional jumps across **all six** Reference and Optimized YuanYang.DSA trees (`512`, `1024`, and `2048`) at their exact shipped Makefile flags (`-std=c99 -O2` for Reference and `-std=c99 -Ofast -fopenmp -march=native -flto -fomit-frame-pointer` for Optimized, as well as `-O2`/`-O3` in separate audit-matrix runs) in two floating-point/sampler helpers executed during signing:
+
+- **`fpr_to_q63` (`fpr.c:271–283` across all six trees):** checks `if (y <= 0)` (`:276`) and `if ((uint64_t)y >= YUANYANG_FPR_ONE_RAW)` (`:279`). Signing reaches `fpr_to_q63` on **two** secret paths: (1) `berexp` -> `fpr_expm_p63` on secret RingSamp centers `hat1` and `c1_prime` (`4` Valgrind contexts), and (2) `delta2_probability_ntt` -> `fpr_expm_p62` -> `fpr_expm_p63` on secret Delta2 exponents whenever `weight > 0` (`2` Valgrind contexts).
+- **`berexp` negative clamp (`sampler.c:275/272/268` Ref, `:279/277/273` Opt):** executes `if (fpr_lt(x, fpr_zero)) { x = fpr_zero; }` on secret RingSamp exponents (`2` Valgrind contexts).
+
+Disassembly (`objdump -d -l`) across all three sizes confirms conditional jumps at `fpr.c:276`, `fpr.c:279`, and the `sampler.c` clamp in both Reference GCC `-O2` and Optimized GCC `-Ofast -fopenmp -march=native`, as well as in a full LTO-linked Optimized `yuanyang-512` binary (`-Ofast -fopenmp -march=native -flto -fomit-frame-pointer`: `fpr.c:276` ×2, `fpr.c:279` ×2, `sampler.c:279` ×1).
+
+Under Valgrind 3.26 Memcheck on `yuanyang-512` tainting only `(f, g, F, G)` in `sk` (untainted controls reported `0` errors across the full audit matrix; the standalone witness runs untainted controls on shipped Reference GCC `-O2` and Optimized GCC `-Ofast`):
+
+- Reference GCC `-O2` (shipped): `6` `fpr_to_q63` (`4` via `berexp` + `2` via `delta2_probability_ntt`/`fpr_expm_p62`) + `2` `berexp` clamp contexts.
+- Optimized GCC `-Ofast -fopenmp -march=x86-64-v3 -flto` (shipped Opt flags): `6` `fpr_to_q63` (`4` via `berexp` + `2` via `delta2_probability_ntt`/`fpr_expm_p62`) + `2` `berexp` clamp contexts.
+- Clang 21.1.8 (`-O2` Reference and `-Ofast` Optimized in the witness when available, plus `-O3` Reference, `-O2` Optimized, and `cmovb`/`cmovg` disassembly in separate audit-matrix runs): `0` `fpr_to_q63` + `0` `berexp` clamp contexts.
+
+Replacing the clamps in `fpr_to_q63` and `berexp` with arithmetic bit-masking protected by a compiler barrier (`__asm__ volatile("" : "+r"(mask))`) on Reference `yuanyang-512` (GCC `-O2`) reduces both `fpr_to_q63` and `berexp` clamp contexts to `0/0` while emitting byte-identical verifying 561-byte signatures. Distinct from `sign-34-7` (`sampler_zero`), `sign-34-10` (`dot_add_i32_i64`), and `sign-34-11` (NTT normalizers). Because YuanYang.DSA makes no constant-time claim, no physical timing channel or key recovery has been demonstrated, and the patch is local, this finding is rated Low.
+
+Fix: Replace the `if (y <= 0)` and `if ((uint64_t)y >= YUANYANG_FPR_ONE_RAW)` checks in `fpr_to_q63` (`fpr.c:276,279`) and `if (fpr_lt(x, fpr_zero))` in `berexp` (`sampler.c`) with sign-mask selection guarded by an optimization barrier so GCC does not re-introduce conditional jumps.
+
+### Reproducing
+
+```sh
+sh sign-34/reproduce_gcc_fpr_berexp_branches.sh
+```
+
+The standalone witness audits `fpr_to_q63`, the `berexp` clamp, and both callers across all six trees, verifies conditional jumps via GCC `objdump -d -l` across all six trees at shipped Reference GCC `-O2` and Optimized GCC `-Ofast -fopenmp -march=native -fomit-frame-pointer` (plus full LTO-linked Optimized `yuanyang-512` with `-flto`), and runs Valgrind Memcheck on `yuanyang-512` across untainted controls (`0` on shipped Reference GCC `-O2` and Optimized GCC `-Ofast`), shipped Reference GCC `-O2` (`6 + 2`), shipped Optimized GCC `-Ofast -fopenmp -march=x86-64-v3 -flto` (`6 + 2`), optional x86-64 Clang controls when available (Reference Clang `-O2` `0 + 0` and Optimized Clang `-Ofast -fopenmp-simd -march=x86-64-v3 -flto` `0 + 0`), and patched Reference GCC `-O2` (`0 + 0`, byte-identical verifying 561-byte signature). The additional GCC `-O2`/`-O3` flags, Clang `-O3` Reference / `-O2` Optimized builds, Clang `cmovb`/`cmovg` disassembly, and extra untainted controls were established in separate audit-matrix runs. It takes about 48 seconds.

@@ -11,9 +11,10 @@ Layer: Implementation
 Affected: Submitted DKEX-512 scalar reference implementation
 Discovery: Moderate
 Exploitation: Honest-session correctness failure; no confidentiality or authentication attack demonstrated
-Credit: Sun Shuzhou, with GLM-5.3 assistance
+Credit: Sun Shuzhou, with GLM-5.3 assistance; independently reported post-publication by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-09-30
 Original source: [DKEM/DKEX/ADKEX team's PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/NRJXWUW3IRBVMQZEGW3DNPUVK6PW7YLG/)
+Follow-up source: [LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/F3764KJEZMOOSRSGWCTOXCEAUDTJKJOH/)
 
 DKEX-512 shares the 16-bit scalar NTT arithmetic used by DKEM-512 and ADKEX-512. Legitimate lazy butterfly intermediates at `q=7681` can exceed the signed 16-bit range, corrupting the reconciliation value. The specification nevertheless claims a failure probability of about `2^-167` (Table 2 and §3.3).
 
@@ -39,9 +40,10 @@ Layer: Implementation
 Affected: DKEX-128, -256, and -512 x86 and AArch64 KEX APIs, plus the Cortex-M4 KEM wrappers; runtime witness on reference DKEX-128
 Discovery: Trivial
 Exploitation: Malformed-message out-of-bounds read and process termination; no disclosure demonstrated
-Credit: DKEM / DKEX / ADKEX team
+Credit: DKEM / DKEX / ADKEX team; independently reported post-publication by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-10-01
 Original source: [Team's PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USUZ2CPOFPWB3JST6BFM4XLGDHGY7URA/)
+Follow-up source: [LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/F3764KJEZMOOSRSGWCTOXCEAUDTJKJOH/)
 
 The DKEX KEX wrappers discard the declared key, state, and message lengths before parsing fixed-size protocol objects (`KEX_AlgorithmInstance.c:71–171`). A truncated pass-1 message can therefore be read beyond its allocation while producing pass 2. The team confirms that the pattern affected the submitted DKEX KEX APIs. The Cortex-M4 package has no KEX API, but its `KEM_AlgorithmInstance.c` wrappers contain the same missing checks and were included in the team's repair.
 

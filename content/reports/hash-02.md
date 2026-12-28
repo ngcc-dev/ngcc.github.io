@@ -200,3 +200,35 @@ sh hash-02/reproduce_spec_mismatch.sh
 ```
 
 The witness regenerates each KAT_2_12 file with the shipped NGCC generator and uses it only if its canonical SHA-256 equals the official file's entry in `hash-02/kat.sha256`.
+
+## hash-02-9: axis_reserve_message_bits() integer wraparound and ILP32 truncation cause zero-size allocation, heap overflow, and double-free
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: Reference and optimized AXIS-512, AXIS-768, and AXIS-1024 (`axis_reserve_message_bits()` and `axis_core_update_bits()` in all six `axis_core.c` files)
+Discovery: Moderate
+Exploitation: On LP64, triggering requires declaring a message length in `[2^64 - 7, 2^64 - 1]` bits (~2 EiB, unholdable in memory), causing an immediate heap-buffer-overflow through public `CryptHash` or a double-free through streaming `axis_core_update_bits`/`axis_core_final`; on ILP32 (verified by source and arithmetic analysis only), `(size_t)` truncation at `2^35 + 1` bits (single-shot) or `8 + 2^35` bits (streaming) yields `malloc(0)` and heap overwrite; no impact beyond crash or heap corruption was demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #478](https://github.com/ngcc-dev/ngcc-harness/issues/478)
+
+All six reference and optimized trees (`{Reference,Optimized}_Implementation/AXIS-{512,768,1024}/axis_core.c`) share the identical `axis_reserve_message_bits()` body (`Ref:894–936`, `Opt:1111–1153`) and unchecked `end_bit = ctx->total_message_bits + msg_bit_len` in `axis_core_update_bits()` (`Ref:1622`, `Opt:2448`). `axis_reserve_message_bits()` computes `required_bytes = (required_bits + 7ULL) >> 3` (`Ref:895`, `Opt:1112`) and `new_bytes = (new_capacity_bits + 7ULL) >> 3` (`Ref:913`, `Opt:1130`), checks only `if (new_bytes < required_bytes)`, and passes `(size_t)new_bytes` to `realloc(ctx->message, (size_t)new_bytes)` (`Ref:919`, `Opt:1136`) when `ctx->message_owned != 0` or `malloc((size_t)new_bytes)` (`Ref:921`, `Opt:1138`) otherwise.
+
+For all seven non-byte-aligned bit lengths in `[2^64 − 7, 2^64 − 1]`, both `(required_bits + 7ULL) >> 3` and `(new_capacity_bits + 7ULL) >> 3` wrap modulo `2^64` to `0`, bypassing `new_bytes < required_bytes`. Through the public `CryptHash(DIGEST_BIT_LENGTH, msg, len, digest)` API (`message_owned == 0`), `malloc(0)` succeeds on glibc and AddressSanitizer, returning a zero-sized heap block, and the bit-copy loop in `axis_core_update_bits()` (`Ref:1648–1650`, `Opt:2474–2476`) immediately writes past the allocation on bit 0 inside `axis_set_stored_message_bit()` (`Ref:882–890`, `Opt:1099–1107`). Through the streaming API declared in `axis_core.h`, calling `axis_core_update_bits(ctx, msg, 1)` (allocating an owned 1,024-bit buffer), followed by `axis_core_update_bits(ctx, msg, UINT64_MAX - 1)` (`end_bit = UINT64_MAX`) and `axis_core_final(ctx, digest)`, invokes `realloc(ctx->message, 0)`. On glibc and AddressSanitizer, `realloc(ptr, 0)` frees `ctx->message` and returns `NULL`; `axis_reserve_message_bits()` returns `-1` without clearing `ctx->message` or `ctx->message_owned`, and `axis_release_message()` (`Ref:1141–1148`, `Opt:1401–1408`) frees the same pointer a second time.
+
+Both LP64 failure modes were dynamically confirmed across all six reference and optimized trees under GCC 15.2.0 and Ubuntu Clang 21.1.8: AddressSanitizer reports `heap-buffer-overflow` in `axis_set_stored_message_bit()` for `CryptHash` at `UINT64_MAX` and `UINT64_MAX − 6`, and `attempting double-free` in `axis_release_message()` for the streaming sequence (plain builds crash with `SIGSEGV`, `rc = 139`, and glibc `SIGABRT`, `rc = 134`). As controls, the pre-wrap non-byte-aligned length `UINT64_MAX − 8` (`2^64 − 9`) requests `0x1fffffffffffffff` bytes and fails allocation cleanly with zero AddressSanitizer errors (returning `rc = 0` and an all-zero digest per `hash-02-1`), a normal 21-bit `"abc"` input hashes cleanly, and a patched Reference AXIS-512 build adding overflow and `SIZE_MAX` guards passes all triggers and controls with zero AddressSanitizer errors and an unchanged 21-bit digest.
+
+On 32-bit ILP32 targets (`sizeof(size_t) == 4`), narrowing `new_bytes` to `(size_t)` without a `SIZE_MAX` check triggers a second zero-size allocation path well below `2^64`: single-shot `CryptHash` / `axis_core_hash_bits` at `2^35 + 1` bits doubles `new_capacity_bits` from `1024` to `2^36` (`new_bytes = 2^33`), truncating `(size_t)new_bytes` to `0` (`malloc(0)`) before overflowing in `axis_set_stored_message_bit()`, and streaming `axis_core_update_bits(8)` followed by `axis_core_update_bits(2^35)` likewise doubles to `new_bytes = 2^33`, yielding `malloc(0)` followed by `memset(new_message + 1, 0, (size_t)(new_bytes - 1))` with truncated count `0xFFFFFFFF`. This ILP32 path was verified by exact source and arithmetic analysis only (the audit host lacks 32-bit multilib).
+
+This finding is distinct from `hash-02-1` (allocation failure returning `rc = 0` with an all-zero digest) and `hash-02-6` (byte-aligned fast-path `padded_bits` wrap for `2^64 − 128` to `2^64 − 72` returning a constant digest without entering `axis_reserve_message_bits()`). In the frozen archive, the three Reference `axis_core.c` files are byte-identical with LF line endings (SHA-256 `d19e324f...`; issue #478 quoted the CRLF digest `91e9d0da...`). Severity is Low because LP64 triggers require declaring ~2 EiB, single-shot ILP32 `CryptHash` cannot hold 4 GiB contiguously (though streaming `axis_core_update_bits` can accumulate across calls), and no impact beyond crash or heap corruption was demonstrated.
+
+Fix: Reject `msg_bit_len > UINT64_MAX - start_bit` in `axis_core_update_bits()`, reject `required_bits > UINT64_MAX - 7ULL`, `new_capacity_bits > UINT64_MAX - 7ULL`, and `new_bytes == 0ULL || new_bytes > (uint64_t)SIZE_MAX` in `axis_reserve_message_bits()`, avoid passing size `0` to `realloc()`, and propagate allocation or length errors as a nonzero return from `CryptHash` (see also `hash-02-1`).
+
+### Reproducing
+
+```sh
+sh hash-02/reproduce_reserve_bits_wrap.sh
+```
+
+The witness builds all six reference and optimized AXIS trees with AddressSanitizer, verifies the `CryptHash` heap-buffer-overflow at `UINT64_MAX` and `UINT64_MAX − 6`, the clean pre-wrap control at `UINT64_MAX − 8`, a clean 21-bit `"abc"` control, the streaming double-free via `axis_core_update_bits`/`axis_core_final`, a patched Reference AXIS-512 control passing all modes cleanly, and the ILP32 truncation arithmetic identities (about 6 seconds).

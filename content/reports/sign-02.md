@@ -290,3 +290,37 @@ sh sign-02/reproduce_avx2_reject_sample_leak.sh
 ```
 
 The standalone shell witness checks the cited patterns in all three `sign-02` AVX2 trees (and the three embedded `kex-03` AVX2 copies when present), verifies `vpmovmskb` and `tzcnt`/`bsf` in `sample.o` across GCC and x86-64 Clang (`-O2`, `-O3`, `-Os`), and runs `check_reject_sample_z0z1` across `BiT-{128,256,512}-avx2` under Valgrind Memcheck (`control=0`, `secret_z=22/70/134` GCC and `23/71/135` Clang, `secret_cs=1`) and Callgrind (`+21,208` / `+21,290` / `+39,690 Ir` on a single boundary coefficient). It takes about 12 seconds.
+
+## sign-02-10: AVX2 key generation indexes 2–4 KiB `rej_s1_vals` and 256-byte `rej_s1_cnt` tables with secret-derived bytes
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: All three `sign-02` AVX2 optimized implementations (`Optimized_Implementation/BiT-{128,256,512}-avx2/{poly.c,consts.c}`); the three `sign-02` `Reference_Implementation` trees and all six embedded BiT copies in CreTAKE (`kex-03`) do not contain `rej_s1_vals` or `rej_s1_cnt` (they use scalar `map_S1[4]` plus per-2-bit rejection branches, noted in `sign-02/constant_time.md`); `Additional_Implementation` is empty
+Discovery: Trivial
+Exploitation: Secret-indexed loads into 2–4 KiB (`32`–`64` cache lines) `rej_s1_vals` and 256-byte `rej_s1_cnt` tables, plus secret-dependent store offsets `a + ctr` and scalar tail branches, execute on strictly secret keygen bytes during one-shot `bit_sig_keygen` across GCC and Clang (`-O2`, shipped `-O3`, `-Os`, and `-flto`); no physical timing/cache trace or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #522](https://github.com/ngcc-dev/ngcc-harness/issues/522)
+
+In all three `sign-02` AVX2 optimized trees (`Optimized_Implementation/BiT-{128,256,512}-avx2`), `bit_sig_keygen` (`sign.c:42` / `:38` / `:42`, with no keygen discard loop) draws strictly secret `secret_seed` from the second `get_random_number` call (after public `seed_A`) and expands the long-term secret polynomials `(s_0, e)` via `polyvec_sample_S1_avx(&s_0, &e, secret_seed, &nonce)`. Under the default SM3 build (`BIT_USE_SHAKE=0`), `polyvec_sample_S1_avx` (`polyvec.c:30–31` at `BiT-128-avx2`; `polyvec.c:63–64` via `:42,47` at `BiT-256-avx2`; `polyvec.c:38–39` via `:19,24` at `BiT-512-avx2`) calls `poly_sample_S1` directly, whereas `poly_sample_S1_x4` and `poly_sample_S1_x2` are compiled only under `#if BIT_USE_SHAKE`; both paths invoke `rej_S1`.
+
+Inside `rej_S1`, every secret-derived XOF byte `b = buf[pos++]` directly indexes two lookup tables and advances a secret-dependent store offset `a + ctr`, followed by per-2-bit scalar tail branches and a refill loop in `poly_sample_S1`:
+
+- `BiT-128-avx2/poly.c:14–33`: `__builtin_memcpy(a + ctr, rej_s1_vals[b], 8)` (`:20`, `consts.c:603`, `const int16_t rej_s1_vals[256][4]` = `2,048` B = `32` cache lines), `ctr += rej_s1_cnt[b]` (`:21`, `consts.c:734`, `const uint8_t rej_s1_cnt[256]` = `256` B), scalar tail branches (`:27–30`), and refill loop (`:61–65`).
+- `BiT-256-avx2/poly.c:16–35`: `__builtin_memcpy(a + ctr, rej_s1_vals[b], 16)` (`:22`, `consts.c:672`, `const int32_t rej_s1_vals[256][4]` = `4,096` B = `64` cache lines), `ctr += rej_s1_cnt[b]` (`:23`, `consts.c:803`, `256` B), scalar tail branches (`:29–32`), and refill loop (`:83–88`).
+- `BiT-512-avx2/poly.c:16–35`: `__builtin_memcpy(a + ctr, rej_s1_vals[b], 16)` (`:22`, `consts.c:949`, `4,096` B = `64` cache lines), `ctr += rej_s1_cnt[b]` (`:23`, `consts.c:1080`, `256` B), scalar tail branches (`:29–32`), and refill loop (`:83–88`).
+
+By contrast, all three `sign-02` `Reference_Implementation/BiT-{128,256,512}/poly.c` trees and all six embedded BiT copies inside CreTAKE (`kex-03/Implementations/{Reference,Optimized}_Implementation/Common/primitives/sig/BiT-{128,256,512}/poly.c`) do not contain `rej_s1_vals` or `rej_s1_cnt`; they use scalar `map_S1[4]` plus per-2-bit rejection branches (Reference `BiT-128` gave `0` clean vs `3,591` tainted Memcheck errors in `rej_S1`, previously noted in `sign-02/constant_time.md`). `Additional_Implementation` is empty. This finding is distinct from `sign-02-9`, which covers signing-time rejection sampling in `sample.c`.
+
+Disassembly (`objdump -dr poly.o`) confirms secret-indexed references to both `rej_s1_vals` and `rej_s1_cnt` across all 18 compiler/flag/level combinations: GCC 15.2 (`-O2`: `1/1`, shipped `-O3 -march=x86-64 -mavx2 -fomit-frame-pointer`: `2/2`, `-Os`: `1/1`) and Clang 21.1.8 (`-O2`: `1/1`, `-O3`: `4/4`, `-Os`: `1/1`); linking `BiT-128-avx2` with shipped GCC `-O3 -flto` likewise retains indexed loads from both tables. Under Valgrind 3.26.0 Memcheck (`ctgrind`) at shipped `-O3`, all untainted controls report `0` errors across all builds, while tainting `secret_seed` reports secret-dependent `Use of uninitialised value of size 8` and branch errors in `poly.c` (`:20–21,27–30` / `:22–23,29–32` and `:61` / `:83`) under both compilers and `-flto`: on the witness seeds, direct `polyvec_sample_S1_avx` reports `1,051 / 2,062 / 4,119` tainted errors (`1,051` under `-flto` at 128) and full public-API `bit_sig_keygen` (tainting only the second DRNG output `secret_seed` while leaving public `seed_A` defined) reports `1,025 / 2,063 / 4,095` tainted errors (`1,033 / 2,060 / 4,153` direct and `1,028 / 2,053 / 4,149` keygen on the verification seed; GCC and Clang match identically per seed, with small seed-to-seed variation from the rejection count). Rated Low because evidence is source, disassembly, and Valgrind taint on one-shot key generation with no measured physical channel or key recovery demonstrated.
+
+Fix: Replace `rej_S1` in `Optimized_Implementation/BiT-{128,256,512}-avx2/poly.c` (and remove `rej_s1_vals`/`rej_s1_cnt` from `consts.c`) with constant-time oblivious compaction over `BIT_SAMPLE_S1_BUFLEN` (`136 / 256 / 512` B)—eliminating the secret-indexed table loads, the secret-dependent store address `a + ctr`, and the scalar tail branches—to preserve KATs; if KAT changes are acceptable, replacing `S_1` rejection sampling with a fixed-work distribution avoids variable-count compaction altogether.
+
+### Reproducing
+
+```sh
+sh sign-02/reproduce_avx2_keygen_s1_tables.sh
+```
+
+The standalone shell witness audits all three `sign-02` AVX2 trees (plus the three `sign-02` Reference trees and six embedded `kex-03` BiT copies as negative scope controls), verifies `rej_s1_vals` and `rej_s1_cnt` references in `poly.o` across GCC and x86-64 Clang (`-O2`, `-O3`, `-Os`) plus GCC `-O3 -flto`, and runs Valgrind Memcheck on both direct `polyvec_sample_S1_avx` (`clean=0`, `taint=1,051/2,062/4,119` GCC/Clang and `1,051` `-flto`) and full `bit_sig_keygen` (`clean=0`, `taint=1,025/2,063/4,095` GCC/Clang, tainting only `secret_seed` while keeping `seed_A` defined). It takes about 9 seconds.

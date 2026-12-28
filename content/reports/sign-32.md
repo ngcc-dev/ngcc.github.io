@@ -243,3 +243,75 @@ sh sign-32/reproduce_uvw_hash_oom.sh
 ```
 
 The default witness audits `uvw.c:44–120`, `auxfunc.c:482–530`, and `SIG_AlgorithmInstance.c` across all six submitted trees, then builds unmodified and patched `Optimized_Implementation/UVW-128` (`-DUSE_API_PKC -O3 -march=native -mtune=native`, wrapping `uvw_verify` to observe the real verdict). After generating one deterministic key pair, it runs unfaulted controls on both builds, tests short-message `65,567`-byte `pseudoXOF` `K` OOM via `-Wl,--wrap=malloc` (confirming unmodified `sig_sign` returns `0` with a signature rejected by unfaulted `uvw_verify`, one-sided faulted `uvw_verify` rejects an honest signature, and the patched copy returns `-1`), and executes the zero-`malloc`-wrapper two-sided `RLIMIT_AS` test on 80 MiB `M1 != M2` (confirming `340 MiB` signer emits bit-identical `s = 0` signatures accepted by a `310 MiB` verifier on `M2 != M1`, while unfaulted, one-sided, and patched controls reject or return `-1`). It needs `gcc` and `python3` and takes about 22 seconds.
+
+## sign-32-9: UVW leaks megabytes of unzeroed secret matrix buffers per keygen and signature in `gauss.c`, `dec_z`, and `uvw_sign`
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All six submitted UVW trees ({Reference,Optimized}_Implementation/UVW-{128,256,512}) in gauss.c and uvw_sign; 5 of 6 trees (all except Optimized_Implementation/UVW-128) additionally leak on dec_z singular retries
+Discovery: Trivial
+Exploitation: Every sig_keygen leaks at least 14.96–241.39 MiB and every sig_sign leaks at least 12.71–203.34 MiB of unzeroed secret-derived F3 matrix/vector bit-planes on the heap, causing rapid memory exhaustion in long-lived signers (and tightening OOM reachability for sign-32-8); no memory disclosure channel, forgery, or key recovery is demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #476](https://github.com/ngcc-dev/ngcc-harness/issues/476)
+
+All six submitted UVW trees (`{Reference,Optimized}_Implementation/UVW-{128,256,512}`) contain byte-identical `gauss.c` (frozen LF SHA-256 `0300330fb16efddaf3b4e3324408e7413ce432a4fa233faf094eddcc9a90a0c3`; issue `#476`'s `25790796...` is the CRLF hash of the same bytes) and share three heap-leak sites whose leaked buffers hold unzeroed secret-derived F3 bit-planes (`vf3_free` at `fq_arithmetic/vf3.c:73–77` and `mf3_free` at `fq_arithmetic/mf3.c:43–46` never zeroize memory before `free`):
+
+1. **`gauss_jordan_elimination` (`gauss.c:52–65`)**: allocates `transform_row` and `result_row` via `vf3_alloc` (`fq_arithmetic/vf3.c:45–50,60–64`), which allocates the `vf3_e` struct plus two `calloc`'d bit-plane arrays (`r0`, `r1`), but releases them with raw `free(result_row)` (`:64`) and `free(transform_row)` (`:65`) instead of `vf3_free()`, leaking both bit-planes on every pivot row.
+2. **`inverse_matrix` (`gauss.c:89–111`)**: allocates `extend = mf3_alloc(mat->n_row, mat->n_col * 2)` (`:89`) and never calls `mf3_free(extend)` on either the invertible (`:106`) or singular (`:110`) return path.
+3. **`dec_z` singular retry (`uvw.c:187–193`) and unconditional `uvw_sign` leak (`uvw.c:456–504`)**: in 5 of 6 trees (`Reference_Implementation/UVW-{128,256,512}` and `Optimized_Implementation/UVW-{256,512}`, byte-identical `uvw.c` SHA-256 `a0dcfde5...`), the singular-retry branch in `dec_z` frees only `b` and leaks `ai`, `x`, `p`, and `pt` (`Optimized_Implementation/UVW-128/uvw.c:190–196` frees all four). Independently, `uvw_sign` (`uvw.c:456–504`) unconditionally leaks `s1`, `s2`, and `s1e2hyt` (`9` allocations: `1,712` / `3,312` / `6,608` B at UVW-128/256/512) in all six trees even after `gauss.c` is patched.
+
+Because `sig_keygen` calls `mf3_is_row_full_rank` twice each on `h_x`, `h_y`, and `h_z` (`SIG_AlgorithmInstance.c:318–336` in Optimized trees, `:341–359` in Reference `UVW-128`), and `sig_sign` calls `inverse_matrix` in `dec_z` and `dec_xy` (at least once each with zero retries), exact minimum byte leaks per call are:
+
+| Level | `sig_keygen` min leak (`gauss.c`) | `sig_sign` min leak (`gauss.c`, 0 retries) | `uvw_sign` unconditional (`s1`/`s2`/`s1e2hyt`) | Extra `dec_z` retry (5/6 trees) |
+| --- | ---: | ---: | ---: | ---: |
+| `UVW-128` | `15,686,400` B (`14.96` MiB) | `13,323,248` B (`12.71` MiB) | `1,712` B (`9` allocs) | `2,837,400` B (`2.71` MiB) |
+| `UVW-256` | `61,281,600` B (`58.44` MiB) | `51,923,216` B (`49.52` MiB) | `3,312` B (`9` allocs) | `10,762,536` B (`10.26` MiB) |
+| `UVW-512` | `253,115,840` B (`241.39` MiB) | `213,221,232` B (`203.34` MiB) | `6,608` B (`9` allocs) | `43,601,384` B (`41.58` MiB) |
+
+Live instrumented runs on `Optimized_Implementation/UVW-128` (`-O3 -march=native -mtune=native -DUSE_API_PKC`, wrapping `malloc`/`calloc`/`realloc`/`free` and `uvw_verify`) confirmed every leak path: unit `inverse_matrix` on `1600×1600` leaked `6,402` allocs / `2,611,224` B, `3250×3250` leaked `13,002` / `10,712,024` B, singular `64×64` leaked `258` / `6,168` B, and `gauss_jordan_elimination` with `transform` on `64×64` leaked `256` / `2,048` B (all `0/0` when `gauss.c` is patched). Through the public API, unmodified `sig_keygen` leaked `25,800` allocs / `15,686,400` B (`7,737,818` non-zero bytes retained on the heap) versus `0/0` patched; unmodified `sig_sign` (`uvw_verify = 1`) leaked `32,217` allocs / `18,547,408` B (`7,571,286` non-zero bytes) versus exactly `9` allocs / `1,712` B when only `gauss.c` is patched (and `0/0` when `s1`, `s2`, and `s1e2hyt` are also freed). In a `16×32` forced-retry `dec_z` unit test with `gauss.c` patched, `Reference_Implementation/UVW-128` leaked `47` allocs / `1,480` B versus `0/0` on `Optimized_Implementation/UVW-128`. While rapid heap growth makes memory exhaustion (and OOM reachability for `sign-32-8`) much easier in long-lived signers, no memory-disclosure channel or key recovery was demonstrated, keeping severity Low. Distinct from `sign-32-1` through `sign-32-8`.
+
+Fix: Replace `free(result_row)` and `free(transform_row)` with `vf3_free(...)` in `gauss.c:64–65`, call `mf3_free(extend)` on both return paths of `inverse_matrix` (`gauss.c:105,109`), free `ai`, `x`, `p`, and `pt` on `dec_z` singular retries in all six trees, free `s1`, `s2`, and `s1e2hyt` before `uvw_sign` returns, and explicitly wipe secret bit-planes before freeing them in `vf3_free` and `mf3_free`.
+
+### Reproducing
+
+```sh
+sh sign-32/reproduce_gauss_heap_leaks.sh
+```
+
+The script audits `gauss.c`, `uvw.c`, `vf3.c`, and `mf3.c` across all six trees and verifies the closed-form byte totals for UVW-128/256/512, then builds unmodified, `gauss.c`-patched, and fully patched `Optimized_Implementation/UVW-128` plus a `16×32` forced-retry `dec_z` comparison against `Reference_Implementation/UVW-128`, confirming exact unit, `sig_keygen`, `sig_sign` (`uvw_verify = 1`), non-zero residue, and `0/0` patched controls.
+
+## sign-32-10: Diagonal-permutation module `dp.c` performs secret-permutation-indexed memory accesses and hardware-division shuffles on every signature
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: All six submitted UVW trees ({Reference,Optimized}_Implementation/UVW-{128,256,512}) during sig_keygen and every sig_sign call (fq_arithmetic/dp.c, plus matching Fisher-Yates shuffles in uvw.c)
+Discovery: Trivial
+Exploitation: Secret-permutation-indexed reads/writes and variable-time hardware div instructions execute repeatedly on every signature—including on the long-term n=9,700–39,000 secret monomial permutation sk.d (rebuild_for_sign dp_shuffle and 4,850×9,700 dp_right_product_matrix, plus uvw.c:488 dp_right_product_vector) and ephemeral dec_z/dec_xy permutations; confirmed via live Opt UVW-128 call counts, isolated Valgrind Memcheck taint (n=64, rows=8; 1,472 errors / 9 contexts vs 0 clean across GCC/Clang Ref/Opt), and objdump, with no wall-clock timing/cache measurement or key recovery demonstrated; rated Medium under the remediation-burden floor (Moderate oblivious-permutation rewrite, parallel to kem-17-5)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #507](https://github.com/ngcc-dev/ngcc-harness/issues/507)
+
+All six submitted UVW trees (`{Reference,Optimized}_Implementation/UVW-{128,256,512}`) share byte-identical `fq_arithmetic/dp.c` (frozen LF SHA-256 `8eb46abf8651aae4...`; issue `#507`'s `7877bfa473454688...` is the CRLF hash of the same bytes). Every permutation operation in `dp.c` uses the secret permutation array `dp->p` directly as a memory index or constructs it via variable-time hardware division:
+
+- **`dp_csprng_shuffle_size_t` (`dp.c:17–28`, invoked by `dp_shuffle` at `:86–88` under shipped `-DUSE_API_PKC`)**: computes `j = j % (len - i)` (`:23`) using hardware integer division and swaps `arr[i]` with `arr[i + j]` (`:25–26`) at secret-dependent offsets. `uvw.c:26–36` (`uvw_csprng_shuffle_partial_size_t`) and `uvw.c:155` share the same hardware-division Fisher-Yates pattern inside `dec_z` and `dec_xy`.
+- **`dp_right_product_matrix` (`dp.c:113–122`)**: indexes destination column `dst_col = dp->p[i]` (`:115`) and writes every row via `mf3_setcoeff(r, row, dst_col, val)` (`:119`).
+- **`dp_right_product_vector` (`dp.c:124–128`)**: writes `vf3_set_coeff(dp->p[i], y, ...)` (`:126`) at secret-indexed word and bit positions.
+- **`dp_transpose_and_copy` (`dp.c:150–155`)**: writes both `dpt->d` (`:152`) and `dpt->p[dp->p[i]] = i` (`:153`) at secret-indexed positions.
+- **`dp_left_product_matrix` (`dp.c:105–111`)**: reads `&m->rows[dp->p[i]]` (`:108`), though source inspection confirms it has `0` callers across all six trees.
+
+Unlike one-shot keygen-only leaks, these secret-dependent accesses execute repeatedly on **every signature**, touching both the long-term secret monomial permutation `sk.d` (`n = 9,700`, `19,200`, or `39,000`) and ephemeral `dec_z`/`dec_xy` column permutations. Wrapping the `dp_*` entry points in a live `Optimized_Implementation/UVW-128` build (`-O3 -march=native -mtune=native -DUSE_API_PKC`, verifying `uvw_verify = 1`) confirmed that `sig_keygen` runs `dp_shuffle` and `dp_right_product_matrix` (`dp_left_product_matrix = 0`), while a single `sig_sign` executes `dp_shuffle` once on `n = 9,700` long-term `sk.d` (inside `rebuild_for_sign`), `dp_right_product_matrix` at least `3` times (including a `4,850 × 9,700` matrix product on `sk.d`), `dp_transpose_and_copy` at least `2` times, and `dp_right_product_vector` repeatedly (`15`–`75` times across separate audit runs, and varying with `dec_z`/`dec_xy` retries in live witness runs—e.g., `93`–`369` calls—including `uvw.c:488` on long-term `sk.d`).
+
+Isolated Valgrind 3.26.0 Memcheck taint (`n = 64`, `rows = 8`, marking only `dp->p` undefined while keeping `dp->d` and input matrices/vectors defined, and calling all four `dp_*` routines including uncalled `dp_left_product_matrix`) produced `0` errors on untainted clean controls versus `1,472` errors across `9` identical contexts (`vf3_copy` via `dp_left_product_matrix`, `vf3_set_coeff`, `dp.c:153`) across all four tested builds: Reference GCC `-O2`, Reference Clang 21.1.8 `-O2`, Optimized GCC `-O3 -march=x86-64-v3`, and Optimized Clang 21.1.8 `-O3 -march=x86-64-v3`. Separate disassembly inspection of `dp_shuffle` confirmed `1` hardware `div` instruction (`div %rcx`) under GCC Reference `-O2` and shipped Optimized `-O3 -march=native -mtune=native`, and `2` hardware `div` instructions (`div %r14` / `div %r14d` with a `shr $0x20; jne` fast-path branch) under Clang 21.1.8 `-O2`/`-O3`, plus `5` hardware `div` instructions in `uvw.o` (`4` in `uvw_csprng_shuffle_partial_size_t`, `1` at `uvw.c:155`). Note that `sign-32-spec.pdf` (pp. 9–10, 19–21, 34, 36–37) claims algorithmic weight-distribution timing resistance rather than asserting constant-time `dp.c`. No wall-clock timing/cache measurement or key recovery was demonstrated; however, eliminating secret-indexed permutations across `n = 9,700–39,000` vectors and `(n − k) × n` matrices together with constant-time shuffles requires oblivious permutation networks (Beneš/Waksman) or sorting networks (`djbsort`)—a Moderate rewrite rather than a local mask—setting severity to Medium under the remediation-burden floor (parallel to `kem-17-5`). Distinct from `sign-32-1` through `sign-32-9`.
+
+Fix: Replace `dp_shuffle` and `uvw_csprng_shuffle_partial_size_t` with a constant-time oblivious shuffle (such as key-tagged `djbsort` without hardware division), and replace secret-indexed reads/writes in `dp_right_product_matrix`, `dp_right_product_vector`, `dp_transpose_and_copy`, and `dp_left_product_matrix` with oblivious Beneš/Waksman permutation networks or oblivious sorting passes.
+
+### Reproducing
+
+```sh
+sh sign-32/reproduce_dp_perm_sidechannel.sh
+```
+
+The standalone witness audits `fq_arithmetic/dp.c` and `uvw.c` across all six trees (confirming byte-identity and `0` callers of `dp_left_product_matrix`), runs one live call-count wrapped `Optimized_Implementation/UVW-128` `sig_keygen` + `sig_sign` (`uvw_verify = 1`, asserting `shuf == 1`, `rpm >= 3`, `tr >= 2`, `rpv >= 3`, `lpm == 0`, and `n = 9,700` `sk.d` usage; exact retry-dependent counts vary across runs), runs isolated `n = 64, rows = 8` Valgrind Memcheck taint (`dp->p` only; `0` clean vs `1,472` errors / `9` contexts across Reference `-O2` and Optimized `-O3 -march=x86-64-v3` under `$CC`, plus native host `clang` when available), and checks `objdump` hardware `div` counts in `dp_shuffle` (`>= 1` `$CC`, `>= 2` `clang` when available) and `uvw_opt_gcc.o` (`>= 5` total). The `15`–`75` `dp_right_product_vector` retry range and the per-instruction (`div %rcx`, Clang `div %r14`/`div %r14d` with `shr $0x20; jne`) / per-function `uvw.o` (`4 + 1`) disassembly details were established in separate audit runs.

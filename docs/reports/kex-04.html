@@ -35,10 +35,11 @@
 <tr><th>Affected</th><td>Submitted DKEX-512 scalar reference implementation</td></tr>
 <tr><th>Discovery</th><td>Moderate</td></tr>
 <tr><th>Exploitation</th><td>Honest-session correctness failure; no confidentiality or authentication attack demonstrated</td></tr>
-<tr><th>Credit</th><td>Sun Shuzhou, with GLM-5.3 assistance</td></tr>
+<tr><th>Credit</th><td>Sun Shuzhou, with GLM-5.3 assistance; independently reported post-publication by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
 <tr><th>Date</th><td>2026-09-30</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/NRJXWUW3IRBVMQZEGW3DNPUVK6PW7YLG/">DKEM/DKEX/ADKEX team's PKC Forum response</a></p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/NRJXWUW3IRBVMQZEGW3DNPUVK6PW7YLG/">DKEM/DKEX/ADKEX team's PKC Forum response</a>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/F3764KJEZMOOSRSGWCTOXCEAUDTJKJOH/">LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post</a></p>
 <p>DKEX-512 shares the 16-bit scalar NTT arithmetic used by DKEM-512 and ADKEX-512. Legitimate lazy butterfly intermediates at <code>q=7681</code> can exceed the signed 16-bit range, corrupting the reconciliation value. The specification nevertheless claims a failure probability of about <code>2^-167</code> (Table 2 and §3.3).</p>
 <p>The team reports 9 mismatches in 20,000 complete DKEX-512 reference sessions. An independent fixed-seed run found an honest three-pass session mismatch at trial 1379 even though every API call reported success. This is a protocol reliability failure, not a demonstrated key-recovery or authentication attack, hence Low.</p>
 <h3 id="proposed-fixes">Proposed fixes</h3>
@@ -57,10 +58,11 @@
 <tr><th>Affected</th><td>DKEX-128, -256, and -512 x86 and AArch64 KEX APIs, plus the Cortex-M4 KEM wrappers; runtime witness on reference DKEX-128</td></tr>
 <tr><th>Discovery</th><td>Trivial</td></tr>
 <tr><th>Exploitation</th><td>Malformed-message out-of-bounds read and process termination; no disclosure demonstrated</td></tr>
-<tr><th>Credit</th><td>DKEM / DKEX / ADKEX team</td></tr>
+<tr><th>Credit</th><td>DKEM / DKEX / ADKEX team; independently reported post-publication by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool</td></tr>
 <tr><th>Date</th><td>2026-10-01</td></tr>
 </table></div>
-<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USUZ2CPOFPWB3JST6BFM4XLGDHGY7URA/">Team's PKC Forum response</a></p>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USUZ2CPOFPWB3JST6BFM4XLGDHGY7URA/">Team's PKC Forum response</a>
+Follow-up source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/F3764KJEZMOOSRSGWCTOXCEAUDTJKJOH/">LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post</a></p>
 <p>The DKEX KEX wrappers discard the declared key, state, and message lengths before parsing fixed-size protocol objects (<code>KEX_AlgorithmInstance.c:71–171</code>). A truncated pass-1 message can therefore be read beyond its allocation while producing pass 2. The team confirms that the pattern affected the submitted DKEX KEX APIs. The Cortex-M4 package has no KEX API, but its <code>KEM_AlgorithmInstance.c</code> wrappers contain the same missing checks and were included in the team's repair.</p>
 <p>The local DKEX-128 witness gives pass 2 a one-byte allocation and a declared length of one. AddressSanitizer catches the resulting fixed-size read. No returned disclosure, write, or control-flow effect is demonstrated, so the finding is Low.</p>
 <h3 id="proposed-fixes_1">Proposed fixes</h3>

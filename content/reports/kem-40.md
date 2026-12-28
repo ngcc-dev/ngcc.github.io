@@ -276,3 +276,31 @@ sh kem-40/reproduce_keygen_mod_inv_sigfpe.sh
 ```
 
 The standalone script audits all 6 trees, confirms `SIGFPE` (exit 136) vs reduced `rc = 0` controls at shipped `-std=c99 -Ofast -fopenmp` on `f = 1` across all 6 trees and on a realistic odd-parity single-entry `eval == q` witness at `yuanyang-512`, validates layers L0–L2 against 20,000 live C `ring_sampler` draws, and runs the floating-point FFT dynamic program numerically estimating all three honest `kem_keygen` rates.
+
+## kem-40-12: With Clang, encryption branches on every blinding-message bit at kem.c:125
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: yuanyang-512, -1024 and -2048, reference and optimized implementations built with Clang (`-O2`, `-O3`, `-Ofast`, `-Os`, and Makefile flags with `-fopenmp=libgomp`); GCC builds (`CC ?= gcc` default) emit branchless conditional moves at this site
+Discovery: Moderate
+Exploitation: Local branch trace on every bit of the secret blinding message (256 / 512 / 1,024 branch hits per encryption, in both encapsulation and honest or tampered decapsulation); no wall-clock timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #502](https://github.com/ngcc-dev/ngcc-harness/issues/502)
+
+All six reference and optimized trees (`yuanyang-512`, `-1024`, `-2048`) share byte-identical `kem.c` and `Makefile` (`CC ?= gcc`, `CFLAGS ?= -std=c99 -Wpedantic -Wall -Wextra -Ofast -fopenmp`). Inside `yy_encrypt` (`kem.c:125`, inlined into `yy_encode_message:142` and reached from both `yy_encapsulate_API:165` and `yy_decapsulate_API:260`), the encoding loop evaluates `int t=i&(half/2) ? 0 : ((blindmessage[(i%half)/64]>>(i%64))&1)*(q/2+1)*(1-(i>=half)*2);`. Each of the `YY_SEC = 128 / 256 / 512` secret `blindmessage` bits is tested twice (`i < half` and `i >= half`), and recovering `blindmessage` would directly expose `msg = u XOR H(blindmessage || 44)` and the session key.
+
+In separate 48-build audit-matrix runs across all six Reference and Optimized trees (`yuanyang-512`, `-1024`, `-2048`), two compilers (`Clang 21.1.8` and `GCC 15.2.0`), and four optimization flags (`-O2`, `-O3`, `-Ofast`, `-Os`), plus Clang with the shipped Makefile flags and `-fopenmp=libgomp` (plain `-fopenmp` fails to link only on hosts lacking LLVM `libomp`), Clang compiles `kem.c:125` to `bt %rax,%rcx; mov $0x541,%edx; jb ...; xor %edx,%edx; jmp ...` in every tested build. Under Valgrind 3.26.0 Memcheck (with `0` errors in all tested untainted controls), tainting the secret `sk` prefix (leaving the embedded `pk` defined) produces exact `256 / 512 / 1,024` branch hits at `kem.c:125` across all six trees for `yuanyang-512 / 1024 / 2048` in honest `yy_decapsulate_API`, plus `256` hits in `yy_encapsulate_API` and tampered-ciphertext `yy_decapsulate_API` (verified on Reference `yuanyang-512` `-O2`). In honest `yy_decapsulate_API` (Reference `-O2` under Clang), the total Valgrind error counts `417 / 833 / 1,666` for `yuanyang-512 / 1024 / 2048` decompose into `256 / 512 / 1,024` hits at `kem.c:125` (this finding), `128 / 256 / 512` hits at `yy_decrypt_ciphertext` (`kem.c:224`, the existing secret-indexed `finvint` finding `kem-40-2`), and `33 / 65 / 130` residual errors in `inc_Big_Number` (`drng.c:182`, inside the provisional contest `drng.c` reached when `yy_encrypt` seeds its local DRNG from secret-derived coins, cf. `kem-40-3`).
+
+In the same 48-build audit matrix, GCC 15.2.0 compiles `kem.c:125` to branchless `cmova` (`0` hits at `kem.c:125` across all six trees and `-O2/-O3/-Ofast/-Os`; e.g., `161` total errors on Reference `yuanyang-512` `-O2`, consisting solely of `128` from `kem-40-2` plus `33` from provisional contest `drng.c:182`). This finding is distinct from `kem-40-2` (secret-indexed `finvint` at `kem.c:224`) and `kem-40-9` (GCC `-Ofast`/`-O3` sign branch at `kem.c:86` in `yuanyang-512` only). No wall-clock timing channel or key recovery is demonstrated, and the fix is local, hence Low.
+
+Fix: Isolate the extracted `blindmessage` bit behind a compiler value barrier (`unsigned _m = (unsigned)((blindmessage[(i % half) / 64] >> (i % 64)) & 1); __asm__ volatile("" : "+r"(_m));`) before multiplying by `(q / 2 + 1) * (1 - (i >= half) * 2)`. Verified on Reference `yuanyang-512` under Clang `-O2`, `kem.c:125` drops cleanly from `256` to `0` (`417 -> 161` total Valgrind errors, matching GCC `-O2`, where the `161` residual errors are `128` from existing `kem-40-2` at `kem.c:224` plus `33` from provisional contest `drng.c:182`, with `match = 1`).
+
+### Reproducing
+
+```sh
+sh kem-40/reproduce_clang_blindmessage_branch.sh
+```
+
+Unlike the separate 48-build audit matrix above, the faster registered standalone witness script runs a representative subset: it verifies byte-identical `kem.c` and `CC ?= gcc` across all six Reference and Optimized trees, checks Reference `yuanyang-512` `kem.c:125` disassembly under Clang (`-O2/-O3/-Ofast/-Os`, plus `-Ofast -fopenmp=libgomp` when supported) vs GCC `-O2`, and runs Valgrind Memcheck at Clang `-O2` across Reference `yuanyang-512/-1024/-2048` (`256 / 512 / 1,024` hits at `kem.c:125` out of `417 / 833 / 1,666` total errors in `dec_honest`, with `128 / 256 / 512` from `kem-40-2` and `33 / 65 / 130` from provisional contest `drng.c:182`, plus `256` hits in `kem_enc` and `dec_tampered` on `yuanyang-512`) against untainted (`0` errors), GCC `-O2` (`0` at `kem.c:125`, `161` total), and value-barrier-patched Clang `-O2` (`0` at `kem.c:125`, `161` total) controls on Reference `yuanyang-512`.

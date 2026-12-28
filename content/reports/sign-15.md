@@ -111,10 +111,10 @@ Layer: Implementation
 Affected: ATLAS-128, ATLAS-192, and ATLAS-256 reference and optimized implementations; ATLAS-512 does not have this paired-coefficient defect
 Discovery: Moderate
 Exploitation: Two valid signatures recover `s1` in polynomial time and enable new-message forgery
-Credit: Xianhui Lu and Yijian Liu, with AI assistance
+Credit: Xianhui Lu and Yijian Liu, with AI assistance; independent post-publication report by LK-PQC-Hunter (NGCC PKC Forum sender, 2026-12-27)
 Date: 2026-09-23
 Original source: [Yijian Liu's NGCC PKC Forum post on behalf of Xianhui Lu](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/L5UNKA72RZ2TBTCKZYIVJ5KFDU6XTWFB/)
-Follow-up source: [Song-Anxiao's independent assessment and proof-premise check](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/QUKIQWX7B5D2UYVTGSZ3JC6IVELQWA2Q/)
+Follow-up source: [Song-Anxiao's independent assessment and proof-premise check](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/QUKIQWX7B5D2UYVTGSZ3JC6IVELQWA2Q/); [LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/OIIJC57QAFKREWBGCJTBUANO7PIUTWU7/)
 
 In `rej_gamma1m1()`, the second 20-bit decode overwrites `t` before either accepted coefficient is stored. Every masking polynomial therefore has `y[2i] = y[2i+1]`. Since the signature contains `z = y + c*s1` modulo `q`, subtracting each adjacent response pair cancels the mask and gives a noiseless linear equation in the secret `s1`. Two signatures supply a full-rank system for each secret polynomial in all three affected profiles. ATLAS-512 uses a separate three-byte sampler branch, so this paired-coefficient route does not apply there.
 
@@ -538,3 +538,43 @@ sh sign-15/reproduce_chknorm_boundary.sh
 ```
 
 The witness checks the function in all eight trees and runs the exhaustive bound check at all four sets. It then signs 10,000 ATLAS-128 messages with the submitted and corrected optimized builds and verifies them with the submitted reference and optimized verifiers. It needs AVX2 and takes about 75 seconds.
+
+## sign-15-22: Signing leaks secret-key-dependent rejection paths in ct0/hint norm checks and secret-indexed challenge sampling on rejected attempts
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: ATLAS-128, -192, -256 and -512; all eight reference and optimized trees under both GCC and Clang (all 8 trees verified in full-matrix audit runs; representative subset executed in the standalone witness; excluding `pack_sig()`, which runs only on the final public signature)
+Discovery: Moderate
+Exploitation: Local branch and memory-index traces of unmasked long-term secret `c·t0` norm checks, hint-count rejections, and unpublished mask-derived `w1` challenges executed on 39–75% of signing attempts; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #521](https://github.com/ngcc-dev/ngcc-harness/issues/521)
+
+Across all eight submitted MORNING-ATLAS trees (`Reference_Implementation` and `Optimized_Implementation` × `lwrdsa{128,192,256,512}`), `sig_sign` retains secret-dependent branches and secret-indexed memory accesses on two genuine signing paths:
+
+1. **Unmasked `c·t0` early-exit norm check and hint-count branch:** `polyveck_chknorm(&ct0, GAMMA2_BAR, Q)` (`SIG_lwrdsa*.c:413`; Ref `lwrdsa512` `:418`) calls `poly_chknorm` (Ref `poly.c:346,356,394,486`; Opt `poly.c:618,690,627,782`), which checks each coefficient of unmasked long-term secret `c·t0` with an early-exit branch `if((uint32_t)t >= B) return 1;` (observed rejecting live on 1 of 918 signing attempts at ATLAS-128), followed by `if(n > OMEGA) goto rej;` (`:421`; Ref `lwrdsa512` `:426`; `make_hint` itself compiles branchlessly in both Reference and AVX2 builds). Both `poly_chknorm`'s Dilithium-copied comment ("independent of secret data") and `sign-15-spec.pdf` §5.1.2 (p. 44, claiming that rejection probabilities depend only on the public parameters `γ1` and `β1`) are false for unmasked `ct0` (and also false for `z` under `sign-15-7`, where `β1 < κ·η`).
+2. **Secret-indexed `challenge()` sampling on rejected attempts:** `challenge(&c, mu, &w1)` executes `while(b > i);` (`SIG_lwrdsa*.c:152` in 6 of 8 trees; dead in `lwrdsa512` because `uint8_t b <= 255 < 452` per `sign-15-12`) and secret-indexed array load/store `c->coeffs[i] = c->coeffs[b];` (`:154` in all 8 trees) on unpublished mask-derived `w1` during every rejected signing attempt. In a separate full-matrix audit sweep of 250 reference signatures per set (10 keys), rejected attempts accounted for 72.8% of attempts at ATLAS-128 (918 attempts: 42 `z`, 625 `wcs20`, 0 `w1`, 1 `ct0`, 0 hint), 75.0% at ATLAS-192 (1,002 attempts: 54 `z`, 698 `wcs20`), 60.4% at ATLAS-256 (632 attempts: 71 `z`, 311 `wcs20`), and 39.0% at ATLAS-512 (410 attempts: 35 `z`, 125 `wcs20`); the standalone witness below checks the live rejection rate over 50 Reference `lwrdsa128` signatures. Combining a cache or branch trace of a rejected challenge `c` with the subsequent early-exit rejection check or failing index leaks direct linear inequalities on long-term secrets `t0` and `s1`.
+
+**Scope exclusion (`pack_sig()`):** Issue #521 also reported Valgrind hits in `pack_sig()` (`packing.c:169,185` at ATLAS-128; `:164,180` at -192; `:162,178` at -256; `:228,255` at -512). Because `pack_sig(sn, &z, &h, &c)` is invoked exclusively at `SIG_lwrdsa*.c:426` (Ref `lwrdsa512` `:431`) after every rejection check has passed, its inputs `(z, h, c)` are the final public output signature. Those `1,152/1,664/2,048/4,096` hint-packing and `κ` challenge-packing hits arise solely from not declassifying the public signature before `pack_sig()` and are explicitly excluded as public-output false positives.
+
+These defects directly contradict `sign-15-spec.pdf` §3.5 (p. 30, citing TIMECOP [1]): "The implementations of ATLAS do not use any conditional jump operation based on secret data, use secret data-dependent branches, or lookup tables to avoid timing attacks [1]."
+
+Disassembly (`objdump -d -l`) of Optimized `lwrdsa128` at exact shipped Makefile flags (`-O3 -march=x86-64 -mavx2 -flto -fomit-frame-pointer`) confirms conditional jumps at `SIG_lwrdsa128.c:152`, `poly.c:618`, `SIG_lwrdsa128.c:413`, and `:421`, plus the indexed memory access `(%r...,%r...,4)` at `:154`. Under Valgrind 3.26 Memcheck with default inlining (Ref `-O2`, Opt `-O3 -march=x86-64 -mavx2`; untainted controls `0/0` across all builds), separate full-matrix audit runs covered all 8 trees under both GCC and Clang, while the standalone witness script below runs a representative subset (Ref `lwrdsa128` GCC `-O2` and Clang `-O2` [`t0`-only], Opt `lwrdsa128` GCC `-O3 -mavx2`, and Ref `lwrdsa512` GCC `-O2`):
+
+- Tainting only long-term secret `t0` triggers `poly_chknorm(&ct0)` `K·N = 1,152/1,664/2,048/4,096` times in Reference (`144/208/256/512` AVX2 vector hits in Optimized `-O3`) plus `1` hit at `if(n > OMEGA)` across all 8 trees under GCC and Clang in full-matrix audit runs (the witness checks `1,152` on Ref `lwrdsa128` GCC/Clang, `144` on Opt `lwrdsa128` GCC, and `4,096` on Ref `lwrdsa512` GCC), explicitly excluding `pack_sig()`'s `1,152/1,664/2,048/4,096` public-output hits.
+- Tainting only secret mask key `K` triggers `challenge():152` in 6/8 trees (`0` in `lwrdsa512` per `sign-15-12`) and secret-indexed memory accesses at `challenge():154` in all 8 trees in full-matrix audit runs (the witness checks Ref/Opt `lwrdsa128` and Ref `lwrdsa512` under GCC).
+- Isolated `challenge(&c, mu, &w1)` with untainted `mu` and tainted `w1` reports `κ` secret-indexed hits at `:154` (`31` at ATLAS-128 plus `:152` loop hits; `60` at ATLAS-512 with `:152 = 0`), against `0` errors untainted (checked in the witness on Ref `lwrdsa128` and Ref `lwrdsa512`).
+- A local branchless control patching **only** `poly_chknorm` and the combined `ct0`/hint rejection tail (not `challenge()`) on Reference `lwrdsa128` (GCC `-O2`, `t0`-only taint) drops `poly_chknorm(&ct0)` errors from `1,152` to `0` (leaving only the single combined rejection branch outside `pack_sig()`) while producing byte-identical verifying signatures.
+
+Because no physical timing or cache channel or key recovery has been demonstrated and remediation is local, the finding is rated Low.
+
+Fix: Make `poly_chknorm` scan all `N` coefficients branchlessly without early return, combine the `ct0` and `n > OMEGA` rejection flags before branching (declassifying only the single rejection bit and, after acceptance, the public signature passed to `pack_sig()`), and replace the secret-indexed swap in `challenge()` with a constant-time linear scan/conditional select (or evaluate `challenge()` only with constant-time index scatter). Across MORNING-ATLAS parameters (`N = 128` with `κ = 31` at ATLAS-128 and `κ = 64` implemented / `69` specified at ATLAS-192; `N = 256–512` with `κ = 60` at ATLAS-256 and -512), a constant-time `O(κ · N)` scan/scatter performs at most `60 × 512 = 30,720` (`3,968`–`30,720`) masked conditional selects per attempt—a bounded, unmeasured small local cost.
+
+### Reproducing
+
+```sh
+sh sign-15/reproduce_sign_ct0_challenge_leak.sh
+```
+
+The script audits all eight trees' cited lines, verifies conditional jumps and indexed memory accesses in shipped Optimized `lwrdsa128` disassembly (`-O3 -march=x86-64 -mavx2 -flto -fomit-frame-pointer`), runs Valgrind Memcheck on Reference `lwrdsa128` (GCC `-O2` clean/`t0`/`K`/isolated `challenge`, plus Clang `-O2` `t0`-only), Optimized `lwrdsa128` (GCC `-O3 -mavx2` clean/`t0`/`K`), and Reference `lwrdsa512` (GCC `-O2` clean/`t0`/`K`/isolated `challenge`) explicitly separating `pack_sig()`, tests a branchless patched control on Reference `lwrdsa128` that patches only `poly_chknorm` and the `ct0`/hint rejection tail (not `challenge()`), and measures the live rejection rate over 50 Reference `lwrdsa128` signatures. It takes about 22 seconds.

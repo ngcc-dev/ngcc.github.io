@@ -215,3 +215,31 @@ NGCC_LONG=1 sh hash-18/reproduce_xof_int_overflow.sh
 ```
 
 The witness builds both reference XOF instances with the harness flags and at `-O0`, requires `rc = 0` with no byte written at the first failing length and at `INT_MAX`, checks a 4,096-bit control, and requires the full stream one bit shorter (`NGCC_LONG=1` adds the ~256 MiB boundary control for `-O0`). It needs about 260 MB of memory and takes about 11 seconds.
+
+## hash-18-8: Section 5.5 specifies the F-SPONGE final-block constant as 0^(c-1)1 inside the output window, contradicting Algorithm 2 and all implementations
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: Specification §5.5 item 2 (MEGASCON-768 and MEGASCON-1024 F-SPONGE); Algorithm 2 and all submitted Reference C, Optimized C++, and Additional Verilog implementations agree with each other
+Discovery: Trivial
+Exploitation: An implementation following §5.5's constant `0^(c-1) ‖ 1` produces incompatible digests (diverging on 94/96 bytes for MEGASCON-768 and 128/128 bytes for MEGASCON-1024 on `"abc"`); no attack on the submitted code was identified
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) in `hash-18/pseudocode.md` (Discrepancy 3, 2026-09-21); independently reported by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #516](https://github.com/ngcc-dev/ngcc-harness/issues/516)
+
+Algorithm 2 line 7 (`hash-18-spec.pdf`, physical/printed p. 6) defines final-block domain separation for `F-SPONGE_{h,r,b}` as `I ← I ⊕ (M_i ‖ 1 ‖ 0^{2048−r−1})`, setting the first capacity bit at external bit `r` (bit `1216` for MEGASCON-768 and bit `960` for MEGASCON-1024, both outside the `LSB_h` output windows `[1280..2047]` and `[1024..2047]`). In contrast, §5.5 item 2 (*Resistance to Length Extension Attacks*, physical/printed p. 12) states that *"when the last padded message block `M_s` is XORed into the outer part of the state, a constant `1 = 0^{c-1} ‖ 1` is simultaneously XORed into the inner part"*, placing the domain bit at external bit `2047` (`state[255] ^= 0x01`), directly inside `LSB_h` where the capacity feed-forward also flips the last digest bit.
+
+All submitted F-SPONGE implementations follow Algorithm 2 line 7: Reference C `MEGASCON-768/CryptHash_AlgorithmInstance.c:176` and `MEGASCON-1024/CryptHash_AlgorithmInstance.c:169` (`state[rate] ^= 0x80;`); Optimized C++ `MEGASCON-768/CryptHash_AlgorithmInstance_fast.cpp` (scalar `:527` `state.w[4][3] ^= 0x80ULL;`, SSE `:577`, AVX2 `:633`, AVX-512 `:694`) and `MEGASCON-1024/CryptHash_AlgorithmInstance_fast.cpp` (scalar `:524` `state.w[3][3] ^= 0x80ULL;`, SSE `:574`, AVX2 `:631`, AVX-512 `:693`); and Additional Verilog RTL `Additional_Implementation/verilog/MEGASCON768/Megascon.v:46` (`{824'd0, 1'b1, 7'd0, block_in}`) and `MEGASCON1024/Megascon.v:46` (`{1080'd0, 1'b1, 7'd0, block_in}`).
+
+In live compiled tests on `"abc"` (24 bits) and the empty message (0 bits), unmodified Reference C and Optimized C++ agree bit-for-bit on both MEGASCON-768 and MEGASCON-1024. Replacing only `state[rate] ^= 0x80;` with `state[255] ^= 0x01;` in Reference C causes MEGASCON-768 to diverge on `94/96` bytes for `"abc"` (`9228fa42c420b64d...3c` vs `2da27eddcf341038...04`; `96/96` bytes on `""`) and MEGASCON-1024 to diverge on `128/128` bytes for `"abc"` (`f8e7bcb94d5a2558...67` vs `138d0392e44f792b...04`; `128/128` bytes on `""`). Note that §5.5 is in the analysis section while normative Algorithm 2 matches all submitted implementations; this finding is distinct from `hash-18-1`–`hash-18-7`.
+
+Fix: Update §5.5 item 2 (p. 12) so the F-SPONGE final-block inner constant reads `1 ‖ 0^{c-1}` (matching Algorithm 2 line 7 and all submitted implementations).
+
+### Reproducing
+
+```sh
+sh hash-18/reproduce_sec55_domain_constant.sh
+```
+
+The witness checks the Reference C, Optimized C++, and Additional Verilog sources for Algorithm 2's bit-`r` placement, compiles unmodified Reference C, unmodified Optimized C++, and a single-line `state[255] ^= 0x01` §5.5 variant for MEGASCON-768 and MEGASCON-1024, and verifies Reference/Optimized agreement alongside the `94/96`- and `128/128`-byte divergence on `"abc"` (about 4 seconds).

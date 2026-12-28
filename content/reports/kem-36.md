@@ -340,3 +340,39 @@ NGCC_LONG=1 sh kem-36/reproduce_near_codeword_dfr.sh
 ```
 
 The default run checks the shared decoder rule, a near codeword's syndrome weight, honest decodings and round trips, and the overlap distribution, then prints the TRIKE-2 bound (about 30 s on 14 cores). `NGCC_LONG=1` adds TRIKE-5, -7 and -9 (about two minutes). It does not attempt key recovery.
+
+## kem-36-13: Key generation, weak-key testing, and error sampling index memory with secret supports and message-derived positions
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: TRIKE-2, -5, -7 and -9; all four reference and four optimized implementations (byte-identical `src/sample.c`)
+Discovery: Moderate
+Exploitation: Secret-dependent memory indexing across all three public KEM APIs (`weak_key_test` over `15,581`–`114,043` B / `15.22`–`111.37` KiB, spanning `>= 244`–`1,782` 64-byte cache lines depending on alignment, key-vector scatter, and repeated error-vector scatter in `kem_enc` and `kem_dec` FO re-encryption) plus GCC `-O2` secret-dependent branching in `lmod32_r`; no cache trace or end-to-end key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #485](https://github.com/ngcc-dev/ngcc-harness/issues/485)
+
+All eight submitted trees (`{Reference,Optimized}_Implementation/TRIKE-{2,5,7,9}/src/sample.c`) share a byte-identical `sample.c` (SHA-256 `fd8a4b4cf7a3fe7a409d2c810f5816764556b819545126fee57b9a1dfcb4177c`) whose secret-dependent indexing is reachable through all three public KEM APIs:
+
+- **Key generation and weak-key filtering (`kem_keygen` → `generate_secret_key`, `KEM_AlgorithmInstance.c:182` Ref / `:193` Opt):** `weak_key_test()` runs on every candidate key, including the accepted long-term secret key `(h0_idx, h1_idx, h2_idx)`. It indexes `dist[]` (`PARAM_R = 15,581`–`114,043` B, `15.22`–`111.37` KiB, spanning `>= 244`–`1,782` 64-byte cache lines depending on `calloc` alignment, over up to `55,278` pairwise distances at TRIKE-9) via `dist[lmod32_r(...)]++` at `sample.c:31,50,69` and `dist[mod32_r(...)]++` at `:88,107,126`, then accumulates `cnt[dist[i]]++` at `:36,55,74,93,112,131`. `generate_secret_key()` then scatters the accepted secret support into `h0/h1/h2[h*_idx[i] >> 3]` at `sample.c:197–199`.
+- **Encapsulation and FO decapsulation (`kem_enc` at `KEM_AlgorithmInstance.c:252` Ref / `:263` Opt; `kem_dec` at `:353` Ref / `:364` Opt, prior to ciphertext comparison):** both call `generate_error_vector()`, which scatters `PARAM_T` (`263`–`877`) secret message-derived positions into `e0/e1/e2[pos >> 3]` at `sample.c:252–254` (`R_ZMM_SIZE_BYTES = 1,984`–`14,272` B per block; `R_SIZE_BYTES = 1,948`–`14,256` B indexed, `31`–`223` 64-byte cache lines on 64-byte-aligned buffers).
+
+This contradicts `kem-36-spec.pdf` §2.3–2.4 (physical p. 12), which state that the reference implementation is designed to be constant-time and that the optimized implementation preserves constant-time behavior.
+
+Compiler and Valgrind audit findings (with source-line corrections to the original report, where `mod32_r` `dist[]` increments are at `:88,107,126` rather than `:88,105,122`, `cnt[dist[i]]++` is at `:36,55,74,93,112,131`, and `h0/h1/h2` scatter is at `:197–199` rather than `:192–194`):
+
+- Under `GCC 15.2 -O2`, `lmod32_r()` (`sample.c:10`) is additionally lowered to a secret-dependent branch (`cmp $0xffffc322; jbe` on TRIKE-2), whereas `pos = pos % PARAM_R` at `sample.c:250` compiles via multiply-shift with zero `div`/`idiv` instructions in `sample.o`.
+- In separate GCC `15.2 -O2` and Clang `21.1.8 -O2` audit runs under Valgrind 3.26.0 Memcheck on TRIKE-2 (`Reference` and `Optimized`), all untainted controls report `0` errors. Tainting the secret seed in `generate_secret_key()` produces `7,456` errors under GCC (hitting `sample.c:10,31,50,69,88,107,126,197–199`) and `5,671` errors under Clang (hitting `:31,50,69,88,107,126,197–199`). Tainting `msg` in `generate_error_vector()` produces `1,052`–`1,054` errors under both compilers (hitting `:252–254`), and tainting `sk` in full unmodified `kem_dec()` confirms live hits at `sample.c:252–254` in both Reference and Optimized builds under both compilers. Incidental Valgrind hits in `ICCS/drng.c:182` stem from TRIKE's seeding of the contest DRNG (`kem-36-8`). The registered standalone witness script (`kem-36/reproduce_sample_secret_indexing.sh`) builds and tests TRIKE-2 Reference and Optimized only under the single selected `$CC` (default `gcc`) at `-O2` rather than running both compilers in one pass; setting `CC=clang` reproduces the Clang `-O2` case separately.
+
+This finding is distinct from `kem-36-6` (which covers `decoder.c` and `compare_vec`). It is rated Medium (upgraded from the reporter's Low) under the remediation-burden floor: eliminating `weak_key_test()`'s up-to-111.37 KiB (`114,043` B) secret-indexed distance histogram over up to `55,278` pairwise distances of the accepted secret key requires a moderate algorithmic rewrite, alongside constant-time bit scatter in `generate_secret_key()` and `generate_error_vector()` and compiler-safe branchless reduction in `lmod32_r()`.
+
+Fix: Replace the secret-indexed distance histogram in `weak_key_test()` with a constant-time oblivious algorithm (such as an oblivious sorting network followed by branchless run-length multiplicity accumulation), replace the sparse bit scatters in `generate_secret_key()` (`sample.c:197–199`) and `generate_error_vector()` (`sample.c:252–254`) with full-vector masked scans, and harden `lmod32_r()` (`sample.c:10`) against compiler branch generation.
+
+### Reproducing
+
+```sh
+sh kem-36/reproduce_sample_secret_indexing.sh
+```
+
+The standalone witness checks 8-tree byte-identity (and SHA-256) of `src/sample.c`, exact source lines, and `KEM_AlgorithmInstance.c` call sites across all Reference and Optimized sets; then builds TRIKE-2 with the single selected `$CC` (default `gcc`) at `-O2` to inspect `objdump` of `sample.o` (confirming `0` `div`/`idiv` instructions and, when `$CC` is GCC, `lmod32_r` branching at `sample.c:10`) and run Valgrind Memcheck on TRIKE-2 Reference and Optimized builds for `generate_secret_key`, `generate_error_vector`, and full unmodified `kem_dec` against `0`-error untainted controls. The dual-compiler GCC/Clang figures above were established in separate `$CC`-selected runs (pass `CC=clang` to exercise Clang `-O2`).

@@ -11,8 +11,9 @@ Layer: Implementation
 Affected: Reference and optimized implementations, all five parameter sets
 Discovery: Trivial
 Exploitation: Trivial
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; independently reported post-publication by LK-PQC-Hunter (NGCC CryptHash Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-09-21
+Follow-up source: [LK-PQC-Hunter's 2026-12-27 UTC CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/H3NS5B7OSABICKLKSS46G3VHTTPBRKJB/)
 
 The following collision was verified against Eijen-256:
 

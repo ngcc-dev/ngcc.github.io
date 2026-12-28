@@ -340,3 +340,36 @@ sh kem-17/reproduce_codegen_init_race.sh
 ```
 
 The script verifies `common/code.c:64–84,183–190` and byte-identical `ref`/`x86_64` `PKE_HEP_QC.c` and `KEM_HEP_QC.c`, then compiles unmodified `ref` and `x86_64` `hep-qc-1` at shipped `-O3` without sanitizers (with mutex-serialized `get_random_number`). For both trees it runs single-thread, pre-warmed and cold-start concurrent PKE and KEM keygen trials, confirming `rc = 0` corrupted `G_mask` round-trip failures with intact `s` (`s_mm = 0`) on cold start and zero failures in all controls.
+
+## kem-17-13: code_encode_matrix branches, runs tzcnt, and indexes G_mask on secret message bits with a measurable timing channel
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: HEP-QC-1, -3, -5 and -7; reference and x86_64 implementations (shared `common/code.c` and byte-identical `PKE_HEP_QC.c` and `KEM_HEP_QC.c`)
+Discovery: Trivial
+Exploitation: Repeatable local timing channel scaling with secret message Hamming weight in both isolated `code_encode_matrix` (`189.5x`–`411.8x` at `-O3`/`-O2` on `hep-qc-1` in the audit run) and full unmodified `hep_qc_pke_encrypt` (`+35,178` cycles / `92.7%` wins at `-O2`; `+20,086` cycles / `78.7%` wins at shipped `-O3`); no end-to-end message or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #483](https://github.com/ngcc-dev/ngcc-harness/issues/483)
+
+`code_encode_matrix()` in `common/code.c:93–111` (shared across all four parameter sets and both `ref` and `x86_64` trees) computes `m·G_mask` by looping over each byte `x = msg_bytes[byte]` of the secret message, skipping zero bytes and iterating only over set bits via `while (x)` (`:101`) and `__builtin_ctz((unsigned)x)` (`:102`). For each set bit it computes `row = byte * 8 + bit` (`:103`), XORs `em[w] ^= G_mask[row][w]` across `VEC_N_SIZE_64` words (`:105–107`), and clears the lowest set bit via `x &= (uint8_t)(x - 1)` (`:109`). `hep_qc_pke_encrypt()` (`ref/PKE_HEP_QC.c:138`, byte-identical to `x86_64/PKE_HEP_QC.c`) calls `code_encode_matrix()` on every encapsulation (`KEM_HEP_QC.c:132`, with secret `m`) and on every decapsulation FO re-encryption (`KEM_HEP_QC.c:202`, with decrypted `m_prime` prior to ciphertext comparison at `:207–209`). Across `hep-qc-1`, `-3`, `-5` and `-7` (`MSG_BIT = 128, 192, 256, 512`), each accessed `G_mask[row]` spans `2,216`, `4,488`, `7,208` or `24,648` bytes (`2.16–24.07 KiB`). Although `vect_sample_fixed_weight2` in `common/vector.c` was written to execute without secret-dependent branches, `code_encode_matrix()` breaks constant-time execution in both encryption and FO re-encryption.
+
+Disassembly on `hep-qc-1` under `GCC 15.2 -O2/-O3` (`ref`), `x86_64 GCC 15.2 -O3`, and (in a separate audit pass) `Clang 21.1.8 -O2/-O3` (`ref`) confirms secret-dependent conditional branches (`je`/`jne`), `tzcnt`, row-stride multiplication (`imul $0x8a8` for `hep-qc-1`), and secret-row-indexed `G_mask[row][w]` XOR loops. Under Valgrind 3.26.0 Memcheck on `hep-qc-1` (`ref`, `GCC -O2 -g`, tainting only `m` at Hamming weight 64), the untainted control reports `0` errors while the tainted call reports `17,808` errors (`4` contexts: `common/code.c:101,105,106`), dropping to `0` errors when `code_encode_matrix()` is replaced by a 10-line branchless masked full-row scan (with bit-for-bit identical output).
+
+Timing measurements on `hep-qc-1` (`ref`) in the separate full audit run confirm a repeatable local channel:
+
+- Standalone `code_encode_matrix()` (`20,000` iterations in the audit run): `HW = 0` vs `HW = 64` vs `HW = 128` took `0.036` vs `6.613` (`182.5x`) vs `14.918 us` (`411.8x`) at `GCC -O2`, and `0.040` vs `3.340` (`83.3x`) vs `7.598 us` (`189.5x`) at shipped CMake `GCC -O3`; the branchless masked scan flattened `-O3` to `12.845 / 12.853 / 12.920 us` (`1.0x`).
+- Full unmodified `hep_qc_pke_encrypt()` (fixed `pk` and `theta`, `HW = 0` vs `HW = 128`, `150` interleaved pairs in the audit run): `+35,178` cycles (`+0.54%`, `139/150 = 92.7%` wins) at `GCC -O2` and `+20,086` cycles (`+0.32%`, `118/150 = 78.7%` wins) at shipped CMake `GCC -O3`; patching only `code_encode_matrix()` eliminated the measured delta (`-748` cycles, `-0.01%`, `73/150 = 48.7%` wins).
+
+This finding is distinct from `kem-17-5` (source-only private-key re-expansion, permutation, and mixing-matrix inversion in `common/vector.c` and `common/parsing.c`). Although remediation is local, the repeatable local timing channel inside full unmodified `hep_qc_pke_encrypt` places this finding at Medium (upgraded from the reporter's conservative Low). Incidental audit note: in the separate audit run, `msg_matrix_mul()` (`common/code.c:201–215`, called in `hep_qc_pke_decrypt()` at `PKE_HEP_QC.c:220`) also branched on decrypted intermediate bits `mt` and `t_inverse` entries and contributed separately to full `kem_dec` timing variation even after `code_encode_matrix()` was patched.
+
+Fix: Replace the sparse `while (x)` / `__builtin_ctz` loop in `code_encode_matrix()` (`common/code.c:93–111`) with a constant-time scan over all `MSG_BIT` rows using a branchless mask `mask = -(uint64_t)((msg_bytes[row >> 3] >> (row & 7u)) & 1u)` (guarded against compiler loop unswitching) and `em[w] ^= G_mask[row][w] & mask`. Separately make `msg_matrix_mul()` (`common/code.c:201–215`) branchless.
+
+### Reproducing
+
+```sh
+sh kem-17/reproduce_encode_matrix_timing.sh
+```
+
+The standalone witness executes four checks: (A) source and parameter verification across all four parameter sets (`hep-qc-1/-3/-5/-7`) and byte-identical `ref`/`x86_64` trees (`common/code.c:93–111,201`, `PKE_HEP_QC.c:138,220`, `KEM_HEP_QC.c:132,202,207–209`, and `G_mask` row sizes `2,216–24,648` B / `2.16–24.07 KiB`); (B) `objdump` disassembly on representative `hep-qc-1` under `$CC` (default `gcc`) for `ref -O2`, `ref -O3`, `x86_64 -O3`, and the 10-line branchless masked `ref -O3` patch; (C) Valgrind Memcheck taint analysis on representative `hep-qc-1` (`ref`, `$CC -O2 -g`, `HW = 64`: `0` untainted vs `17,808` tainted at `code.c:101,105/106` vs `0` patched, with identical 4-pattern output); and (D) faster live timing on representative `hep-qc-1` (`ref -O2`, `ref -O3`, and patched `ref -O3`) using `8,000` standalone `code_encode_matrix()` iterations (`HW = 0, 64, 128`) and `150` interleaved full `hep_qc_pke_encrypt()` pairs (`HW = 0` vs `HW = 128`, with round-trip and ciphertext-hash controls; exact timings vary across runs and hosts, so the script checks directional/ratio thresholds). The `Clang 21.1.8 -O2/-O3` disassembly, the `20,000`-iteration standalone audit timing run cited above, and the `msg_matrix_mul()` `kem_dec` timing observation were established in separate audit runs and are not executed by this standalone witness.

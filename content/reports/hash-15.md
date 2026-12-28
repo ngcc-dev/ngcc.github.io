@@ -11,9 +11,10 @@ Layer: Implementation
 Affected: Submitted Litchi-XOF and fixed-output Litchi-512, -768 and -1024 reference `CryptHash` wrappers
 Discovery: Trivial
 Exploitation: A caller providing a 512- or 768-bit output buffer receives a write beyond it; no secret disclosure or cryptographic break shown
-Credit: fa1c4 (University of Science and Technology of China)
+Credit: fa1c4 (University of Science and Technology of China); independently reported post-publication by LK-PQC-Hunter (NGCC CryptHash Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-10-20
 Original source: [NGCC harness issue 31](https://github.com/ngcc-dev/ngcc-harness/issues/31)
+Follow-up source: [LK-PQC-Hunter's 2026-12-27 UTC CryptHash Forum post](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/4QM63MB2MFXK6QXXQJ44QAPU45HNZFTZ/)
 
 The XOF wrapper accepts `digest_len_bits`, but passes its fixed `DIGEST_BIT_LENGTH = 1024` to `litchi_xof` instead (`Litchi-XOF/CryptHash_AlgorithmInstance.c:14–18` and its header). A caller requesting 512 bits and allocating the corresponding 64 bytes is therefore written 128 bytes. The output-size argument is not checked or honored. The XOF core can take a variable output length; this is a wrapper error, not an attack on the hash construction.
 

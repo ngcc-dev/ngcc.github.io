@@ -197,23 +197,29 @@ it is not a Weaver attack.
 
 ## kem-39-7: Decapsulation decodes and re-samples with secret-dependent branches and addresses
 
-Severity: Low
+Severity: Medium
 Status: Confirmed
 Layer: Side-channel
-Affected: WeaverKEM-128, -256 and -512, reference and optimized implementations; the sampler loop affects -256 and -512 only
+Affected: WeaverKEM-128, -256 and -512, reference and optimized implementations (both encapsulation and decapsulation for `mod8_tab_half`; decapsulation for BCH decoding and lifting; the scalar `popcount_u32` loop affects reference -256 and -512 and non-AVX2 optimized builds)
 Discovery: Moderate
-Exploitation: Local branch and address trace of decryption errors and of coin-derived values before the re-encryption check; no key recovery demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Exploitation: Local branch and address trace of decryption errors, coin-derived values before the re-encryption check, and raw secret message nibbles in both encapsulation and decapsulation; no cache timing channel or key recovery demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; BCH encoder `mod8_tab_half` extension by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
 Date: 2026-11-15
+Follow-up source: [GitHub issue #504](https://github.com/ngcc-dev/ngcc-harness/issues/504)
+
 Three steps of decapsulation depend on secret values in their control flow or memory addresses.
 
 - **BCH decoding.** `poly_tomsg` decodes the noisy message with `decode_bch_low` and `decode_bch_high` before the re-encryption check (`indcpa.c:419`, `msgenc.c:176–211`). The decoder indexes logarithm tables with syndrome values, branches on `if (tmp > elp->deg)` in the error-locator loop (`bch_low.c:191`), and writes each correction at the error position, `data[errloc[i]/8]` (`:320`). The trace shows whether and where a chosen ciphertext decrypted with errors.
 - **Lifting.** The public-key lift accepts three-bit values under `t[j] < BUCKET_SZ[…]` (`poly_invq.c:76`). The values come from a PRF keyed by the encryption coins, which re-encryption derives from the decrypted message. The specification calls these inputs public (§4.3, p. 36); they are not.
-- **Noise sampling.** `popcount_u32` loops `while (x)`, so its trip count is the bit length of each secret sampler input (`cbd.c:25–31`). WeaverKEM-256 and -512 use it for the secret, the encryption randomness and its re-derivation.
+- **Noise sampling.** `popcount_u32` loops `while (x)`, so its trip count is the bit length of each secret sampler input (`cbd.c:25–31`). WeaverKEM-256 and -512 use it for the secret, the encryption randomness and its re-derivation (in the optimized trees, `cmake/weaver_avx2_iccs.cmake:38` defines `WEAVER_USE_AVX_CBD=1`, dispatching `cbd.c` to `cbd_avx2.c`, while non-AVX2 builds fall back to `popcount_u32`).
 
 The specification acknowledges that the decoder relies on table lookups indexed by secret values and that a constant-time decapsulation would cost about 10% (p. 36). No oracle or recovery was built.
 
-Constant-time fix (moderate): a constant-time BCH decoder with full table scans and masked correction, masked acceptance in the lift, and a fixed-length population count.
+Extended on 2026-12-28: byte-identical `bch_low.c` (`:52,57,340,346,357`) and `bch_high.c` (`:49,54,337,343,354`) across all six reference and optimized trees also index `static uint32_t mod8_tab_half[16]` (64 B, modes 1/3) or `[32]` (128 B, mode 5) directly by secret message nibbles inside `encode_bch_low`, `encode_bch_high`, `encode_bch_low_nibbles`, and `encode_bch_high_nibbles`. Unlike the syndrome/error-location leaks above, this table lookup is reached in **both** `kem_enc` (`indcpa_enc -> poly_frommsg`, Ref `msgenc.c:99,105,122,127` / Opt `:55,61,78,83` — contradicting `kem-39-spec.pdf` §4.3 physical p. 36, whose TIMECOP summary omitted `mod8_tab_half` from encapsulation) and `kem_dec` via three paths: `decode_bch_low/high[_nibbles]` (`bch_low.c:296,414`, `bch_high.c:293,411`), `poly_tomsg` re-encoding (Ref `msgenc.c:178,183` / Opt `:134,139`), and FO re-encryption `poly_frommsg`. In separate full-matrix Valgrind Memcheck audit runs (`0` errors in all tested untainted controls), standalone `poly_frommsg` triggered exact `32 / 64 / 128` secret-address errors across all six trees under GCC 15.2 and Clang 21.1.8 (`-O2` and `-O3`, 24/24 builds), and end-to-end `crypto_kem_enc_derand` / `crypto_kem_dec` on Reference (GCC/Clang `-O2`, all three levels) and Optimized (shipped GCC `-O3 -mavx2 -mbmi2 -mpopcnt -DWEAVER_USE_AVX_CBD=1 ...`, all three levels) triggered `32 / 64 / 128` `encode_bch_*` hits in `kem_enc` and `68 / 82 / 272` in `kem_dec` (`4+4+28+32`, `9+9+64`, `16+16+112+128`). Scope correction to `#504`: the cache-line span of `mod8_tab_half` is link-alignment-dependent (`1–2` cache lines for 64 B tables and `2–3` lines for 128 B tables, not always 2/3 in every compiled binary — e.g., both 64 B tables landed at `mod64 = 0`, 1 line, in E2E Reference WeaverKEM-256 Clang `-O2`, and both 128 B tables landed at `mod64 = 0`, 2 lines, in the prebuilt harness `libWeaverKEM-512.so`), though secret-indexed loads remain exposed to intra-line/address-trace leakage even at one line. (In `ngcc1`, `bch_low.c`/`bch_high.c` are extracted with LF line endings; converting to CRLF matches `#504`'s quoted SHA-256 digests.) No cache timing measurement or key recovery is demonstrated.
+
+Reclassified from Low to Medium on 2026-12-28: although replacing `mod8_tab_half` alone is local and no cache timing channel or key recovery is demonstrated, this consolidated decapsulation/encapsulation side-channel finding meets `security/REPORT_CLASSIFICATION.md`'s Medium remediation-burden floor given the material constant-time rewrite required for the BCH decoder, lifting sampler, and scalar `popcount_u32` loop, together with the ~10% decapsulation computational overhead acknowledged in `kem-39-spec.pdf` §4.3 (p. 36).
+
+Fix: Replace `mod8_tab_half` table lookups in `encode_bch_*` with bit-sliced/shift-XOR or constant-time full-table-scan polynomial division, and apply a constant-time BCH decoder with full table scans and masked correction, masked acceptance in the lift, and a fixed-length population count.
 
 ### Reproducing
 
@@ -221,9 +227,10 @@ Constant-time fix (moderate): a constant-time BCH decoder with full table scans 
 d=kem-39/Implementations/Reference_Implementation/WeaverKEM-256
 sed -n '188,193p' "$d/bch_low.c"; sed -n '316,320p' "$d/bch_low.c"
 grep -n 'BUCKET_SZ\[r\[ctr\]\]' "$d/poly_invq.c"; sed -n '25,31p' "$d/cbd.c"
+sh kem-39/reproduce_bch_mod8_table_leak.sh
 ```
 
-This is a source witness for the four sites.
+The shell snippet inspects the four original source sites. Rather than re-running the full 24/24 GCC/Clang standalone and full-level E2E audit matrix above, `reproduce_bch_mod8_table_leak.sh` checks byte-identical `bch_low.c`/`bch_high.c` across all six trees and runs a faster representative subset under Valgrind Memcheck against `0`-error untainted controls: Reference WeaverKEM-128/256/512 under GCC `-O2` (`nm -S` `mod8_tab_half` sizes and alignment-dependent cache-line spans, standalone `poly_frommsg` `32 / 64 / 128`, and E2E `kem_enc` `32 / 64 / 128` and `kem_dec` `68 / 82 / 272`), optional Reference WeaverKEM-256 standalone `poly_frommsg` under Clang `-O2` (`64`), and optional Optimized AVX2 WeaverKEM-128 E2E under shipped GCC `-O3` flags (`32` / `68`).
 
 ## kem-39-8: A ciphertext with exactly t errors in a BCH codeword writes past the decoder's error-location array
 

@@ -448,3 +448,35 @@ sh kem-33/reproduce_opt_salt_truncation.sh
 ```
 
 The script checks the cited headers and serialization lines across all seven optimized trees and five reference trees, links a probe against unmodified `kem_qube.c` and headers across all 12 trees confirming `SALT_BYTES`, `sizeof(ciphertext_kem_t.salt)`, and `kem_get_ct_len_bytes()` tail lengths (`-16/-32/-48` B on `qube-3/4/5/6/7/8` vs `0` on all five reference sets), and on x86-64 AVX2 hosts runs `qube-1/3/4/5` through `kem_enc`/`kem_dec` to confirm `G` absorbs 16 salt bytes. It takes about 10 seconds.
+
+## kem-33-16: With Clang, Reed-Solomon decoding branches on error-locator degree and error positions in compute_z_poly and compute_error_values
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: QUBE-128, -192, -256, -384 and -512 reference implementations and all seven optimized x86 trees (`qube-1/3/4/5` built by CMake plus unbuilt `qube-6/7/8`) built with Clang (`-O2`, `-O3`, Reference CMake Release `-O3`, and Optimized `-O3 -flto`); GCC builds are branchless at these sites
+Discovery: Moderate
+Exploitation: Secret-dependent conditional jumps and instruction-count variation on the Reed–Solomon error-locator degree and error positions during decapsulation; no wall-clock timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #503](https://github.com/ngcc-dev/ngcc-harness/issues/503)
+
+All five reference trees (`qube-128/192/256/384/512`, byte-identical `src/ref/reed_solomon.c:233–244, 276–282, 308–314`) and all seven optimized x86 trees (`qube-1/3/4/5` built by `CMakeLists.txt` plus unbuilt `qube-6/7/8`, `src/x86/qube-*/reed_solomon.c`) use unguarded arithmetic bitmasks in `compute_z_poly` (`mask = -((uint16_t)(i - degree - 1) >> 15);`) and `compute_error_values` (`mask1 = (uint16_t)(-((int32_t)error[i]) >> 31);`, `mask2 = ~((uint16_t)(-((int32_t)j ^ delta_counter) >> 31));`).
+
+Under Clang 21.1.8 (`-O2`, `-O3`, Reference `CMakeLists.txt` Release `-O3`, and Optimized `-O3 -flto` with `-fuse-ld=lld`; Optimized `CMakeLists.txt` supports non-GCC compilers and needs `-D_GNU_SOURCE` for `randombytes.c` as in `kem-33-9` plus `-Wno-incompatible-pointer-types`), LLVM compiles these masks into conditional jumps (`dec %ax; js` and `cmpb $0x0; jne`). In separate full-matrix standalone Valgrind Memcheck (tainted codeword, `0` errors on tested untainted controls on `kem-33-7`-free trees) and Callgrind `Ir` (`nerr = 0, 1, 3`) audit runs:
+
+- **Optimized `qube-1`:** Clang `-O2` gives `1` error (`d1 = +1`, `d3 = +1`); Clang `-O3` (and `-O3 -flto`) gives `68` errors (`d1 = +38`, `d3 = +114`). Optimized `qube-3` Clang `-O3` gives `133` errors (`d1 = +40`), and disassembly of `qube-4` and `qube-5` confirms the same `dec %ax; js` and `cmpb $0x0; jne` branches (`qube-6/7/8` share identical source).
+- **Reference `qube-128..512`:** Clang `-O2` gives `1 / 265 / 650 / 1,280 / 1,503` errors (`d1 = +1/+31/+52/+62/+54`, `d3 = +1/+91/+156/+186/+162`); Clang `-O3` gives `72 / 133 / 218 / 258 / 303` errors (`d1 = +37/+70/+108/+93/+184`, `d3 = +112/+208/+322/+277/+552`).
+- **End-to-end `crypto_kem_dec` (Reference `qube-128`, Clang `-O3`):** through `crypto_kem_dec -> qube_pke_decrypt -> code_decode -> reed_solomon_decode`, Valgrind flags `compute_z_poly` (`reed_solomon.c:235`) and `compute_error_values` under secret-`sk` taint (`0` errors in untainted control), and Callgrind `Ir` inside `reed_solomon_decode` rises `261,717 -> 261,768 (+51) -> 261,871 (+154)` when flipping `1` or `3` 48-byte Reed–Muller blocks of `v`.
+
+In the same separate audit matrix, GCC 15.2.0 (`-O2`/`-O3`) gives `d1 = d3 = 0` across tested trees (`0` Valgrind errors on tested trees except `6` constant-trip-count loop-bound taint hits on Reference `qube-256 -O2`). Note that `ngcc1` extracts `reed_solomon.c` with LF line endings (converting to CRLF matches `#503`'s quoted SHA-256 digests), and `kem-33-spec.md` §4.2 disclaims side-channel countermeasures in the reference code. This finding is distinct from `kem-33-1`, `kem-33-2`, `kem-33-7`, and `kem-33-13` (GCC `-O3` optimized Reed–Muller `find_peaks`). No wall-clock timing measurement or key recovery is demonstrated, and the fix is local, hence Low.
+
+Fix: Insert three compiler value barriers (`__asm__ volatile("" : "+r"(mask));`, `"+r"(mask1)`, `"+r"(mask2)`) immediately after the mask assignments in `compute_z_poly` and `compute_error_values` across all twelve `reed_solomon.c` files; verified in separate audit runs on Optimized `qube-1` under both Clang `-O2` and `-O3` (and at Clang `-O3` in the witness script), this yields `0` Valgrind errors and `d1 = d3 = 0` Callgrind `Ir` delta.
+
+### Reproducing
+
+```sh
+sh kem-33/reproduce_clang_rs_decode_branches.sh
+```
+
+The standalone script executes a faster representative subset than the separate full-matrix / Callgrind audit runs above: it verifies source across all 12 trees (5 Reference + 7 Optimized), checks Clang `-O3` disassembly (`js` and `cmpb $0x0`/`jne`) on Reference `qube-128`, runs standalone Valgrind Memcheck and Callgrind `Ir` deltas (`nerr = 0, 1, 3`) on Reference `qube-128` (Clang `-O2`/`-O3`, reporting `d1 = +51, d3 = +154` on the witness's `-O3 -g` build, vs untainted and GCC `-O3` controls), runs end-to-end Reference `qube-128` `crypto_kem_dec` at Clang `-O3` (Valgrind + Callgrind `Ir` delta `+51/+154` on `1`/`3` flipped 48-byte RM blocks), and on x86-64 hosts with AVX2 and PCLMULQDQ additionally checks Optimized `qube-1` (`-O2`/`-O3`) and `qube-3/4/5` (`-O3`) disassembly and runs standalone Valgrind/Callgrind on Optimized `qube-1` (Clang `-O2`/`-O3` without `-flto`, vs untainted, GCC `-O3`, and Clang `-O3` three-line value-barrier controls). Reference `qube-192/256/384/512`, Optimized `qube-3` runtime, `-O3 -flto`, GCC `-O2`, and Clang `-O2` value-barrier runs were established in the separate full-matrix audit runs above.

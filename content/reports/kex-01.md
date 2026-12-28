@@ -34,10 +34,10 @@ Layer: Implementation
 Affected: Submitted ADKEX-512 reference implementation
 Discovery: Moderate
 Exploitation: Honest-session correctness failure; no confidentiality or authentication attack demonstrated
-Credit: Sun Shuzhou, with GLM-5.3 assistance
+Credit: Sun Shuzhou, with GLM-5.3 assistance; independent post-publication confirmation by LK-PQC-Hunter (NGCC PKC Forum sender, 2026-12-27 UTC)
 Date: 2026-09-29
 Original source: [Sun's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/AGQTR6256YQJPU76ZTC3RSLY44J7Y6T7/)
-Follow-up source: [DKEM/DKEX/ADKEX team's PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/NRJXWUW3IRBVMQZEGW3DNPUVK6PW7YLG/)
+Follow-up source: [DKEM/DKEX/ADKEX team's PKC Forum response](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/NRJXWUW3IRBVMQZEGW3DNPUVK6PW7YLG/); [LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/SJXHUDSXYFHTW6GPYJBNLF53CEMIYRH4/)
 
 ADKEX-512 inherits signed 16-bit arithmetic from its DKEM backend. Rare intermediate overflows make the two parties derive different shared secrets even though every API call reports success. A fresh deterministic run found the first mismatch at trial 148; a separate 3,000-session run found two mismatches. Identical controls over 3,000 ADKEX-128 and ADKEX-256 sessions found none.
 
@@ -45,7 +45,7 @@ This contradicts the specification's correctness condition, which requires match
 
 ### Follow-up Analysis
 
-The team confirms 20 handshake failures in 20,000 ADKEX-512 reference sessions. Its instrumentation found that overflow and failure depend only on the public received ciphertext, not the long-term secret; the submitted AVX2 backend is unaffected, while NEON and Cortex-M4 share the defect.
+The team confirms 20 handshake failures in 20,000 ADKEX-512 reference sessions. Its instrumentation found that overflow and failure depend only on the public received ciphertext, not the long-term secret; the submitted AVX2 backend is unaffected, while NEON and Cortex-M4 share the defect. Separately, [LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/SJXHUDSXYFHTW6GPYJBNLF53CEMIYRH4/) independently confirmed honest ADKEX-512 mismatches (`3/4096` sessions, first failing seed `1169`), consistent with this finding.
 
 ### Proposed fixes
 
@@ -64,13 +64,13 @@ The witness uses the submitted API and prints `CONFIRMED kex-01-2` at the first 
 Severity: Low
 Status: Confirmed
 Layer: Implementation
-Affected: Submitted ADKEX-128, ADKEX-256, and ADKEX-512 reference implementations
+Affected: Submitted ADKEX-128, ADKEX-256, and ADKEX-512 KEX wrappers (byte-identical `KEX_AlgorithmInstance.c` across all 9 Reference, Optimized, and AArch64 NEON trees); ASan witnesses run on Reference ADKEX-128
 Discovery: Trivial
-Exploitation: Malformed-message out-of-bounds read and process termination; no disclosure demonstrated
-Credit: Sun Shuzhou, with GLM-5.3 assistance
+Exploitation: Malformed-message or short-key out-of-bounds read and process termination; no disclosure demonstrated
+Credit: Sun Shuzhou, with GLM-5.3 assistance; pass-1 `pkb_len_bytes` extension by LK-PQC-Hunter (NGCC PKC Forum sender, 2026-12-27 UTC)
 Date: 2026-09-29
 Original source: [Sun's PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/AGQTR6256YQJPU76ZTC3RSLY44J7Y6T7/)
-Follow-up source: [DKEM / DKEX / ADKEX team's confirmation](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USUZ2CPOFPWB3JST6BFM4XLGDHGY7URA/)
+Follow-up source: [DKEM / DKEX / ADKEX team's confirmation](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/USUZ2CPOFPWB3JST6BFM4XLGDHGY7URA/); [LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/SJXHUDSXYFHTW6GPYJBNLF53CEMIYRH4/)
 
 `kex_generate_pass2_msg_b` discards `m1_len_bytes`, and `kex_derive_ss_a` discards `mb_len_bytes`, before parsing the supplied pointer as a complete fixed-size protocol message (`KEX_AlgorithmInstance.c:79–101` and `121–134`). A one-byte pass-1 allocation reaches a 32-byte read 767 bytes beyond that allocation at `dkecca.c:60`; AddressSanitizer traces it through `ADKEX_pass2_msg_b_derand` and the public pass-2 API.
 
@@ -78,14 +78,17 @@ Without a protected allocator boundary, adjacent heap bytes are consumed by enca
 
 The team independently reproduced the AddressSanitizer finding and reports that the same missing-length pattern was present in DKEX and DKEM.
 
+Extended on 2026-12-28: in addition to the `kex_generate_pass2_msg_b` and `kex_derive_ss_a` paths documented above, `kex_generate_pass1_msg_a` (`KEX_AlgorithmInstance.c:62–77`, byte-identical across all 9 Reference, Optimized, and AArch64 NEON KEX trees) discards `(void)pkb_len_bytes;` at `:69` before forwarding `pkb` into `ADKEX_pass1_msg_a_derand` (`:72`, `adkex_derand.c:52`). Built with AddressSanitizer on Reference `ADKEX-128`, passing a 799-byte `pkb` (`pkb_len_bytes = 799`) triggers an immediate `heap-buffer-overflow` `READ of size 32` at `dkecca.c:60` (`DKE_CCA_enc_derand`, copying the trailing `DKE_SEEDBYTES` from `pk + DKE_PKBYTES - DKE_SEEDBYTES`), whereas a full-length `800`-byte `pkb` control completes an honest 2-pass handshake cleanly (`rc = 0`, matching non-zero 32-byte shared secrets).
+
 ### Reproducing
 
 ```sh
 make -C kex-01 reproduce-truncated
 make -C kex-01 clean-reproducers
+sh kex-01/reproduce_short_pkb_oob_read.sh
 ```
 
-The first command builds the submitted ADKEX-128 source with AddressSanitizer, supplies a one-byte message with length one, checks for the heap-buffer-overflow trace, and prints `CONFIRMED kex-01-3`.
+The first command builds the submitted ADKEX-128 source with AddressSanitizer, supplies a one-byte message with length one, checks for the heap-buffer-overflow trace, and prints `CONFIRMED kex-01-3`. The standalone shell witness checks 9-tree byte-identity of `KEX_AlgorithmInstance.c` and `dkecca.c:60`, builds Reference `ADKEX-128` with AddressSanitizer in a temporary directory, verifies the `READ of size 32` `heap-buffer-overflow` at `dkecca.c:60` (`DKE_CCA_enc_derand`) on a 799-byte `pkb`, and checks the clean 800-byte honest 2-pass control; it takes about 1 second.
 
 ## kex-01-4: A copied certified responder key permits identity misbinding
 

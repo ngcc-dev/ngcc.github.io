@@ -286,3 +286,33 @@ sh hash-19/reproduce_mdp_domain_collision.sh
 ```
 
 The witness checks the domain constants and builds clean shared libraries for reference and optimized `MoFang-512`, `MoFang-256-XOF`, and `MoFang-256` (plus a `-Dstatic=` probe library for reference `MoFang_BC_1_DM`), verifying both chaining-value directions, cross-profile length extension, the combined public-API output equality, Ref/Opt agreement, and the `MoFang-256` and multi-block controls in about one second.
+
+## hash-19-11: Sections 2.4.1, 6.2.2, and 7.1.1 print parallel S-box equations defining a non-bijective 6/8 map contradicting Table 2 and all implementations
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: Specification §2.4.1 (normative, p. 10), §6.2.2 (p. 25), and §7.1.1 (p. 28), all MoFang instances; Table 2 and all 12/12 submitted Reference and Optimized C trees implement the bijective sequential S-box
+Discovery: Trivial
+Exploitation: An implementation following the printed parallel equations in §2.4.1, §6.2.2, or §7.1.1 obtains a non-bijective 6/8 S-box under every uniform bit ordering, contradicting Table 2 and block-cipher invertibility; the submitted code is not affected and no break of the submitted implementations follows from this discrepancy
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) in `hash-19/pseudocode.md` (Discrepancy 1, 2026-09-21); independently reported by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #518](https://github.com/ngcc-dev/ngcc-harness/issues/518)
+
+Normative §2.4.1 (*Specification of S-box*, `hash-19-spec.pdf`, physical/printed p. 10), §6.2.2 (*Basic Components Properties*, physical/printed p. 25), and §7.1.1 (*S-boxes*, physical/printed p. 28) all print the 3-bit S-box as three parallel equations in the original input bits `(x0, x1, x2)`: `y0 = (x1 ∧ x2) ⊕ x0`, `y1 = (x2 ∧ x0) ⊕ x1`, `y2 = (x0 ∨ x1) ⊕ x2`. In addition, §6.2.2 labels those same parallel equations as the S-box's *"algebraic normal form (ANF)"* while also stating that `x0` is the most significant bit.
+
+Evaluating the printed parallel map yields a non-bijective function of image size `6/8` under every uniform bit-order permutation (`0/6` permutations of `(x0, x1, x2)` are bijective). Under LSB-first ordering (`x0` = LSB), it evaluates to `[0, 5, 6, 7, 4, 3, 3, 0]` (collisions `0, 7 → 0` and `5, 6 → 3`), contradicting Table 2 on p. 10 (`[0, 5, 6, 7, 4, 3, 1, 2]`) at `x = 6` (`3` vs `1`) and `x = 7` (`0` vs `2`). Under MSB-first ordering (`x0` = MSB), it evaluates to `[0, 1, 3, 6, 5, 6, 7, 0]` (collisions `0, 7 → 0` and `3, 5 → 6`).
+
+By contrast, the sequential SEA S-box `y0 = (x1 ∧ x2) ⊕ x0`, `y1 = (y0 ∧ x2) ⊕ x1`, `y2 = (y0 ∨ y1) ⊕ x2` with `x0` = LSB is bijective (`8/8`) and matches Table 2 identically on all eight inputs. Its exact LSB-first GF(2) ANF is `y0 = x0 + x1x2`, `y1 = x1 + x0x2 + x1x2`, `y2 = x0 + x1 + x2 + x0x1` (degree 2; the printed `y1` omits `x1x2`, and `y2` is not expanded to ANF). Evaluating the sequential S-box with `x0` = MSB yields `[0, 1, 3, 4, 5, 6, 7, 2] ≠ Table 2`, confirming that §6.2.2's `x0 = MSB` statement also contradicts Table 2 and the code. All `12/12` submitted C trees — all six Reference `CryptHash_AlgorithmInstance.c` files (`:64–66` in `MoFang-256-XOF`, `:65–67` in `MoFang-256`/`-512`, `:67–69` in `MoFang-768`/`-1024`/`-768-XOF`) and all six Optimized `CryptHash_AlgorithmInstance.c` files (SSE2 `:78–80` in `MoFang-768`/`-1024`/`-768-XOF`, and scalar key-schedule/state sites in `MoFang-256`/`-512`/`-256-XOF`; `Additional_Implementation/` has no source files) — implement the sequential LSB-first S-box matching Table 2.
+
+For historical context, an earlier external report (MechCrypto, ePrint 2026/3050) treated this parallel reading as a collision attack on MoFang; that claim does not affect the submitted implementations, which use the bijective sequential S-box, while the underlying normative specification contradiction is recorded here as a Low design finding (distinct from `hash-19-1`–`hash-19-10`).
+
+Fix: Replace the parallel equations in §2.4.1 (p. 10) and §7.1.1 (p. 28) with the sequential SEA equations `y0 = (x1 ∧ x2) ⊕ x0`, `y1 = (y0 ∧ x2) ⊕ x1`, `y2 = (y0 ∨ y1) ⊕ x2` with `x0` explicitly defined as LSB, and update §6.2.2 (p. 25) to state `x0` is LSB together with the true GF(2) ANF `y0 = x0 + x1x2`, `y1 = x1 + x0x2 + x1x2`, `y2 = x0 + x1 + x2 + x0x1`.
+
+### Reproducing
+
+```sh
+python3 -B hash-19/reproduce_sbox_parallel_spec.py
+```
+
+The witness evaluates the printed parallel equations of §§2.4.1, 6.2.2, and 7.1.1 under LSB-first, MSB-first, and all six uniform bit permutations (`0/6` bijective, image size `6/8`), verifies the sequential LSB-first control against Table 2 (`8/8`) and the sequential MSB-first mismatch, computes the exact LSB-first GF(2) ANF, and checks all 12 submitted C trees (under 1 second).

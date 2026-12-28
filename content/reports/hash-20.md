@@ -210,3 +210,31 @@ NGCC_LONG=1 sh hash-20/reproduce_xof_int_overflow.sh
 ```
 
 The witness builds both XOF instances with the harness flags and requires rc 0 with no byte written at the first failing length and at INT_MAX, and the full stream one bit shorter; `NGCC_LONG=1` repeats this for a build without optimization. It needs about 260 MB and takes about 8 seconds.
+
+## hash-20-8: Section 4.3 prints a wrong degree-2 ANF for S-box bit y2, defining a non-bijective 14/16 map contradicting Algorithm 3, Table 2, and all implementations
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: Specification §4.3 (p. 12), all MOZI instances; normative Algorithm 3 (p. 7), Table 2 (p. 8), and all 20 submitted Reference C, Optimized C/C++, and Additional Verilog files agree with each other
+Discovery: Trivial
+Exploitation: An implementation built from the ANF printed in §4.3 computes a non-bijective 14/16 S-box under both MSB-first and LSB-first bit orderings (and all 24 uniform bit permutations), disagreeing with Algorithm 3, Table 2, and all submitted implementations; no attack on the submitted code was identified
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #517](https://github.com/ngcc-dev/ngcc-harness/issues/517)
+
+Section 4.3 (*Basic Properties*, `hash-20-spec.pdf`, physical/printed p. 12) prints the 4-bit S-box algebraic normal form (with `x0` as MSB) as `y0 = x3x2x0 + x1x0 + x3`, `y1 = x2x1 + x2 + x1 + x0`, `y2 = x3x0 + x2x1 + x1` (degree 2), and `y3 = x3x2 + x1`. Computing the exact GF(2) Möbius transform of normative Table 2 (p. 8: `[0, 8, 6, 13, 5, 15, 7, 12, 4, 14, 2, 3, 9, 1, 11, 10]`, `x0` = MSB) and expanding Algorithm 3 lines 4–7 (p. 7) agree with §4.3 on `y0`, `y1`, and `y3`, but give the degree-3 polynomial `y2 = x1x2x3 + x0x3 + x1x3 + x2x3 + x2`.
+
+Evaluating the printed §4.3 ANF yields a non-bijective `14/16` map under every uniform bit ordering (`0/24` permutations bijective). Under MSB-first (`x0` = MSB, as stated in §4.3), it produces `[0, 8, 4, 13, 7, 15, 5, 12, 4, 14, 0, 3, 11, 1, 9, 10]` with collisions `0, 10 → 0` and `2, 8 → 4`, disagreeing with Table 2 solely in bit `y2` on `6/16` inputs (`x ∈ {2, 4, 6, 10, 12, 14}`). Under LSB-first (`x0` = LSB), it produces `[0, 2, 14, 13, 2, 0, 10, 9, 1, 7, 15, 8, 11, 12, 3, 5]` with collisions `0, 5 → 0` and `1, 4 → 2` (`14/16` mismatches against Table 2).
+
+All `20/20` submitted implementation files agree with Algorithm 3 and bijective Table 2 (`16/16`): all `6/6` Reference C files (`Reference_Implementation/MOZI-*/CryptHash_AlgorithmInstance.c:85–88`), all `10/10` Optimized C/C++ implementation files across `MOZI-{384,512,768,1024}` (SSE2 `out2 = _mm_xor_si128(_mm_and_si128(out1, in3), in2)` and AVX-512VL `_mm_ternarylogic_epi64` immediates `0x6a`/`0x56`, independently verified to reproduce Table 2 bit-for-bit), and all `4/4` Additional Verilog RTL files (`Additional_Implementation/verilog/MOZI*/MoziSbox.v:13–30`). Note that §4.3 is in the Basic Properties section while normative Algorithm 3 and Table 2 match all submitted code; this finding is distinct from `hash-20-4` (§2.4.2 MixColumn `α` vs Algorithm 4 `MUL`) and `hash-20-1`–`hash-20-7`.
+
+Fix: Replace the printed `y2` equation in §4.3 (p. 12) with the exact degree-3 ANF `y2 = x1x2x3 + x0x3 + x1x3 + x2x3 + x2`.
+
+### Reproducing
+
+```sh
+python3 -B hash-20/reproduce_sbox_anf_y2.py
+```
+
+The witness verifies Algorithm 3 and AVX-512 `vpternlogq` (`0x6a`/`0x56`) against bijective Table 2 (`16/16`), computes the exact GF(2) Möbius transform of Table 2, proves the printed §4.3 ANF is `14/16` non-bijective under both MSB-first and LSB-first bit orders (and all 24 uniform bit permutations), and audits all 20 submitted Reference C, Optimized C/C++, and Verilog source files (under 1 second).

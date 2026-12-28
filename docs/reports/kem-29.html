@@ -122,6 +122,33 @@ witnesses and their controls. See <code>tools/README.md</code>.</p>
 <pre><code class="language-sh">python3 kem-29/reproduce_spec_defects.py
 </code></pre>
 <p>The script computes the exact safe-alias probabilities and verifies Algorithm 7's norm-only acceptance and valid-key derivation. This is a mathematical certificate against the specification, not a run against its materially different rectified implementation.</p>
+<h2 class="issue-heading" id="kem-29-5-decapsulation-returns-explicit-error-code-1-on-implicit-rejection-across-all-six-implementations">kem-29-5: Decapsulation returns explicit error code -1 on implicit rejection across all six implementations</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>PolarKEM-128, -256 and -512; reference and optimized implementations (all six submitted trees under <code>Submission_Package/Implementations/{Reference,Optimized}_Implementation/PolarKEM-{128,256,512}</code>)</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>Ciphertext-validity oracle via the public <code>kem_dec</code> return value; no standalone IND-CCA break demonstrated (all six submitted trees already suffer a complete public-key-only recovery in <code>kem-29-1</code>)</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-28</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/482">GitHub issue #482</a></p>
+<p>The Polar-KEM specification (<code>kem-29-spec.pdf</code>) normatively mandates Fujisaki–Okamoto implicit rejection with no explicit error output across five sections: §4.9 Algorithm 7 (PDF p. 17 / printed p. 15: if the ciphertext fails validation, decapsulation "does not return <code>⊥</code>" and instead returns <code>K ← KDF(s‖c)</code>), §4.10 (PDF pp. 17–18 / printed pp. 15–16: decapsulation must not branch on ciphertext validity and selects the output via <code>CTSelect</code>), §5.7 (PDF p. 21 / printed p. 19: "The decapsulation never returns an explicit error; valid and invalid ciphertexts produce indistinguishable pseudorandom outputs"), §7.2.2 (PDF pp. 25–26 / printed pp. 23–24: decoding failure is handled internally via implicit rejection), and Appendix C.2.1 (PDF p. 33 / printed p. 31: explicit rejection <code>⊥</code> is rejected in favor of implicit rejection).</p>
+<p>All six submitted implementations compute the constant-time selected rejection secret and then expose the validity decision through the public return code:</p>
+<ul>
+<li>In all three reference trees (<code>Reference_Implementation/PolarKEM-{128,256,512}</code>), <code>polarkem_core.h:14</code> defines <code>POLARKEM_ERROR_CIPHERTEXT (-1)</code>, and <code>polarkem_core.c:108–119</code> selects <code>ss</code> with a bitmask and then sets <code>status = valid != 0u ? POLARKEM_SUCCESS : POLARKEM_ERROR_CIPHERTEXT;</code> (<code>:114</code>).</li>
+<li>In all three optimized trees (<code>Optimized_Implementation/PolarKEM-{128,256,512}</code>), <code>polarkem_core.c:322–337</code> selects <code>ss</code> with a bitmask and then returns <code>valid != 0 ? 0 : -1;</code> (<code>:337</code>).</li>
+<li>In all six <code>KEM_AlgorithmInstance.c</code> wrappers (<code>:170–177</code>), <code>kem_dec</code> treats both <code>KEM_SUCCESS</code> (<code>0</code>) and <code>KEM_ERR_CIPHERTEXT_INVALID</code> (<code>-1</code>, defined at <code>KEM_AlgorithmInstance.h:23</code>) as writing <code>*ss_len_bytes = kem_get_ss_len_bytes()</code>, and returns <code>status</code> unchanged to the caller. While <code>KEM_AlgorithmInstance.h:84–88</code> documents <code>-1</code> for a rejected ciphertext (following the ICCS API template convention, as also seen in <code>kem-03-7</code>, <code>kem-14-2</code>, <code>kem-16-4</code> and <code>kem-26-11</code>), that behavior directly contradicts the frozen specification.</li>
+</ul>
+<p>In live builds at the shipped makefile flags (<code>-O2 -std=c99 -Wall -Wextra -Wpedantic -Werror</code>, verified under GCC across all six trees and also under Clang during audit), valid ciphertexts returned <code>rc = 0</code> with <code>*ss_len_bytes == SS_BYTES</code> and <code>ss_dec == ss_enc</code>. Flipping bit 0 of the header (<code>ct[0]</code>), payload (<code>ct[16]</code>), or tail (<code>ct[ct_len - 1]</code>) returned <code>rc = -1</code> on all six trees while setting <code>*ss_len_bytes == SS_BYTES</code> and writing deterministic, pairwise distinct, non-zero pseudorandom rejection secrets that matched bit-for-bit between Reference and Optimized at all three security levels. Explicit-rejection FO transforms can be IND-CCA secure on their own, so returning <code>-1</code> is not a standalone IND-CCA break (hence Low, matching <code>kem-03-7</code> and <code>kem-16-4</code>); independently, all six submitted implementations remain completely broken by <code>kem-29-1</code>.</p>
+<p>Fix: Return <code>POLARKEM_SUCCESS</code> (<code>0</code>) after constant-time secret selection in both <code>Reference_Implementation/PolarKEM-*/polarkem_core.c:114</code> and <code>Optimized_Implementation/PolarKEM-*/polarkem_core.c:337</code>, and update <code>KEM_AlgorithmInstance.h:84–88</code> to match <code>kem-29-spec.pdf</code> (reserving negative return values for null pointers, invalid lengths, non-canonical keys or primitive failures).</p>
+<h3 id="reproducing_4">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-29/reproduce_explicit_reject_return.sh
+</code></pre>
+<p>The script checks the cited source lines and specification passages, builds all six Reference and Optimized trees at shipped strict C99 flags (<code>-O2 -std=c99 -Wall -Wextra -Wpedantic -Werror</code>), and verifies <code>rc = 0</code> (<code>ss_dec == ss_enc</code>) on valid ciphertexts versus <code>rc = -1</code> with deterministic, distinct rejection secrets matching bit-for-bit between Reference and Optimized on tampered header, payload and tail ciphertexts. It takes about 4 seconds.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

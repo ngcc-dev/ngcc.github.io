@@ -427,3 +427,38 @@ sh sign-07/reproduce_rans_advance_oob_read.sh
 ```
 
 The script checks `rans.h` and `encodings.c` in all six trees and tests GCC `-O2` and `/usr/bin/clang -O2` guard-page crashes, `slack = 1` rejection across all 256 tail-byte values, AddressSanitizer `READ of size 1` at `rans.h:147`, honest controls, and a patched-loop control. It takes about 15–20 seconds.
+
+## sign-07-15: With Clang, MultiplyPoly branches on secret challenge and bimodal chunk signs during signing
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: CS-128, CS-256 and CS-512; all six reference and optimized trees (`ntt.c`, `cs.c` and `sampling.c` are byte-identical across all six) when built with Clang `-O2` or `-O3`; GCC builds (`-O0` through `-O3` and `-Os`) and Clang `-O0`/`-O1`/`-Os` are not affected
+Discovery: Moderate
+Exploitation: Under Clang `-O2`/`-O3`, a local branch-trace observer learns the nonzero challenge signs on rejected attempts in `SampleSign` and all `N` unpublished bimodal chunk-sign bits (`k·τ` evaluations) on every accepted signature in `ScalarMulVector`; no physical timing measurement or key recovery is shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #490](https://github.com/ngcc-dev/ngcc-harness/issues/490)
+
+`MultiplyPoly` (`ntt.c:226–246`, byte-identical across all six Reference and Optimized trees for CS-128, CS-256 and CS-512; LF SHA-256 `67a0f83ec178c11c8f86f922dc690a64471cc9acf5e7c6b8194930ab5979ebf7`) attempts branchless signed multiplication by `a->coeffs[s] ∈ {-1, +1}` using `t = (-a->coeffs[s]) >> 31;` (`:235`), adding `(b->coeffs[n - s + j] ^ t) - t` (`:238`), flipping `t = -t - 1;` (`:240`), and adding `(b->coeffs[j - s] ^ t) - t` (`:243`). The submission provides no Makefile; `README.txt` specifies `-O2`. GCC 15.2.0 (`-O0` through `-O3` and `-Os`) compiles this branchlessly (`test; setg; neg; xor; add`), as does Clang 21.1.8 at `-O0`, `-O1` and `-Os`. Under Clang 21.1.8 at `-O2` and `-O3`, however, LLVM turns the mask arithmetic into conditional branches on the sign of `a->coeffs[s]`: vectorized `test; jg/jle` branches inside the inner loops at `-O2` (`ntt.c:238,243`), and a hoisted `test; jle` branch per nonzero coordinate at `-O3` (`ntt.c:235`).
+
+Two signing paths invoke `MultiplyPoly`, and the second exposes secret bits on **every accepted signature**, beyond issue #490's focus on rejected attempts:
+- **Rejected attempts in `SampleSign` (`sampling.c:902,921`).** `MultiplyPoly` multiplies challenge chunks of `c` by secret polynomials `s[j]`; on rejected attempts, `c` is never published.
+- **Every accepted signature in `ScalarMulVector` (`cs.c:126` -> `ntt.c:434`, calling `MultiplyPoly` at `ntt.c:440`).** At the end of each accepted chunk iteration, `SampleSign` mutates `c` in place (`sampling.c:966–969`), negating the chunk's coefficients whenever the unpublished bimodal sign bit `bit = rho[0] & 1` is `1` (the same hidden `c_r` signs targeted in `sign-07-3`). `CS_Sign` then passes that mutated `c` to `ScalarMulVector(b, c, coordinates, t0)` (`cs.c:126`), which calls `MultiplyPoly` `k` times across all `τ` nonzero coordinates (`ntt.c:434–442`, call at `:440`). Under Clang `-O2`/`-O3`, `MultiplyPoly` therefore branches directly on all `N` unpublished bimodal chunk-sign bits (`k·τ` evaluations) during every accepted signature. (Separately, `sign-07/constant_time.md` records all-compiler secret-dependent branches and `fre_*[]` table lookups inside `SampleSign`.)
+
+Valgrind 3.26.0 Memcheck (`ctgrind`, with untainted controls reporting `0` errors throughout) confirms the behavior across separate full-matrix audit runs (GCC 15.2.0 `-O0` through `-O3` and `-Os`, Clang 21.1.8 `-O0`/`-O1`/`-O2`/`-O3`/`-Os` across all three sets, and Optimized builds sharing byte-identical `ntt.c`/`cs.c`/`sampling.c`) and the representative subset executed by the standalone witness script below:
+- **Standalone `MultiplyPoly`** (only `c.coeffs[coords[i]]` tainted): Clang 21.1.8 reports `714`, `2,777` and `7,446` errors at `-O2` and exact `2·τ` (`46`, `88` and `236`) errors at `-O3` for CS-128, CS-256 and CS-512, versus `0` for GCC 15.2.0 (`-O2`/`-O3` in the witness; `-O0` through `-O3` and `-Os` in full-matrix audit runs) and `0` for Clang `-O0`/`-Os` (CS-128 in the witness; `-O0`/`-O1`/`-Os` across all sets in full-matrix audit runs).
+- **Isolated accepted-signature `ScalarMulVector`** (Reference CS-128, untainted `cwave`, one chunk flipped branchlessly by one tainted secret bimodal bit): Clang reports `372` (`-O2`) and `24 = 2·k·taup` (`-O3`) errors versus `0` for GCC `-O2`/`-O3`.
+- **End-to-end `CS_Sign`** (Reference CS-128, tainting only `K` inside `sk`): Clang `-O3` hits `MultiplyPoly` (`ntt.c:235`) from both `SampleSign` (`sampling.c:902,921`) and `ScalarMulVector` (`ntt.c:440`), whereas GCC `-O3` reports `0` `MultiplyPoly` hits; signatures verify in both builds.
+
+Rewriting `t = (-a->coeffs[s]) >> 31` in unsigned arithmetic alone (`uint32_t m0 = 0u - ((uint32_t)(-a->coeffs[s]) >> 31)`) without a compiler value barrier still compiles to `test; jle` (`46` Memcheck errors on Reference CS-128) under Clang 21.1.8 `-O3` because LLVM LoopUnswitch splits the loops on the loop-invariant mask. Adding a compiler value barrier (`__asm__ volatile("" : "+r"(m0))` and likewise on `m1 = ~m0`) removes the branches cleanly (`0` Memcheck errors under Clang `-O3`) while producing bit-identical polynomial output.
+
+Fix: Compute the negation masks `m0` and `m1` in unsigned arithmetic in `MultiplyPoly` (`ntt.c:235–245`) and pass both through a compiler value barrier (e.g., inline assembly `"+r"` or a `volatile` read) across all six trees so LLVM cannot unswitch or branch on `a->coeffs[s]`.
+
+### Reproducing
+
+```sh
+sh sign-07/reproduce_clang_multiplypoly_branch.sh
+```
+
+The script checks that `ntt.c`, `cs.c` and `sampling.c` are byte-identical across all six Reference and Optimized trees, checks Reference CS-128 `MultiplyPoly` disassembly under Clang and GCC `-O2`/`-O3`, runs Valgrind Memcheck on Reference standalone `MultiplyPoly` (CS-128/256/512 under Clang and GCC `-O2`/`-O3`, plus CS-128 Clang `-O0`/`-Os` negative controls), Reference CS-128 accepted-signature `ScalarMulVector` (Clang and GCC `-O2`/`-O3`), and Reference CS-128 end-to-end `CS_Sign` (Clang and GCC `-O3`) against untainted controls, and verifies both the unsigned-only LoopUnswitch failure and the value-barrier fix on Reference CS-128 under Clang `-O3`. It takes about 3–5 seconds.

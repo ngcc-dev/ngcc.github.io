@@ -11,9 +11,10 @@ Layer: Design
 Affected: DOVE-128, -256 and -512, both classic and pkc_skc variants
 Discovery: Trivial
 Exploitation: Trivial signature malleability; no hash-independent EUF-CMA forgery demonstrated
-Credit: Dariia Porechna ([dariolina](https://github.com/dariolina))
+Credit: Dariia Porechna ([dariolina](https://github.com/dariolina)); independently reported post-publication by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-09-22
 Original source: [GitHub issue #9](https://github.com/ngcc-dev/ngcc-harness/issues/9)
+Follow-up source: [LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UIOFLYU56NBEEWZCMYXUKRKJDZENYZPP/)
 
 DOVE's specified Sign and Verify algorithms compute the target from `message || seed_pk`; Verify never reads the salt included in the signature. The submitted implementations follow this construction. Flipping any salt bit therefore gives a distinct accepted signature on the same message, and the specification's §6.1.1.1 analysis of a target `Hash(µ || salt)` does not apply to the submitted algorithm. This is a design-level transcript/proof mismatch independent of the hash selected.
 
@@ -59,9 +60,10 @@ Layer: Implementation
 Affected: DOVE-128, -256 and -512 classic and pkc_skc reference variants; the supplied performance-optimal packages contain byte-identical source copies
 Discovery: Trivial
 Exploitation: Short API inputs cause out-of-bounds reads; pkc_skc signing also over-reads an exact-size secret key, with no disclosure or forgery shown
-Credit: 潇湘 (lxx, NGCC PKC Forum sender) for the ignored lengths; exact-size pkc_skc over-read identified by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: 潇湘 (lxx, NGCC PKC Forum sender) for the ignored lengths; exact-size pkc_skc over-read identified by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; independently reported post-publication by LK-PQC-Hunter (NGCC PKC Forum sender), using the LKQ PQC Hunter automated tool
 Date: 2026-10-15
 Original source: [DOVE assessment attached to the PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/PLF54PXYLAT2LQFQLJWN5LMKWSWWSM7O/attachment/7/DOVE_security_assessment.md)
+Follow-up source: [LK-PQC-Hunter's 2026-12-27 UTC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/UIOFLYU56NBEEWZCMYXUKRKJDZENYZPP/)
 
 The submitted `sig_sign` routines accept `sk_len_bytes` but do not check it before reading the fixed secret-key layout. Both `sig_verify` variants likewise ignore `pk_len_bytes` and `sn_len_bytes` while parsing the public key and signature at fixed offsets (`DOVE_classic_ref/SIG_AlgorithmInstance.c:234–250,374–395`; `DOVE_pkc_skc_ref/SIG_AlgorithmInstance.c:160–178,306–325`). A caller-supplied short buffer is therefore read past its declared allocation.
 

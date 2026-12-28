@@ -404,3 +404,39 @@ sh sign-25/reproduce_hash_to_challenge_oom.sh
 ```
 
 The script verifies `hash_to_challenge`, `HASH_num_iter`, and `auxfunc.c` across all 16 reference and optimized trees, prints the exact analytical `p_rej` and `p_rej^256` table across all eight parameter sets, runs direct `hash_to_challenge()` fault-injection tests on Reference Level1-eff and Level1-sec (deterministic control, `buf`/`temp` `SIGSEGV`, stale-heap output, and Level1-sec verbatim raw-heap output + `SIGALRM` hang), and runs zero-fault-injection `RLIMIT_AS = 180 MiB` end-to-end `SIG_AlgorithmInstance` checks on Reference Level1-eff (uncompressed) and Level1-sec (uncompressed and compressed) in fresh child processes. It needs `gcc`, `python3`, and GMP and takes about 25 seconds.
+
+## sign-25-14: xDBLMUL_3 branches on secret scalars via memcmp across all sixteen implementations
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: All sixteen SQIsign2D2 source trees (Reference and Optimized × Levels 1, 2, 3 and 5 × `eff` and `sec`, compressed and uncompressed) share byte-identical `ec.c` (verified statically across 16/16 trees; dynamically verified under GCC and Clang on 3 representative trees—Optimized `Level1-eff`, Reference `Level5-eff`, and Reference `Level1-eff`—plus disassembly of prebuilt `Level1-eff` and `Level5-eff` uncompressed harness shared libraries)
+Discovery: Moderate
+Exploitation: Local branch-trace observer learns zero-scalar equality and (for `NWORDS_ORDER_3 ∈ {3..9}` by source audit, dynamically verified at `NWORDS_ORDER_3 = 8` on Reference `Level5-eff`) low-word zero prefixes on secret `mu`-derived 3-torsion scalars in every signing attempt; no timing measurement or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-28
+Original source: [GitHub issue #497](https://github.com/ngcc-dev/ngcc-harness/issues/497)
+
+All sixteen submitted SQIsign2D2 source trees (Reference and Optimized × Levels 1, 2, 3, and 5 × `eff` and `sec`) share a single byte-identical `ec.c` (SHA-256 `ba9af4c4708f...`). Inside `xDBLMUL_3` (`ec.c:489`, called by `ec_biscalar_mul_3` at `:1282`/`:1288`), the zero-scalar guard branches via `if (memcmp(k, one, NWORDS_ORDER_3 * 8) == 0)` (`:520`) and `if (memcmp(l, one, NWORDS_ORDER_3 * 8) == 0)` (`:529`), unlike the `2^a`-torsion sibling `xDBLMUL` (`:393–397`). This function is reached twice on every signing attempt through `protocols_sign_internal` (`sqisign/sign.c:820` in Reference `Level1-eff`; `:823` in the other 15 trees) → `auxiliary_path` (`:494`/`:497`) → `computing_mu(&mu, norm_mu, &(sk->secret_ideal))` (`:529`/`:532`) → `quat_to_isogeny_dlog_three` (`id2iso.c:250`; `sign.c:554,595` / `:557,598`) → `ec_biscalar_mul_3` (`sign.c:559,598` / `:562,601`) on secret `mu`-derived 3-torsion scalars.
+
+Verification highlighted two additional observations beyond issue #497:
+1. **Dead `THREEpF` copy / `select_ct` overwrite on `k == 0` or `l == 0` (`ec.c:520–539`):** when `k == 0` (or `l == 0`), `:521–522` (`:530–531`) copy `THREEpF` into `k_t` (`l_t`) and set `maskk = -1` (`maskl = -1`), after which `select_ct(k_t, k_t, k, maskk, NWORDS_ORDER_3)` (`:538–539`; `mp.c:99–105`, where `mask == -1` selects `b`) immediately overwrites `k_t = THREEpF` back with `k = 0`. Live checks against independent `xMULv2` show that leaving `k_t = 0` (`maskk | is_k_zero`) still computes the expected `0·P + l·Q = l·Q` (and `k·P`, `O`) across tested zero-scalar pairs (`6/6` in the witness; `40/40` random multi-word pairs in separate audit checks), whereas naively selecting `k_t = THREEpF` *after* parity derivation (`bitk0 = k[0] & 1`, `:505–517`) without updating parity/sigma shifts the result by `+P` (`+Q` for `l == 0`) because `THREEpF = 3^b` is odd.
+2. **Multi-word short-circuiting prefixes and Reference `Level1-eff` `fp_p255.c:293`:** for `Level1-sec` through `Level5-sec` (`NWORDS_ORDER_3 ∈ {3, 4, 5, 8, 9}`, 24–72 bytes in `fp_constants.h`, audited across all 16 trees and dynamically verified on Reference `Level5-eff` with `NWORDS_ORDER_3 = 8` plus prebuilt `Level5-eff` uncompressed `.so` disassembly), `memcmp` compiles to a multi-word short-circuiting compare loop or `bcmp`/`memcmp` call, leaking low-word zero prefixes as well as zero equality. In addition, in `Reference_Implementation/SQISign2Dsquare-Level1-eff` under GCC `-O2`, `fiat_p255_mul_uint128` (`ec_arithmetic/fp_p255.c:293`, `keep_t ? ...`) emits `5,776` / `3,072` additional GCC-only conditional-branch errors in `xDBLMUL_3` / `ec_ladder3pt` (absent under Clang 21.1.8 and in Optimized `Level1-eff`, which uses `fp_p255_asm.S`).
+
+Disassembly confirms `je`/`jne` branches in `xDBLMUL_3` inside prebuilt `sign-25/lib/libSQISign2Dsquare-Level1-eff_uncompressed.so` (`6` conditional jumps) and `libSQISign2Dsquare-Level5-eff_uncompressed.so` (`12` conditional jumps). Valgrind memcheck tainting only `k` and `l` (clean untainted controls `0` errors) on three representative built trees confirmed:
+- **Optimized `Level1-eff` (`-O3 -mavx2 -flto -DSQISIGN_FP2_ASM_P255 -DNDEBUG`):** GCC 15.2.0 reports `2` errors (`2` contexts at `ec.c:520,529`) in the witness (`2–6` errors across GCC build/flag variants including `bcmp` in separate audit runs) and Clang 21.1.8 reports `2` errors (`2` contexts at `ec.c:520,529`); `ec_biscalar_mul_bounded` and `ec_ladder3pt` controls report `0` errors under both compilers.
+- **Reference `Level5-eff` (`-O2 -DNDEBUG`, `NWORDS_ORDER_3 = 8`, 64 bytes):** GCC 15.2.0 reports `2` errors (`2` contexts, unrolled multi-word `jne` at `ec.c:520,529`) and Clang 21.1.8 reports `6` errors (`6` contexts, `bcmp` + `ec.c:520,529`); `ec_biscalar_mul_bounded` and `ec_ladder3pt` controls report `0` errors under both compilers.
+- **Reference `Level1-eff` (`-O2 -DNDEBUG`):** Clang 21.1.8 reports `2` errors (`2` contexts at `ec.c:520,529`; `0` on `ec_ladder3pt`), whereas GCC 15.2.0 hits `ec.c:520,529` plus `fp_p255.c:293` (`5,778` total on `xDBLMUL_3`, `3,072` on `ec_ladder3pt`).
+- **Branchless control:** Replacing `:520–539` with an OR-reduction zero mask (`is_k_zero`, `is_l_zero`) and `select_ct(k_t, k_t, k, maskk | is_k_zero, NWORDS_ORDER_3)` yields `0` Valgrind errors on Optimized `Level1-eff` GCC `-O3 -mavx2 -flto`, identical output on nonzero scalars, and `6/6` zero-scalar matches against `xMULv2`.
+
+This finding is distinct from `sign-25-7` (Medium, variable-time GMP arithmetic on the secret ideal and norm). The specification makes no constant-time claim (§1.2.2, physical p. 8). No timing measurement or key recovery was performed.
+
+Fix: Replace the `memcmp` branches at `ec.c:520–539` with a constant-time OR-reduction zero mask and `select_ct(k_t, k_t, k, maskk | is_k_zero, NWORDS_ORDER_3)` (or substitute `THREEpF` before parity and `sigma` derivation at `:505–517`), and replace the ternary selection at `ec_arithmetic/fp_p255.c:293–296` with a branch-free masked select.
+
+### Reproducing
+
+```sh
+sh sign-25/reproduce_xdblmul3_memcmp_branch.sh
+```
+
+The script performs a static source audit across all 16 Reference and Optimized trees (byte-identical `ec.c`, signing reachability, and `NWORDS_ORDER_3` widths), disassembles prebuilt `Level1-eff` and `Level5-eff` uncompressed `.so` libraries (when present), builds 3 selected trees (Optimized `Level1-eff`, Reference `Level5-eff`, Reference `Level1-eff`) plus a branchless patched Optimized `Level1-eff` copy under GCC (and x86 Clang when available), runs Valgrind memcheck tainting only `k` and `l` alongside `ec_biscalar_mul_bounded`/`ec_ladder3pt` controls, and verifies `6/6` zero-scalar correctness against `xMULv2` (the `40/40` random multi-word check and GCC `bcmp` flag variant were run separately). It requires AVX2, `gcc`, `objdump`, `valgrind`, `valgrind/memcheck.h`, and GMP, and runs in about 14 seconds.
