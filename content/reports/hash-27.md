@@ -101,3 +101,36 @@ sh hash-27/reproduce_set_bit_branch_timing.sh
 ```
 
 The witness checks the cited source lines across all three reference instances and the AVX2 control, builds reference `Vedak-512` with GCC `-O3`, GCC `-O2` (control), a branchless-patched GCC `-O3` control (with `S_BOX_8` intact), and Clang `-O3`/`-O2` when available, requires Valgrind Memcheck `cj=1` at `set_bit_msb_first` vs `cj=0` on the controls and the exact `-1` instruction/bit Callgrind slope under `-O3` vs zero slope on the controls, and prints a local cycle timing summary for information. It needs Valgrind.
+
+## hash-27-5: Section 4 lacks a complete quantum proof for Vedak's stated 256/384/512-bit preimage claims, including truncated and multi-block outputs
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: Vedak-512, Vedak-768, and Vedak-1024 quantum preimage security argument in hash-27-spec.pdf §4 ("Security Analysis", physical/printed p. 17)
+Discovery: Moderate
+Exploitation: Candidate-specific proof-coverage gap only; no new attack is demonstrated by this filing. Section 4 combines [ACMT25] with generic black-box results, but the primary single-squeeze theorem is stated for full-r-bit output and no applicable truncated d < r or multi-block reduction is supplied. Bhaumik's repaired Eq. (7)/(9)/(11) gives conditional C = 1, minimal-length illustrations at 2^168.78, 2^170.67, and 2^82.33; these are not unconditional vacuity thresholds because the paper does not specify C >= 1
+Credit: Ritam Bhaumik (arXiv:2612.43068v1, identifying the [ACMT25] indifferentiability comparison gap and Theorems 1–2 bounds); Vedak §4 proof-coverage audit by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-29
+
+Reference: [Ritam Bhaumik, *Quantum Indifferentiability of the Sponge and Duplex Constructions*, `arXiv:2612.43068v1` (December 2026)](https://arxiv.org/abs/2612.43068). Primary scope comparison: [Alagic et al., *The Sponge is Quantum Indifferentiable*, `arXiv:2504.16887` / ePrint 2025/731](https://arxiv.org/abs/2504.16887), Theorems 2.1–2.2.
+
+In `hash-27-spec.pdf` §2.2 (p. 6) and Reference `CryptHash_AlgorithmInstance.c` (`r = 2560u - 2 * digest_len_bits`, multi-block squeezing loop `while (copied_words < out_words)`), Vedak fixes state width `b = 2560` bits (`c = 2ℓ`, `r = 2560 − 2ℓ`), giving `(r, c, min(r, c), s) = (1536, 1024, 1024, 1)`, `(1024, 1536, 1024, 1)`, and `(512, 2048, 512, 2)` for Vedak-512, Vedak-768, and Vedak-1024, where `s = ceil(ℓ / r)`. Section 4 (**"Security Analysis"**, p. 17) cites [ACMT25] and generic Grover/Ambainis/BHT results [11, 12, 13], then concludes `256`-, `384`-, and `512`-bit quantum preimage security.
+
+1. **Indifferentiability: corrected bound, padding hypotheses, and conditional illustrations.** References [11], [12], and [13] concern unstructured black-box functions, not directly an iterated sponge over a public invertible permutation `(π, π^-1)`. Bhaumik identifies the [ACMT25] comparison gap and proves Theorems 1–2 (Eqs. 7, 9–11, pp. 30–31):
+   `Adv^(qindiff)_(Sp)(q, ℓ_bar, s) <= min{1, C ℓ_bar^6 s^3 q^3 δ_sp + C 2^-b}` with `δ_sp = sqrt(b 2^-c + 2^-r)`.
+   Theorem 2 also requires efficient padding, image membership and inversion, and injectivity of `(x, j) |-> PAD(x) || 0^(r j)`. Vedak's `pad10*1` rule is decodable by inspection: the final 1 in `PAD(x)` marks the end of the padded message, the following zero blocks determine `j`, and scanning back over the padding suffix recovers `x`. The same marker supports efficient image membership and inversion in linear time. The script checks representative round-trips; the structural argument, not a finite sample alone, is the injectivity evidence.
+   The paper leaves `C` as an unspecified positive absolute constant and does not state `C >= 1`. For normalized `C = 1` and minimal nonempty `ℓ_bar = s`, the displayed-term crossovers are approximately **`2^168.78`** (Vedak-512), **`2^170.67`** (Vedak-768), and **`2^82.33`** (Vedak-1024, where `ℓ_bar = s = 2` contributes `ℓ_bar^6 s^3 = 2^9`; `δ_sp^(-1/3) = 2^85.33`). These are illustrative normalized calculations, not unconditional theorem-vacuity thresholds. If one additionally assumes `C >= 1` and `ℓ_bar >= s`, monotonicity makes them conditional upper ceilings for a non-vacuous bound for every such choice; Bhaumik does not state that extra assumption. Without it, the values are not unconditional vacuity thresholds or concrete security levels. A compatible reduction and query model is still required to transfer black-box lower bounds.
+2. **Direct preimage bound: full-`r` and single-squeeze scope.** Bhaumik notes (§1.3, printed p. 24; §7.5, printed p. 69) that [ACMT25, §VI]'s direct collision/preimage arguments are unaffected by the comparison gap. The primary [ACMT25] Theorems 2.1–2.2 state those bounds for full `r`-bit output (`y ∈ {0,1}^r`). Thus the `2^204.80` scale on Vedak-512/-768 is a full-`r` reference value, not proof for their shorter `ℓ = 512` and `ℓ = 768` outputs. No truncated-output reduction is supplied here. Vedak-1024 additionally uses two squeeze blocks (`ℓ = 1024 = 2r`), outside the stated single-squeeze theorem; its full-`r` single-squeeze reference scale would be `2^102.40`, but that is not an applicable certificate for the shipped two-block output. The proof gap is the missing applicable truncated/multi-block argument, not a demonstrated attack or an unconditional numerical cap.
+
+Because Section 4 leaves candidate-specific reduction, truncated-output, and multi-squeeze steps incomplete, this entry is classified as `Medium / Proof gap / Design` under `REPORT_CLASSIFICATION.md:207-217,257-265,479-480`. No new attack is demonstrated by this filing.
+
+Fix: Distinguish generic black-box targets from proved quantum random-permutation lower bounds; supply applicable truncated-output and multi-squeeze reductions with explicit theorem hypotheses and constants; and retain Bhaumik's corrected Eq. (7) and Theorem 1–2 factors without presenting normalized calculations as unconditional vacuity proof.
+
+### Reproducing
+
+```sh
+python3 -B hash-27/reproduce_quantum_sponge_proof_gap.py
+```
+
+The standalone script inspects all three Reference `CryptHash_AlgorithmInstance.c` files (and §4 text when present) to confirm `r = 2560 − 2ℓ`, `c = 2ℓ`, and 1/1/2-block squeezing. It checks representative `pad10*1` decode/extension round-trips, while the report supplies the structural injectivity and efficient-inversion argument. It evaluates Eq. (7) and normalized `C = 1`, minimal-length Eq. (9)/(11) expressions at the claimed preimage exponents and prints the illustrative displayed-term crossovers `2^168.78`, `2^170.67`, and `2^82.33` alongside `δ_sp^(-1/3)`; any `C >= 1`, `ℓ_bar >= s` ceiling is explicitly conditional. Intermediate calculations use `Decimal`; displayed logarithms are rounded floating-point values. The script does not determine `C`, prove unconditional vacuity, or establish truncated-output coverage. It uses only the Python 3 standard library and takes under 1 second.

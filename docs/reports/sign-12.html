@@ -450,6 +450,97 @@ NGCC_LONG=1 sh sign-12/reproduce_h3_stale_rootkey.sh
 <pre><code class="language-sh">python3 -B sign-12/reproduce_faest_proof_gaps.py
 </code></pre>
 <p>The script verifies strictly deterministic <code>hash_r_iv_pre</code> (no <code>ρ</code>) across all eight Reference <code>ngcc/SIG_AlgorithmInstance.c</code> trees and Optimized <code>test_sign.cpp</code> (recording the <code>api.hpp</code> wrapper discrepancy), confirms fixed 20-byte (160-bit) IVs and Table 9 parameters across all 16 trees, recomputes every I8 / pre-IV / Corollary 10.54 / I7 table entry, and asserts all vacuity bounds without reading the specification PDF.</p>
+<h2 class="issue-heading" id="sign-12-12-a-borrow-arresting-multiplier-reduces-gala-key-recovery-to-degree-osqrt-boolean-equations-lowering-algebraic-bit-operation-estimates-far-below-table-15">sign-12-12: A borrow-arresting multiplier reduces Gala key recovery to degree-O(sqrt(λ)) Boolean equations, lowering algebraic bit-operation estimates far below Table 15</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-lead">Lead</span></td></tr>
+<tr><th>Affected</th><td>All eight Galas parameter sets (Galas-{160,256,384,512}{S,F}), specification §5.1.3 and §9.9 (Table 15) and both implementations</td></tr>
+<tr><th>Discovery</th><td>Non-trivial</td></tr>
+<tr><th>Exploitation</th><td>Unconditional O(sqrt(λ))-degree Boolean key-recovery system in λ − 2 free key bits (BAM degree upper bounds D = 43, 55, 67, 78), lowering dedicated algebraic estimates under the Liu–Mahzoun–Øygarden–Meier FES model to 2^168.30, 2^264.79, 2^393.17 and 2^521.46 total bit operations (93 to 205 bits below Table 15's 4λ-variable F4/F5 baseline, with 2^128.6–2^327.7 bits of memory); all raw bit-operation totals remain above the 128-, 256-, 384- and 512-bit targets (falling to 2^240.79, 2^367.42 and 2^494.46 only if divided by λ^3 bit operations per Gala call), and the full-size FES solve is not executed</td></tr>
+<tr><th>Credit</th><td>Hongsen Yang; independent verification, λ − 2 key-space restriction, and end-to-end bit-operation/memory/metric audit by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-29</td></tr>
+</table></div>
+<p>Original source: <a href="https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/XXOCQPB4IZYRET6CV26YODCCEZIHFUCV/">Hongsen Yang's PKC Forum post</a></p>
+<p>In <code>sign-12-spec.pdf</code> §5.1.3 / Algorithm 1 (physical p. 16 / printed p. 13), <code>galas/owf.c:78–119</code>, and <code>galas_qs_gadgets.hpp:268–333</code>, a valid Gala key pair <code>(x, y)</code> and secret key <code>k ∈ F_{2^n}</code> (<code>n = λ ∈ {160, 256, 384, 512}</code>, <code>Good(k, x) = 1</code>) satisfy <code>y = z(k)^(-1) + L_3(k)</code> with <code>z(k) = sum_{i=0}^2 L_i(a_i(k)^(-1))</code>, where <code>a_0(k) = M_0(x ⊕ k ⊕ c_0)</code>, <code>a_1(k) = M_1(k ⊕ c_1)</code>, <code>a_2(k) = M_2(k ⊕ c_2)</code>, and <code>L_i(X) = sum_{t=0}^{n-1} b_{i,t} X^(2^t)</code>. Rearranging gives Constraint C3 (§5.3.5, physical p. 20 / printed p. 17):</p>
+<pre><code class="language-text">1 + (L_3(k) + y) * sum_{i=0}^2 sum_{t=0}^{n-1} b_{i,t} a_i(k)^(-2^t) = 0.
+</code></pre>
+<p>Section 9.9 (physical pp. 39–41, Table 15) evaluates dedicated algebraic attacks in <code>log_2</code> bit operations under two models only — linearized-polynomial univariate degree decomposition (<code>2^273.7</code>, <code>2^420.6</code>, <code>2^615.2</code>, <code>2^808.9</code> bit ops) and F4/F5 Gröbner bases on <code>24λ</code> quadratic Boolean equations in <code>4λ</code> variables (<code>3λ</code> auxiliary inverse variables <code>s_0, s_1, s_2</code>, <code>2^261.6</code>, <code>2^385.9</code>, <code>2^561.4</code>, <code>2^726.5</code> bit ops) — and does not consider clearing the three inverse denominators in <code>k</code> alone via a low-weight multiplier.</p>
+<p>Hongsen Yang shows that multiplying directly by the <strong>borrow-arresting multiplier (BAM)</strong> <code>Q(k) = prod_{i=0}^2 a_i(k)^E</code> with the evenly spaced weight-<code>w</code> exponent <code>E_{n,w} = sum_{a=0}^{w-1} 2^(floor(a n / w))</code> (<code>2 &lt;= w &lt;= n - 1</code>) clears all <code>3n</code> Frobenius-shifted denominators without auxiliary variables:</p>
+<pre><code class="language-text">H(k) = prod_{i=0}^2 a_i(k)^E + (L_3(k) + y) * sum_{i=0}^2 sum_{t=0}^{n-1} b_{i,t} a_i(k)^(q_t) prod_{j != i} a_j(k)^E = 0,
+</code></pre>
+<p>where <code>q_t = (E_{n,w} − 2^t) mod (2^n − 1)</code>. Because <code>E_{n,w}</code>'s <code>w</code> set bits partition the <code>n</code>-bit cycle into gaps of length at most <code>ceil(n / w)</code> (with <code>2^0</code> always set), subtracting <code>2^t</code> arrests its borrow at the next set bit of <code>E_{n,w}</code>, proving <code>wt_2(q_t) &lt;= w + ceil(n / w) − 2</code> for every <code>0 &lt;= t &lt; n</code> on this evenly spaced family (arbitrary non-evenly-spaced weight-<code>w</code> exponents can have larger <code>wt_2(q_t)</code>, e.g. <code>n = 10, w = 2, E' = 1 + 2^9</code> gives <code>wt_2(q_1) = 9</code>, whereas pigeonhole over cyclic gaps shows no weight-<code>w</code> exponent can make <code>max_t wt_2(q_t)</code> smaller than <code>w + ceil(n / w) − 2</code>). Every <code>a_i(k)</code> and <code>L_3(k) + y</code> is <code>F_2</code>-affine in <code>k</code> (all 28 submitted matrices <code>M_0..M_2, L_0..L_3</code> in <code>galas_params_{160,256,384,512}.h</code> also have full <code>F_2</code>-rank <code>n</code>, validating Yang's <code>k~ = L_3(k)</code> substitution, while keeping <code>k</code> directly avoids inverting <code>L_3</code> and immediately fixes <code>k[0] = k[1] = 1</code> from <code>sign-12-8</code>). Every output bit of <code>H(k)</code> therefore has Boolean ANF degree at most</p>
+<pre><code class="language-text">D(n, w) &lt;= 3w + ceil(n / w) - 1 = O(sqrt(n)),
+</code></pre>
+<p>whose minima over the admissible BAM upper-bound family <code>w ∈ {2, ..., n − 1}</code> are <code>D = 43, 55, 67, 78</code> at <code>(n, w) = (160, 8), (256, 8), (384, 12), (512, 13)</code>. Furthermore, because <code>2 &lt;= w &lt;= n − 1</code> ensures <code>wt_2(E_{n,w}) = w &gt;= 2</code> and <code>E_{n,w} &lt; 2^n − 1</code> (excluding <code>w = 1</code>, where <code>E_{n,1} = 1</code> gives <code>q_0 = 0</code>, and <code>w = n</code>, where <code>E_{n,n} = 2^n − 1</code>), every <code>q_t = (E_{n,w} − 2^t) mod (2^n − 1) &gt;= 1</code> for <code>0 &lt;= t &lt; n</code>, so <code>{k : H(k) = 0}</code> equals the exact set of true Gala preimages of <code>y</code> together with at most the three public zero-denominator constants <code>{x ⊕ c_0, c_1, c_2}</code> (keys with <code>z(k) = 0</code> give <code>H(k) = Q(k) != 0</code>). Exhaustive <code>2^n</code> evaluation and Fast Möbius Transform on scaled Gala instances (<code>n ∈ {10, 12, 14, 16}</code>, including <code>(12, 2) -&gt; deg &lt;= 11 &lt; 12</code>, <code>(14, 2) -&gt; deg &lt;= 12 &lt; 14</code>, and <code>(16, 2), (16, 3) -&gt; deg &lt;= 13, 14 &lt; 16</code>) confirm both <code>deg(H) &lt;= D</code> across all <code>n</code> output bits and exact root equivalence.</p>
+<p>Pricing all four stages of the Liu–Mahzoun–Øygarden–Meier Fast Exhaustive Search model (<code>[LMØM23]</code>, <em>IACR ToSC</em> 2023(4):166–186) in bit operations over <code>N ∈ {n, n' = n − 2}</code> with <code>m = ceil(3 log_2 n)</code> coordinate equations — (i) Hamming-ball evaluations <code>N_{&lt;=D}(N) = sum_{j=0}^D C(N, j)</code> at a modeled <code>8 n^3</code> bit-operation proxy per <code>H(k)</code> evaluation (<code>7</code> <code>n × n</code> <code>F_2</code> matrix-vector products, <code>3</code> <code>F_{2^n}</code> inversions, <code>3</code> weight-<code>w</code> Frobenius-chain exponentiations <code>a_i^E</code>, and <code>7</code> <code>F_{2^n}</code> multiplications; online stepping dominates preprocessing by <code>13–180</code> bits), (ii) truncated Möbius interpolation <code>m sum_{j=1}^D j C(N, j)</code> bit XORs, (iii) <code>[LMØM23]</code> Gray-code stepping <code>4 D log_2(N) · 2^N</code> bit ops, and (iv) survivor verification <code>(2^(N - m)) · 8 n^3</code> bit ops under uniform <code>2^-m</code> filtering (plus outer-variable hybrid guessing on <code>n_1</code> inner bits to lower memory) — gives the following analytical model figures:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: center;"><code>(n, n', w, D)</code></th>
+<th style="text-align: right;">Table 15 F4/F5 (<code>log_2</code> bit ops)</th>
+<th style="text-align: center;">Total modeled FES bit ops (<code>n</code> / <code>n'</code>)</th>
+<th style="text-align: center;"><code>n^3</code>-normalized call ratio (<code>n</code> / <code>n'</code>)</th>
+<th style="text-align: right;">Preprocessing bit ops (<code>n'</code>, eval + Möbius)</th>
+<th style="text-align: center;">FES memory (<code>m</code>-bit packed / <code>[LMØM23]</code>)</th>
+<th style="text-align: center;">Hybrid FES (<code>n_1</code>, total bit ops, packed mem)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Galas-160S/F</code></td>
+<td style="text-align: center;"><code>(160, 158, 8, 43)</code></td>
+<td style="text-align: right;"><code>261.6</code></td>
+<td style="text-align: center;"><code>2^170.31</code> / <code>2^168.30</code></td>
+<td style="text-align: center;"><code>2^148.34</code> / <code>2^146.34</code></td>
+<td style="text-align: right;"><code>2^155.24</code></td>
+<td style="text-align: center;"><code>2^134.74</code> / <code>2^143.88</code> bits</td>
+<td style="text-align: center;"><code>n_1=145</code>: <code>2^168.30</code>, <code>2^128.60</code> bits</td>
+</tr>
+<tr>
+<td><code>Galas-256S/F</code></td>
+<td style="text-align: center;"><code>(256, 254, 8, 55)</code></td>
+<td style="text-align: right;"><code>385.9</code></td>
+<td style="text-align: center;"><strong><code>2^266.79</code> / <code>2^264.79</code></strong></td>
+<td style="text-align: center;"><code>2^242.79</code> / <code>2^240.79</code></td>
+<td style="text-align: right;"><code>2^214.88</code></td>
+<td style="text-align: center;"><code>2^192.46</code> / <code>2^202.86</code> bits</td>
+<td style="text-align: center;"><code>n_1=180</code>: <code>2^264.70</code>, <code>2^161.27</code> bits</td>
+</tr>
+<tr>
+<td><code>Galas-384S/F</code></td>
+<td style="text-align: center;"><code>(384, 382, 12, 67)</code></td>
+<td style="text-align: right;"><code>561.4</code></td>
+<td style="text-align: center;"><strong><code>2^395.17</code> / <code>2^393.17</code></strong></td>
+<td style="text-align: center;"><code>2^369.42</code> / <code>2^367.42</code></td>
+<td style="text-align: right;"><code>2^280.77</code></td>
+<td style="text-align: center;"><code>2^256.72</code> / <code>2^268.17</code> bits</td>
+<td style="text-align: center;"><code>n_1=212</code>: <code>2^393.03</code>, <code>2^192.28</code> bits</td>
+</tr>
+<tr>
+<td><code>Galas-512S/F</code></td>
+<td style="text-align: center;"><code>(512, 510, 13, 78)</code></td>
+<td style="text-align: right;"><code>726.5</code></td>
+<td style="text-align: center;"><strong><code>2^523.46</code> / <code>2^521.46</code></strong></td>
+<td style="text-align: center;"><code>2^496.46</code> / <code>2^494.46</code></td>
+<td style="text-align: right;"><code>2^340.68</code></td>
+<td style="text-align: center;"><code>2^315.44</code> / <code>2^327.67</code> bits</td>
+<td style="text-align: center;"><code>n_1=240</code>: <code>2^521.29</code>, <code>2^219.82</code> bits</td>
+</tr>
+</tbody>
+</table></div>
+<p>Classification and metric boundary:
+- <strong>Established raw-bit-operation metric (<code>Medium / Lead</code>):</strong> Consistent with Table 15's own <code>log_2</code> bit-operation unit and prior algebraic-attack dispositions in this evaluation (<code>GreatWall</code> on <code>2026-11-14</code> and <code>sign-14-6</code> on <code>2026-11-28</code>), dedicated algebraic bit-operation estimates are compared directly in raw bit operations against the <code>128 / 256 / 384 / 512</code>-bit targets rather than divided by <code>n^3</code> per OWF call. Under that metric, all four total FES estimates (<code>2^168.30</code>, <code>2^264.79</code>, <code>2^393.17</code>, <code>2^521.46</code> bit ops) exceed the claimed targets, so no <code>Critical</code> level break is established; however, BAM + FES cuts <code>93</code> to <code>205</code> bits off Table 15's dedicated algebraic baseline and beats <code>2^(n-2)</code> schoolbook/batched Gala evaluations in equal bit-operation units with sub-<code>2^n</code> memory, contradicting §9.9.3's claim that dedicated algebraic attacks do not beat exhaustive key search.
+- <strong>Alternative primitive-call reading and unvalidated FES assumptions (<code>Status: Lead</code>):</strong> Dividing <code>4 D log_2(n) · 2^n</code> online bit operations by <code>n^3</code> bit operations per Gala call reproduces Yang's posted <code>2^148.33</code>, <code>2^242.78</code>, <code>2^369.41</code>, and <code>2^496.46</code> call equivalents (<code>2^146.33</code>, <code>2^240.78</code>, <code>2^367.41</code>, <code>2^494.45</code> online on <code>n − 2</code>; <code>+0.01</code> bits including survivor checks), which would fall <code>13.2–17.5</code> bits below <code>2^256, 2^384, 2^512</code> only if NGCC classical targets were denominated in <code>n^3</code>-cost Gala calls (and narrower by <code>~4–6</code> bits against batched Gray-code/Four-Russians/Montgomery-inversion Gala search). In either unit, <code>[LMØM23]</code>'s <code>4 D log_2(N) · 2^N</code> cost assumes unit-cost RAM updates across <code>D = 43..78</code> scattered entries in a <code>2^128</code>–<code>2^328</code>-bit table and uniform <code>2^-m</code> equation filtering, neither of which is empirically validated at scale.</p>
+<p>Fix: Re-evaluate Section 9.9 and Table 15 against the degree-<code>O(sqrt(λ))</code> BAM Boolean system in <code>λ − 2</code> variables; if a <code>2^λ</code> margin in primitive-call equivalents (or a larger bit-operation margin) is desired, widen the 256-, 384- and 512-bit Gala fields or replace Gala's single-round parallel-inversion structure so no low-weight multiplier clears all denominators in the key bits alone.</p>
+<h3 id="reproducing_11">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 -B sign-12/reproduce_bam_low_degree.py
+NGCC_LONG=1 python3 -B sign-12/reproduce_bam_low_degree.py
+</code></pre>
+<p>The standalone script checks <code>galas/owf.c</code> and <code>galas_qs_gadgets.hpp</code>, verifies full <code>F_2</code>-rank <code>160/160</code> and <code>256/256</code> on all 14 submitted <code>Galas-160</code> and <code>Galas-256</code> matrices in <code>galas_params_{160,256}.h</code> (<code>NGCC_LONG=1</code> adds all 14 <code>Galas-384</code> and <code>Galas-512</code> matrices for all 28/28), verifies the BAM binary-weight bound and <code>q_t &gt;= 1</code> across <code>w ∈ {2, ..., n − 1}</code> on the evenly spaced family <code>E_{n,w}</code> (<code>D = 43, 55, 67, 78</code> minimal over <code>w ∈ {2, ..., n − 1}</code>, alongside the non-evenly-spaced <code>n = 10, w = 2</code> counterexample), exhaustively evaluates scaled Gala instances (<code>n ∈ {10, 12, 14, 16}</code>) via Fast Möbius Transform to verify <code>deg(H) &lt;= D</code> and exact root equivalence, and evaluates the four-stage <code>[LMØM23]</code> bit-operation and memory formulas. It certifies the algebraic representation and evaluates the analytical cost formulas rather than running a full-scale FES solve, taking about 6 seconds (<code>~2.5</code> minutes with <code>NGCC_LONG=1</code>).</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
