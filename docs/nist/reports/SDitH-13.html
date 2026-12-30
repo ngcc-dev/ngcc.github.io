@@ -16,14 +16,14 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-13</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>evaluation</td></tr><tr><th>Affected</th><td>All 12 Optimized_Implementation/&lt;set&gt; directories on x86-64 Linux (byte-identical lib/sha3/CMakeLists.txt and lib/sha3/avx2/KeccakP-1600-AVX2.s, plus matching CMakeLists.txt dispatch comments and top-level README.txt) when built without -DUSE_REFERENCE_CODE_ONLY=ON and executed on x86-64 CPUs lacking AVX2; Reference_Implementation directories are unaffected, and sdith_keygen does not invoke SHAKE</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Build/portability and documentation defect with no attacker trigger or security consequence: default Optimized_Implementation binaries unconditionally execute AVX2 Keccak (vpxor %ymm0,%ymm0,%ymm0 at KeccakP1600_Initialize) on entering signing or verification and fault with SIGILL on x86-64 CPUs without AVX2, while sdith_keygen makes zero Keccak calls</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent build, symbol, and disassembly verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-13</code><br><small>source: <code>nist/SDitH/reproduce_sdith_13.py</code> · SHA-256 <code class="digest">ce371493<wbr>cd5ff93a<wbr>6f14039f<wbr>311ea3c1<wbr>51cbc6e9<wbr>c3dc6c13<wbr>42e81180<wbr>ac5ce4b5</code></small><br><small>12-directory Optimized_Implementation CMake, Keccak assembly, and README.txt check, clean-checkout CMake builds with objdump -d disassembly (default AVX2 vs -DUSE_REFERENCE_CODE_ONLY=ON opt64 and Reference tree controls), and runtime --wrap Keccak call-path trap confirming 0 Keccak calls in sdith_keygen vs immediate entry in sdith_sign and sdith_verify</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>evaluation</td></tr><tr><th>Affected</th><td>Optimized default x86-64 Linux builds on CPUs without AVX2 (signing and verification), all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Build/portability defect: default Optimized x86-64 Linux binaries execute unconditional AVX2 Keccak and fault with SIGILL in sign/verify on non-AVX2 CPUs; no security consequence</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent build, symbol, and disassembly verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-13</code><br><small>source: <code>nist/SDitH/reproduce_sdith_13.py</code> · SHA-256 <code class="digest">ce371493<wbr>cd5ff93a<wbr>6f14039f<wbr>311ea3c1<wbr>51cbc6e9<wbr>c3dc6c13<wbr>42e81180<wbr>ac5ce4b5</code></small><br><small>12-directory Optimized CMake/Keccak checks, objdump AVX2 vs opt64/Reference disassembly, and --wrap Keccak call-path traps across sdith_keygen, sdith_sign, and sdith_verify</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sdith-13-informational-optimized_implementation-unconditionally-links-avx2-only-keccak-on-x86-64-linux-contradicting-runtime-dispatch-claims">SDitH-13 — Informational: Optimized_Implementation unconditionally links AVX2-only Keccak on x86-64 Linux, contradicting runtime dispatch claims</h1>
 <h2 id="defect">Defect</h2>
 <p>Both the top-level submission documentation
-(<code>README.txt:10-12</code> (<code>SDitH/submission/submission_package/README.txt#L10</code>)) and every
+(<code>README.txt:10-12</code>) and every
 <code>Optimized_Implementation/&lt;set&gt;/CMakeLists.txt</code>
-(<code>CMakeLists.txt:21-27</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/CMakeLists.txt#L21</code>))
+(<code>CMakeLists.txt:21-27</code>)
 claim that <code>Optimized_Implementation</code> binaries use runtime CPU feature dispatch
 so a single compiled binary also runs on x86-64 machines without AVX2:</p>
 <ul>
@@ -35,9 +35,9 @@ so a single compiled binary also runs on x86-64 machines without AVX2:</p>
   __builtin_cpu_supports, so one binary still runs on machines without it."</code></li>
 </ul>
 <p>In the submitted code, runtime dispatch via <code>CPU_SUPPORTS</code> (<code>__builtin_cpu_supports</code>,
-<code>src/commons.h:15</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/src/commons.h#L15</code>))
+<code>src/commons.h:15</code>)
 is implemented <strong>only</strong> in <code>vole_parameters_init_with_variant</code>
-(<code>src/vole_parameters.c:156-170</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/src/vole_parameters.c#L156</code>)),
+(<code>src/vole_parameters.c:156-170</code>),
 which selects between the AVX2/AES-NI/PCLMULQDQ and portable C arithmetic/AES
 backends (both compiled under distinct symbol names in <code>libsdith.a</code> and
 <code>libaes.a</code>). That dispatch does <strong>not</strong> cover SHA-3 / Keccak
@@ -45,7 +45,7 @@ backends (both compiled under distinct symbol names in <code>libsdith.a</code> a
 <ol>
 <li><code>Optimized_Implementation/&lt;set&gt;/CMakeLists.txt:23-27</code> sets <code>X86_LINUX ON</code>
    for every x86 / x86-64 Linux host.</li>
-<li><code>lib/sha3/CMakeLists.txt:46-49</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/lib/sha3/CMakeLists.txt#L46</code>)
+<li><code>lib/sha3/CMakeLists.txt:46-49</code>
    (byte-identical across all 12 <code>Optimized_Implementation</code> directories) then
    unconditionally builds <code>libsha3</code> with <code>${SHA3_AVX2_SRCS}</code>
    (<code>avx2/KeccakP-1600-AVX2.s</code> and <code>avx2/KeccakP-1600-times4-SIMD256.c</code>), with
@@ -63,7 +63,7 @@ else()
 endif()
 </code></pre>
 <ol start="3">
-<li><code>lib/sha3/avx2/KeccakP-1600-AVX2.s:34-45</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/lib/sha3/avx2/KeccakP-1600-AVX2.s#L34</code>)
+<li><code>lib/sha3/avx2/KeccakP-1600-AVX2.s:34-45</code>
    starts <code>KeccakP1600_Initialize</code> directly with <code>vpxor %ymm0,%ymm0,%ymm0</code> and
    <code>vmovdqu %ymm0, ...</code>.</li>
 </ol>

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-18</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-18</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference (NDEBUG OOM, bundled-SHAKE alignment, counter loop), AVX2/AArch64 (dead mask), and all three on empty-message API, all 12 sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Fail-closed Reference OOM termination and UBSan witnesses for Reference Keccak alignment and (NULL, 0) memmove UB (plus dead-mask/counter-loop audit); no fail-open, forgery, or key leak</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; independent verification, Reference-only Keccak FastLoop alignment analysis, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-18</code><br><small>source: <code>nist/FAEST/reproduce_faest_18.py</code> · SHA-256 <code class="digest">2f267c30<wbr>6ac807f0<wbr>a662160a<wbr>41059bd6<wbr>d151070a<wbr>4ce48396<wbr>553bd2b0<wbr>c80bb775</code></small><br><small>36-dir source/spec pin, Reference faest_128f --wrap OOM sweep (0 fail-open), Reference/AVX2 alignment and empty-memmove UBSan witnesses, and faest_192s BAVC.Open sample</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-18-informational-reference-fail-closed-unchecked-allocations-and-keccak-fastloop-alignment-ub-unguarded-empty-message-memmove-ub-and-minor-implementation-hygiene-items">FAEST-18 — Informational: Reference fail-closed unchecked allocations and Keccak FastLoop alignment UB, unguarded empty-message memmove UB, and minor implementation hygiene items</h1>
+<h2 id="findings">Findings</h2>
+<p>This report consolidates four pure implementation-hygiene and C/C++
+undefined-behavior observations source-pinned across all 36 submitted directories
+(<code>Reference_Implementation</code> and <code>Additional_Implementations/{avx2,aarch64}</code>),
+with runtime witnesses limited to the named FAEST sets below and no forgery,
+secret-key recovery, or fail-open behavior:</p>
+<ol>
+<li>
+<p><strong><code>Reference_Implementation</code> <code>-DNDEBUG</code> unchecked heap allocations are 100%
+    fail-closed (contrast with <a href="FAEST-7.html">FAEST-7</a>).</strong>
+    All twelve <code>Reference_Implementation</code> <code>Makefile</code>s compile with <code>-DNDEBUG</code>
+    (<code>Makefile:4</code>),
+    stripping <code>assert(...)</code> checks across <code>86</code> <code>malloc</code> / <code>calloc</code> /
+    <code>BFSSS_ALLOC</code> / <code>alloc_pointer_array</code> allocation statements in
+    <code>faest_impl.c</code>, <code>utils.c</code>, <code>vole.c</code>, <code>bavc.c</code>, and
+    <code>faest_aes_{128,192,256}.c</code>. Unlike <code>Additional_Implementations/{avx2,aarch64}</code>
+    — where <code>vole_commit_data::alloc()</code> catches <code>NULL</code> and returns <code>false</code>,
+    causing <code>crypto_sign</code> to return <code>0</code> fail-open with unwritten signature bytes
+    under <code>-DNDEBUG</code> (<a href="FAEST-7.html">FAEST-7</a>) — <code>Reference_Implementation</code> has a
+    single explicit <code>NULL</code> check across the entire proof/verification pipeline,
+    at
+    <code>vole.c:330-336</code>
+    (<code>bavc_rec.s = malloc(...); if (!bavc_rec.s || ...) return false;</code>, which
+    propagates <code>-1</code> cleanly out of <code>faest_verify</code>). Every other site immediately
+    dereferences the returned pointer, terminating deterministically with
+    <code>SIGSEGV</code> and <strong>never</strong> returning <code>0</code> fail-open.</p>
+</li>
+<li>
+<p><strong><code>Reference_Implementation</code>-only C11 alignment UB in
+    <code>sha3/KeccakP-1600-opt64.c</code> (even under <code>-DNO_MISALIGNED_ACCESSES</code>; parallel
+    to <a href="SDitH-17.html">SDitH-17</a>).</strong>
+    All twelve <code>Reference_Implementation</code> directories bundle an older XKCP
+    <code>sha3/KeccakP-1600-opt64.c</code>
+    without <code>sha3/load-store.h</code> that casts byte pointers directly to <code>uint64_t*</code>.
+    The executed <code>faest_128f</code>
+    witness uses 64-byte-aligned <code>sm</code> and <code>mlen = 3</code>, so <code>sig = sm + 3</code>; two
+    distinct call paths must be distinguished:</p>
+<ul>
+<li><strong>Default build — the first <code>:156</code> trap is in <code>hash_iv -&gt; H4</code>, not
+  <code>hash_challenge_1</code>:</strong> <code>signature_iv_pre(sig, params)</code> is
+  <code>sig + (5170 - 4 - 16) = sm + 5153</code>, hence <code>1 mod 8</code>
+  (<code>parameters.h:34</code>,
+  <code>faest_impl.c:77-80</code>).
+  Signing reaches <code>hash_iv</code> through <code>hash_r_iv</code>
+  (<code>faest_impl.c:167-187</code>),
+  and <code>H4</code> first absorbs 16 bytes from this <code>pre_iv</code> pointer with
+  <code>byteIOIndex = 0</code> (<code>random_oracle.c:117-125</code>).
+  <code>SnP_AddBytes(..., offset = 0, ...)</code> therefore calls
+  <code>KeccakP1600_AddLanes</code>, which dereferences <code>((uint64_t*)data)[i+0]</code> at
+  <code>sha3/KeccakP-1600-opt64.c:156</code>,
+  violating C11 §6.3.2.3p7 / §6.5.3.2p4 and trapping
+  <code>-fsanitize=alignment</code> before <code>hash_challenge_1</code> is reached.</li>
+<li><strong><code>NO_MISALIGNED_ACCESSES</code> — the later <code>:535</code> trap is in
+  <code>hash_challenge_1</code>:</strong> the byte-wise <code>KeccakP1600_AddLanes</code> fallback
+  suppresses the earlier <code>H4</code> trap. <code>hash_challenge_1</code> then absorbs <code>1,920</code>
+  bytes from <code>signature_c(sig, 0, params) = sm + 3</code> (<code>3 mod 8</code>) after its
+  <code>mu</code> / <code>hcom</code> prefix leaves <code>byteIOIndex = 64</code>
+  (<code>faest_impl.c:190-204</code>).
+  The first <code>104</code> bytes fill the rate through the <code>offset != 0</code>
+  <code>SnP_AddBytes</code> path, which uses <code>KeccakP1600_AddBytesInLane</code> and <code>memcpy</code>,
+  not <code>KeccakP1600_AddLanes</code> (<code>SnP-Relaned.h:26-52</code>).
+  After the permutation, the remaining <code>1,816</code> bytes enter
+  <code>KeccakF1600_FastLoop_Absorb</code> with <code>byteIOIndex = 0</code> on <code>c + 104</code>, still
+  <code>3 mod 8</code>. Its <code>uint64_t *inDataAsLanes = (uint64_t*)data</code> cast at <code>:530</code>
+  traps at <code>:535</code> (<code>addInput</code>)
+  (<code>sha3/KeccakP-1600-opt64.c:523-541</code>).</li>
+<li>By contrast, all 12 <code>Additional_Implementations/aarch64</code> directories ship
+  <code>sha3/load-store.h</code>
+  (<code>XKCP_load64</code> via <code>memcpy</code>) in
+  <code>sha3/KeccakP-1600-opt64.c</code>,
+  and all 12 <code>Additional_Implementations/avx2</code> directories
+  use <code>KeccakP-1600-AVX2.s</code> and <code>memcpy</code> / <code>_mm256_loadu_si256</code> in
+  <code>KeccakP-1600-times4-AVX2.c</code> and pass <code>-fsanitize=alignment</code> cleanly.</li>
+</ul>
+</li>
+<li>
+<p><strong>Unguarded <code>memmove</code> on <code>(NULL, 0)</code> empty messages
+    (<code>crypto_sign.c:26,44</code>
+    and
+    <code>api.hpp:56,72</code>,
+    all 36 directories).</strong>
+    Although <code>faest_&lt;set&gt;_sign</code> explicitly permits <code>(message = NULL,
+    message_len = 0)</code> via <code>(!message &amp;&amp; message_len)</code> (<code>faest_128f.c:107</code>), both
+    <code>crypto_sign</code> (<code>memmove(sm, m, mlen)</code>) and <code>crypto_sign_open</code>
+    (<code>memmove(m, sm, m_length)</code>) invoke <code>memmove</code> unconditionally, violating C
+    <code>nonnull</code> standard-library pointer requirements (C11 §7.24.1p2) and trapping
+    <code>-fsanitize=nonnull-attribute</code> when <code>m == NULL</code> and <code>mlen == 0</code>.</p>
+</li>
+<li>
+<p><strong>Dead <code>N_MULT % 8</code> padding mask (<code>faest_sig.hpp:145-155</code>) and unreportable
+    <code>uint32_t ctr</code> grinding wrap (<code>faest_impl.c:465</code>):</strong></p>
+<ul>
+<li><strong>(a) Inverted but compile-time dead <code>N_MULT % 8</code> padding mask
+  (<code>faest_sig.hpp:145-155</code>,
+  all 24 <code>avx2</code>/<code>aarch64</code> directories):</strong>
+  <code>check_format()</code> writes <code>PADDING_BITS = N_MULT % 8</code> and
+  <code>MASK = ~((uint8_t{1} &lt;&lt; (8 - PADDING_BITS)) - 1)</code>. For any asymmetric
+  nonzero remainder <code>N_MULT % 8 == r</code> (<code>r in {1, 2, 3, 5, 6, 7}</code>), <code>r</code> is
+  the number of <em>used</em> low bits in the last byte (as in
+  <code>random_oracle.c:144</code> for <code>N_MASK % 8</code>), so <code>MASK</code> tests the top <code>r</code> bits
+  rather than the <code>8 - r</code> unused padding bits <code>~((uint8_t{1} &lt;&lt; r) - 1)</code>.
+  Across all twelve Round 3 parameter sets, <code>N_MULT in {312, 504, 696, 704}</code>
+  is always divisible by <code>8</code>, so <code>if constexpr (PADDING_BITS)</code> is dead in
+  every instantiated set.</li>
+<li><strong>(b) Unreportable grinding-counter wrap in <code>Reference_Implementation</code>
+  (<code>faest_impl.c:465</code>):</strong>
+  Normative <code>FAEST-spec.pdf</code> Figure 8.2 lines 22–23 (p. 65) and Section 10
+  game <code>G_5</code> (p. 117) abort with <code>bot</code> after <code>2^32</code> grinding iterations, and
+  <code>Additional_Implementations/{avx2,aarch64}</code> (<code>vector_com.inc:1066-1069</code>)
+  exit <code>do { ... } while (counter != 0)</code> and return <code>false</code> from <code>faest_sign</code>
+  (discarded at <code>api.hpp:60</code> per <a href="FAEST-7.html">FAEST-7</a>). In
+  <code>Reference_Implementation</code>, <code>void faest_sign</code> runs <code>uint32_t ctr = 0;
+  for (; true; ++ctr)</code> with no error return and wraps <code>ctr</code> modulo <code>2^32</code>.
+  Deterministic sampling on the tightest parameter set <code>faest_192s</code>
+  (<code>w_grind = 12</code>, <code>T_open = 162</code>) recorded <code>10,108 / 65,536 ≈ 0.1542</code>
+  <code>BAVC.Open</code> successes. The corresponding finite-sample estimate is
+  <code>(1 - p)^(2^32) ≈ 2^-233329</code>; this is empirical context, not an upper-bound
+  proof. No counter-exhaustion witness was observed and no numerical
+  probability bound is asserted here.</li>
+</ul>
+</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>FAEST/reproduce_faest_18.py</code> pins all relevant <code>Reference_Implementation</code> (12
+dirs), <code>Additional_Implementations/{avx2,aarch64}</code> (24 dirs),
+<code>aarch64/*/sha3/KeccakP-1600-opt64.c</code> (12 dirs), and <code>FAEST-spec.pdf</code> SHA-256
+digests and executes clean-checkout witnesses in a temporary directory:</p>
+<ul>
+<li><strong>Item 1 (<code>Reference_Implementation</code> per-site OOM sweep):</strong> audits all <code>86</code>
+    allocation statements confirming <code>vole.c:330</code> is the sole explicit <code>NULL</code>
+    check, and sweeps <code>-Wl,--wrap=malloc,--wrap=calloc,--wrap=aligned_alloc</code>
+    across every allocation reached in <code>faest_128f</code> signing (<code>65</code> allocations:
+    <strong><code>65/65</code> <code>SIGSEGV</code></strong>, <code>0</code> fail-open) and verification (<code>52</code> allocations:
+    <strong><code>1/52</code> clean <code>-1</code></strong> at site <code>k = 5</code> <code>vole.c:330</code> and <strong><code>51/52</code> <code>SIGSEGV</code></strong>,
+    <code>0</code> fail-open).</li>
+<li><strong>Item 2 (<code>Reference</code>-only <code>KeccakP-1600-opt64.c</code> alignment UBSan):</strong> on
+    64-byte-aligned <code>sm</code> with <code>mlen = 3</code>, the default build's first <code>:156</code> trap
+    is in <code>hash_iv -&gt; H4</code> on <code>signature_iv_pre = sm + 5153</code> (<code>1 mod 8</code>, offset
+    <code>0</code>). With <code>-DNO_MISALIGNED_ACCESSES</code>, that earlier lane load takes its
+    byte-wise fallback and execution later traps at <code>:535</code> in
+    <code>hash_challenge_1</code>: the first <code>104</code> bytes at offset <code>64</code> use the
+    <code>AddBytesInLane</code> <code>memcpy</code> path, then <code>c + 104</code> (still <code>3 mod 8</code>) enters
+    <code>KeccakF1600_FastLoop_Absorb</code>. UBSan trap lines and address moduli (<code>1 mod 8</code>
+    for default <code>H4</code>, <code>3 mod 8</code> for the later fast loop) plus static call-path
+    anchors check this distinction, whereas a <code>memcpy</code>-staged fast-loop +
+    <code>NO_MISALIGNED_ACCESSES</code> control and unmodified <code>avx2</code> <code>faest_128f</code> both
+    pass <code>crypto_sign</code> and <code>crypto_sign_open</code> with <code>0</code> errors.</li>
+<li><strong>Item 3 (<code>(NULL, 0)</code> <code>memmove</code> nonnull UBSan):</strong> <code>-fsanitize=nonnull-attribute</code>
+    traps <code>crypto_sign(..., NULL, 0, sk)</code> and
+    <code>crypto_sign_open(NULL, ..., sm, CRYPTO_BYTES, pk)</code> at <code>crypto_sign.c:26,44</code>
+    and <code>api.hpp:56,72</code> in both <code>Reference</code> and <code>avx2</code>, while guarded
+    (<code>if (mlen &gt; 0)</code> / <code>if (m_length &gt; 0)</code>) controls pass with <code>0</code> errors.</li>
+<li><strong>Item 4 (<code>N_MULT % 8</code> mask and <code>ctr</code> loop):</strong> confirms
+    <code>N_MULT in {312, 504, 696, 704}</code> across all 12 sets, verifies <code>FAEST-spec.pdf</code>
+    pp. 65 and 117 anchors, and records <code>faest_192s</code> <code>BAVC.Open</code> acceptance across
+    <code>65,536</code> deterministic challenges (<code>10,108 / 65,536 ≈ 0.1542</code>). The resulting
+    finite-sample estimate is empirical context only, not a probability
+    upper-bound proof.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation under the project classification
+policy (matching <a href="SDitH-17.html">SDitH-17</a> and
+<a href="MAYO-9.html">MAYO-9</a>): none of these items yields a forgery, fail-open
+acceptance, or secret-key recovery. Injected-OOM crashes fail closed; sanitizer
+findings demonstrate C/C++ UB and portability hazards, not exploitation in
+normal Release builds on the tested x86-64 host; executed OOM, alignment, and
+empty-message <code>memmove</code> witnesses cover Reference and AVX2 <code>faest_128f</code> (and the
+deterministic <code>BAVC.Open</code> sample uses Reference <code>faest_192s</code>), while AArch64 and
+the other parameter sets were source-reviewed only.</p>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<ul>
+<li><strong>Item 2 (upstream):</strong> <a href="https://github.com/faest-sign/faest-ref/issues/22"><code>faest-sign/faest-ref#22</code></a>
+    reported the misaligned <code>uint64_t*</code> loads in <code>Reference_Implementation</code>'s
+    bundled <code>sha3/KeccakP-1600-opt64.c</code> and was resolved post-submission in
+    commit <a href="https://github.com/faest-sign/faest-ref/commit/2da82cd"><code>2da82cd</code></a>
+    (12 September 2026) by refreshing <code>sha3/</code> from XKCP with <code>memcpy</code>-backed
+    <code>load-store.h</code> (the same refresh also closed CVE-2022-37454 tracked in
+    <a href="FAEST-16.html">FAEST-16</a>); the pinned Round 3 package remains at <code>v3.0.0</code>.</li>
+<li><strong>Remaining local remediations:</strong> replace <code>assert</code> allocation checks in
+    <code>Reference_Implementation</code> with explicit <code>NULL</code> cleanup returning <code>-1</code>; guard
+    <code>memmove</code> with <code>if (mlen &gt; 0)</code> / <code>if (m_length &gt; 0)</code> in <code>crypto_sign.c</code> and
+    <code>api.hpp</code>; fix the dormant <code>faest_sig.hpp:149</code> mask to
+    <code>~((uint8_t{1} &lt;&lt; PADDING_BITS) - 1)</code> (or <code>static_assert(N_MULT % 8 == 0)</code>);
+    and bound <code>ctr</code> in <code>faest_impl.c:465</code> with an <code>int</code> error return.</li>
+</ul>
+<h2 id="reproduction">Reproduction</h2>
+<p>Requires 64-bit Linux x86-64 with AVX, AVX2, BMI1, BMI2, FMA, MOVBE, ABM,
+POPCNT, F16C, RDRAND, FSGSBASE, AES-NI, and PCLMULQDQ; <code>gcc</code>, <code>g++</code>
+(<code>-std=c++23</code>), a linker supporting <code>--wrap</code>, UBSan
+(<code>-fsanitize=alignment,nonnull-attribute</code>), OpenSSL <code>libcrypto</code> development
+headers, and <code>pdftotext</code>; exits <code>77</code> (<code>SKIP</code>) cleanly if any prerequisite is absent. Builds strictly in a temporary directory and
+leaves <code>submission/</code> untouched.</p>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_18.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-18
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

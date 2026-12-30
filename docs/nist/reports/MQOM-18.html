@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-18</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-18</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized C 64-bit builds with default bundled Keccak, all 18 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Unauthenticated ~4 GiB message verification stack-overflow crash (SIGSEGV) and infinite loop via CVE-2022-37454 (plus authenticated signing); no forgery or secret disclosure</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (cross-candidate audit prompted by Freeman Slaughter's FAEST Reference report)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-18</code><br><small>source: <code>nist/MQOM/reproduce_mqom_18.py</code> · SHA-256 <code class="digest">44420721<wbr>1384b1ce<wbr>ff978a46<wbr>3d246420<wbr>f3b47e5e<wbr>95bbea8e<wbr>a4d3a44a<wbr>df9819db</code></small><br><small>36-directory Keccak/Hash_3 audit and tested-host Cat-1 CT/OT 64-bit witnesses confirming SIGSEGV at 2^32-1 B and SIGALRM hangs at &gt;=2^32 B, with boundary and patched controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-18-low-bundled-keccak-sponge-carries-cve-2022-37454-and-crashes-or-hangs-scoped-c-signing-and-verification-paths-on-4-gib-messages">MQOM-18 — Low: Bundled Keccak sponge carries CVE-2022-37454 and crashes or hangs scoped C signing and verification paths on ~4 GiB messages</h1>
+<h2 id="defect">Defect</h2>
+<p>All 36 submitted C directories (18 <code>Reference_Implementation</code> and 18
+<code>Optimized_Implementation</code>, identical per parameter set) bundle a pre-fix
+eXtended Keccak Code Package (XKCP) sponge template in
+<code>sha3/KeccakSponge.inc</code>
+(and parallel siblings
+<code>sha3/KeccakSpongetimes4.inc</code>
+and
+<code>sha3/KeccakSpongetimes8.inc</code>)
+carrying <strong>CVE-2022-37454</strong>
+(<a href="https://github.com/XKCP/XKCP/security/advisories/GHSA-6w4m-2xhg-2658">XKCP advisory <code>GHSA-6w4m-2xhg-2658</code></a>):
+whenever <code>instance-&gt;byteIOIndex != 0</code>, <code>SpongeAbsorb</code> truncates the remaining
+64-bit <code>size_t</code> byte count <code>dataByteLen - i</code> to a 32-bit
+<code>unsigned int partialBlock</code> before checking whether
+<code>partialBlock + instance-&gt;byteIOIndex &gt; rateInBytes</code>
+(<code>sha3/KeccakSponge.inc:188-206</code>,
+<code>sha3/KeccakSpongetimes4.inc:99-113</code>,
+<code>sha3/KeccakSpongetimes8.inc:104-118</code>):</p>
+<pre><code class="language-c">        else {
+            /* normal lane: using the message queue */
+            partialBlock = (unsigned int)(dataByteLen - i);
+            if (partialBlock+instance-&gt;byteIOIndex &gt; rateInBytes)
+                partialBlock = rateInBytes-instance-&gt;byteIOIndex;
+            i += partialBlock;
+
+            SnP_AddBytes(instance-&gt;state, curData, instance-&gt;byteIOIndex, partialBlock);
+            curData += partialBlock;
+            instance-&gt;byteIOIndex += partialBlock;
+            if (instance-&gt;byteIOIndex == rateInBytes) {
+                SnP_Permute(instance-&gt;state);
+                instance-&gt;byteIOIndex = 0;
+            }
+        }
+</code></pre>
+<p>(<code>SpongeSqueeze</code> at <code>sha3/KeccakSponge.inc:277-279</code>,
+<code>KeccakSpongetimes4.inc:182-184</code>, and <code>KeccakSpongetimes8.inc:187-189</code> contains
+the symmetric 32-bit truncation on <code>&gt;= 4</code> GiB squeezes, though MQOM squeezes
+only fixed-size digests and tapes well below <code>4</code> GiB.)</p>
+<p>The <code>times4</code>/<code>times8</code> templates therefore have the defective primitive, but this
+report does not claim ~4 GiB reachability through them in MQOM signing or
+verification: the reviewed calls in <code>sample_challenge_sign.h</code>,
+<code>blc/blc_convert.h</code>, <code>expand_mq.c</code>, and <code>piop/piop_common.h</code> use compile-time
+fixed sizes. The separate public low-level <code>xof_update_x4</code> / <code>xof_update_x8</code>
+APIs accept caller-provided <code>size_t</code> lengths and were not assessed as NIST
+sign/verify paths.</p>
+<p>On 64-bit targets (<code>sizeof(size_t) == 8</code>, <code>sizeof(unsigned int) == 4</code>), MQOM's
+XOF adapter <code>_XOF_Update</code>
+(<code>xof.h:76-81</code>)
+explicitly permits single-call inputs up to <code>SIZE_MAX / 8 = 2^61 - 1</code> bytes
+(matching the NIST Call for Proposals §3 minimum acceptability requirement of
+messages up to <code>2^63</code> bits) and forwards <code>byte_len * 8</code> to <code>Keccak_HashUpdate</code>
+(<code>sha3/KeccakHash.c:40-41</code>),
+which divides back by <code>8</code> and invokes <code>SpongeAbsorb(&amp;instance-&gt;sponge, msg,
+(size_t)mlen)</code>.</p>
+<p>Crucially, across all 18 parameter sets (<code>rateInBytes = 168</code> for SHAKE128 at
+Category 1; <code>rateInBytes = 136</code> for SHAKE256 at Categories 3 and 5) and <strong>all
+seven message-hashing (<code>Hash_3</code>) entry points</strong> in MQOM v3:</p>
+<ol>
+<li><code>Sign_default</code>
+   (<code>sign.c:106-109</code>),</li>
+<li><code>Verify_default</code>
+   (<code>sign.c:267-270</code>),</li>
+<li><code>Sign_memopt</code>
+   (<code>sign_memopt.c:212-215</code>),</li>
+<li><code>Verify_memopt</code>
+   (<code>sign_memopt.c:468-471</code>),</li>
+<li><code>Sign_Finalize</code>
+   (<code>sign_pre.c:305-308</code>),</li>
+<li><code>CT_StreamedVerify_Finalize</code>
+   (<code>verify_stream_ct.c:222-225</code>), and</li>
+<li><code>OT_StreamedVerify_Finalize</code>
+   (<code>verify_stream_ot.c:268-271</code>),</li>
+</ol>
+<p><code>Hash_3</code> first absorbs the 1-byte domain-separation tag <code>DOMAIN_SEP_MSGDIGEST</code>
+(<code>"\x03"</code>), setting <code>instance-&gt;byteIOIndex = 1</code>, and immediately calls
+<code>xof_update(xof_ctx, msg, (size_t)mlen)</code> on a <strong>stack-allocated</strong> <code>xof_context</code>:</p>
+<ul>
+<li><strong>Pre-authentication reachability and stack vs. heap layout across verifiers:</strong>
+  In <code>Verify_default</code> and <code>Verify_memopt</code> — reached via both
+  <code>crypto_sign_verify</code> and <code>crypto_sign_open</code>
+  (<code>crypto_sign.c:137-189</code>) —
+  <code>Hash_3(msg)</code> executes <strong>before <code>DeriveChallenge</code> or any signature or
+  public-key validation</strong>, so an all-zero signature and all-zero <code>pk</code> reach
+  <code>SpongeAbsorb</code> immediately. Unlike message-streaming APIs that embed a
+  message sponge on the heap, MQOM's <code>CT_StreamedVerify</code> and <code>OT_StreamedVerify</code>
+  stream <strong>signature</strong> chunks in <code>StreamedVerify_Update</code> (holding only <code>com2_ctx</code>
+  and <code>presigid_ctx</code> in the heap-allocated context) and accept <code>(msg, mlen)</code>
+  one-shot in <code>StreamedVerify_Finalize</code>, where <code>xof_context xof_ctx = { 0 };</code>
+  is <strong>stack-allocated</strong> (<code>verify_stream_ct.c:205</code>, <code>verify_stream_ot.c:256</code>)
+  and <code>Hash_3(msg)</code> runs after <code>process_header</code>'s public <code>DeriveChallenge</code> check
+  and before the final <code>memcmp(ctx-&gt;sig_id, sig_id_, ...)</code> comparison. Any
+  publicly ground 100-byte header (<code>sig_id</code>, zero <code>salt</code>, valid public <code>nonce</code>)
+  with zero body chunks and zero <code>pk</code> (no secret key) therefore reaches
+  <code>StreamedVerify_Finalize</code> and corrupts the <strong>stack</strong> as well. (If a caller
+  invokes <code>xof_update</code> directly on a heap-allocated <code>xof_context</code> after a 1-byte
+  prefix, the same <code>SnP_AddBytes</code> overrun corrupts the heap instead.)</li>
+<li><strong><code>~4</code> GiB stack buffer overflow (<code>mlen = 2^32 - 1 = 0xFFFFFFFF</code>, or
+  <code>k * 2^32 - 1</code> for <code>k &gt;= 1</code>):</strong> on iteration 0 (<code>i = 0</code>,
+  <code>instance-&gt;byteIOIndex = 1</code>), <code>partialBlock = (unsigned int)0xFFFFFFFF =
+  0xFFFFFFFF</code>. Because both operands are 32-bit <code>unsigned int</code>,
+  <code>partialBlock + instance-&gt;byteIOIndex</code> wraps modulo <code>2^32</code> to <code>0 &lt;=
+  rateInBytes</code>. The clamp is skipped and
+  <code>SnP_AddBytes(instance-&gt;state, curData, 1, 0xFFFFFFFF)</code> XORs <code>4,294,967,295</code>
+  attacker-controlled message bytes starting at <code>instance-&gt;state + 1</code> past the
+  200-byte Keccak state across the caller's stack, terminating the process with
+  <code>SIGSEGV</code> as soon as the write hits the guard/unmapped page above the stack.</li>
+<li><strong>Infinite loop (<code>mlen = 2^32 = 0x100000000</code>, and any <code>k * 2^32 + r</code> with
+  <code>k &gt;= 1</code> and <code>0 &lt;= r &lt; rateInBytes - 1</code>):</strong> for <code>mlen = 2^32</code>, iteration 0
+  truncates <code>partialBlock = (unsigned int)0x100000000 = 0</code>, checks <code>0 + 1 &gt;
+  rateInBytes</code> (false), executes a 0-byte <code>SnP_AddBytes</code>, leaves <code>i = 0</code> and
+  <code>byteIOIndex = 1</code>, and spins forever. For <code>mlen = 2^32 + 16</code> (<code>16 &lt;
+  rateInBytes - 1</code>), iteration 0 absorbs <code>16</code> bytes (<code>i = 16</code>,
+  <code>byteIOIndex = 17 &lt; rateInBytes</code>), leaving <code>dataByteLen - i = 2^32</code> for
+  iteration 1, which then truncates <code>partialBlock = 0</code> and hangs identically.</li>
+</ul>
+<p><code>Reference_Implementation_Python</code> (<code>mqom/shake.py:4,17</code>, delegating to Python's
+<code>hashlib.shake_128</code> / <code>hashlib.shake_256</code>) and external XOF backends
+(<code>MQOM3_FOR_LIBOQS</code>, <code>MQOM3_FOR_MUPQ</code>, <code>MQOM3_XOF_EXTERNAL_API</code>) do not compile
+the bundled <code>sha3/KeccakSponge*.inc</code>; they are outside this finding and their
+own implementations were not assessed. Compare sibling bundled-XKCP
+findings <a href="FAEST-16.html">FAEST-16</a> and
+<a href="SDitH-18.html">SDitH-18</a>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer <span class="citation-path"><code>reproduce_mqom_18.py</code></span> pins
+<code>sha3/KeccakSponge.inc</code>, <code>sha3/KeccakSpongetimes4.inc</code>,
+<code>sha3/KeccakSpongetimes8.inc</code>, <code>sign.c</code>, <code>sign_memopt.c</code>, <code>sign_pre.c</code>,
+<code>verify_stream_ct.c</code>, <code>verify_stream_ot.c</code>, <code>crypto_sign.c</code>, <code>xof.h</code>,
+<code>sample_challenge_sign.h</code>, <code>blc/blc_convert.h</code>, <code>expand_mq.c</code>, and
+<code>piop/piop_common.h</code> by SHA-256 across all 36 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code>
+directories (verifying full file-by-file byte-identity between
+<code>Optimized_Implementation</code> and <code>Reference_Implementation</code> across all 18 sets and
+checking <code>Reference_Implementation_Python/mqom/shake.py</code>), verifies all seven
+<code>Hash_3</code> source anchors and all <code>38</code> reviewed parallel-XOF calls against an
+allowlist of compile-time fixed-size length expressions, probes a <code>~4.1</code> GiB read-only <code>MAP_PRIVATE |
+MAP_ANONYMOUS | MAP_NORESERVE</code> mapping, compiles unmodified
+<code>mqom3_cat1_gf16_fast_ct</code> and <code>mqom3_cat1_gf16_fast_ot</code> via <code>make CC=gcc</code> in a
+temporary directory. It PASS-gates the pinned source assertions and tested-host
+runtime witnesses below; runtime execution is limited to the two named
+Category-1 CT/OT sets on the host, not all 36 directories or other 64-bit
+targets:</p>
+<ul>
+<li><strong>Stack-overflow crash witnesses (<code>mlen = 2^32 - 1 = 0xFFFFFFFF</code>):</strong></li>
+<li>Unmodified <code>mqom3_cat1_gf16_fast_ct</code> and <code>mqom3_cat1_gf16_fast_ot</code>
+    <code>crypto_sign_verify</code> and <code>crypto_sign_open</code> (both default <code>Verify_default</code>
+    and <code>VERIFY_MEMOPT=1</code> <code>Verify_memopt</code>) crash immediately with <code>SIGSEGV</code>
+    (<code>-11</code>) on an all-zero signature and all-zero <code>pk</code>.</li>
+<li>Unmodified <code>crypto_sign_signature</code> (both default <code>Sign_default</code> and
+    <code>SIGN_MEMOPT=1</code> <code>Sign_memopt</code>) and <code>crypto_sign_finalize</code> (<code>Sign_Finalize</code>)
+    crash immediately with <code>SIGSEGV</code> (<code>-11</code>) on both CT and OT.</li>
+<li>Unmodified <code>CT_StreamedVerify_Finalize</code> and <code>OT_StreamedVerify_Finalize</code>
+    (with the signature streamed in two chunks into <code>StreamedVerify_Update</code>
+    using a publicly ground header, zero body bytes, and zero <code>pk</code>) crash
+    immediately with <code>SIGSEGV</code> (<code>-11</code>) on stack-allocated <code>xof_ctx</code>.</li>
+<li><strong>Infinite-loop witnesses (<code>mlen = 2^32</code> and <code>mlen = 2^32 + 16</code>):</strong> on both
+  <code>mqom3_cat1_gf16_fast_ct</code> and <code>mqom3_cat1_gf16_fast_ot</code> (<code>crypto_sign_verify</code>,
+  <code>VERIFY_MEMOPT=1</code> <code>crypto_sign_verify</code>, and <code>StreamedVerify_Finalize</code>), every
+  call enters the <code>partialBlock == 0</code> infinite loop and is terminated
+  deterministically by <code>alarm(1)</code> with <code>SIGALRM</code> (<code>-14</code>).</li>
+<li><strong>Controls:</strong></li>
+<li>Honest keygen/sign/verify/open/finalize/streamed-verify on both unmodified
+    CT and OT return <code>0</code>.</li>
+<li>Boundary non-overflow control <code>mlen = 2^32 - 2</code> (<code>0xFFFFFFFE</code>, where
+    <code>partialBlock + 1 == 0xFFFFFFFF &gt; rateInBytes</code> clamps <code>partialBlock = 167</code>,
+    resets <code>byteIOIndex = 0</code>, and processes the rest via the 64-bit fast lane)
+    returns <code>-1</code> cleanly without crashing or hanging on unmodified native <code>-O3</code>
+    <code>mqom3_cat1_gf16_fast_ct</code>.</li>
+<li>Patching <code>sha3/KeccakSponge{,times4,times8}.inc</code> in a temporary copy to
+    compare <code>dataByteLen - i &gt; (size_t)(rateInBytes - instance-&gt;byteIOIndex)</code>
+    before truncating to <code>unsigned int</code> makes <code>mlen = 2^32 - 1</code>, <code>mlen = 2^32</code>,
+    and <code>mlen = 2^32 + 16</code> all return <code>-1</code> cleanly without crashing or hanging.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under the classification policy. Source review
+identifies an unauthenticated <code>~4</code> GiB stack out-of-bounds XOR write and
+zero-progress loop in the listed C verifiers (including one-shot
+<code>crypto_sign_verify</code> / <code>crypto_sign_open</code> prior to signature or key checks) and
+signer-side paths on 64-bit builds within NIST's <code>2^63</code>-bit message-size
+envelope; signing requires a secret key, signing oracle, or prepared state.
+Runtime <code>SIGSEGV</code>/<code>SIGALRM</code> witnesses are limited to the tested Category-1 CT/OT
+host builds, not every source-pinned directory or target. Triggering either
+condition requires delivering a <code>&gt;= 4</code> GiB (<code>4,294,967,295</code>-byte) single-call
+message buffer across the caller boundary, which many protocol transports bound
+below <code>4</code> GiB. On the tested host the contiguous <code>0xFFFFFFFF</code>-byte write hit
+unmapped memory before return; other stack layouts were not executed, and no
+code-execution, forgery, or key-disclosure path was shown. Compare
+<a href="MQOM-12.html">MQOM-12</a>, <a href="FAEST-16.html">FAEST-16</a>, and
+<a href="SDitH-18.html">SDitH-18</a>.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Update the bundled XKCP sponge templates (<code>sha3/KeccakSponge.inc</code>,
+<code>sha3/KeccakSpongetimes4.inc</code>, and <code>sha3/KeccakSpongetimes8.inc</code>) to the upstream
+XKCP CVE-2022-37454 fix by performing the queue-space comparison in <code>size_t</code>
+before truncating to <code>unsigned int</code> in both <code>SpongeAbsorb</code> and <code>SpongeSqueeze</code>:</p>
+<pre><code class="language-c">if (dataByteLen - i &gt; (size_t)(rateInBytes - instance-&gt;byteIOIndex)) {
+    partialBlock = rateInBytes - instance-&gt;byteIOIndex;
+} else {
+    partialBlock = (unsigned int)(dataByteLen - i);
+}
+</code></pre>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_18.py
+</code></pre>
+<p>Requires Python 3, 64-bit Linux/POSIX (<code>sizeof(size_t) == 8</code> and
+<code>sizeof(unsigned int) == 4</code>), GCC, <code>make</code>, and
+virtual address space for a <code>~4.1</code> GiB <code>PROT_READ</code> <code>MAP_PRIVATE | MAP_ANONYMOUS
+| MAP_NORESERVE</code> mapping (exits <code>77</code> / <code>SKIP</code> if any prerequisite is absent).
+Builds strictly in a temporary directory and leaves <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-18
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

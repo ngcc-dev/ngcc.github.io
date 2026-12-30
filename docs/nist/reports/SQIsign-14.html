@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-14</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Verification in the reference, broadwell, and arm64 trees for p324_3, p500_27, and p664_17 (shared basis.c and verify.c; reference build run)</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Denial of service through the submitted API: one crafted signature under an honest public key, or one crafted public key, makes crypto_sign_open run without end on one CPU core; no forgery, memory corruption, or key disclosure</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent reproduction and runtime witness by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-14</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_14.py</code> · SHA-256 <code class="digest">ce68018c<wbr>dc414e88<wbr>9aeac80c<wbr>26ca5099<wbr>87bb0350<wbr>709d5666<wbr>e1571afa<wbr>325e059e</code></small><br><small>pinned-source runtime witness at three levels under a timeout, counter-space check, and five controls per level</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, Broadwell, and ARM64 verification for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Denial of service via crypto_sign_open: one crafted signature under an honest public key (or crafted public key) loops without end on one CPU core; no forgery or memory corruption</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent reproduction and runtime witness by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-14</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_14.py</code> · SHA-256 <code class="digest">ce68018c<wbr>dc414e88<wbr>9aeac80c<wbr>26ca5099<wbr>87bb0350<wbr>709d5666<wbr>e1571afa<wbr>325e059e</code></small><br><small>pinned-source runtime witness at three levels under a timeout, counter-space check, and five controls per level</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-14-low-verification-does-not-return-for-a-crafted-auxiliary-curve-or-public-key">SQIsign-14 — Low: verification does not return for a crafted auxiliary curve or public key</h1>
 <p>Freeman Slaughter reported this defect on 9 December 2026 from source
@@ -26,10 +26,10 @@ were added here.</p>
 <p>The verifier rebuilds three torsion bases from one-byte hints. A hint is
 <code>2h + hA</code>: <code>hA</code> says whether the Montgomery coefficient <code>A</code> is a square, and
 <code>h</code> is a search index. When <code>h = 0</code> the decoder
-<code>ec_curve_to_basis_2f_from_hint</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L336</code>)
+<code>ec_curve_to_basis_2f_from_hint</code> (<code>basis.c:336</code>)
 does not use a direct formula. It runs the generation search from index 128,
 and for <code>hA = 1</code> that search is
-<code>find_nqr_factor</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L89</code>):</p>
+<code>find_nqr_factor</code> (<code>basis.c:89</code>):</p>
 <pre><code class="language-c">do {
     while (qr_b) { /* next b = n - 1 with 1 + b^2 a non-residue in Fp */ }
     /* t0 = A^2 * (i*b) - (1 + i*b)^2 */
@@ -39,7 +39,7 @@ and for <code>hA = 1</code> that search is
 </code></pre>
 <p>The tested value is <code>(b^2 - b*Im(A^2) - 1) + i*b*(Re(A^2) - 2)</code>. If the real
 part of <code>A^2</code> is 2, it lies in Fp for every <code>b</code>.
-<code>fp2_is_square</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/lvlx/fp2.c#L154</code>)
+<code>fp2_is_square</code> (<code>fp2.c:154</code>)
 tests the norm, which for an element of Fp is its square, and the base-field
 test also returns true for zero. No iteration can succeed. The counter <code>n</code> is
 a <code>uint16_t</code> that wraps, and the loop has no exhaustion check.</p>
@@ -48,9 +48,9 @@ a <code>uint16_t</code> that wraps, and the loop has no exhaustion check.</p>
 <li>The decoder takes <code>hA</code> from the hint byte and does not compare it with the
   curve.</li>
 <li>The curve check
-  <code>ec_curve_verify_A</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/ec.c#L175</code>)
+  <code>ec_curve_verify_A</code> (<code>ec.c:175</code>)
   excludes only <code>A = 2</code> and <code>A = -2</code>.</li>
-<li><code>protocols_verify</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L169</code>)
+<li><code>protocols_verify</code> (<code>verify.c:169</code>)
   decodes the public-key hint and then the two signature hints before the
   two-dimensional isogeny and the challenge-hash comparison.</li>
 </ul>

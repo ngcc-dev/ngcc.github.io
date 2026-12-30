@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-16</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Public-key and signature parsing in the reference, broadwell, and arm64 trees for p324_3, p500_27, and p664_17 (shared encode_public.c; reference build run)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None shown: distinct byte strings parse to the same key only when a coefficient part is zero, which honest keys and signatures have with negligible probability (about p^(-1/2)); no accepted alias of an honest key or signature was produced</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent reproduction and runtime witness by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-16</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_16.py</code> · SHA-256 <code class="digest">2ec22c85<wbr>392f79cc<wbr>8905684d<wbr>27eb68d1<wbr>41ee48f0<wbr>5c47ac28<wbr>d2623cb7<wbr>5cf568a1</code></small><br><small>pinned-source check and driver calls to the submitted decoder, parser and challenge hash at three levels, with API controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, Broadwell, and ARM64 public-key and signature parsing for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None shown for honest inputs: out-of-range field limbs decode to zero without rejection, aliasing only zero-component curves (~p^(-1/2) honest probability); no accepted honest alias</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent reproduction and runtime witness by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-16</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_16.py</code> · SHA-256 <code class="digest">2ec22c85<wbr>392f79cc<wbr>8905684d<wbr>27eb68d1<wbr>41ee48f0<wbr>5c47ac28<wbr>d2623cb7<wbr>5cf568a1</code></small><br><small>pinned-source check and driver calls to the submitted decoder, parser and challenge hash at three levels, with API controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-16-informational-out-of-range-field-encodings-decode-to-zero-and-the-decoder-status-is-discarded">SQIsign-16 — Informational: out-of-range field encodings decode to zero and the decoder status is discarded</h1>
 <p>Freeman Slaughter reported this defect on 9 December 2026 by tracing the
@@ -29,11 +29,11 @@ unsigned integer between 0 and <code>p - 1</code>, and says nothing about larger
 The reference decoders handle them as follows:</p>
 <ul>
 <li>The base-field decoder, for example
-  <code>fp_decode</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/p324_3/fp_p324_3_64.inc#L676</code>),
+  <code>fp_decode</code> (<code>fp_p324_3_64.inc:676</code>),
   stores zero and returns a failure flag when the value is <code>p</code> or more.</li>
-<li><code>fp2_decode</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/gf/ref/lvlx/fp2.c#L304</code>)
+<li><code>fp2_decode</code> (<code>fp2.c:304</code>)
   combines the flags of the two components.</li>
-<li><code>fp2_from_bytes</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/encode_public.c#L53</code>)
+<li><code>fp2_from_bytes</code> (<code>encode_public.c:53</code>)
   discards the result:</li>
 </ul>
 <pre><code class="language-c">fp2_decode(x, enc);
@@ -42,7 +42,7 @@ return enc + FP2_ENCODED_BYTES;
 <p>The public-key curve and the auxiliary curve of a signature are both parsed
 through this helper, and the callers in <code>sqisign.c</code> have no status to check.
 The challenge hash is computed over a
-re-encoding of the parsed key (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/common.c#L27</code>),
+re-encoding of the parsed key (<code>common.c:27</code>),
 not over the received bytes. So two byte strings that parse to the same key
 also hash the same.</p>
 <p>An out-of-range part is read as zero. It is not reduced modulo <code>p</code>. Aliases

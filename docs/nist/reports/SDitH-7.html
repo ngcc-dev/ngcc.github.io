@@ -16,27 +16,27 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-7</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>crypto_sign and crypto_sign_open in all 24 Reference_Implementation and Optimized_Implementation directories (byte-identical generator/sign.c; reference sdith_cat1_fast run)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Interoperability and correctness failure on overlapping SUPERCOP/NIST API buffers: partial overlap m = sm + offset (1 &lt;= offset &lt; CRYPTO_BYTES) overwrites signature bytes before sdith_verify runs and makes crypto_sign_open reject every honest signature, while in-place sm == m calls invoke overlapping-memcpy undefined behavior</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-7</code><br><small>source: <code>nist/SDitH/reproduce_sdith_7.py</code> · SHA-256 <code class="digest">6a1b6340<wbr>e6cc1172<wbr>9a175d4f<wbr>9b6a21d1<wbr>acfe531a<wbr>f029eb0d<wbr>8362c6cd<wbr>781744bb</code></small><br><small>24-directory generator/sign.c hash check and clean-checkout reference cat1_fast runs on disjoint, partially overlapping, and in-place buffers (with a --wrap=memcpy overlap trap and a verify-before-memmove repaired control)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized NIST API wrappers on aliased or overlapping buffers, all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Caller-visible verification failure and unauthenticated output write on partially overlapping NIST API buffers, plus overlapping-memcpy UB on sm == m; no forgery or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-7</code><br><small>source: <code>nist/SDitH/reproduce_sdith_7.py</code> · SHA-256 <code class="digest">6a1b6340<wbr>e6cc1172<wbr>9a175d4f<wbr>9b6a21d1<wbr>acfe531a<wbr>f029eb0d<wbr>8362c6cd<wbr>781744bb</code></small><br><small>24-directory generator/sign.c check and Reference cat1_fast runs on disjoint, partially overlapping, and in-place buffers with --wrap=memcpy and memmove controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sdith-7-low-nist-api-wrapper-uses-overlapping-memcpy-and-overwrites-the-signature-before-verification">SDitH-7 — Low: NIST API wrapper uses overlapping memcpy and overwrites the signature before verification</h1>
 <h2 id="defect">Defect</h2>
 <p>All 24 parameter-set directories across <code>Reference_Implementation</code> and
 <code>Optimized_Implementation</code> ship the same NIST API wrapper
-(<code>generator/sign.c</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c</code>)).
+(<code>generator/sign.c</code>).
 Both <code>crypto_sign</code> and <code>crypto_sign_open</code> copy the message with <code>memcpy</code> before
 running the cryptographic operation:</p>
 <ul>
 <li>In <code>crypto_sign</code>
-  (<code>generator/sign.c:44-45</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c#L44</code>)):
+  (<code>generator/sign.c:44-45</code>):
   <code>memcpy(sm, m, mlen);</code> followed by
   <code>sdith_sign(&amp;SIGNATURE_PARAMS, sm + mlen, m, mlen, sk, entropy, tmp_space);</code>.</li>
 <li>In <code>crypto_sign_open</code>
-  (<code>generator/sign.c:59-63</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c#L59</code>)):
+  (<code>generator/sign.c:59-63</code>):
   <code>*mlen = smlen - CRYPTO_BYTES; memcpy(m, sm, *mlen);</code> followed by
   <code>res = sdith_verify(&amp;SIGNATURE_PARAMS, sm + *mlen, m, *mlen, pk, tmp_space); return !res;</code>.</li>
 </ul>
 <p>In the SUPERCOP / eBATS <code>crypto_sign</code> convention referenced by
-<code>doc/NIST-API-notes.pdf</code> (<code>doc/NIST-API-notes.pdf</code>) (p. 1), <code>sm</code> exposes the
+<a href="https://csrc.nist.gov/CSRC/media/Projects/Post-Quantum-Cryptography/documents/example-files/api-notes.pdf"><code>NIST api-notes.pdf</code></a> (p. 1), <code>sm</code> exposes the
 message followed by the <code>CRYPTO_BYTES</code> signature trailer (<code>sm[0 .. mlen)</code> and
 <code>sm[mlen .. mlen + CRYPTO_BYTES)</code>), and callers are permitted to pass aliased
 or overlapping <code>m</code> and <code>sm</code> buffers (for example, in-place <code>sm == m</code>). This

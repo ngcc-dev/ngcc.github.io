@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-17</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Algorithms 4 and 14 across all five submitted trees (Reference_Implementation, Optimized_Implementation, Additional_Implementations/generic, AVX2, and GFNI), covering all nine recommended q = 16 parameter sets (18 SHAKE/AES API variants) and the Table 6 odd-characteristic alternatives when two keys share s_secret and sign the same message with the same salt</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Related-key and matched-salt key-transform recovery: one matched-salt signature pair across two keys sharing s_secret (cross-profile, SHAKE/AES, or distinct-s_public same-profile, including all three r &lt; o _S sets via polar oil-space completion and odd-q GF(19) A/D) linearly recovers T12 and signs arbitrary fresh messages without s_secret</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; polar oil-space single-pair _S completion, all-category and odd-q extension, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-17</code><br><small>source: <code>nist/SNOVA/reproduce_snova_17.py</code> · SHA-256 <code class="digest">e3a23ecd<wbr>7be6043b<wbr>0bb58105<wbr>370bce93<wbr>cf77152b<wbr>e3496634<wbr>4307b9cb<wbr>03d047f3</code></small><br><small>73-directory derivation check and clean-checkout Reference and generic builds recovering Q and verifying fresh-message signatures across I_K/I_B, distinct-s_public I_K, III_K/III_B, V_K/V_B, single-pair two-key polar completion on I_S, III_S, and V_S, and odd-q GF(19) A/D, with distinct-salt, distinct-s_secret, perturbed-Q, and domain-separated controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>All nine recommended q = 16 sets (18 SHAKE/AES variants) and Table 6 alternatives under shared-seed matched-salt signing or seed sharing with UOV and MAYO-3</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>One same-message, matched-salt signature pair across two keys sharing s_secret linearly recovers T12 and signs fresh messages without s_secret; outside single-key EUF-CMA</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; polar oil-space single-pair _S completion, all-category and odd-q extension, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-17</code><br><small>source: <code>nist/SNOVA/reproduce_snova_17.py</code> · SHA-256 <code class="digest">e3a23ecd<wbr>7be6043b<wbr>0bb58105<wbr>370bce93<wbr>cf77152b<wbr>e3496634<wbr>4307b9cb<wbr>03d047f3</code></small><br><small>73-dir source pin plus Reference and generic related-key T12 recovery and fresh forgery across Cat I/III/V (including polar S variants) and odd-q A/D with domain-separated controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="snova-17-low-unseparated-secret-seed-and-vinegar-derivations-expose-the-signing-transform-under-related-key-matched-salt-signing">SNOVA-17 — Low: unseparated secret-seed and vinegar derivations expose the signing transform under related-key matched-salt signing</h1>
 <p>Freeman Slaughter reported on 11 December 2026 that because SNOVA derives both
@@ -39,9 +39,9 @@ Table 6 odd-characteristic alternatives (<code>GF(19)</code> <code>A / D</code>)
 <code>s_secret</code> with no domain tag, parameter-set identifier, <code>s_public</code>, or <code>pkd</code>:</p>
 <ol>
 <li><strong><code>T12</code> expansion (Algorithm 4, printed p. 18):</strong>
-   <code>expand_T12</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L547</code>)
+   <code>expand_T12</code> (<code>snova_ref.c:547</code>)
    (and
-   <code>snova_rect.h:652-685</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L652</code>)
+   <code>snova_rect.h:652-685</code>
    in <code>AVX2</code>/<code>GFNI</code>) absorbs <code>s_secret</code> alone into <code>SHAKE256(s_secret)</code>,
    extracts <code>v * o * l</code> elements <code>Q = T12coef</code> of <code>F_q</code> (by nibble unpacking for
    <code>q = 16</code>, or byte rejection below <code>floor(256 / q) * q</code> modulo <code>q</code> for odd
@@ -50,24 +50,24 @@ Table 6 odd-characteristic alternatives (<code>GF(19)</code> <code>A / D</code>)
    Any two keys with the same <code>s_secret</code> and field size <code>q</code> therefore read
    prefixes of the identical <code>Q</code> stream.</li>
 <li><strong>Vinegar expansion (Algorithm 14, printed p. 23):</strong>
-   <code>SNOVA_NAMESPACE(sign)</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L880</code>)
+   <code>SNOVA_NAMESPACE(sign)</code> (<code>snova_ref.c:880</code>)
    (and
-   <code>snova_rect_sign.h:300-308</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_sign.h#L300</code>)
+   <code>snova_rect_sign.h:300-308</code>
    in <code>AVX2</code>/<code>GFNI</code>) derives the <code>v * l * r</code> vinegar coordinates <code>V</code> on attempt
    <code>num_sign</code> from
    <code>SHAKE256(s_secret || digest[0..63] || salt[0..15] || uint8(num_sign))</code>.
    Meanwhile <code>pkd</code> enters only the target hash
    <code>Hash(pkd || digest || salt)</code>
-   (<code>snova_ref.c:492-505,853</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L492</code>)).</li>
+   (<code>snova_ref.c:492-505,853</code>).</li>
 </ol>
 <p>Section 1.5.3 (printed p. 12, physical p. 13) remarks: <em>"While there is no
 immediate security risk if salts are used more than once, each signature
 generated should use a different random value of salt."</em> In addition, all five
 implementation trees export deterministic caller-salted signing functions
 (<code>SNOVA_NAMESPACE(sign)</code> in
-<code>snova.h:231</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova.h#L231</code>)
+<code>snova.h:231</code>
 and <code>snova_sign_digest_skx</code> in
-<code>snova_rect_api.h:56</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L56</code>)).</p>
+<code>snova_rect_api.h:56</code>).</p>
 <p>Suppose two distinct keys <code>(pk_1, sk_1)</code> and <code>(pk_2, sk_2)</code> share <code>s_secret</code> and
 field <code>q</code> — either across two parameter profiles (<code>K</code>/<code>B</code>/<code>S</code>, SHAKE vs. <code>_AES</code>,
 or cross-category), or within one profile with <code>s_public,1 != s_public,2</code> — and

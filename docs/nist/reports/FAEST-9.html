@@ -16,34 +16,34 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-9</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve Reference_Implementation parameter sets (identical hash_shake.h, sha3/KeccakHash.h, and Makefile across all 12 directories; FAEST-128s executed) when built for 32-bit size_t (ILP32) targets using the default bundled sha3/ backend; 64-bit LP64 builds wrap only at 2^61 bytes (above NIST's 2^63-bit requirement); Additional_Implementations/{avx2,aarch64} carry a latent <code>bytes * 8</code> shift in hash.hpp:40,55,76,109 without a supported ILP32 build</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Deterministic one-signature new-message EUF-CMA forgery on 32-bit size_t targets: appending 2^29 bytes (512 MiB) to a validly signed message M yields a distinct message M || X accepted by both <code>faest_*_verify</code> and crypto_sign_open</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>math14f (root cause reported in faest-sign/faest-ref#38); Freeman Slaughter (pinned end-to-end attack on the Round 3 submission); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-9</code><br><small>source: <code>nist/FAEST/reproduce_faest_9.py</code> · SHA-256 <code class="digest">2dd79b56<wbr>65868349<wbr>b34f3f8c<wbr>d73a4cb5<wbr>82ddd333<wbr>29638816<wbr>dca768e8<wbr>7d2bc5b1</code></small><br><small>12-directory Reference source/Makefile pin (plus 24-dir latent hash.hpp check), ILP32 shl $3 codegen check, and faest_128s 512 MiB suffix forgery witness through faest_128s_verify and crypto_sign_open with chunked-update rejection control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-critical">Critical</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference ILP32 default bundled-SHAKE builds, all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Deterministic one-signature new-message EUF-CMA forgery on 32-bit size_t targets by appending 512 MiB (2^29 bytes), accepted by both faest_*_verify and crypto_sign_open</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>math14f (root cause reported in faest-sign/faest-ref#38); Freeman Slaughter (pinned end-to-end attack on the Round 3 submission); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-9</code><br><small>source: <code>nist/FAEST/reproduce_faest_9.py</code> · SHA-256 <code class="digest">2dd79b56<wbr>65868349<wbr>b34f3f8c<wbr>d73a4cb5<wbr>82ddd333<wbr>29638816<wbr>dca768e8<wbr>7d2bc5b1</code></small><br><small>12-dir Reference source pin (plus 24-dir latent hash.hpp check), ILP32 shl $3 codegen check, and faest_128s 512 MiB suffix forgery witness with chunked-update control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="faest-9-critical-32-bit-shake-bit-length-shift-wraps-at-512-mib-and-enables-one-signature-euf-cma-forgery">FAEST-9 — Critical: 32-bit SHAKE bit-length shift wraps at 512 MiB and enables one-signature EUF-CMA forgery</h1>
 <h2 id="defect">Defect</h2>
 <p>In <code>Reference_Implementation</code>, the default per-set
-<code>Makefile</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/Makefile#L4</code>)
+<code>Makefile</code>
 sets <code>-DHAVE_OPENSSL</code> (for AES) without <code>-DWITH_SHAKE_OPENSSL</code>, selecting the
 bundled XKCP <code>sha3/</code> backend in
-<code>hash_shake.h:134-183</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/hash_shake.h#L134</code>).
+<code>hash_shake.h:134-183</code>.
 Both <code>hash_update</code> and <code>hash_squeeze</code> multiply byte lengths by 8 in <code>size_t</code>
 before passing them as <code>BitLength</code> to XKCP:</p>
 <ul>
-<li><code>hash_shake.h:167-169</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/hash_shake.h#L167</code>):
+<li><code>hash_shake.h:167-169</code>:
   <code>Keccak_HashUpdate(ctx, data, size &lt;&lt; 3);</code></li>
-<li><code>hash_shake.h:175-177</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/hash_shake.h#L175</code>):
+<li><code>hash_shake.h:175-177</code>:
   <code>Keccak_HashSqueeze(ctx, buffer, buflen &lt;&lt; 3);</code></li>
-<li><code>sha3/KeccakHash.h:31</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/sha3/KeccakHash.h#L31</code>):
+<li><code>sha3/KeccakHash.h:31</code>:
   <code>typedef size_t BitLength;</code></li>
 </ul>
 <p>During both signing and verification, <code>hash_mu</code>
-(<code>faest_impl.c:155-164</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/faest_impl.c#L155</code>))
+(<code>faest_impl.c:155-164</code>)
 hashes the entire message in a single <code>H2_update(&amp;h1_ctx, msg, msglen)</code> call
 that routes directly to <code>hash_update</code>. On any target with 32-bit <code>size_t</code>
 (ILP32), <code>size &lt;&lt; 3</code> wraps modulo <code>2^32</code> bits = <code>2^29</code> bytes (512 MiB).
 Consequently, for any validly signed message <code>M</code> of length <code>L</code> and any
 attacker-chosen <code>2^29</code>-byte suffix <code>X</code>, <code>hash_mu</code> computes the bit length
 <code>(L + 2^29) &lt;&lt; 3 == (L &lt;&lt; 3) (mod 2^32)</code>, causing <code>Keccak_HashUpdate</code>
-(<code>sha3/KeccakHash.c:38-41</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/sha3/KeccakHash.c#L38</code>))
+(<code>sha3/KeccakHash.c:38-41</code>)
 to absorb only the first <code>L</code> bytes (<code>M</code>) and silently ignore all <code>2^29</code> bytes
 of <code>X</code>. The original signature on <code>M</code> therefore verifies identically on the
 distinct message <code>M || X</code>, yielding a deterministic one-signature EUF-CMA
@@ -51,18 +51,18 @@ forgery in both <code>faest_*_verify</code> and <code>crypto_sign_open</code> (w
 <code>L + 2^29</code> bytes of <code>M || X</code> into the caller's output buffer).</p>
 <p>Compounding this on 32-bit <code>size_t</code> targets, all 12
 <code>Reference_Implementation/*/crypto_sign.c</code> files
-(<code>crypto_sign.c:23-45</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128s/crypto_sign.c#L23</code>))
+(<code>crypto_sign.c:23-45</code>)
 pass the NIST API's <code>unsigned long long</code> lengths (<code>mlen</code>, <code>m_length</code>) unchecked
 to <code>size_t</code> parameters of <code>faest_*_sign</code> and <code>faest_*_verify</code>, silently
 narrowing modulo <code>2^32</code> in addition to the <code>2^29</code>-byte shift wrap.</p>
 <p>As a <strong>latent</strong> pattern in the 64-bit optimized trees, all 24
 <code>Additional_Implementations/{avx2,aarch64}</code> directories share an identical
-<code>hash.hpp</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128s/hash.hpp#L38</code>)
+<code>hash.hpp</code>
 computing <code>bytes * 8</code> (<code>hash.hpp:40,55</code>), <code>size &lt;&lt; 3</code> (<code>hash.hpp:76</code>), and
 <code>buflen &lt;&lt; 3</code> (<code>hash.hpp:109</code>) into <code>typedef size_t BitLength</code>
-(<code>sha3/KeccakHash.h:31</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128s/sha3/KeccakHash.h#L31</code>)),
+(<code>sha3/KeccakHash.h:31</code>),
 and narrow <code>unsigned long long</code> to <code>size_t</code> in
-<code>api.hpp:52-74</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128s/api.hpp#L52</code>).
+<code>api.hpp:52-74</code>.
 Because those optimized implementations do not ship a supported ILP32 build
 configuration, they are not counted as affected here and are recorded only as a
 latent length-conversion hazard.</p>
@@ -155,9 +155,9 @@ bytes per call — or invoke the byte-oriented <code>KeccakWidth1600_SpongeAbsor
 <p>The upstream <a href="https://github.com/faest-sign/faest-ref/issues/38"><code>faest-sign/faest-ref#38</code></a>
 report by math14f was addressed upstream by chunking message absorption at
 <code>SIZE_MAX &gt;&gt; 3</code> in
-<a href="https://github.com/faest-sign/faest-ref/commit/e81c11f9a28ea16357c0bc2b125f200d841d23e0"><code>e81c11f9a28ea16357c0bc2b125f200d841d23e0</code></a>
+<a href="https://github.com/faest-sign/faest-ref/commit/e81c11f9a28ea16357c0bc2b125f200d841d23e0"><code>e81c11f</code></a>
 and adding wrapper checks in
-<a href="https://github.com/faest-sign/faest-ref/commit/df593753b1e7a56e68e705d74822f630cc1dee31"><code>df593753b1e7a56e68e705d74822f630cc1dee31</code></a>.
+<a href="https://github.com/faest-sign/faest-ref/commit/df593753b1e7a56e68e705d74822f630cc1dee31"><code>df59375</code></a>.
 The chunking matches the reproducer's repaired control and appears to block the
 demonstrated 512 MiB extension. The revised tree has not been evaluated as a
 candidate; the pinned submission and its Critical classification are unchanged.</p>

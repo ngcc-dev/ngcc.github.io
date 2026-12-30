@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-21</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>ec_curve_to_basis_2f_from_hint (basis.c) and callers in verify.c across Reference_Implementation, broadwell, and arm64 for p324_3, p500_27, and p664_17 in builds that define NDEBUG (p324_3 measured)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None shown: Release and Debug verifiers return identical accept/reject verdicts across all tested honest and structured-malformed inputs, with no false acceptance, crash, or hang beyond known IDs</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#39); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-21</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_21.py</code> · SHA-256 <code class="digest">40d5431a<wbr>bb0bc209<wbr>b331386d<wbr>26bca04f<wbr>1de76409<wbr>a096ddd8<wbr>dc670afa<wbr>49e1bfd3</code></small><br><small>pinned-source NDEBUG-guard check and 3,260-input p324_3 Release vs Debug differential verification suite confirming identical per-input verdicts while verify.c hint-decode guards fire 0/0/0 in Release vs 906/885/761 in Debug</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, Broadwell, and ARM64 NDEBUG/Release verification builds for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None shown: Release and Debug verifiers return identical accept/reject verdicts across all tested honest and structured-malformed inputs, with no false acceptance, crash, or hang beyond known IDs</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#39); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-21</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_21.py</code> · SHA-256 <code class="digest">40d5431a<wbr>bb0bc209<wbr>b331386d<wbr>26bca04f<wbr>1de76409<wbr>a096ddd8<wbr>dc670afa<wbr>49e1bfd3</code></small><br><small>pinned-source NDEBUG-guard check and 3,260-input p324_3 Release vs Debug differential verifier suite confirming identical verdicts and skipped decode guards</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-21-informational-verifier-hint-decoding-skips-on-curve-and-full-order-checks-under-ndebug-with-no-verdict-effect">SQIsign-21 — Informational: verifier hint decoding skips on-curve and full-order checks under NDEBUG with no verdict effect</h1>
 <p>Bhabani Sankar Das reported this verifier build-configuration behavior on
@@ -29,19 +29,19 @@ checks and the identical verification verdicts.</p>
 <h2 id="defect">Defect</h2>
 <p>During verification, <code>protocols_verify</code> decodes three torsion bases from
 one-byte hints (<code>hint_pk</code>, <code>hint_chall</code>, <code>hint_aux</code>) by calling
-<code>ec_curve_to_basis_2f_from_hint</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L336</code>)
+<code>ec_curve_to_basis_2f_from_hint</code> (<code>basis.c:336</code>)
 and testing its return value at
-<code>verify.c:51</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L51</code>),
-<code>verify.c:102</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L102</code>),
+<code>verify.c:51</code>,
+<code>verify.c:102</code>,
 and
-<code>verify.c:105</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L105</code>).</p>
+<code>verify.c:105</code>.</p>
 <p>Inside <code>ec_curve_to_basis_2f_from_hint</code>, the only paths that can return <code>0</code>
 (failure) are guarded by <code>#ifndef NDEBUG</code>:</p>
 <ul>
-<li><code>basis.c:397</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L397</code>)–409:
+<li><code>basis.c:397</code>–409:
   <code>is_on_curve(&amp;x_test, curve)</code> (rejecting off-curve quadratic-twist points)
   and <code>!fp2_is_square(&amp;x_test)</code> (rejecting non-full-order points).</li>
-<li><code>basis.c:420</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L420</code>)–425:
+<li><code>basis.c:420</code>–425:
   <code>test_basis_order_twof(PQ2, curve, f)</code> (verifying full $2^f$-torsion basis
   order).</li>
 </ul>

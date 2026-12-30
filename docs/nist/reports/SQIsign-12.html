@@ -16,16 +16,17 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-12</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Internal helpers normalise (mp.c), ec_is_equal (ec.c), and ec_normalize_montgomery (normalize.c) in the reference, broadwell, and arm64 trees for p324_3, p500_27, and p664_17, together with Algorithm 4.99 (TwoIsogenyChain) of the specification</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: all three defects are confirmed on direct helper calls, but top-level keygen, sign, and verify callers leave bitlen headroom, test truthiness rather than full 32-bit masks, and pass no points to TwoIsogenyChain or ec_normalize_montgomery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-12</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_12.py</code> · SHA-256 <code class="digest">74cf58e2<wbr>51faf6d2<wbr>8e4097a9<wbr>947fef26<wbr>d9ce8fda<wbr>72c7a5a4<wbr>ee654c31<wbr>03c03e21</code></small><br><small>specification-text and source check, plus direct driver calls to ibz_set_bound/ibz_abs, ec_is_equal, and ec_normalize_montgomery on unmodified p324_3 with passing controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, Broadwell, and ARM64 internal helpers and specification Algorithm 4.99 for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: all three arithmetic, mask, and point-transport bugs are confirmed in direct helper calls but unreached by top-level keygen, sign, and verify</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-12</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_12.py</code> · SHA-256 <code class="digest">74cf58e2<wbr>51faf6d2<wbr>8e4097a9<wbr>947fef26<wbr>d9ce8fda<wbr>72c7a5a4<wbr>ee654c31<wbr>03c03e21</code></small><br><small>specification-text and source check, plus direct driver calls to ibz_set_bound/ibz_abs, ec_is_equal, and ec_normalize_montgomery on unmodified p324_3 with passing controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-12-informational-latent-arithmetic-mask-and-point-transport-defects-in-mpc-ecc-normalizec-and-algorithm-499">SQIsign-12 — Informational: Latent arithmetic, mask, and point-transport defects in mp.c, ec.c, normalize.c, and Algorithm 4.99</h1>
 <h2 id="defects">Defects</h2>
 <p>Three confirmed implementation and pseudocode defects affect internal helpers
-shared across all three trees and security levels, without changing top-level
-<code>crypto_sign_*</code> behavior on current call paths:</p>
+shared across all three trees (<code>Reference_Implementation</code>, <code>broadwell</code>, and
+<code>arm64</code>) and security levels (<code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code>), without
+changing top-level <code>crypto_sign_*</code> behavior on current call paths:</p>
 <ol>
 <li><strong>Dead <code>-2^(bitlen - 1)</code> boundary check in <code>normalise</code>
-   (<code>mp.c:108-130</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/lvlx/mp.c#L108</code>)).</strong>
+   (<code>mp.c:108-130</code>).</strong>
    Definition 4.1.1 (<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 4.1.2</a>, physical page 28)
    requires $|a| &lt; 2^{b - 1}$ for <code>b = a-&gt;bitlen</code>, and <code>normalise</code> documents
    <em>"if a is equal to <code>-2^(bitlen-1)</code>, a is set to zero."</em> Its scan writes
@@ -35,7 +36,7 @@ shared across all three trees and security levels, without changing top-level
    via <code>ibz_set_bound</code> leaves $-2^{b - 1}$ intact, on which <code>ibz_abs</code> and
    <code>ibz_neg</code> overflow back to $-2^{b - 1} &lt; 0$.</li>
 <li><strong>Operator typo (<code>*</code> for <code>&amp;</code>) in <code>ec_is_equal</code>
-   (<code>ec.c:120-138</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/ec.c#L120</code>)).</strong>
+   (<code>ec.c:120-138</code>).</strong>
    <code>ec_is_equal</code> documents <code>Returns 0xFFFFFFFF (true) if P=Q, 0 (false) otherwise</code>,
    matching the <code>0xFFFFFFFF</code> constant-time mask convention of <code>fp_is_equal</code>,
    <code>fp2_is_equal</code>, and <code>ec_is_zero</code>. Line 137 computes
@@ -45,8 +46,8 @@ shared across all three trees and security levels, without changing top-level
    only when both points are $\mathcal{O}$.</li>
 <li><strong>Untransported / mismatched point normalization in Algorithm 4.99 and
    <code>ec_normalize_montgomery</code>
-   (<code>normalize.c:124-137</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/normalize.c#L124</code>),
-   <code>isog.c:130</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/isog.c#L130</code>)).</strong>
+   (<code>normalize.c:124-137</code>,
+   <code>isog.c:130</code>).</strong>
    In <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Algorithm 4.99</a> (<code>TwoIsogenyChain</code>, physical page 62),
    Line 24 evaluates <code>pts</code> onto the un-normalized codomain of the last
    4-isogeny, and Line 26 sets <code>(A'_{24} : C'_{24}) &lt;- NormalizeMontgomery(Q)</code>—

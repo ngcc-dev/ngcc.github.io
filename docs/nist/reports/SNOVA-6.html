@@ -16,30 +16,30 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-6</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All 18 submitted On-Ramp Round 3 q=16 reference API variants (nine K/B/S choices times SHAKE/AES) when verification is the process's first SNOVA operation</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>End-to-end correctness and availability failure; valid input is rejected and no forgery is produced</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-6</code><br><small>source: <code>nist/SNOVA/reproduce_snova_6.py</code> · SHA-256 <code class="digest">e8981cbc<wbr>79be529f<wbr>7d91a9c9<wbr>1abdb48a<wbr>05d78bb5<wbr>b43f4ba8<wbr>a17069d8<wbr>1711592f</code></small><br><small>18-library isolated two-process runtime witness</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference implementation across all nine recommended q = 16 sets (18 SHAKE/AES variants) on cold-start verification</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>End-to-end correctness and availability failure; valid input is rejected and no forgery is produced</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-6</code><br><small>source: <code>nist/SNOVA/reproduce_snova_6.py</code> · SHA-256 <code class="digest">e8981cbc<wbr>79be529f<wbr>7d91a9c9<wbr>1abdb48a<wbr>05d78bb5<wbr>b43f4ba8<wbr>a17069d8<wbr>1711592f</code></small><br><small>18-library isolated two-process runtime witness</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="snova-6-low-a-fresh-verifier-rejects-its-first-valid-signature">SNOVA-6 — Low: a fresh verifier rejects its first valid signature</h1>
 <p>The submitted reference implementation rejects an honestly generated signature
 when <code>crypto_sign_open</code> is the first SNOVA operation in a fresh process. The
 identical public key and signed message succeed on the second call in that
-process. The public harness witness reproduced this sequence for all 18 reference
-libraries.</p>
+process. The public harness witness reproduced this sequence across all 18 q = 16 reference
+libraries (nine recommended K/B/S parameter sets across SHAKE and AES).</p>
 <p>The field tables and <code>gf_S</code> are zero-initialized globals at
-<code>snova_ref.c:21</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L21</code>);
+<code>snova_ref.c:21</code>;
 <code>fixed_abq</code> is separately zero-initialized at
-<code>snova_ref.c:630</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L630</code>).
+<code>snova_ref.c:630</code>.
 Key generation and signing call <code>snova_init()</code> before using them at
-<code>snova_ref.c:668</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L668</code>)
+<code>snova_ref.c:668</code>
 and
-<code>snova_ref.c:778</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L778</code>).
+<code>snova_ref.c:778</code>.
 Public-key expansion has no corresponding initialization at
-<code>snova_ref.c:1144</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L1144</code>)
+<code>snova_ref.c:1144</code>
 and consumes <code>fixed_abq</code> at
-<code>snova_ref.c:1204</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L1204</code>).
+<code>snova_ref.c:1204</code>.
 Only afterward does verification initialize the globals at
-<code>snova_ref.c:1232</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L1232</code>).
+<code>snova_ref.c:1232</code>.
 The external verifier invokes these functions in that order at
-<code>sign.c:66</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/sign.c#L66</code>).</p>
+<code>sign.c:66</code>.</p>
 <p>With zero-initialized <code>fixed_abq</code>, the first expansion has zero A, B and Q
 matrices, so its public-map evaluation is zero and verification fails except
 for the negligible zero-target case. The submitted optimized implementation

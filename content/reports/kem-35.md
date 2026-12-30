@@ -91,12 +91,15 @@ Exploitation: The Eq. (9) ball-test failure probability is about 2^-510.6 per bl
 Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-12-12
 Original source: [GitHub issue #198](https://github.com/ngcc-dev/ngcc-harness/issues/198)
+Follow-up source: [Xu and Hu's 2026-12-30 UTC PKC Forum post](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/CCRSWLXANAN7VKFFSQQK6H4J2QUEOHB4/)
 
 Section 3.1.4 (physical pp. 19–20) counts a decryption as correct when every 128-coordinate block ε_j of E_total = S′E + E2 − E1S satisfies ‖ε_j‖² ≤ 131,072 for Scloud+-512 (Eq. 9). Eq. (10) then treats the coordinates as independent Gaussians ("Assuming independence of the components of E_total", p. 19) and gives 2^-552.6 (Table 16, p. 20); page 11 states that every set is below 2^-λ "with some margin". The code samples i.i.d. BD(1/12) entries (`sample.c:421–458`) and decodes rows 0–7 and 8–15 of the row-major 16 × 16 matrix D = C2 − C1S as the two blocks (`encode.c:456–502`, `pke.c:138–158`), so the 16 coordinates of a row share S′_i and E1_i.
 
 Evaluated exactly, the block failure probability of Eq. (9) is 2^-519.4 with independent coordinates of the exact marginal law. If the coordinates of each row share W = hw(S′_i) + hw(E1_i) ~ Bin(4800, 22/144), with the columns still treated as fresh, it lies between 2^-510.57 and 2^-510.54, above 2^-512 for one block and 2^-509.6 for the two. Sharing within columns alone gives 2^-515.4. A Monte Carlo of the full noise over 8·10^6 blocks at shallow thresholds lies above the row model.
 
 The ball test is only a sufficient condition and the decoder corrects many errors beyond it, so the actual failure rate is probably lower and has not been shown to exceed 2^-512; what fails is the submitted certificate. Scloud+-128 to -384 keep their margins in the independent exact model.
+
+In a [PKC Forum post on 2026-12-30 UTC](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/CCRSWLXANAN7VKFFSQQK6H4J2QUEOHB4/) (`2026-12-30 07:38:01 UTC` / `2026-12-30T08:38:01+01:00`), Haomeng Xu and Lei Hu confirm that Table 16 does not establish the `2^-512` target for Scloud+-512 and outline a recursive polyhedral outer-half-space region strictly between the packing ball and the Barnes–Wall decoding region combined with inner-index product grouping (under an ideal independent Bernoulli-difference sampling model that does not quantify finite-seed SHAKE-256 or SM3 expansion), announcing full-message DFR upper bounds `< 2^-162`, `< 2^-271`, `< 2^-326`, `< 2^-551`, and `< 2^-598` across Scloud+-128..512 and forthcoming verification code and Lean 4 proofs. Because the paper, verification code, and Lean 4 proofs are not yet publicly released for evaluation and the archived Round-1 specification's Eq. (9)/(10) derivation remains defective, this entry stays `Medium / Proof gap / Design`.
 
 Fix: Bound the failure rate without the independence step, by conditioning on the row and column weights or by bounding the decoder beyond the packing radius; if the ball test must certify 2^-512, reduce the noise or enlarge q/g and republish Table 16.
 

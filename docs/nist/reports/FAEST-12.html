@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-12</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Figure 8.2 (p. 65, <code>FAEST.Sign(msg, sk, pk)</code>) and all twelve Reference_Implementation parameter sets (<code>faest_&lt;set&gt;_unpacked_sign</code> and <code>faest_&lt;set&gt;_unpacked_sign_with_randomness</code>, whose <code>owf_output</code> field is explicitly <code>faest_declassify</code>-ed public data; live witnesses executed on <code>faest_128f</code> and <code>faest_em_128f</code>); the NIST <code>crypto_sign</code> entry points recompute <code>owf_output</code> via <code>faest_&lt;set&gt;_unpack_private_key</code> and are unaffected, and <code>Additional_Implementations/{avx2,aarch64}</code> expose no unpacked-key API (upstream faest-sign/faest-ref#40 fixed unpacked-struct validation upstream, while the pinned Round 3 specification and reference submission remain affected)</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Live process-isolated mismatched-<code>owf_output</code> (<code>y</code>) full key recovery and fresh-message forgery with fresh random <code>rho</code> on every call against unmodified Round 3 Reference_Implementation: exact 16-byte <code>k</code> recovered and forged (<code>verify == 0</code>, <code>crypto_sign_open == 0</code>) in 32 fresh-<code>rho</code> calls on <code>faest_128f</code> (<code>2,189</code> offline <code>H_2^3</code> hashes, <code>&lt;= 127</code> per call) and in 5 fresh-<code>rho</code> calls on <code>faest_em_128f</code> (<code>7,100,146</code> offline <code>H_2^3</code> hashes and <code>16,777,216</code> AES-128-ECB candidate keys, <code>1.54 s</code>); plus caller-constructed inconsistent-struct witnesses on <code>faest_128f</code> (zeroed/swapped <code>owf_key</code> valid signatures bound to mismatched <code>H_3</code> key, corrupted <code>witness</code> and cleared-struct <code>rc = 0</code> non-verifying signatures); repaired consistency-check controls reject mutated <code>owf_output</code> and all inconsistent structs (<code>-1</code>)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream faest-sign/faest-ref#40); Figure 8.2 analysis and mismatched-y fresh-rho key-recovery attack by Anthropic crypto-notes (000006-faest); independent verification and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-12</code><br><small>source: <code>nist/FAEST/reproduce_faest_12.py</code> · SHA-256 <code class="digest">e88aa4f9<wbr>b1261088<wbr>a2edc577<wbr>7a0fd249<wbr>ba5868b3<wbr>88690270<wbr>9af52e50<wbr>0deb024c</code></small><br><small>pinned FAEST-spec.pdf Figure 8.2 check, 12-directory Reference unpacked-key and declassified owf_output audit (plus AVX2/AArch64 absence check), and clean-checkout process-isolated unmodified faest_128f (32-call) and faest_em_128f (5-call) fresh-rho key-recovery and fresh-message forgery witnesses, retained inconsistent-struct witnesses, packed crypto_sign controls, and repaired consistency-check controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Figure 8.2 and Reference unpacked-key signing API across all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>End-to-end fresh-rho key recovery and forgery via mismatched owf_output on Reference unpacked-key signing (32 faest_128f or 5 faest_em_128f queries); packed crypto_sign unaffected</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream faest-sign/faest-ref#40); Figure 8.2 analysis and mismatched-y fresh-rho key-recovery attack by Anthropic crypto-notes (000006-faest); independent verification and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-12</code><br><small>source: <code>nist/FAEST/reproduce_faest_12.py</code> · SHA-256 <code class="digest">e88aa4f9<wbr>b1261088<wbr>a2edc577<wbr>7a0fd249<wbr>ba5868b3<wbr>88690270<wbr>9af52e50<wbr>0deb024c</code></small><br><small>FAEST-spec.pdf Fig. 8.2 and 36-dir API audit plus process-isolated Reference faest_128f/faest_em_128f fresh-rho key-recovery witnesses and validation controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="faest-12-low-figure-82-and-reference-unpacked-key-signing-accept-unvalidated-public-keys-owf_output-and-inconsistent-structs-enabling-fresh-rho-key-recovery">FAEST-12 — Low: Figure 8.2 and reference unpacked-key signing accept unvalidated public keys (owf_output) and inconsistent structs, enabling fresh-rho key recovery</h1>
 <h2 id="defect">Defect</h2>
@@ -39,26 +39,26 @@ vanish:</p>
    sets):</strong> Every parameter-set header exposes <code>faest_&lt;set&gt;_unpacked_private_key_t</code>
    with four public fields — <code>owf_input</code>, <code>owf_key</code>, <code>owf_output</code>, and
    <code>witness</code>
-   (<code>faest_128f.h:35-40</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_128f.h#L35</code>),
-   <code>faest_em_128f.h:35-40</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_em_128f/faest_em_128f.h#L35</code>))
+   (<code>faest_128f.h:35-40</code>,
+   <code>faest_em_128f.h:35-40</code>)
    — where <code>owf_output</code> (<code>y</code>) is explicitly marked public via
    <code>faest_declassify(unpacked_sk-&gt;owf_output, sizeof(unpacked_sk-&gt;owf_output))</code>
-   (<code>faest_128f.c:65</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_128f.c#L65</code>),
-   <code>faest_em_128f.c:65</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_em_128f/faest_em_128f.c#L65</code>)).
+   (<code>faest_128f.c:65</code>,
+   <code>faest_em_128f.c:65</code>).
    <code>faest_&lt;set&gt;_unpacked_sign</code> and <code>faest_&lt;set&gt;_unpacked_sign_with_randomness</code>
-   (<code>faest_128f.c:116-138</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_128f.c#L116</code>))
+   (<code>faest_128f.c:116-138</code>)
    check only pointer/length bounds, forward all four fields directly to
    <code>void faest_sign(...)</code>
-   (<code>faest_impl.c:358-494</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L358</code>)),
+   (<code>faest_impl.c:358-494</code>),
    and unconditionally return <code>0</code>.</li>
 <li><strong>Why mismatched <code>y</code> leaks the signing key even with fresh random <code>rho</code>
    (<a href="https://github.com/anthropics/crypto-notes">Anthropic crypto-notes, <code>000006-faest</code></a>):</strong>
    In the last two-round encryption chunk of <code>aes_SSS_enc_constraints_prover</code>
-   (<code>faest_aes_128.c:1070-1091</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_aes_128.c#L1070</code>)),
+   (<code>faest_aes_128.c:1070-1091</code>),
    the prover builds the 8-coefficient degree-7 constraint vector <code>tmp[0..7]</code>
    against <code>owf_out</code> and calls <code>zk_hash_SSS_7_update(hasher, tmp)</code>. Inside
    <code>zk_hash_128_7_update</code>
-   (<code>universal_hashing.c:218-226</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/universal_hashing.c#L218</code>)),
+   (<code>universal_hashing.c:218-226</code>),
    only indices <code>deg_idx = 0..6</code> are hashed; the degree-7 constant residual
    <code>tmp[7]</code> is silently dropped on the assumption that <code>y = E_k(x)</code> makes it
    identically zero. When byte <code>i</code> of <code>y</code> (<code>owf_output</code>) is perturbed by
@@ -95,9 +95,9 @@ vanish:</p>
 <li><strong>Inconsistent <code>owf_key</code>, corrupted <code>witness</code>, and cleared structs
    (<a href="https://github.com/faest-sign/faest-ref/issues/40"><code>faest-sign/faest-ref#40</code></a>):</strong>
    Inside <code>faest_sign</code>, <code>owf_key</code> is consumed solely by <code>hash_r_iv</code>
-   (<code>faest_impl.c:172-188</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L172</code>)),
+   (<code>faest_impl.c:172-188</code>),
    which derives <code>(root_key, iv_pre) = H_3(owf_key || mu || rho)</code>
-   (<code>random_oracle.c:107-115</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/random_oracle.c#L107</code>)).
+   (<code>random_oracle.c:107-115</code>).
    Zeroing or swapping <code>owf_key</code> while leaving <code>witness</code>, <code>owf_input</code>, and
    <code>owf_output</code> intact returns <code>0</code> with a <strong>valid</strong> signature whose <code>(r, iv_pre)</code>
    is bound to the mismatched <code>owf_key</code> (publicly computable from <code>(pk, msg)</code>

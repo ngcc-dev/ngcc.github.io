@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-16</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-16</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference 64-bit LP64 default bundled-SHAKE builds, all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Unauthenticated ~4 GiB message verification crash (SIGSEGV) and infinite-loop hang (and authenticated signing crash/hang on tested Reference sets); no forgery or key disclosure</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-16</code><br><small>source: <code>nist/FAEST/reproduce_faest_16.py</code> · SHA-256 <code class="digest">1ca30816<wbr>942b4448<wbr>ac5407a1<wbr>7edf63f2<wbr>a1f81feb<wbr>71dc7ddd<wbr>e95b5855<wbr>b0b67846</code></small><br><small>36-dir sponge pin, 12-set (B, R) audit, and 64-bit Reference ~4 GiB crash/hang witnesses on faest_128f, faest_192f, and faest_em_256f with boundary and patched controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-16-low-bundled-reference-keccak-sponge-carries-cve-2022-37454-and-crashes-or-hangs-on-4-gib-messages">FAEST-16 — Low: Bundled reference Keccak sponge carries CVE-2022-37454 and crashes or hangs on ~4 GiB messages</h1>
+<h2 id="defect">Defect</h2>
+<p>All twelve <code>Reference_Implementation</code> directories bundle a pre-October-2022
+copy of XKCP's
+<code>sha3/KeccakSponge.inc:153-208</code>
+that is vulnerable to
+<a href="https://github.com/XKCP/XKCP/security/advisories/GHSA-6w4m-2xhg-2658">CVE-2022-37454 (<code>GHSA-6w4m-2xhg-2658</code>)</a>
+(see sibling reports <a href="MQOM-18.html">MQOM-18</a> and
+<a href="SDitH-18.html">SDitH-18</a>): in <code>SpongeAbsorb</code>, the remaining byte length
+<code>dataByteLen - i</code> is truncated to 32-bit <code>unsigned int partialBlock</code> and added
+to <code>instance-&gt;byteIOIndex</code> in 32-bit arithmetic before checking the sponge
+rate. The default per-set
+<code>Makefile</code>
+compiles with <code>-DHAVE_OPENSSL</code> (used for AES in <code>aes.c</code> and <code>owf.c</code>) without
+defining <code>-DWITH_SHAKE_OPENSSL</code>, <code>-DWITH_SHAKE_S390_CPACF</code>, or <code>-DOQS</code>, so
+<code>hash_shake.h:134-183</code>
+selects this bundled <code>sha3/</code> backend across all twelve parameter sets. Unlike
+32-bit ILP32 targets where <code>size &lt;&lt; 3</code> in <code>hash_update</code>
+(<code>hash_shake.h:167-169</code>)
+wraps at <code>2^29</code> bytes (512 MiB, tracked separately in <a href="FAEST-9.html">FAEST-9</a>),
+64-bit LP64 targets (<code>sizeof(size_t) == 8</code>, <code>sizeof(unsigned int) == 4</code>) widen
+<code>BitLength</code> to 64 bits and forward the full byte count <code>dataByteLen = msglen</code>
+to <code>SpongeAbsorb</code>.</p>
+<p>Whenever <code>instance-&gt;byteIOIndex != 0</code>, <code>SpongeAbsorb</code> enters its partial-block
+message-queue branch
+(<code>sha3/KeccakSponge.inc:189-206</code>):</p>
+<pre><code class="language-c">partialBlock = (unsigned int)(dataByteLen - i);
+if (partialBlock+instance-&gt;byteIOIndex &gt; rateInBytes)
+    partialBlock = rateInBytes-instance-&gt;byteIOIndex;
+i += partialBlock;
+
+SnP_AddBytes(instance-&gt;state, curData, instance-&gt;byteIOIndex, partialBlock);
+</code></pre>
+<p>(The identical 32-bit <code>partialBlock + instance-&gt;byteIOIndex</code> pattern also
+appears in <code>SpongeSqueeze</code> at
+<code>sha3/KeccakSponge.inc:287-289</code>,
+though FAEST never squeezes ~4 GiB digests.)</p>
+<p>In both signing (<code>faest_sign</code>,
+<code>faest_impl.c:370-372</code>)
+and verification (<code>faest_verify</code>,
+<code>faest_impl.c:511-513</code>),
+FAEST hashes the message inside <code>hash_mu</code>
+(<code>faest_impl.c:155-164</code>):</p>
+<pre><code class="language-c">H2_context_t h1_ctx;
+H2_init(&amp;h1_ctx, lambda);
+H2_update(&amp;h1_ctx, owf_input, owf_input_size);
+H2_update(&amp;h1_ctx, owf_output, owf_output_size);
+H2_update(&amp;h1_ctx, msg, msglen);
+H2_0_final(&amp;h1_ctx, mu, lambda / 4);
+</code></pre>
+<p>Because <code>H2_init</code> absorbs zero prefix bytes
+(<code>random_oracle.c:49-51</code>;
+the domain-separation byte <code>8 + 0</code> is appended at the end in <code>H2_0_final</code>), the
+two preceding <code>H2_update</code> calls leave <code>instance-&gt;byteIOIndex</code> equal to the
+public-key byte length <code>B = owf_input_size + owf_output_size</code>:</p>
+<ul>
+<li><strong><code>B = 32</code> B</strong> with SHAKE128 (<code>R = rateInBytes = 168</code> B, first-block room
+    <code>R - B = 136</code> B) on <code>faest_128s</code>, <code>faest_128f</code>, <code>faest_em_128s</code>, and
+    <code>faest_em_128f</code>;</li>
+<li><strong><code>B = 48</code> B</strong> with SHAKE256 (<code>R = 136</code> B, <code>R - B = 88</code> B) on <code>faest_192s</code>,
+    <code>faest_192f</code>, <code>faest_em_192s</code>, <code>faest_em_192f</code>, <code>faest_256s</code>, and
+    <code>faest_256f</code>; and</li>
+<li><strong><code>B = 64</code> B</strong> with SHAKE256 (<code>R = 136</code> B, <code>R - B = 72</code> B) on
+    <code>faest_em_256s</code> and <code>faest_em_256f</code>.</li>
+</ul>
+<p>Across all twelve parameter sets, <code>0 &lt; B &lt; R</code>, so <code>H2_update(&amp;h1_ctx, msg,
+msglen)</code> always enters <code>SpongeAbsorb</code>'s partial-queue branch on iteration 1
+with <code>byteIOIndex = B</code>. Two distinct failure modes occur around <code>2^32</code> bytes
+(~4 GiB, well below NIST's <code>2^63</code>-bit message-size ceiling):</p>
+<ol>
+<li>
+<p><strong>32-bit unsigned addition wrap and ~4 GiB stack buffer overflow (<code>SIGSEGV</code>
+    when <code>2^32 - B &lt;= msglen mod 2^32 &lt;= 2^32 - 1</code>):</strong>
+    Truncating <code>dataByteLen</code> to 32-bit <code>partialBlock</code> yields
+    <code>partialBlock &gt;= 2^32 - B</code>, so the 32-bit unsigned sum
+    <code>partialBlock + B</code> wraps modulo <code>2^32</code> into <code>[0 .. B - 1] &lt; R</code>. The guard
+    <code>partialBlock + instance-&gt;byteIOIndex &gt; rateInBytes</code> evaluates to <strong>false</strong>,
+    leaving <code>partialBlock &gt;= 4,294,967,232</code> unclamped. <code>SnP_AddBytes</code>
+    (<code>sha3/KeccakP-1600-opt64.c:187-190</code>)
+    then XORs ~4 GiB of <code>msg</code> directly across <code>h1_ctx.sponge.state + B</code> on
+    <code>hash_mu</code>'s stack frame until it hits unmapped memory above the stack and
+    terminates the process with <code>SIGSEGV</code>.</p>
+<ul>
+<li><strong>No valid signature or key required on verification:</strong> in <code>faest_verify</code>
+  (<code>faest_impl.c:507-513</code>),
+  only <code>check_challenge_3</code> runs before <code>hash_mu</code>, checking that the top
+  <code>w_grind</code> bits of <code>chall_3</code> are zero, and in <code>crypto_sign_open</code>
+  (<code>crypto_sign.c:38-43</code>)
+  <code>faest_&lt;set&gt;_verify</code> executes before <code>memmove(m, sm, m_length)</code>. Any
+  all-zero dummy signature (or zero-padded trailing <code>CRYPTO_BYTES</code>) and
+  arbitrary <code>pk</code> therefore pass <code>check_challenge_3</code> and reach the same defect
+  in <code>faest_&lt;set&gt;_verify</code> and <code>crypto_sign_open</code>. Signing reaches <code>hash_mu</code> at
+  <code>faest_impl.c:371</code> but requires a secret key or signing oracle; executed
+  signing witnesses are limited to the representative cases in the table below.</li>
+</ul>
+</li>
+<li>
+<p><strong>32-bit truncation to zero and infinite loop (<code>0 &lt;= msglen mod 2^32 &lt; R - B</code>
+    for <code>msglen &gt;= 2^32</code>):</strong></p>
+<ul>
+<li>At <code>msglen = 2^32</code> (<code>4,294,967,296</code> B), iteration 1 (<code>i = 0</code>) truncates
+  <code>partialBlock = (unsigned int)dataByteLen = 0</code>. Since <code>0 + B &lt;= R</code>,
+  <code>partialBlock</code> stays <code>0</code>, <code>i += 0</code>, <code>byteIOIndex</code> remains <code>B != R</code>, and
+  <code>while (i &lt; dataByteLen)</code> loops indefinitely.</li>
+<li>More generally, for <code>msglen = k * 2^32 + r</code> with <code>k &gt;= 1</code> and
+  <code>0 &lt; r &lt; R - B</code> (such as <code>msglen = 2^32 + 16</code>, where <code>16 &lt; R - B</code> across
+  all twelve sets), iteration 1 absorbs <code>r</code> bytes and advances
+  <code>byteIOIndex</code> to <code>B + r &lt; R</code> (still nonzero) with <code>dataByteLen - i =
+  k * 2^32</code>; iteration 2 then re-enters the partial-queue branch, truncates
+  <code>partialBlock = 0</code>, and hangs indefinitely in the same infinite loop.</li>
+</ul>
+</li>
+</ol>
+<p>By contrast, all 24 <code>Additional_Implementations/{avx2,aarch64}</code> directories
+already bundle updated XKCP
+<code>sha3/KeccakSponge.inc</code>
+and
+<code>sha3/KeccakSponge-times4.inc</code>,
+both of which use the post-CVE-2022-37454 subtraction test
+<code>if (dataByteLen - i &gt; rateInBytes - instance-&gt;byteIOIndex)</code>. This source pin
+does not contain the old defective sequence; additional-implementation runtime
+behavior was not assessed.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>FAEST/reproduce_faest_16.py</code> verifies the defect statically across all 36
+submitted directories and dynamically in clean-checkout 64-bit C builds inside
+a temporary directory:</p>
+<ol>
+<li><strong>36-directory source pins and 12-set <code>(B, R)</code> audit:</strong> verifies pinned
+    SHA-256 digests of <code>sha3/KeccakSponge.inc</code>, <code>hash_shake.h</code>, <code>Makefile</code>, and
+    <code>faest_impl.c</code> across all 12 <code>Reference_Implementation</code> directories (plus
+    <code>crypto_sign.c</code> call order across all 12 directories), verifies pinned
+    SHA-256 digests of post-CVE-2022-37454 <code>sha3/KeccakSponge.inc</code> and
+    <code>sha3/KeccakSponge-times4.inc</code> across all 24
+    <code>Additional_Implementations/{avx2,aarch64}</code> directories, and cross-checks
+    <code>B = owf_input_size + owf_output_size = CRYPTO_PUBLICKEYBYTES</code> and <code>R</code>
+    (<code>0 &lt; B &lt; R</code>) across all 12 <code>parameters.h</code> / <code>api.h</code> headers (<code>32</code> B /
+    <code>168</code> B, <code>48</code> B / <code>136</code> B, and <code>64</code> B / <code>136</code> B).</li>
+<li><strong>Clean-checkout runtime witnesses across all three <code>B</code> classes
+    (<code>faest_128f</code>, <code>faest_192f</code>, <code>faest_em_256f</code>):</strong> compiles unmodified
+    <code>Reference_Implementation</code> sources with the submitted <code>Makefile</code> flags
+    (<code>-O3 -std=gnu11 -march=native -DNDEBUG -DHAVE_OPENSSL</code>) and passes a
+    zero-RAM <code>PROT_READ</code> <code>MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE</code> mapping:</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Representative set</th>
+<th style="text-align: right;"><code>B</code> (<code>pk</code> bytes)</th>
+<th style="text-align: right;">SHAKE rate <code>R</code></th>
+<th><code>msglen = 2^32 - B</code> (<code>verify</code> / <code>open</code> / <code>sign</code>)</th>
+<th><code>msglen = 2^32 - 1</code> (<code>verify</code> / <code>open</code> / <code>sign</code>)</th>
+<th><code>msglen = 2^32</code> (<code>verify</code> / <code>sign</code>)</th>
+<th><code>msglen = 2^32 + 16</code> (<code>verify</code> / <code>sign</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>faest_128f</code></td>
+<td style="text-align: right;"><code>32</code> B</td>
+<td style="text-align: right;"><code>168</code> B</td>
+<td><code>SIGSEGV</code> / <code>SIGSEGV</code> / <code>SIGSEGV</code></td>
+<td><code>SIGSEGV</code> / <code>SIGSEGV</code> / <code>SIGSEGV</code></td>
+<td><code>SIGALRM</code> (hang) / <code>SIGALRM</code> (hang)</td>
+<td><code>SIGALRM</code> (hang) / <code>SIGALRM</code> (hang)</td>
+</tr>
+<tr>
+<td><code>faest_192f</code></td>
+<td style="text-align: right;"><code>48</code> B</td>
+<td style="text-align: right;"><code>136</code> B</td>
+<td><code>SIGSEGV</code> / <code>SIGSEGV</code> / <code>SIGSEGV</code></td>
+<td><code>SIGSEGV</code> / <code>SIGSEGV</code> / <code>SIGSEGV</code></td>
+<td><code>SIGALRM</code> (hang) / —</td>
+<td><code>SIGALRM</code> (hang) / —</td>
+</tr>
+<tr>
+<td><code>faest_em_256f</code></td>
+<td style="text-align: right;"><code>64</code> B</td>
+<td style="text-align: right;"><code>136</code> B</td>
+<td><code>SIGSEGV</code> / <code>SIGSEGV</code> / <code>SIGSEGV</code></td>
+<td><code>SIGSEGV</code> / <code>SIGSEGV</code> / <code>SIGSEGV</code></td>
+<td><code>SIGALRM</code> (hang) / —</td>
+<td><code>SIGALRM</code> (hang) / —</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>Boundary and patched controls:</strong><ul>
+<li><strong>Honest short-message control:</strong> <code>crypto_sign_keypair</code>, <code>crypto_sign</code>,
+  <code>faest_&lt;set&gt;_verify</code>, and <code>crypto_sign_open</code> all return <code>0</code> across
+  unmodified <code>faest_128f</code>, <code>faest_192f</code>, <code>faest_em_256f</code>, and patched
+  <code>faest_128f</code> (with identical signature bytes on <code>faest_128f</code>).</li>
+<li><strong>Just-below-overflow boundary (<code>msglen = 2^32 - 33 = 2^32 - B - 1</code> on
+  unmodified <code>faest_128f</code>):</strong> <code>partialBlock + 32 == 2^32 - 1 &gt; 168</code> does not
+  wrap; unmodified <code>faest_128f_verify</code> scans the full ~4 GiB zero mapping
+  without crashing and returns <code>-1</code> cleanly.</li>
+<li><strong>CVE-2022-37454-patched <code>KeccakSponge.inc</code> control (<code>faest_128f</code>):</strong>
+  replacing <code>partialBlock + instance-&gt;byteIOIndex &gt; rateInBytes</code> with
+  <code>dataByteLen - i &gt; rateInBytes - instance-&gt;byteIOIndex</code> in a temporary
+  copy of <code>sha3/KeccakSponge.inc</code> causes <code>faest_128f_verify</code> to return <code>-1</code>
+  cleanly at <code>msglen = 2^32 - 32</code> (instead of crashing with <code>SIGSEGV</code>) and
+  at <code>msglen = 2^32</code> (instead of hanging).</li>
+</ul>
+</li>
+</ol>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under the project classification policy:</p>
+<ul>
+<li><strong>Severity rationale:</strong> executed representative witnesses demonstrate
+    deterministic keyless verification crashes (<code>SIGSEGV</code>) and hangs (<code>SIGALRM</code>),
+    plus signing failures when a key is present, at message lengths around <code>2^32</code>
+    bytes (~4 GiB), well below NIST's <code>2^63</code>-bit message-size requirement. Source
+    review derives the same condition for the other nine Reference sets. On the
+    tested host the ~4 GiB unclamped write ran into unmapped memory before return;
+    other stack layouts were not executed, and no arbitrary code execution,
+    signature forgery, or secret-key recovery is shown.</li>
+<li><strong>Scope limits:</strong> the defective sequence is source-pinned in all twelve
+    <code>Reference_Implementation</code> sets on 64-bit LP64 targets with 32-bit
+    <code>unsigned int</code> when using the default bundled <code>sha3/</code> backend; runtime
+    witnesses cover only the three named representatives. Builds using external
+    providers through <code>-DWITH_SHAKE_OPENSSL</code>, <code>-DWITH_SHAKE_S390_CPACF</code>, or
+    <code>-DOQS</code> are outside this bundled-sponge finding and were not assessed. The 24
+    additional directories were source-pinned as containing the post-CVE
+    subtraction comparison, not runtime-tested.</li>
+</ul>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>Upstream commit <a href="https://github.com/faest-sign/faest-ref/commit/2da82cd"><code>2da82cd</code></a>
+(12 September 2026), titled <code>Update sha3 with from XKCP (fixes #22)</code>, refreshed
+the bundled XKCP code and updated <code>sha3/KeccakSponge.inc</code> to use the
+post-CVE-2022-37454 subtraction comparison
+<code>if (dataByteLen - i &gt; rateInBytes - instance-&gt;byteIOIndex)</code> in both
+<code>SpongeAbsorb</code> and <code>SpongeSqueeze</code>. The referenced
+<a href="https://github.com/faest-sign/faest-ref/issues/22"><code>faest-sign/faest-ref#22</code></a>
+concerns misaligned 64-bit loads tracked in <a href="FAEST-18.html">FAEST-18</a>, not a CVE
+report. The sponge change matches our local patched <code>faest_128f</code> verification
+control, which returned cleanly at the tested crash/hang lengths. The pinned
+Round 3 Reference sources retain the defective sequence; the revised upstream
+tree and any release-version inclusion were not evaluated.</p>
+<h2 id="reproduction">Reproduction</h2>
+<p>Requires a 64-bit LP64 host (<code>sizeof(size_t) == 8</code>, <code>sizeof(unsigned int) == 4</code>), <code>gcc</code>, OpenSSL <code>libcrypto</code>
+development headers, and ~4.1 GiB of <code>PROT_READ</code> anonymous <code>MAP_NORESERVE</code>
+virtual address space (zero physical RAM dirtied); exits <code>77</code> (<code>SKIP</code>) cleanly
+otherwise. Builds strictly in a temporary directory and leaves <code>submission/</code>
+untouched.</p>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_16.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-16
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-7</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>The three On-Ramp Round 3 Table 6 <code>l=2</code> alternative parameter sets (<code>q16-I-l2</code>, <code>q16-III-l2</code>, <code>q16-V-l2</code>) across <code>Additional_Implementations/generic</code> (<code>snova.h:40,137</code>, <code>snova_ref.c:235-239,852,1324</code>) and all 36 <code>Additional_Implementations/{AVX2,GFNI}</code> directories (<code>src/api.h:14</code>, <code>src/snova_params.h:64</code>, <code>src/snova_core/snova_rect.h:30,58,757</code>, <code>src/snova_core/snova_rect_keygen.h:370-373</code>); recommended <code>l=4</code> and <code>l=5</code> sets are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>End-to-end public-key-substitution witness against the claimed BUFF property in <code>generic</code> (<code>3/3</code> <code>l=2</code> sets), plus <code>48/48</code> unwritten caller-buffer bytes in <code>sk[48..95]</code>, zero <code>Q1</code>/<code>Q2</code> matrices (<code>(1,0)</code>, <code>(0,1)</code>, <code>(2,2)</code>) under Algorithm 7's <code>"SNOVA_ABQ"</code> seed (an <code>l=2</code> specification gap), and <code>0/3</code> cross-tree signature interoperability across all 36 <code>AVX2</code>/<code>GFNI</code> directories; no EUF-CMA forgery under a challenger-supplied key</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-7</code><br><small>source: <code>nist/SNOVA/reproduce_snova_7.py</code> · SHA-256 <code class="digest">c114a377<wbr>c1b9cf91<wbr>881f3bdc<wbr>b8ddf96c<wbr>94219b9b<wbr>ad8984b8<wbr>c600f330<wbr>6358dbc0</code></small><br><small>pinned generic and 36-directory byte-identical AVX2/GFNI source check plus all-three l=2 generic BUFF substitution (HASH_PK=1 control) and portable ARCH=ref AVX2 representative (SNOVA_I_K) unwritten sk[48..95], zero-Q1/Q2, and cross-tree interop witnesses (GFNI covered via pinned source identity)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Generic, AVX2, and GFNI implementations for Table 6 l = 2 alternatives q16-I-l2, q16-III-l2, and q16-V-l2 (recommended sets unaffected)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>End-to-end l = 2 public-key substitution breaking claimed BUFF in generic, plus 48 unwritten sk bytes, zero Q1/Q2, and cross-tree incompatibility in AVX2/GFNI; no fixed-key EUF-CMA forgery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-7</code><br><small>source: <code>nist/SNOVA/reproduce_snova_7.py</code> · SHA-256 <code class="digest">c114a377<wbr>c1b9cf91<wbr>881f3bdc<wbr>b8ddf96c<wbr>94219b9b<wbr>ad8984b8<wbr>c600f330<wbr>6358dbc0</code></small><br><small>pinned generic and 36-dir AVX2/GFNI source check plus l=2 BUFF substitution, ARCH=ref unwritten-sk, zero-Q1/Q2, and cross-tree interop witnesses with HASH_PK=1 controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="snova-7-low-submitted-l2-builds-omit-public-key-binding-leave-48-secret-key-bytes-unwritten-in-avx2gfni-and-break-cross-tree-interoperability">SNOVA-7 — Low: Submitted l=2 builds omit public-key binding, leave 48 secret-key bytes unwritten in AVX2/GFNI, and break cross-tree interoperability</h1>
 <p>Extended on 2026-12-23 to fold in the compounding <code>l=2</code> secret-key, zero-<code>Q1</code>/<code>Q2</code>,
@@ -41,14 +41,14 @@ selection as a specification gap.</p>
 <ol>
 <li>
 <p><strong>Omitted public-key binding and undocumented ABQ seed substitution in <code>Additional_Implementations/generic</code>:</strong>
-   <code>snova.h:40</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova.h#L40</code>)
+   <code>snova.h:40</code>
    defines <code>HASH_PK</code> as <code>(SNOVA_l &gt; 2)</code>, disabling public-key hashing whenever
    <code>l=2</code>. That choice shrinks <code>BYTES_SK</code> from 96 to 48 at
-   <code>snova.h:137</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova.h#L137</code>),
+   <code>snova.h:137</code>,
    and both signer
-   (<code>snova_ref.c:852</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_ref.c#L852</code>))
+   (<code>snova_ref.c:852</code>)
    and verifier
-   (<code>snova_ref.c:1324</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_ref.c#L1324</code>))
+   (<code>snova_ref.c:1324</code>)
    hash only the 16-byte public seed <code>s_public</code>. Consequently, any signature is
    accepted under a distinct public key constructed to have the same public-map
    evaluation at that signed input, violating SNOVA's claimed BUFF
@@ -56,7 +56,7 @@ selection as a specification gap.</p>
    <code>"SNOVA_ABQ"</code> produces zero <code>Q1</code>/<code>Q2</code> matrices for <code>l=2</code>, <code>generic</code> deviates
    from Algorithm 7 line 1 by substituting three undocumented ABQ seed strings
    <code>"SNOVA_ABQ_2"</code>, <code>"SNOVA_ABQ_3"</code>, and <code>"SNOVA_ABQ_4"</code> at
-   <code>snova_ref.c:235-239</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_ref.c#L235</code>)
+   <code>snova_ref.c:235-239</code>
    (and in <code>snova_opt_16_2.c</code>).</p>
 </li>
 <li>
@@ -64,16 +64,16 @@ selection as a specification gap.</p>
    All 18 <code>AVX2</code> and 18 <code>GFNI</code> directories ship byte-identical headers with
    three compounding <code>l=2</code> issues:
    - <strong>Declared 96-byte secret key with unwritten <code>sk[48..95]</code>:</strong>
-     <code>src/snova_params.h:64</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_params.h#L64</code>)
+     <code>src/snova_params.h:64</code>
      likewise defines <code>#define HASH_PK (SNOVA_l &gt; 2)</code> (evaluating to <code>0</code> once
      <code>snova_rect.h:30</code> defines <code>SNOVA_l</code> as <code>SNOVA_L</code>), yet
-     <code>src/api.h:14</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/api.h#L14</code>)
+     <code>src/api.h:14</code>
      and
-     <code>src/snova_core/snova_rect.h:58</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L58</code>)
+     <code>src/snova_core/snova_rect.h:58</code>
      unconditionally hardcode <code>CRYPTO_SECRETKEYBYTES = BYTES_SK = 96</code>
      (<code>SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE + BYTES_PK_HASH</code>). Inside
      <code>rct_genkeys</code>
-     (<code>src/snova_core/snova_rect_keygen.h:370-373</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_keygen.h#L370</code>)),
+     (<code>src/snova_core/snova_rect_keygen.h:370-373</code>),
      writing <code>sk[48..95]</code> is guarded by <code>#if HASH_PK</code>:
      <code>c
      memcpy(sk, seed, SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE);
@@ -87,7 +87,7 @@ selection as a specification gap.</p>
      (<code>snova_rect_sign.h:197-201</code>) and verification (<code>snova_rect_verify.h:181-185</code>)
      likewise hash only the 16-byte <code>pk_seed</code>.
    - <strong>Algorithm 7's <code>"SNOVA_ABQ"</code> yielding zero <code>Q1</code>/<code>Q2</code> matrices (<code>l=2</code> specification gap):</strong>
-     <code>src/snova_core/snova_rect.h:757</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L757</code>)
+     <code>src/snova_core/snova_rect.h:757</code>
      follows Algorithm 7 line 1 verbatim by calling
      <code>gen_fixed_ABQ("SNOVA_ABQ")</code> for all <code>l</code>, whereas <code>generic</code> deviates from
      Algorithm 7 with <code>"SNOVA_ABQ_{2,3,4}"</code>. Because page 19 verifies non-zero

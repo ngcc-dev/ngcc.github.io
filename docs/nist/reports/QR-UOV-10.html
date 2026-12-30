@@ -16,14 +16,14 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>QR-UOV-10</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Exported core signing API <code>qruov_sign</code> (<code>qruov.h:81</code>) across <code>Reference_Implementation/ref</code>, <code>Optimized_Implementation/opt</code>, and <code>Optimized_Implementation/avx2</code> and all 15 parameter sets (6 main <code>q = 127</code> sets and 9 Appendix B <code>q = 31</code> / <code>q = 7</code> sets, both AES and SHAKE options); the NIST wrapper <code>crypto_sign</code> (<code>sign.c:30</code>) and <code>QR-UOV-spec.pdf</code> Algorithm 2 (p. 18) are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>End-to-end key recovery and fresh-message forgery demonstrated on <code>1q127L3-shake</code> against unmodified <code>Optimized_Implementation/avx2</code> via 14,040 fresh-randomness calls to <code>qruov_sign</code> across 26 attacker-chosen <code>seed_pk'</code> values (zero randomness reuse), recovering 100% of <code>S'</code> (<code>2,808 / 2,808</code> bytes) and forging a fresh message accepted (<code>rc == 0</code>) by unmodified <code>crypto_sign_open</code>; requires direct caller access to the lower-level <code>qruov_sign</code> C API with attacker-controlled <code>seed_pk</code> and is not reachable through NIST <code>crypto_sign</code></td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (cross-candidate audit inspired by the mismatched-public-key FAEST analysis in Anthropic crypto-notes 000006-faest)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py QR-UOV-10</code><br><small>source: <code>nist/QR-UOV/reproduce_qruov_10.py</code> · SHA-256 <code class="digest">969c2c80<wbr>1f5d19ec<wbr>66236e91<wbr>15de8d21<wbr>c2dc40d3<wbr>7cafa0c8<wbr>468bb8fc<wbr>b2addfcb</code></small><br><small>3-tree qruov.h/qruov_common.c/qruov.c/sign.c and QR-UOV-spec.pdf Alg. 2 pin, cross-tree mismatched-seed_pk byte-identity check, live 1q127L3-shake 14,040-call fresh-randomness P_3&#x27; recovery, F_127[x]/(x^3-x-1) left-kernel reduction, 100% S&#x27; recovery, and unmodified crypto_sign_open fresh-message forgery with repaired seed_pk-validation and honest crypto_sign controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/qruov_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/QR_UOV%20-%20Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, Optimized, and AVX2 lower-level signing API across all 15 parameter sets (NIST signing API unaffected)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>End-to-end S' recovery and fresh-message forgery under fresh randomness via 14,040 lower-level qruov_sign calls with chosen seed_pk' on 1q127L3; unreachable via NIST crypto_sign</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (cross-candidate audit inspired by the mismatched-public-key FAEST analysis in Anthropic crypto-notes 000006-faest)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-22">2026-12-22</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py QR-UOV-10</code><br><small>source: <code>nist/QR-UOV/reproduce_qruov_10.py</code> · SHA-256 <code class="digest">969c2c80<wbr>1f5d19ec<wbr>66236e91<wbr>15de8d21<wbr>c2dc40d3<wbr>7cafa0c8<wbr>468bb8fc<wbr>b2addfcb</code></small><br><small>spec/3-tree qruov_sign check and live 1q127L3-shake 14,040-call fresh-randomness S' recovery plus crypto_sign_open forgery, with honest crypto_sign and seed_pk-check controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/qruov_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/QR_UOV%20-%20Round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="qr-uov-10-informational-exported-qruov_sign-accepts-an-unvalidated-caller-supplied-seed_pk-enabling-full-s-recovery-under-fresh-randomness">QR-UOV-10 — Informational: Exported qruov_sign accepts an unvalidated caller-supplied seed_pk, enabling full S' recovery under fresh randomness</h1>
 <h2 id="defect">Defect</h2>
 <p>Across all three submitted Round 3 C trees (<code>Reference_Implementation/ref</code>,
 <code>Optimized_Implementation/opt</code>, and <code>Optimized_Implementation/avx2</code>) and all 15
 parameter sets, the public header
-<code>qruov.h:81</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/qruov.h#L81</code>)
+<code>qruov.h:81</code>
 (byte-identical across all three trees) exports the core signing function with
 <code>seed_pk</code> and <code>seed_sk</code> as separate arguments:</p>
 <pre><code class="language-c">int qruov_sign(const SEED_PK seed_pk, const SEED_SK seed_sk,
@@ -32,18 +32,20 @@ parameter sets, the public header
                size_t msg_len, SALT sig_r, SIG_S sig_s);
 </code></pre>
 <p>In both signing implementations —
-<code>qruov_common.c:137-163</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/qruov_common.c#L137</code>)
+<code>qruov_common.c:137-163</code>
 (<code>qruov_common_sign_scalar</code>, invoked by <code>ref/qruov.c:79</code> and <code>opt/qruov.c:182</code>)
 and
-<code>avx2/qruov.c:216-238</code> (<code>QR-UOV/submission/QR_UOV - Round3/Optimized_Implementation/avx2/qruov.c#L216</code>)
+<code>avx2/qruov.c:216-238</code>
 (<code>avx2</code> <code>qruov_sign</code>) — the function expands <code>S'</code> from <code>seed_sk</code> via
 <code>prepare_sd_from_seed(sd, seed_sk)</code> and passes the caller-supplied <code>seed_pk</code>
 directly into <code>sign_build_system</code> and <code>qruov_common_sign_solve_oil</code> without
-ever verifying that <code>seed_pk == prepare_seed_pk_from_seed(seed_sk)</code>.</p>
+ever verifying that <code>seed_pk == prepare_seed_pk_from_seed(seed_sk)</code>. Because
+these files are shared across both <code>PRG_pk</code> builds, all 30 parameter-set and
+AES/SHAKE variants expose the same unchecked interface.</p>
 <p>By contrast, <code>QR-UOV-spec.pdf</code> Algorithm 2 (<code>Sign(M, sk)</code>, p. 18, lines 1–2)
 takes only <code>(M, sk)</code> and derives <code>(S', seed_pk) &lt;- Expand_sk(seed_sk)</code>
 internally, and the NIST API wrapper <code>crypto_sign</code> in
-<code>sign.c:21-47</code> (<code>QR-UOV/submission/QR_UOV - Round3/Reference_Implementation/ref/sign.c#L21</code>)
+<code>sign.c:21-47</code>
 (byte-identical across <code>ref</code>, <code>opt</code>, and <code>avx2</code>) always calls
 <code>prepare_seed_pk_from_seed(seed_pk, seed_sk)</code> at line 30 before invoking
 <code>qruov_sign</code>. Neither the specification nor NIST <code>crypto_sign</code> is affected.</p>

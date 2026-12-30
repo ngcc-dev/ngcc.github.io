@@ -410,7 +410,7 @@ def markdown_inline(text: str) -> str:
     rendered = markdown_body(text)
     match = re.fullmatch(r"<p>(.*)</p>", rendered, re.S)
     if not match:
-        raise ValueError("Credit must be one inline Markdown paragraph")
+        raise ValueError("expected one inline Markdown paragraph")
     parser = LinkRewriter(lambda target: target)
     parser.feed(match.group(1))
     parser.close()
@@ -648,7 +648,7 @@ def _build_into(source: Path, output: Path, harness_rev: str | None) -> tuple[in
         for index, finding in enumerate(records):
             report_link = f'reports/{quote(str(finding["id"]))}.html'
             finding_cell = (f'{status_badge(str(finding["status"]))} <a href="{report_link}">'
-                            f'<code>{html.escape(str(finding["id"]))}</code> {html.escape(str(finding["title"]))}</a>')
+                            f'<code>{html.escape(str(finding["id"]))}</code> {markdown_inline(str(finding["title"]))}</a>')
             if finding["scope"]:
                 finding_cell += f'<br><small>Affected: {markdown_inline(str(finding["scope"]))}</small>'
             date = (f'<time datetime="{html.escape(str(finding["date"]))}">{html.escape(str(finding["date"]))}</time>'
@@ -767,7 +767,7 @@ and harvesting records are maintained in
                                     f'{command}<br><small>source: <code>nist/{html.escape(script)}</code> '
                                     f'· SHA-256 {digest_markup(digest)}</small>')
             if finding["verification"]:
-                reproduction_row += f'<br><small>{html.escape(str(finding["verification"]))}</small>'
+                reproduction_row += f'<br><small>{markdown_inline(str(finding["verification"]))}</small>'
             reproduction_row += "</td></tr>"
         else:
             reproduction_row = '<tr><th>Reproduction</th><td>Primary-source review; no retained executable reproducer.</td></tr>'

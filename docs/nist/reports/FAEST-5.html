@@ -16,15 +16,15 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-5</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All twelve parameter sets of the reference and AVX2 trees (AArch64 by identical source) in builds that use the operating-system randomness path; KAT builds are not affected</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Environment-fault witness: with getrandom failing, key generation returns success and the secret key is the caller's buffer contents</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-5</code><br><small>source: <code>nist/FAEST/reproduce_faest_5.py</code> · SHA-256 <code class="digest">b45708bb<wbr>e457e0a3<wbr>32f622f6<wbr>3cfb4ec8<wbr>5ee5f746<wbr>423cd586<wbr>dc5328fb<wbr>aeced928</code></small><br><small>clean-checkout builds run with an LD_PRELOAD getrandom that fails with EAGAIN, and without it as control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, AVX2, and AArch64 OS-randomness builds across all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Environment-fault witness: with getrandom failing, key generation returns success and the secret key is the caller's buffer contents</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-5</code><br><small>source: <code>nist/FAEST/reproduce_faest_5.py</code> · SHA-256 <code class="digest">b45708bb<wbr>e457e0a3<wbr>32f622f6<wbr>3cfb4ec8<wbr>5ee5f746<wbr>423cd586<wbr>dc5328fb<wbr>aeced928</code></small><br><small>clean-checkout builds run with an LD_PRELOAD getrandom that fails with EAGAIN, and without it as control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="faest-5-low-a-getrandom-failure-is-ignored-so-key-generation-returns-a-predictable-key">FAEST-5 — Low: A getrandom failure is ignored, so key generation returns a predictable key</h1>
 <h2 id="defect">Defect</h2>
 <p><code>rand_bytes</code> calls <code>getrandom(..., GRND_NONBLOCK)</code> and returns −1 when it
-fails (<code>randomness.c:38-44</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/randomness.c#L38</code>);
+fails (<code>randomness.c:38-44</code>;
 the AVX2 <code>randomness_os.c</code> is the same). Every caller ignores the result: key
 generation and signing in
-<code>faest_128f.c:40,44,112,123</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_128f.c#L40</code>)
+<code>faest_128f.c:40,44,112,123</code>
 and the AVX2 <code>api.hpp:32,34,46,59</code>. With <code>GRND_NONBLOCK</code>, <code>getrandom</code> fails
 with <code>EAGAIN</code> before the kernel entropy pool is initialised, for example early
 in boot.</p>
@@ -50,7 +50,8 @@ preloaded <code>getrandom</code> that fails with <code>EAGAIN</code>.</p>
 <p>Low / Confirmed / Implementation: an ignored randomness failure with a
 demonstrated consequence through the submitted API in the default build. The
 trigger is an operating-system condition, not attacker input. The AArch64 tree
-and the other parameter sets were not run; KAT builds use a deterministic
+(identical <code>randomness_os.c</code> and <code>api.hpp</code>) and the other parameter sets across
+all twelve directories were not run; KAT builds use a deterministic
 <code>randombytes</code> and do not take this path.</p>
 <p>Propagate the <code>rand_bytes</code> result and fail key generation and signing, or use
 a blocking <code>getrandom</code> call.</p>

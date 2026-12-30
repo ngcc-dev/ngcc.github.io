@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-6</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification of the six cipher-grinding (cipherpow) parameter sets; the hash-grinding sets and the submitted code are internally consistent</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability failure across all six cipherpow parameter sets: omitting undocumented XOF prefixes 5 and/or 6 fails 0/8 bidirectionally across all 9 combinations on cat1/cat3/cat5_fast_cipherpow, and implementing Section 3.2.1 <code>Enc*</code> (96-byte XOF, bit 191, 0^64-padded 192-bit keys/plaintexts, 48-byte <code>LSB_192(c0) || LSB_192(c1)</code>) on Category III fails 0/8 bidirectionally on cat3_fast_cipherpow and cat3_short_cipherpow; both line 1 and the remark/code require at least 2^lambda cipher calls, so no forgery or key-recovery consequence follows</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-6</code><br><small>source: <code>nist/SDitH/reproduce_sdith_6.py</code> · SHA-256 <code class="digest">9cb78926<wbr>0a1f763c<wbr>ef169fa9<wbr>fea1b215<wbr>13f8ec76<wbr>30cdcd82<wbr>43af5cf5<wbr>a169510c</code></small><br><small>pinned SDitH-spec.pdf anchors (Sec. 3.2.1 `Enc*`, Sec. 3.2.2 cipher-grinding lines 1-13 and p.22 remarks, Sec. 3.2.3 prefixes 1-4), 24-directory Reference/Optimized and 12-directory AVX2 source checks, 12-set grinding accounting against Tables 4-5, and clean-checkout reference builds PASS-gating all 9 prefix-omission combinations (cat1/cat3/cat5_fast_cipherpow) and both Category III `Enc*` vs. 256-bit isolation witnesses (cat3_fast_cipherpow, cat3_short_cipherpow) with hash-grinding controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification cipher-grinding pseudocode and prose across the six cipher-grinding parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Bidirectional interoperability failure between literal-specification and submitted C builds across all six cipherpow sets; grinding stays &gt;= 2^lambda cipher calls with no forgery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-6</code><br><small>source: <code>nist/SDitH/reproduce_sdith_6.py</code> · SHA-256 <code class="digest">9cb78926<wbr>0a1f763c<wbr>ef169fa9<wbr>fea1b215<wbr>13f8ec76<wbr>30cdcd82<wbr>43af5cf5<wbr>a169510c</code></small><br><small>spec/24-directory source checks, 12-set grinding accounting, and Reference builds testing all 9 prefix-5/6 omission cases and Cat III <code>Enc*</code> vs 256-bit witnesses with controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sdith-6-low-cipher-grinding-pseudocode-omits-prefixes-5-and-6-uses-enc-on-category-iii-and-contradicts-its-remark-and-the-code">SDitH-6 — Low: Cipher-grinding pseudocode omits prefixes 5 and 6, uses Enc* on Category III, and contradicts its remark and the code</h1>
 <h2 id="divergences">Divergences</h2>
@@ -32,8 +32,8 @@ specification departs from the submitted C implementation across all six
    schedule of the encryption call can be factorized, as they do not depend on
    the counter."</em> The submitted code follows the remark:
    <code>proofow_init_cipher_cat{1,3,5}_{ref,avx}</code>
-   (<code>sdith_prng.c:323-347,400-424,479-503</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_short_cipherpow/src/sdith_prng.c#L323</code>),
-   <code>sdith_prng_avx2.c:149-347</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_short_cipherpow/src/sdith_prng_avx2.c#L149</code>))
+   (<code>sdith_prng.c:323-347,400-424,479-503</code>,
+   <code>sdith_prng_avx2.c:149-347</code>)
    absorbs a prefix byte and <code>h_piop</code> alone (no <code>ctr</code>) and runs the key
    schedule once, after which each counter runs two cipher calls and tests
    <code>w_pow - 1</code> bits. Because <code>tau * kappa + w_pow - log2(d) = lambda</code> holds
@@ -55,7 +55,7 @@ specification departs from the submitted C implementation across all six
    prefix <code>5</code> nor prefix <code>6</code> appears anywhere in the specification. By
    contrast, all 24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code>
    directories define <code>PROOFOW_H0_PREFIX = 5</code> and <code>PROOFOW_H1_PREFIX = 6</code>
-   (<code>sdith_signature.c:11-12</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_short_cipherpow/src/sdith_signature.c#L11</code>))
+   (<code>sdith_signature.c:11-12</code>)
    and unconditionally prepend byte <code>5</code> to the first XOF and byte <code>6</code> to the
    second XOF in <code>sdith_prng.c</code> and <code>sdith_prng_avx2.c</code>. In live isolated
    builds across <code>cat1_fast_cipherpow</code>, <code>cat3_fast_cipherpow</code>, and
@@ -73,8 +73,8 @@ specification departs from the submitted C implementation across all six
    <code>0^64</code> for Rijndael-256, and hashes <code>48</code> bytes
    <code>LSB_192(c0) || LSB_192(c1)</code> into the second XOF. By contrast,
    <code>proofow_*_cipher_cat3_{ref,avx}</code>
-   (<code>sdith_prng.c:479-550</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast_cipherpow/src/sdith_prng.c#L479</code>),
-   <code>sdith_prng_avx2.c:285-347</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat3_fast_cipherpow/src/sdith_prng_avx2.c#L285</code>))
+   (<code>sdith_prng.c:479-550</code>,
+   <code>sdith_prng_avx2.c:285-347</code>)
    reuses the Category V 256-bit path verbatim (differing only in the 48-byte
    <code>h_piop</code>): it draws <code>128</code> bytes (<code>4 * 256</code> bits), sets bit <code>255</code> (<code>v64[3]</code>
    bit <code>63</code>) to <code>1</code>, schedules full 256-bit keys on full 256-bit plaintexts,

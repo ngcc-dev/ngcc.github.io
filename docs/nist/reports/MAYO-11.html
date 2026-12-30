@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MAYO-11</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-11</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>All 34 Table 2.2 parameter sets, including MAYO-1, MAYO-2, MAYO-3, and MAYO-5</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Out-of-claim BUFF witnesses (11/7/13/14-message malicious-key MBS collisions and m/2-byte P_3 key substitution accepted by mayo_open); MAYO claims only EUF-CMA, which is intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (2-message Round 3 MBS collision and closed-form m/2-byte P_3[0,0] key substitution); Freeman Slaughter, with AI assistance (full-kn 11/7/13/14-message MBS chaining and honest-key ko &lt; 2m threshold analysis)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-11</code><br><small>source: <code>nist/MAYO/reproduce_mayo_11.py</code> · SHA-256 <code class="digest">fcfab6bf<wbr>f6908991<wbr>78920286<wbr>e490eeef<wbr>a8a8858d<wbr>d3b6c2a7<wbr>df21d4cd<wbr>96e81b75</code></small><br><small>5-tree C/Sage/spec and 34-set ko &lt; 2m checks plus Reference mayo_verify/mayo_open 11/7/13/14-message MBS, m/2-byte S-DEO/S-CEO, cpk-bound, and m=6 toy controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mayo-11-informational-unhashed-public-key-and-round-3-linear-term-allow-multi-message-malicious-key-collisions-and-m2-byte-key-substitution-ko-2m-overdetermines-direct-fixed-vinegar-two-message-systems">MAYO-11 — Informational: Unhashed public key and Round 3 linear term allow multi-message malicious-key collisions and m/2-byte key substitution; ko &lt; 2m overdetermines direct fixed-vinegar two-message systems</h1>
+<p>Earlier design review in this project
+(<span class="citation-path"><code>analysis/design-review</code></span>) observed that
+On-Ramp Round 3 MAYO omits the public key <code>cpk</code> from its target/linear-term hash
+and demonstrated a 2-message malicious-key collision (<code>MBS</code>) alongside closed-form
+<code>P_3[0,0]</code> key-substitution witnesses (<code>S-DEO</code> and <code>NR</code>/<code>S-CEO</code>). Freeman
+Slaughter independently extended the malicious-key collision over all <code>kn</code>
+signature variables to chain <code>N = floor((kn - 1) / m) + 1</code> chosen messages
+(<code>11</code>, <code>7</code>, <code>13</code>, and <code>14</code> distinct messages for <code>MAYO_1</code>, <code>MAYO_2</code>, <code>MAYO_3</code>,
+and <code>MAYO_5</code>) and analyzed the <code>ko &lt; 2m</code> parameter threshold for the direct
+fixed-vinegar two-message linear system on honestly generated keys. Here we
+consolidate and independently reproduce those malicious-key and key-substitution
+witnesses against clean-checkout unmodified C verifiers across all four main
+parameter sets, and report the limited <code>ko &lt; 2m</code> linear-system check across all
+34 Table 2.2 sets. This is not a complete honest-key BUFF characterization.</p>
+<h2 id="design-analysis">Design analysis</h2>
+<h3 id="1-omitted-public-key-binding-and-the-round-3-linear-term">1. Omitted public-key binding and the Round 3 linear term</h3>
+<p>Both the target vector <code>t</code> and the 32-byte AES-128-CTR seed for the Round 3
+linear map <code>Lambda</code> depend solely on <code>(M, salt)</code> and omit the public key <code>cpk</code>.
+<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> Algorithm 7 line 11 (physical page 15, displayed
+page 14) and Algorithm 8 line 17 (physical page 16, displayed page
+15)—implemented identically across all five submitted C trees
+(<code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, and
+<code>Additional_Implementations/{AVX2,GFNI,NEON}</code>) in
+<code>src/mayo.c:487-488,779-780</code>
+and in
+<code>mayo.sage:332,456</code>—compute:</p>
+<pre><code class="language-c">M_digest &lt;- SHAKE256(M, digest_bytes)
+hash     &lt;- SHAKE256(M_digest || salt, m/2 + 32)
+</code></pre>
+<p>Verification accepts <code>sig = (Encode_vec(s), salt)</code> under
+<code>cpk = seed_pk || Encode_P3(P^(3))</code> iff</p>
+<pre><code class="language-text">P^star(s) + L(Lambda(M, salt), s) = t(M, salt)
+</code></pre>
+<p>in <code>F_16^m</code>, isomorphic to <code>K = F_16[z]/(f_m(z))</code>, where
+<code>L(Lambda, s) = sum_{i=0}^{k-1} E_{i,0} Lambda s_i</code> was added in Round 3 to
+thwart <code>O(q^(m/2))</code> claw-finding attacks (Chapter 1, physical pages 3–5).</p>
+<p>In Round 2 MAYO (without <code>L(Lambda, s)</code>), the verification equation was
+<code>P^star(s) = t(M, salt)</code>, so no single <code>(cpk, sig)</code> could verify for two
+messages <code>M_0 != M_1</code> unless <code>t(M_0, salt) = t(M_1, salt)</code> (a <code>4m</code>-bit
+SHAKE256 collision). Adding the message-dependent linear term
+<code>L(Lambda(M, salt), s)</code> without binding <code>cpk</code> into <code>hash</code> makes the pairwise
+difference between <code>M_r</code> and <code>M_0</code> a pure <code>F_16</code>-linear constraint on
+<code>s in F_16^(kn)</code>:</p>
+<pre><code class="language-text">L(Lambda(M_r, salt) - Lambda(M_0, salt), s)
+    = t(M_r, salt) - t(M_0, salt)
+</code></pre>
+<h3 id="2-closed-form-m2-byte-p_300-inversion-and-full-kn-1171314-message-mbs-chaining">2. Closed-form <code>m/2</code>-byte <code>P_3[0,0]</code> inversion and full-<code>kn</code> <code>11/7/13/14</code>-message MBS chaining</h3>
+<p>Under Algorithm 3 (<code>EncodeMatrices</code>, §2.1.4.7, physical pages 11–12),
+<code>Encode_P3</code> serializes the top-left diagonal vector
+<code>P^(3)[0,0] = (P_0^(3)[0,0], ..., P_(m-1)^(3)[0,0])</code> in <code>F_16^m</code>, isomorphic
+to <code>K</code>, into the <strong>very first <code>m/2</code> bytes</strong> of <code>P^(3)</code>, i.e.
+<code>cpk[16 .. 16 + m/2 - 1]</code>. Because <code>F_16</code> has characteristic 2, the
+off-diagonal whipped cross-terms
+<code>s_(i,v) * s_(j,v) + s_(j,v) * s_(i,v)</code> vanish identically on every diagonal
+entry <code>(d,d)</code> of <code>P^(3)</code>, so adding <code>Delta_(d,d)(z) in K</code> to <code>P^(3)[d,d]</code>
+shifts <code>P^star(s)</code> by exact field multiplication in <code>K</code>:</p>
+<pre><code class="language-text">Delta P^star(s) = Delta_(d,d)(z) * W_(d,d)(s)
+W_(d,d)(s) = sum_{i=0}^{k-1} s_(i,v+d)^2 * z^Z_(i,i)   (in K)
+</code></pre>
+<p>Since <code>Z_(0,0), ..., Z_(k-1,k-1)</code> are <code>k</code> distinct exponents in
+<code>{0, ..., k(k+1)/2 - 1}</code>, strictly below <code>m = deg(f_m)</code>, and
+<code>K = F_16[z]/(f_m(z))</code> is a field, <code>W_(0,0)(s) = 0</code> iff
+<code>s_(0,v) = ... = s_(k-1,v) = 0</code>, and every nonzero <code>W_(0,0)(s)</code> is invertible
+in <code>K</code>:</p>
+<ol>
+<li><strong>Full-<code>kn</code> multi-message MBS collision (<code>N = floor((kn - 1) / m) + 1</code>):</strong>
+    Given any <code>N</code> distinct chosen messages <code>M_0, ..., M_(N-1)</code> with
+    <code>(N - 1) * m &lt;= kn - 1</code>, pinning the single coordinate <code>s_(0,v) = 1</code>
+    guarantees <code>W_(0,0)(s) != 0</code> deterministically while leaving
+    <code>kn - 1 &gt;= (N - 1) * m</code> free <code>F_16</code> variables (<code>879 &gt;= 800</code> for <code>MAYO_1</code>,
+    <code>429 &gt;= 384</code> for <code>MAYO_2</code>, <code>1297 &gt;= 1296</code> for <code>MAYO_3</code>, and <code>1847 &gt;= 1846</code>
+    for <code>MAYO_5</code>) to solve all <code>N - 1</code> pairwise difference equations
+    <code>L(Lambda_r - Lambda_0, s) = t_r - t_0</code>. Choosing any <code>seed_pk</code> and setting
+    <code>P^(3)[0,0] = (t_0 + P^star_base(s) + L(Lambda_0, s)) * W_(0,0)(s)^(-1) in K</code>
+    aligns <code>M_0</code>—and therefore all <code>N</code> messages simultaneously—under one
+    <code>(cpk, sig)</code> pair (<code>11</code> messages for <code>MAYO_1</code>, <code>7</code> for <code>MAYO_2</code>, <code>13</code> for
+    <code>MAYO_3</code>, and <code>14</code> for <code>MAYO_5</code>).</li>
+<li><strong>Closed-form <code>S-DEO</code> (<code>m/2</code> bytes) and <code>S-CEO</code> (<code>&lt;= m/2 + 1</code> bytes) on
+    honest signatures:</strong> Given an honest <code>(cpk, sig, M_0)</code> (where
+    <code>W_(0,0)(s) = 0</code> has probability <code>16^(-k) &lt;= 2^(-20)</code>):<ul>
+<li><strong><code>S-DEO</code> (<code>M_1 != M_0</code>):</strong> XORing
+  <code>Delta_(0,0)(z) = ((t_0 + L_0(s)) + (t_1 + L_1(s))) * W_(0,0)(s)^(-1)</code>
+  into <code>cpk[16 .. 16 + m/2 - 1]</code> modifies <strong>at most <code>m/2</code> bytes</strong> (<code>40</code>,
+  <code>32</code>, <code>54</code>, <code>71</code> B), preserves <code>seed_pk</code> (<code>cpk[0..15]</code>) and all remaining
+  <code>P^(3)</code> bytes untouched, and makes <code>sig</code> verify for <code>M_1</code> under <code>cpk'</code>.</li>
+<li><strong><code>S-CEO</code> / <code>NR</code> (<code>M_1 = M_0</code>, <code>cpk' != cpk</code>):</strong> When <code>M_1 = M_0</code>, the
+  required shift is <code>0 in K</code>. Because <code>K</code> is a field, any perturbation
+  restricted solely to <code>P^(3)[0,0]</code> satisfies
+  <code>Delta_(0,0)(z) * W_(0,0)(s) = 0</code>, hence <code>Delta_(0,0)(z) = 0</code> whenever
+  <code>W_(0,0)(s) != 0</code>. Flipping a single nibble (<code>0x01</code>, i.e.
+  <code>Delta_(1,1)(z) = 1</code>) in 1 byte of <code>P^(3)[1,1]</code> at
+  <code>cpk[16 + o * (m/2)]</code> and compensating in <code>P^(3)[0,0]</code> with
+  <code>Delta_(0,0)(z) = W_(1,1)(s) * W_(0,0)(s)^(-1)</code> cancels
+  <code>Delta P^star(s) = 0</code> in <code>&lt;= m/2 + 1</code> modified bytes
+  (<code>&lt;= 41, 33, 55, 72</code> B) without even knowing <code>M_0</code>.</li>
+</ul>
+</li>
+</ol>
+<h3 id="3-fixed-vinegar-honest-key-ko-2m-threshold-across-all-34-parameter-sets">3. Fixed-vinegar honest-key <code>ko &lt; 2m</code> threshold across all 34 parameter sets</h3>
+<p>If a key holder generates <code>cpk</code> honestly from <code>seed_sk</code> (or when <code>cpk</code> is hashed
+into <code>SHAKE256(M_digest || salt || cpk)</code> so post-solve <code>P_3</code> adjustment is
+blocked), fixing a single random vinegar vector <code>v in F_16^(k(n-o))</code> and
+attempting to solve directly for oil coordinates <code>x in F_16^ko</code> so that
+<code>s_i = (v_i + O x_i) || x_i</code> verifies simultaneously for <code>M_0 != M_1</code> imposes
+two <code>m x ko</code> linear systems on <code>x</code>:</p>
+<pre><code class="language-text">A(v, Lambda_0) x = y(v, Lambda_0, t_0)
+A(v, Lambda_1) x = y(v, Lambda_1, t_1)
+</code></pre>
+<p>Notice that the normative parameter inequalities in §2.1.1 (physical page 7) and
+<code>parameter_check.sage:35-38</code>
+(<code>n - o &gt;= m</code>, <code>k &lt; n - o</code>, <code>ko &gt;= m</code>, <code>k(k + 1)/2 &lt;= m</code>) place <strong>no upper
+bound</strong> on <code>ko / m</code>: if a parameter set had <code>ko &gt;= 2m</code>, this stacked
+<code>2m x ko</code> fixed-vinegar system would be underdetermined or square and solvable
+on almost every random vinegar draw <strong>even with <code>cpk</code> bound into the challenge
+hash</strong>. Across all 34 concrete parameter sets in Table 2.2 (including all four
+main Table 2.1 sets), however, <strong>all <code>34 / 34</code> sets satisfy <code>ko &lt; 2m</code></strong>, with
+maximum ratio <code>max(ko / m) = 81 / 76 ≈ 1.0658</code> (Level 1 <code>(85, 76, 9, 9)</code>) and
+minimum overdetermination margin <code>min(2m - ko) = 58</code> <code>F_16</code> equations (Level 1
+<code>(146, 58, 58, 1)</code>). For a full-column-rank draw, consistency additionally
+requires the augmented vector to lie in that column space; a random-model
+estimate for that event is <code>16^(-(2m - ko)) &lt;= 16^(-58) = 2^(-232)</code>, not a proof
+for arbitrary vinegar choices.</p>
+<p><strong>Scope of the <code>ko &lt; 2m</code> check:</strong> <code>ko &lt; 2m</code> rules out only the <strong>direct
+fixed-vinegar linear solve</strong> on random vinegar draws. Because
+<code>k(n - o) + ko = kn &gt;= 2m</code> on every set, jointly varying
+<code>v in F_16^(k(n-o))</code> and <code>x in F_16^ko</code> defines an underdetermined system of
+<code>2m</code> quadratic (or bilinear/quadratic) equations in <code>kn</code> variables, and MAYO has
+no security reduction proving honest-key <code>MBS</code>, <code>SUF-CMA</code>, or <code>BUFF</code> security
+over arbitrary chosen vinegars.</p>
+<h2 id="evidence">Evidence</h2>
+<p><span class="citation-path"><code>reproduce_mayo_11.py</code></span> pins <code>MAYO-spec.pdf</code> (SHA-256,
+Chapter 1/2/5 anchors, Table 2.1, and all 34 rows of Table 2.2), pins
+<code>src/mayo.c</code>, <code>src/arithmetic.c</code>, and <code>include/mayo_constants.h</code> across all five
+C trees plus <code>mayo.sage</code> and <code>parameter_check.sage</code>, compiles unmodified
+<code>Reference_Implementation</code> in a temporary directory (with zero dependency on
+prebuilt harness libraries), and PASS-gates every witness against unmodified
+<code>mayo_verify</code> and <code>mayo_open</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th><code>kn</code> / <code>m</code> / <code>ko</code> (<code>2m</code>)</th>
+<th style="text-align: right;">Full-<code>kn</code> <code>MBS</code> (<code>mayo_verify</code> &amp; <code>mayo_open</code> / controls rej.)</th>
+<th style="text-align: right;"><code>S-DEO</code> modified bytes (<code>cpk[16..16+m/2-1]</code> / total <code>cpk</code>)</th>
+<th style="text-align: right;"><code>S-CEO</code> modified bytes (<code>&lt;= m/2 + 1</code>) &amp; <code>P_3[0,0]</code>-only rej.</th>
+<th>Key-bound <code>cpk</code> control (<code>S-DEO</code> / <code>S-CEO</code> / <code>MBS</code>)</th>
+<th style="text-align: right;">Honest-key fixed-vinegar <code>2m x ko</code> consistent draws</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MAYO_1</code> <code>(88,80,8,10)</code></td>
+<td><code>880</code> / <code>80</code> / <code>80</code> (<code>160</code>)</td>
+<td style="text-align: right;"><strong><code>11 / 11</code></strong> &amp; <strong><code>11 / 11</code></strong> (<code>16 / 16</code> rej.)</td>
+<td style="text-align: right;"><strong><code>40 / 1456</code> B</strong> (<code>0</code> B outside <code>P_3[0,0]</code>)</td>
+<td style="text-align: right;"><strong><code>40 / 1456</code> B</strong> (<code>&lt;= 41</code>; <code>16 / 16</code> rej.)</td>
+<td>Honest <code>0</code>; all 3 rejected (<code>0 / 11</code>)</td>
+<td style="text-align: right;"><strong><code>0 / 32</code></strong> (rank <code>80</code>, aug <code>81</code>)</td>
+</tr>
+<tr>
+<td><code>MAYO_2</code> <code>(86,64,13,5)</code></td>
+<td><code>430</code> / <code>64</code> / <code>65</code> (<code>128</code>)</td>
+<td style="text-align: right;"><strong><code>7 / 7</code></strong> &amp; <strong><code>7 / 7</code></strong> (<code>16 / 16</code> rej.)</td>
+<td style="text-align: right;"><strong><code>32 / 2928</code> B</strong> (<code>0</code> B outside <code>P_3[0,0]</code>)</td>
+<td style="text-align: right;"><strong><code>33 / 2928</code> B</strong> (<code>&lt;= 33</code>; <code>16 / 16</code> rej.)</td>
+<td>Honest <code>0</code>; all 3 rejected (<code>0 / 7</code>)</td>
+<td style="text-align: right;"><strong><code>0 / 32</code></strong> (rank <code>65</code>, aug <code>66</code>)</td>
+</tr>
+<tr>
+<td><code>MAYO_3</code> <code>(118,108,10,11)</code></td>
+<td><code>1298</code> / <code>108</code> / <code>110</code> (<code>216</code>)</td>
+<td style="text-align: right;"><strong><code>13 / 13</code></strong> &amp; <strong><code>13 / 13</code></strong> (<code>16 / 16</code> rej.)</td>
+<td style="text-align: right;"><strong><code>54 / 2986</code> B</strong> (<code>0</code> B outside <code>P_3[0,0]</code>)</td>
+<td style="text-align: right;"><strong><code>55 / 2986</code> B</strong> (<code>&lt;= 55</code>; <code>16 / 16</code> rej.)</td>
+<td>Honest <code>0</code>; all 3 rejected (<code>0 / 13</code>)</td>
+<td style="text-align: right;"><strong><code>0 / 32</code></strong> (rank <code>110</code>, aug <code>111</code>)</td>
+</tr>
+<tr>
+<td><code>MAYO_5</code> <code>(154,142,12,12)</code></td>
+<td><code>1848</code> / <code>142</code> / <code>144</code> (<code>284</code>)</td>
+<td style="text-align: right;"><strong><code>14 / 14</code></strong> &amp; <strong><code>14 / 14</code></strong> (<code>16 / 16</code> rej.)</td>
+<td style="text-align: right;"><strong><code>71 / 5554</code> B</strong> (<code>0</code> B outside <code>P_3[0,0]</code>)</td>
+<td style="text-align: right;"><strong><code>72 / 5554</code> B</strong> (<code>&lt;= 72</code>; <code>16 / 16</code> rej.)</td>
+<td>Honest <code>0</code>; all 3 rejected (<code>0 / 14</code>)</td>
+<td style="text-align: right;"><strong><code>0 / 32</code></strong> (rank <code>144</code>, aug <code>145</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Complete 34-row Table 2.2 parameter check:</strong> all <code>34 / 34</code> rows satisfy
+    every §2.1.1 inequality and <code>ko &lt; 2m</code> (<code>max ko/m = 81/76</code>, <code>min(2m - ko) = 58</code>).</li>
+<li><strong>Key-bound toy MAYO fixed-vinegar threshold control (<code>m = 6</code>,
+    <code>f_6(z) = z^6 + (x^3 + 1)z^2 + z + 1</code> verified irreducible over <code>F_16</code>,
+    MDS <code>Z_2 = [[z^0, z^2], [z^2, z^1]]</code>, <code>k = 2</code>, <code>v = 7</code>, with <code>cpk</code> hashed
+    into <code>SHAKE256(M || salt || cpk)</code>):</strong> at <code>(n, m, o, k) = (12, 6, 5, 2)</code>
+    (<code>ko = 10 &lt; 12 = 2m</code>), column rank caps at <code>10 &lt; 12</code> with <strong><code>0 / 32</code></strong>
+    consistent random vinegars; at <code>(n, m, o, k) = (13, 6, 6, 2)</code>
+    (<code>ko = 12 == 2m</code>, satisfying every normative §2.1.1 inequality), the stacked
+    <code>12 x 12</code> fixed-vinegar system reaches rank <code>12</code> and succeeds on <strong><code>30 / 32</code></strong>
+    random vinegars, producing one signature accepted under the fixed honest
+    <code>cpk</code> for both <code>M_0</code> and <code>M_1</code> despite <code>cpk</code>-bound hashing.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Design under the classification policy:</p>
+<ul>
+<li>NIST's required security target is fixed-key <strong>EUF-CMA</strong> (call for proposals
+    §4.B.2, p. 14), and <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> Chapter 5 (physical page
+    27) claims only EUF-CMA security—making no BUFF, exclusive-ownership
+    (<code>S-CEO</code>/<code>S-DEO</code>), non-resignability (<code>NR</code>), malicious-key binding (<code>MBS</code>), or
+    <code>SUF-CMA</code> claim. This parallels <a href="SDitH-14.html"><code>SDitH-14</code></a>
+    (Informational out-of-claim adaptive-<code>pk</code> property) and contrasts directly with
+    <a href="SNOVA-7.html"><code>SNOVA-7</code></a> (<code>Low</code>), where SNOVA §1.5.3 explicitly
+    claimed BUFF security yet disabled <code>HASH_PK</code> for <code>l = 2</code>.</li>
+<li>No fixed-key EUF-CMA forgery follows from these malicious-key or
+    key-substitution constructions. Across all <code>34 / 34</code> Table 2.2 parameter sets,
+    <code>ko &lt; 2m</code> (<code>2m - ko &gt;= 58</code>) makes the direct fixed-vinegar two-message linear
+    system overdetermined on random vinegar draws, without proving honest-key
+    <code>MBS</code>, <code>SUF-CMA</code>, or <code>BUFF</code> security over arbitrary chosen vinegars.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p>For deployments or higher-level protocols that seek Beyond Unforgeability
+(<code>BUFF</code>) hardening without relying solely on external public-key binding:</p>
+<ol>
+<li>Absorb a collision-resistant public-key digest <code>pk_digest = SHAKE256(cpk,
+    digest_bytes)</code> (or <code>cpk</code> itself, analogous to FIPS 204 ML-DSA's <code>tr = H(pk)</code>
+    and SNOVA's <code>HASH_PK</code>) into the <code>(t, Lambda)</code> derivation
+    <code>SHAKE256(pk_digest || M_digest || salt, m/2 + 32)</code> in Algorithms 7 and 8
+    (note that <code>esk</code> must store <code>pk_digest</code> or <code>cpk</code>, updating KATs).</li>
+<li>Record <code>ko &lt; 2m</code> explicitly alongside <code>ko &gt;= m</code> in §2.1.1's parameter rules
+    so future parameter sets keep the direct fixed-vinegar two-message linear
+    system overdetermined on random vinegar draws once <code>cpk</code> is bound into the
+    challenge (noting that <code>ko &lt; 2m</code> alone does not establish formal honest-key
+    <code>MBS</code> or <code>BUFF</code> security over arbitrary chosen vinegars).</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MAYO/reproduce_mayo_11.py
+</code></pre>
+<p>Requires Python 3, a C99 compiler (<code>gcc</code>), and <code>pdftotext</code> (exits <code>77</code> SKIP if
+either is unavailable). Compiles unmodified <code>Reference_Implementation</code> sources
+directly in a temporary directory (no prebuilt <code>.so</code> libraries required) and
+modifies no submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MAYO-11
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MAYO-12</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-12</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All five C implementations across MAYO-1/2/3/5 on big-endian builds (public expanded-key signing APIs only)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Forced-TARGET_BIG_ENDIAN x86-64 witness on public ESK signing APIs: PROT_READ SIGSEGV and concurrent race corruption on const sk_t *esk; NIST crypto_sign unaffected, no key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; independent verification, PROT_READ SIGSEGV and concurrent signing race/corruption witnesses, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-12</code><br><small>source: <code>nist/MAYO/reproduce_mayo_12.py</code> · SHA-256 <code class="digest">f5dd6c94<wbr>f93d539d<wbr>f43ae006<wbr>804d07d0<wbr>55ab4a01<wbr>abab0185<wbr>1f07a8cd<wbr>0a96adf6</code></small><br><small>5-tree C/spec pins and forced-TARGET_BIG_ENDIAN x86-64 Reference tests of PROT_READ SIGSEGV on both ESK APIs, 4-thread baseline-mismatch/TSan races, and LE/repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mayo-12-low-public-const-sk_t-esk-signing-apis-cast-away-const-and-mutate-esk-p-in-place-on-target_big_endian-builds">MAYO-12 — Low: Public <code>const sk_t *esk</code> signing APIs cast away <code>const</code> and mutate <code>esk-&gt;p</code> in place on <code>TARGET_BIG_ENDIAN</code> builds</h1>
+<p>Freeman Slaughter reported that <code>sign_signature_internal</code> across the submitted
+MAYO C implementations casts away <code>const</code> on <code>const sk_t *sk</code> and byte-swaps
+<code>sk-&gt;p</code> (<code>P1</code> and <code>P2_or_L</code>) in place under <code>#ifdef TARGET_BIG_ENDIAN</code>,
+violating the <code>const sk_t *esk</code> contract advertised by the public
+<code>mayo_sign_signature_esk</code> and <code>mayo_sign_esk</code> APIs. Independent verification
+against the pinned On-Ramp Round 3 package confirms that all five submitted C
+trees share byte-identical <code>include/mayo.h</code>, <code>src/mayo.c</code>, and
+<code>src/arithmetic.h</code> across all four parameter sets (<code>MAYO_1</code>, <code>MAYO_2</code>, <code>MAYO_3</code>,
+and <code>MAYO_5</code>), and demonstrates deterministic <code>SIGSEGV</code> crashes on
+read-only (<code>PROT_READ</code>) <code>const sk_t *esk</code> storage plus a ThreadSanitizer-confirmed
+race when concurrent threads share one writable <code>const sk_t *esk</code>.</p>
+<p>The runtime builds use <code>-DTARGET_BIG_ENDIAN</code> on little-endian x86-64 as fault
+injection, not as a correct big-endian implementation. Limb reversal makes even
+the single-threaded forced-BE baseline return <code>verify/open = -1</code>. Accordingly,
+the concurrent <code>bad_sigs</code> counter measures length/byte mismatch against that
+baseline, not <code>mayo_verify</code> failure; no independent non-verifying-forgery claim
+is drawn from it.</p>
+<h2 id="defect">Defect</h2>
+<p>In <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a>, Algorithm 7 (<code>MAYO.Sign(esk, M)</code>, physical
+page 15, displayed page 14) takes a read-only expanded secret key <code>esk</code> as input
+to support amortizing <code>MAYO.ExpandSK</code> across batch signing (Chapter 1, physical
+page 5; Chapter 3, physical page 23). Correspondingly, across all five submitted
+C trees (<code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, and
+<code>Additional_Implementations/{AVX2,GFNI,NEON}</code>), the public header
+<code>include/mayo.h</code>
+declares both expanded-key signing functions with <code>const sk_t *esk</code> and documents
+reuse across many signatures without any mutation, read-only-storage, or
+thread-safety caveat:</p>
+<pre><code class="language-c">/**
+ * MAYO signature generation from an expanded secret key.
+ *
+ * Corresponds to Mayo.sign() in the Mayo spec: takes an already expanded secret
+ * key (see mayo_expand_sk), so a caller can sign many messages without redoing
+ * the key expansion.
+ ...
+ */
+int mayo_sign_signature_esk(const mayo_params_t *p, unsigned char *sig,
+              size_t *siglen, const unsigned char *m,
+              size_t mlen, const sk_t *esk);
+
+int mayo_sign_esk(const mayo_params_t *p, unsigned char *sm,
+                  size_t *smlen, const unsigned char *m,
+                  size_t mlen, const sk_t *esk);
+</code></pre>
+<p>However, inside
+<code>src/mayo.c</code>
+(and exit cleanup at
+<code>src/mayo.c:540-548</code>),
+<code>sign_signature_internal(..., const sk_t *sk, int use_l)</code> casts away <code>const</code> on
+<code>sk-&gt;p</code> and byte-swaps all <code>P1</code> and <code>P2_or_L</code> limbs <strong>in place</strong> on entry and
+again at <code>err:</code> on exit whenever <code>TARGET_BIG_ENDIAN</code> is defined:</p>
+<pre><code class="language-c">    uint64_t *P1 = (uint64_t *) sk-&gt;p;
+    uint64_t *P2_or_L = P1 + PARAM_P1_limbs(p);
+    uint64_t Mtmp[K_MAX * O_MAX * M_VEC_LIMBS_MAX + MAYO_MVEC_SLACK] = {0};
+
+#ifdef TARGET_BIG_ENDIAN
+    for (int i = 0; i &lt; PARAM_P1_limbs(p); ++i) {
+        P1[i] = BSWAP64(P1[i]);
+    }
+    for (int i = 0; i &lt; PARAM_P2_limbs(p); ++i) {
+        P2_or_L[i] = BSWAP64(P2_or_L[i]);
+    }
+#endif
+</code></pre>
+<p><code>TARGET_BIG_ENDIAN</code> is enabled automatically on any big-endian target both at
+compile time in
+<code>src/arithmetic.h:11-14</code>
+(<code>#if defined(__BYTE_ORDER__) &amp;&amp; (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)</code>) and
+in <code>.cmake/target.cmake:11-13</code>
+(<code>CMAKE_SYSTEM_PROCESSOR MATCHES "^(s390x.*|S390X.*)"</code>). By contrast:</p>
+<ul>
+<li><code>mayo_verify_epk(..., const uint64_t *epk)</code> at
+    <code>src/mayo.c:757-769</code>
+    honors <code>const</code> under <code>TARGET_BIG_ENDIAN</code> by copying <code>epk</code> into a local buffer
+    <code>pk_be</code> before calling <code>BSWAP64</code>; and</li>
+<li>the NIST <code>crypto_sign</code> path (<code>mayo_sign</code> -&gt; <code>mayo_sign_signature</code>,
+    <code>src/mayo.c:568-617</code>)
+    expands <code>csk</code> into a fresh private stack <code>sk_t sk</code> on each call and is
+    unaffected.</li>
+</ul>
+<p>On big-endian builds, mutating <code>const sk_t *esk</code> in place has three concrete
+consequences for callers of the public expanded-key signing API:</p>
+<ol>
+<li><strong>Undefined behavior on <code>const</code>-defined objects:</strong> modifying an object
+    originally defined with <code>const</code> qualification through a cast pointer invokes
+    C99 §6.7.3p5 undefined behavior.</li>
+<li><strong>Deterministic crash on read-only memory protection (<code>PROT_READ</code> / <code>.rodata</code>):</strong>
+    applications that expand <code>esk</code> once at startup and harden key pages with
+    <code>mprotect(..., PROT_READ)</code> (or embed pre-expanded test/device keys in
+    <code>.rodata</code>) crash immediately with <code>SIGSEGV</code> at <code>P1[0] = BSWAP64(P1[0])</code> on
+    the first <code>mayo_sign_signature_esk</code> or <code>mayo_sign_esk</code> call.</li>
+<li><strong>Concurrent byte corruption and data-race UB under concurrent signing:</strong>
+    when multiple worker threads share one <code>const sk_t *esk</code>, concurrent
+    entry/exit <code>BSWAP64</code> loops race with <code>m_calculate_M_and_VPV</code> reads and with
+    each other (<code>C11</code> data race UB). Because <code>sign_signature_internal</code> does not
+    verify its output before returning <code>MAYO_OK</code> (<code>0</code>), callers can receive
+    byte-mismatched output with <code>rc = 0</code>. In the little-endian forced-BE witness,
+    <code>bad_sigs</code> compares each result with the single-threaded baseline and does
+    not call <code>mayo_verify</code>; that baseline itself returns <code>verify = -1</code> because
+    limb order is reversed. The counter therefore demonstrates corruption
+    relative to the baseline, not an independent verification failure. Overlapping
+    non-atomic read-modify-write stores can also change <code>esk-&gt;p</code>, but post-join
+    key and subsequent-signature state are schedule-dependent; permanent
+    corruption on every run is not claimed. Physical big-endian targets were not
+    executed.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><span class="citation-path"><code>reproduce_mayo_12.py</code></span> pins <code>MAYO-spec.pdf</code> (SHA-256 and
+<code>pdftotext</code> anchors on physical pages 15, 21, and 23), pins <code>include/mayo.h</code>,
+<code>src/mayo.c</code>, <code>src/arithmetic.h</code>, and <code>.cmake/target.cmake</code> across all five
+submitted C trees, and compiles unmodified <code>Reference_Implementation</code> in a
+temporary directory under <code>-DTARGET_BIG_ENDIAN</code> alongside little-endian and
+repaired non-mutating copy controls. It exits <code>77</code> SKIP unless
+<code>sys.byteorder == "little"</code>, records <code>baseline_verify</code> separately from the race
+counter, and PASS-gates the forced-BE <code>-1</code> and little-endian <code>0</code> baseline results:</p>
+<ol>
+<li><strong>Read-only (<code>PROT_READ</code>) <code>const sk_t *esk</code> crash witness (<code>MAYO_1</code>):</strong><ul>
+<li>Under <code>-DTARGET_BIG_ENDIAN</code>, calling <strong><code>mayo_sign_signature_esk</code></strong> on an
+  <code>mmap</code> + <code>mprotect(..., PROT_READ)</code> <code>const sk_t *esk</code> terminates
+  deterministically with <code>SIGSEGV</code> (<code>rc = -11</code>), with <code>SA_SIGINFO</code> confirming
+  the exact fault address <code>si_addr == &amp;esk-&gt;p[0]</code>.</li>
+<li>Under <code>-DTARGET_BIG_ENDIAN</code>, calling <strong><code>mayo_sign_esk</code></strong> on the same
+  <code>PROT_READ</code> <code>const sk_t *esk</code> likewise terminates deterministically with
+  <code>SIGSEGV</code> (<code>rc = -11</code>, <code>si_addr == &amp;esk-&gt;p[0]</code>). These faults occur at the
+  first in-place swap and are independent of signature validity.</li>
+<li><strong>Baseline and controls:</strong> writable single-threaded forced-BE signing
+  returns <code>rc = 0</code>, restores <code>*esk</code> byte-identical, and records
+  <code>verify = -1</code>; forced-BE NIST <code>mayo_sign</code> records <code>sign = 0</code>, <code>open = -1</code>,
+  and <code>match = 0</code>. Little-endian writable, <code>PROT_READ</code>, and NIST controls
+  return <code>rc = 0</code> with <code>verify/open = 0</code> and <code>match = 1</code>. Repaired forced-BE
+  copy controls return <code>rc = 0</code> with zero faults; their forced-BE
+  <code>verify/open = -1</code> results are recorded but are not claimed as signature-
+  correctness passes on a little-endian CPU.</li>
+</ul>
+</li>
+<li><strong>Concurrent multi-threaded <code>const sk_t *esk</code> data-race and byte-corruption
+    witness (<code>MAYO_1</code>, 4 threads x 30 iterations = 120 calls with a thread-safe
+    stateless <code>randombytes</code> so <code>esk</code> is the sole shared state):</strong><ul>
+<li><strong>Counter definition:</strong> <code>bad_sigs</code> increments only when signing returns
+  <code>MAYO_OK</code> and the result length or bytes differ from the deterministic
+  single-threaded baseline. The race driver does not call <code>mayo_verify</code> for
+  this counter. It separately records and PASS-gates <code>baseline_verify = -1</code>
+  for unmodified and repaired forced-BE builds and <code>baseline_verify = 0</code> for
+  the little-endian build.</li>
+<li><strong>Unmodified <code>-DTARGET_BIG_ENDIAN</code> (<code>-O2 -pthread</code>):</strong> retained runs
+  included <code>120/120</code> and <code>115/120</code> byte mismatches while returning <code>MAYO_OK</code>
+  (<code>rc = 0</code>); the latest confirmation produced <code>120/120</code> with
+  <code>baseline_verify = -1</code>. The post-join <code>*esk</code> snapshot both changed and
+  matched across runs, and the latest confirmation also produced a
+  subsequent-signature byte mismatch. Counts and final key/signature state
+  are schedule-dependent; PASS requires at least one byte mismatch, while
+  post-join comparisons are recorded without requiring a particular state.</li>
+<li><strong>ThreadSanitizer (<code>-fsanitize=thread</code>, when supported by host GCC):</strong>
+  deterministically flags <code>WARNING: ThreadSanitizer: data race</code> on <code>sk-&gt;p</code>
+  inside <code>sign_signature_internal</code> (<code>src/mayo.c:456</code>) under unmodified
+  <code>-DTARGET_BIG_ENDIAN</code>, and reports <code>0</code> races on both little-endian and the
+  repaired <code>-DTARGET_BIG_ENDIAN</code> copy control.</li>
+<li><strong>Little-endian and repaired <code>-DTARGET_BIG_ENDIAN</code> copy controls
+  (<code>-O2 -pthread</code>, 120 concurrent calls each):</strong> <code>0</code> byte mismatches, <code>0</code>
+  error returns, <code>0</code> post-join <code>*esk</code> mutations, and <code>0</code> post-join signature
+  mismatches. The little-endian baseline verifies (<code>0</code>); the repaired
+  forced-BE baseline records <code>-1</code> but has zero concurrent mismatches.</li>
+</ul>
+</li>
+</ol>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under the classification policy. Unlike
+compile-only or internal-helper issues (<a href="MAYO-9.html">MAYO-9</a>),
+<code>mayo_sign_signature_esk</code> and <code>mayo_sign_esk</code> are public, header-documented C
+API entry points in <code>include/mayo.h</code> whose <code>const sk_t *esk</code> signature
+explicitly advertises an immutable pre-expanded key for repeated signing. The
+<code>PROT_READ</code> crash and ThreadSanitizer race directly witness the const/mutation
+defect independently of signature validity. Concurrent byte mismatches demonstrate
+corruption relative to the single-threaded forced-BE baseline, not independent
+verification failures on little-endian x86-64.</p>
+<p>On physical big-endian targets such as <code>s390x</code>, <code>TARGET_BIG_ENDIAN</code> is enabled
+automatically and the same source-level const violation applies to callers using
+read-only or shared expanded keys; those targets were not executed. Severity is
+Low because the valid little-endian Reference and standard NIST compact-key
+controls pass, other trees and physical big-endian targets were not executed,
+and no direct key-recovery forgery against an uncorrupted single-threaded signer
+was shown. Forced-BE NIST <code>mayo_sign</code> returning <code>sign = 0</code> with <code>open = -1</code> is
+recorded as a limb-order limitation of the x86-64 fault-injection model, not as
+a passing signature control.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Do not cast away <code>const</code> or mutate <code>sk-&gt;p</code> inside <code>sign_signature_internal</code>:</p>
+<ol>
+<li><strong>Preferred (zero per-signature swap overhead):</strong> store <code>sk-&gt;p</code> (<code>P1</code> and <code>L</code>)
+    in <code>mayo_expand_sk</code> (<code>expand_sk_internal</code>, <code>src/mayo.c:380-399</code>) in the exact
+    host-native <code>uint64_t</code> limb byte order expected by <code>sign_signature_internal</code>
+    (simply removing the second <code>BSWAP64</code> pass at <code>src/mayo.c:395-399</code> and both
+    in-place <code>BSWAP64</code> passes in <code>sign_signature_internal</code> at
+    <code>src/mayo.c:454-461,540-548</code>), so <code>mayo_expand_sk</code> pays the conversion once
+    and <code>const sk_t *esk</code> is genuinely read-only during signing on both little-
+    and big-endian targets.</li>
+<li><strong>Alternative:</strong> copy <code>sk-&gt;p</code> into a private per-call buffer before
+    byte-swapping under <code>TARGET_BIG_ENDIAN</code> (matching <code>mayo_verify_epk</code> at
+    <code>src/mayo.c:757-769</code>), and wipe the temporary copy with <code>mayo_secure_clear</code>
+    on exit.</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MAYO/reproduce_mayo_12.py
+</code></pre>
+<p>Requires Python 3 on a little-endian host (<code>sys.byteorder == "little"</code>), <code>gcc</code>
+with POSIX <code>pthread</code> and <code>mmap</code>/<code>mprotect</code> support, and <code>pdftotext</code>. It exits
+<code>77</code> SKIP on a non-little-endian host or if a required tool is unavailable, and
+automatically runs the ThreadSanitizer sub-check when host GCC provides
+<code>-fsanitize=thread</code>. Forced-BE x86-64 results are fault-injection evidence for
+const mutation and races, not valid big-endian signature-correctness controls;
+<code>bad_sigs</code> means length/byte mismatch against the single-threaded baseline, not
+<code>mayo_verify</code> failure. Builds strictly in a temporary directory and modifies no
+submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MAYO-12
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

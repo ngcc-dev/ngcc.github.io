@@ -16,14 +16,14 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-20</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Odd-characteristic parameter sets (Table 6 Alternatives A through F, <code>q</code> in <code>{11, 13, 19}</code>) in <code>Additional_Implementations/generic</code> (<code>snova_opt_q_r.c</code>, <code>snova_opt_q_s.c</code>) and in <code>Additional_Implementations/{AVX2,GFNI}</code>'s portable backends (<code>ARCH=portable_opt</code>, <code>ARCH=ref</code>, <code>src/snova_core/snova_rect.h:103,671</code>, shared by all 36 directories), when compiled with <code>gcc</code> under <code>-O3</code> on <code>aarch64</code> or <code>ppc64le</code> or under <code>-Os</code> on <code>x86-64</code> (and <code>clang -O0</code>); recommended <code>q = 16</code> sets (including <code>Optimized_Implementation/</code>, which ships <code>q = 16</code> only), <code>x86-64 gcc -O3</code>, and <code>clang -O3</code>/<code>-Os</code> are not affected; upstream <code>SNOVA</code> <code>main</code> (<code>bad3360841</code>) dropped the odd-q parameter sets and the AVX2/GFNI <code>rct</code> core, while the frozen Round 3 submission remains affected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code hardware-divide census on secret signing and key-expansion operands (<code>sk_seed</code>-derived <code>T12</code>, Gaussian-elimination pivots, <code>gf_mult_sec</code>, and <code>T12 * solution</code>), contradicting §5.4 and <code>generic/README.md</code> constant-time claims; no timing measurement or key recovery is shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-20</code><br><small>source: <code>nist/SNOVA/reproduce_snova_20.py</code> · SHA-256 <code class="digest">886d30c2<wbr>6b3c0e18<wbr>d0b10d71<wbr>7b5cac60<wbr>e64672da<wbr>b92c03c1<wbr>5cb5a5a8<wbr>9debc7de</code></small><br><small>pinned generic and 36-directory AVX2/GFNI source pin plus x86-64 gcc -Os and clang -O0 objdump secret-path hardware-divide census across q=19/13/11, gcc -O3 / clang -O3 / q=16 clean controls, and Barrett-reduction -Os repair controls (aarch64/ppc64le gcc -O3 census attributed to @007bsd)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Generic-tree optimized and portable AVX2/GFNI backends on Table 6 Alternatives A–F under AArch64/ppc64le GCC -O3, x86-64 GCC -Os, or Clang -O0 (recommended sets unaffected)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code disassembly witness of variable-latency hardware divides on secret signing and key-expansion operands in odd-q constant-time builds; no timing measurement or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-20</code><br><small>source: <code>nist/SNOVA/reproduce_snova_20.py</code> · SHA-256 <code class="digest">886d30c2<wbr>6b3c0e18<wbr>d0b10d71<wbr>7b5cac60<wbr>e64672da<wbr>b92c03c1<wbr>5cb5a5a8<wbr>9debc7de</code></small><br><small>pinned generic and 36-dir AVX2/GFNI source check plus x86-64 GCC -Os / Clang -O0 objdump secret-path divide census across q=19/13/11 with -O3, q=16, and Barrett-reduction controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="snova-20-low-gcc-compiles-odd-q-constant-time-field-reductions-into-hardware-divides-on-secret-data">SNOVA-20 — Low: gcc compiles odd-q constant-time field reductions into hardware divides on secret data</h1>
 <h2 id="defect">Defect</h2>
 <p>Specification §5.4 (p. 53) states that the optimized implementation of SNOVA is
 constant time (citing Valgrind checks on KAT generation, which cannot detect
 variable-latency hardware division instructions), and
-<code>Additional_Implementations/generic/README.md:3,15-17</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/README.md#L3</code>)
+<code>Additional_Implementations/generic/README.md:3,15-17</code>
 describes that tree as <em>"the official constant-time optimized implementation of
 the SNOVA signature scheme"</em> while documenting odd-<code>q</code> builds.
 (<code>Optimized_Implementation/</code> ships only <code>q = 16</code> files <code>snova_opt_16.c</code> and
@@ -37,19 +37,19 @@ rather than an explicit constant-time Barrett multiply-high reduction:</p>
 <ol>
 <li><strong><code>Additional_Implementations/generic</code> (<code>snova_opt_q_r.c</code> and <code>snova_opt_q_s.c</code>):</strong>
    Secret-path modulo reductions appear in <code>ct_gf_inverse</code>
-   (<code>snova_opt_q_r.c:56,58,62,65</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_r.c#L56</code>)),
+   (<code>snova_opt_q_r.c:56,58,62,65</code>),
    <code>expand_T12</code>
-   (<code>snova_opt_q_r.c:483</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_r.c#L483</code>),
+   (<code>snova_opt_q_r.c:483</code>,
    <code>T12coef[t_idx] = sk_data[idx] % SNOVA_q;</code> on raw <code>SHAKE256(sk_seed)</code> bytes),
    <code>genkeys</code> (<code>:566,581,599</code>), <code>sk_expand</code> (<code>:668,688</code>), and <code>sign</code> (<code>:808-1201</code>,
    including Gaussian system construction at <code>:1116</code>, pivot inversion and
    elimination at <code>:1129-1177</code>, and <code>T12 * solution</code> at <code>:1200-1201</code>), with the
    same pattern in
-   <code>snova_opt_q_s.c:56-65,483,570-1312</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/generic/snova_opt_q_s.c#L56</code>).</li>
+   <code>snova_opt_q_s.c:56-65,483,570-1312</code>.</li>
 <li><strong><code>Additional_Implementations/{AVX2,GFNI}</code> (all 36 directories, portable backends <code>ARCH=portable_opt</code> and <code>ARCH=ref</code>):</strong>
-   <code>src/snova_core/snova_rect.h:101-103</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L101</code>)
+   <code>src/snova_core/snova_rect.h:101-103</code>
    and
-   <code>src/snova_core/snova_rect.h:671</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L671</code>)
+   <code>src/snova_core/snova_rect.h:671</code>
    write:
    <code>c
    static inline gf_t gf_mult_sec(const gf_t a, const gf_t b) {

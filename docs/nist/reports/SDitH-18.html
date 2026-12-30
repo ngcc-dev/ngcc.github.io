@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-18</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-18</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized 64-bit bundled-Keccak builds (signing and verification), all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Keyless direct sdith_verify (and keyed sdith_sign) out-of-bounds XOR crash or infinite-loop hang on ~4 GiB messages; NIST wrappers source-derived only; no forgery or key disclosure</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (cross-candidate audit prompted by Freeman Slaughter's FAEST Reference report)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-18</code><br><small>source: <code>nist/SDitH/reproduce_sdith_18.py</code> · SHA-256 <code class="digest">3572da92<wbr>4be0ab96<wbr>3d5df6fb<wbr>4a4f4ae8<wbr>78e5330a<wbr>9d05f916<wbr>89f43d71<wbr>799130b7</code></small><br><small>24-directory source and 12-set Hash_piop byteIOIndex checks, plus 37/37 CMake Release direct sdith_sign/sdith_verify ~4 GiB crash, hang, and patched controls (cat1/3/5_fast)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-18-low-bundled-keccak-sponge-carries-cve-2022-37454-and-crashes-or-hangs-direct-signingverification-apis-on-4-gib-messages">SDitH-18 — Low: Bundled Keccak sponge carries CVE-2022-37454 and crashes or hangs direct signing/verification APIs on ~4 GiB messages</h1>
+<h2 id="defect">Defect</h2>
+<p>The bundled eXtended Keccak Code Package (XKCP) sponge template
+<code>lib/sha3/KeccakSponge.inc</code>
+(together with its 4-way counterpart
+<code>lib/sha3/KeccakSpongetimes4.inc</code>,
+byte-identical across all 24 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories) is an unpatched pre-fix snapshot
+affected by
+<a href="https://github.com/XKCP/XKCP/security/advisories/GHSA-6w4m-2xhg-2658"><code>CVE-2022-37454</code></a>
+(<a href="https://github.com/XKCP/XKCP/security/advisories/GHSA-6w4m-2xhg-2658">GHSA-6w4m-2xhg-2658</a>).
+Whenever <code>SpongeAbsorb</code> (<code>KeccakSponge.inc:150-208</code>) is entered with a non-empty
+sponge queue (<code>B = instance-&gt;byteIOIndex</code>, <code>1 &lt;= B &lt; R = rateInBytes</code>), it
+truncates the remaining 64-bit length <code>dataByteLen - i</code> to a 32-bit
+<code>unsigned int partialBlock</code> and checks the rate boundary using 32-bit unsigned
+addition (<code>KeccakSponge.inc:190-205</code>):</p>
+<pre><code class="language-c">partialBlock = (unsigned int)(dataByteLen - i);
+if (partialBlock+instance-&gt;byteIOIndex &gt; rateInBytes)
+    partialBlock = rateInBytes-instance-&gt;byteIOIndex;
+i += partialBlock;
+
+SnP_AddBytes(instance-&gt;state, curData, instance-&gt;byteIOIndex, partialBlock);
+curData += partialBlock;
+instance-&gt;byteIOIndex += partialBlock;
+if (instance-&gt;byteIOIndex == rateInBytes) {
+    SnP_Permute(instance-&gt;state);
+    instance-&gt;byteIOIndex = 0;
+}
+</code></pre>
+<p>(The identical 32-bit <code>partialBlock + instance-&gt;byteIOIndex &gt; rateInBytes</code>
+pattern also appears in <code>SpongeSqueeze</code> at <code>KeccakSponge.inc:282-284</code> and in
+both <code>SpongeAbsorb</code> and <code>SpongeSqueeze</code> at <code>KeccakSpongetimes4.inc:99-101,182-184</code>.
+The reviewed in-tree batched proof-of-work macro calls the vector XOF with
+<code>H_PIOP_BYTES</code>, <code>4</code>, and <code>delta0_and_vgrind_bytes</code>, all fixed or
+parameter-derived sizes. The exported low-level vector XOF functions also
+accept caller-provided <code>data_bytes</code> / <code>hash_bytes</code>; those separate APIs were not
+assessed, and no attacker-controlled ~4 GiB route through <code>times4</code> in the
+reviewed signing/verification call graph is claimed.)</p>
+<h3 id="source-derived-reachability-in-sdith_sign-and-sdith_verify-across-all-12-parameter-sets">Source-derived reachability in <code>sdith_sign</code> and <code>sdith_verify</code> across all 12 parameter sets</h3>
+<p>In both <code>sdith_sign</code>
+(<code>src/sdith_signature.c:470-476</code>)
+and <code>sdith_verify</code>
+(<code>src/sdith_signature.c:784-790</code>),
+<code>Hash_piop</code> initializes a stack-allocated <code>xof_ctx</code> (<code>Keccak_HashInstance</code>) and
+absorbs five fixed-width fields immediately before absorbing <code>message</code>:</p>
+<pre><code class="language-c">xof_ctx hash_piop_ctx;  // round3 + check_zero + message :=&gt; delta
+par.vole_params.xof.xof_init_and_seed(&amp;hash_piop_ctx, &amp;HASH_PIOP_PREFIX, 1);
+par.vole_params.xof.xof_seed(&amp;hash_piop_ctx, sk.pkey_seed, par.lambda_bytes);
+par.vole_params.xof.xof_seed(&amp;hash_piop_ctx, sk.pkey_y, par.rsd_codim_bytes);
+par.vole_params.xof.xof_seed(&amp;hash_piop_ctx, hash_lines, 2 * par.lambda_bytes);
+par.vole_params.xof.xof_seed(&amp;hash_piop_ctx, cz_pub_full, par.degree * par.lambda_bytes);
+par.vole_params.xof.xof_seed(&amp;hash_piop_ctx, message, message_bytes);
+</code></pre>
+<p>At <code>src/sdith_prng.c:165-172</code>,
+<code>xof_seed_shake128</code> (Category I) and <code>xof_seed_shake256</code> (Categories III and V)
+call <code>Keccak_HashUpdate(inst, in, in_bytes &lt;&lt; 3)</code>. On 64-bit platforms
+(<code>sizeof(size_t) == 8</code>, where <code>BitLength</code> is 64-bit <code>size_t</code> per
+<code>lib/sha3/KeccakHash.h:29</code>),
+<code>message_bytes &lt;&lt; 3</code> does not overflow near <code>2^32</code> bytes (<code>2^35</code> bits, <code>2^28</code>
+times below NIST's <code>2^63</code>-bit minimum acceptability bound in Call for Proposals
+§3, pp. 12–13), so <code>Keccak_HashUpdate</code>
+(<code>lib/sha3/KeccakHash.c:35-38</code>)
+passes <code>dataByteLen = message_bytes</code> directly to
+<code>KeccakWidth1600_SpongeAbsorb(&amp;instance-&gt;sponge, message, message_bytes)</code>.</p>
+<p>Across all 12 parameter sets in
+<code>src/sdith_signature_parameters.c</code>
+(<code>mux_depth = 4</code>, so <code>degree = 4</code>), the five-field <code>Hash_piop</code> prefix leaves
+<code>instance-&gt;byteIOIndex = B &gt; 0</code> strictly non-zero on every parameter set:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Category &amp; parameter sets</th>
+<th style="text-align: right;"><code>lambda_bytes</code></th>
+<th style="text-align: right;"><code>rsd_codim</code> (<code>rsd_codim_bytes</code>)</th>
+<th style="text-align: right;"><code>degree * lambda_bytes</code></th>
+<th>Prefix <code>1 + lambda_bytes + rsd_codim_bytes + 2*lambda_bytes + degree*lambda_bytes</code></th>
+<th style="text-align: right;">XOF (<code>rateInBytes = R</code>)</th>
+<th style="text-align: right;"><code>byteIOIndex = B</code> (<code>prefix mod R</code>)</th>
+<th><code>SIGSEGV</code> window (<code>[2^32 - B, 2^32 - 1]</code>)</th>
+<th>Infinite-loop window (<code>[2^32, 2^32 + R - B - 1]</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Category I:</strong> <code>cat1_fast</code>, <code>cat1_short</code>, <code>cat1_fast_cipherpow</code>, <code>cat1_short_cipherpow</code></td>
+<td style="text-align: right;"><code>16</code></td>
+<td style="text-align: right;"><code>432</code> b (<code>54</code> B)</td>
+<td style="text-align: right;"><code>64</code> B</td>
+<td><code>1 + 16 + 54 + 32 + 64 = 167</code> B</td>
+<td style="text-align: right;">SHAKE128 (<code>168</code> B)</td>
+<td style="text-align: right;"><strong><code>167</code></strong></td>
+<td><code>[2^32 - 167, 2^32 - 1]</code> (<code>167</code> lengths)</td>
+<td><code>message_bytes == 2^32</code> (<code>1</code> length)</td>
+</tr>
+<tr>
+<td><strong>Category III:</strong> <code>cat3_fast</code>, <code>cat3_short</code>, <code>cat3_fast_cipherpow</code>, <code>cat3_short_cipherpow</code></td>
+<td style="text-align: right;"><code>24</code></td>
+<td style="text-align: right;"><code>592</code> b (<code>74</code> B)</td>
+<td style="text-align: right;"><code>96</code> B</td>
+<td><code>1 + 24 + 74 + 48 + 96 = 243</code> B</td>
+<td style="text-align: right;">SHAKE256 (<code>136</code> B)</td>
+<td style="text-align: right;"><strong><code>107</code></strong></td>
+<td><code>[2^32 - 107, 2^32 - 1]</code> (<code>107</code> lengths)</td>
+<td><code>[2^32, 2^32 + 28]</code> (<code>29</code> lengths)</td>
+</tr>
+<tr>
+<td><strong>Category V:</strong> <code>cat5_fast</code>, <code>cat5_short</code>, <code>cat5_fast_cipherpow</code>, <code>cat5_short_cipherpow</code></td>
+<td style="text-align: right;"><code>32</code></td>
+<td style="text-align: right;"><code>800</code> b (<code>100</code> B)</td>
+<td style="text-align: right;"><code>128</code> B</td>
+<td><code>1 + 32 + 100 + 64 + 128 = 325</code> B</td>
+<td style="text-align: right;">SHAKE256 (<code>136</code> B)</td>
+<td style="text-align: right;"><strong><code>53</code></strong></td>
+<td><code>[2^32 - 53, 2^32 - 1]</code> (<code>53</code> lengths)</td>
+<td><code>[2^32, 2^32 + 82]</code> (<code>83</code> lengths)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Two distinct failure modes occur at <code>~4 GiB</code> (and recur at higher <code>k * 2^32</code>
+multiples):</p>
+<ol>
+<li>
+<p><strong><code>~4 GiB</code> out-of-bounds XOR write (<code>SIGSEGV</code>) for <code>message_bytes in [2^32 - B, 2^32 - 1]</code>:</strong>
+    On iteration 1 (<code>i = 0</code>), <code>partialBlock = (unsigned int)message_bytes</code> lies
+    in <code>[2^32 - B, 2^32 - 1]</code>. In 32-bit unsigned arithmetic,
+    <code>(partialBlock + B) mod 2^32 = partialBlock + B - 2^32</code> lies in
+    <code>[0, B - 1] &lt; R = rateInBytes</code>, so the clamp check
+    <code>if (partialBlock + instance-&gt;byteIOIndex &gt; rateInBytes)</code> evaluates to
+    <strong>false</strong> and leaves <code>partialBlock</code> (<code>~4 GiB</code>) unclamped.</p>
+<ul>
+<li>In <code>Reference_Implementation</code>
+  (<code>lib/sha3/opt64/KeccakP-1600-opt64.c:192</code>),
+  <code>KeccakP1600_AddBytes</code> delegates to <code>KeccakP1600_AddLanes</code>, XORing
+  <code>((uint64_t*)state)[laneOffset + k] ^= ((uint64_t*)data)[k]</code> sequentially
+  past the 200-byte <code>hash_piop_ctx</code> / <code>verif_hash_piop_ctx</code> stack frame up
+  the process stack until hitting an unmapped page (<code>SIGSEGV</code>).</li>
+<li>In <code>Optimized_Implementation</code>
+  (<code>lib/sha3/avx2/KeccakP-1600-AVX2.s:124-131</code>),
+  <code>KeccakP1600_AddBytes_LaneAlignedLoop</code> increments <code>%rdx</code> past the 25-entry
+  <code>mapState(%rip)</code> table in <code>.text</code>, reading adjacent code/rodata words as
+  64-bit offsets <code>%rax</code> from <code>state</code> (<code>%rdi</code>) and faulting immediately with
+  <code>SIGSEGV</code> on <code>xor %r8, (%rax)</code>.</li>
+</ul>
+</li>
+<li>
+<p><strong>Deterministic infinite loop for <code>message_bytes in [2^32, 2^32 + R - B - 1]</code>:</strong></p>
+<ul>
+<li>At <code>message_bytes == 2^32</code>, <code>partialBlock = (unsigned int)2^32 = 0</code> on
+  iteration 1; <code>0 + B &lt;= R</code> is true, so the <code>&gt; R</code> clamp is false and
+  <code>partialBlock</code> remains zero. <code>i += 0</code> leaves <code>i = 0</code>, and <code>byteIOIndex</code>
+  stays <code>B &lt; R</code>, locking <code>while (i &lt; dataByteLen)</code> into an
+  infinite loop.</li>
+<li>For <code>message_bytes = 2^32 + d</code> with <code>1 &lt;= d &lt;= R - B - 1</code> (Categories III
+  and V, where <code>R - B = 29</code> and <code>83</code>), iteration 1 computes
+  <code>partialBlock = d</code> (<code>d + B &lt;= R - 1 &lt; R</code>), absorbs <code>d</code> bytes into the
+  sponge queue (<code>byteIOIndex = B + d &lt; R</code>, so no permutation fires), and
+  advances <code>i</code> to <code>d</code>. Iteration 2 then enters the <code>else</code> branch with
+  <code>byteIOIndex = B + d != 0</code> and <code>dataByteLen - i = 2^32</code>, setting
+  <code>partialBlock = 0</code> and looping indefinitely.</li>
+</ul>
+</li>
+</ol>
+<h3 id="keyless-verifier-reachability-and-direct-api-vs-nist-wrapper-behavior">Keyless verifier reachability and direct API vs. NIST wrapper behavior</h3>
+<p><code>sdith_verify</code> (<code>src/sdith_signature.c:619-793</code>) reaches line <code>790</code> <strong>without
+any secret key</strong>:</p>
+<ul>
+<li>Before <code>Hash_piop</code>, <code>sdith_verify</code> checks only (1) trailing zero padding bits
+    of <code>sign.circuit_in_pub</code> (<code>lines 619-624</code>), (2) the public grinding predicate
+    <code>proofow_verify_w</code>, <code>verif_delta0 != 0</code>, and <code>topen &lt;= par.target_topen</code>
+    derived solely from <code>(sign.hash_piop, sign.proofow_ctr_reveal)</code>
+    (<code>lines 630-638</code>), and (3) trailing zero padding of <code>sign.ggm_sibling_path</code>
+    past <code>topen * lambda_bytes</code> (<code>lines 642-649</code>). <code>verifier_open_midsize_grey_vole_from_seeds_bfs_ref</code>
+    (<code>lines 659-670</code>) and the PIOP circuit evaluation (<code>lines 714-781</code>) perform no
+    early rejection; <code>pk</code> and <code>message</code> are authenticated <strong>only</strong> at the final
+    <code>memcmp(verif_hash_piop, sign.hash_piop, 2 * par.lambda_bytes) == 0</code> on line
+    <code>792</code>, <em>after</em> absorbing <code>message</code> on line <code>790</code>.</li>
+<li>An unauthenticated caller can therefore trigger the crash or hang in
+    <code>sdith_verify</code> either by pairing any previously observed valid signature with
+    a <code>~4 GiB</code> message, <strong>or</strong> with zero prior signatures and zero knowledge of
+    <code>pk</code> or <code>sk</code> by constructing an all-zero signature buffer (a self-consistent
+    zero-seed GGM opening with <code>sign.hash_piop = 0</code>) and writing into its final
+    4 bytes (<code>proofow_ctr_reveal</code>) any counter satisfying <code>proofow_verify_w</code>,
+    <code>delta0 != 0</code>, and <code>topen &lt;= target_topen</code> for <code>hash_piop = 0</code> (found offline
+    in <code>~2^w</code> = <code>2^4</code> to <code>2^12</code> public SHAKE or cipher calls).</li>
+</ul>
+<p>The direct library entry points and the NIST attached-signature wrapper differ
+only in caller buffer handling before <code>Hash_piop</code>:</p>
+<ul>
+<li><strong>Direct detached API (<code>sdith_sign</code> / <code>sdith_verify</code>, <code>src/sdith_signature.h:76-119</code>):</strong>
+    reads <code>message</code> in place with <strong>zero message copy</strong> and a small fixed
+    <code>tmp_space</code> (<code>~173</code>–<code>635</code> KiB in <code>sdith_verify</code>).</li>
+<li><strong>NIST KAT wrapper (<code>generator/sign.c:35-63</code>):</strong>
+    <code>crypto_sign</code> executes <code>memcpy(sm, m, mlen)</code> (<code>line 43</code>) into a caller-supplied
+    <code>CRYPTO_BYTES + mlen</code> buffer before calling <code>sdith_sign</code>, and
+    <code>crypto_sign_open</code> executes <code>memcpy(m, sm, *mlen)</code> (<code>line 59</code>) copying
+    <code>*mlen</code> (<code>~4 GiB</code>) unauthenticated bytes into <code>m</code> before calling
+    <code>sdith_verify</code> and hitting the <code>SpongeAbsorb</code> crash or hang.</li>
+</ul>
+<p>These wrapper steps are source-derived, not executed witnesses: the reproducer
+calls the direct APIs only and does not allocate and copy the valid ~4 GiB
+caller buffers required to exercise <code>crypto_sign</code> / <code>crypto_sign_open</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_18.py</code> verifies exact SHA-256 digests of
+<code>lib/sha3/KeccakSponge.inc</code>, <code>lib/sha3/KeccakSpongetimes4.inc</code>,
+<code>src/sdith_signature.c</code>, <code>src/sdith_prng.c</code>, <code>src/sdith_signature_parameters.c</code>,
+and <code>generator/sign.c</code> across all 24 <code>Reference_Implementation</code> and
+<code>Optimized_Implementation</code> directories (plus <code>lib/sha3/avx2/KeccakP-1600-AVX2.s</code>
+and full <code>src/</code> and <code>lib/</code> byte-identity across all 12 <code>Reference</code> and all 12
+<code>Optimized</code> directories), checks the three fixed/parameter-derived in-tree
+batched-XOF call anchors, parses all 12 parameter sets and verifies the live C
+<code>Keccak_HashInstance.sponge.byteIOIndex</code> values (<code>167</code>, <code>107</code>, and <code>53</code>),
+requires a 64-bit host (<code>sizeof(size_t) == 8</code>) with <code>cmake</code>, <code>gcc</code>, and a
+<code>~4.1 GiB</code> <code>PROT_READ</code> <code>MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE</code> <code>mmap</code>
+probe (exiting <code>77</code> <code>SKIP</code> when unavailable), and builds clean-checkout CMake
+<code>Release</code> (<code>CC=gcc</code>, <code>-O3 -DNDEBUG</code>) targets in a temporary directory. The
+<strong>37/37</strong> ~4 GiB runtime witnesses and clean-rejection controls below call direct
+<code>sdith_sign</code> / <code>sdith_verify</code> on the listed representative sets, not the NIST
+wrappers or all 24 directories; separate short-message honest controls are also
+shown:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Build &amp; parameter set</th>
+<th>Operation &amp; signature input</th>
+<th><code>message_bytes</code></th>
+<th>Observed result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Reference</code> <code>cat1_fast</code> (<code>B = 167, R = 168</code>)</td>
+<td><code>sdith_verify</code> (valid sig on <code>"abc"</code> &amp; keyless zero-seed GGM+PoW sig) and <code>sdith_sign</code></td>
+<td><code>2^32 - 167</code>, <code>2^32 - 1</code></td>
+<td>Immediate <strong><code>SIGSEGV</code></strong> (<code>rc = -11</code>, <code>6/6</code>)</td>
+</tr>
+<tr>
+<td><code>Reference</code> <code>cat1_fast</code> (<code>B = 167, R = 168</code>)</td>
+<td><code>sdith_verify</code> (valid sig &amp; keyless sig) and <code>sdith_sign</code></td>
+<td><code>2^32</code></td>
+<td>Infinite loop caught by <code>alarm(1)</code> (<strong><code>SIGALRM</code></strong>, <code>rc = -14</code>, <code>3/3</code>)</td>
+</tr>
+<tr>
+<td><code>Reference</code> <code>cat3_fast</code> (<code>B = 107, R = 136</code>)</td>
+<td><code>sdith_verify</code> (valid sig &amp; keyless sig) and <code>sdith_sign</code></td>
+<td><code>2^32 - 107</code>, <code>2^32 - 1</code></td>
+<td>Immediate <strong><code>SIGSEGV</code></strong> (<code>rc = -11</code>, <code>5/5</code>)</td>
+</tr>
+<tr>
+<td><code>Reference</code> <code>cat3_fast</code> (<code>B = 107, R = 136</code>)</td>
+<td><code>sdith_verify</code> (valid sig &amp; keyless sig)</td>
+<td><code>2^32</code>, <code>2^32 + 10</code>, <code>2^32 + 28</code></td>
+<td>Infinite loop caught by <code>alarm(1)</code> (<strong><code>SIGALRM</code></strong>, <code>rc = -14</code>, <code>4/4</code>)</td>
+</tr>
+<tr>
+<td><code>Reference</code> <code>cat5_fast</code> (<code>B = 53, R = 136</code>)</td>
+<td><code>sdith_verify</code> (valid sig &amp; keyless sig) and <code>sdith_sign</code></td>
+<td><code>2^32 - 53</code>, <code>2^32 - 1</code></td>
+<td>Immediate <strong><code>SIGSEGV</code></strong> (<code>rc = -11</code>, <code>5/5</code>)</td>
+</tr>
+<tr>
+<td><code>Reference</code> <code>cat5_fast</code> (<code>B = 53, R = 136</code>)</td>
+<td><code>sdith_verify</code> (valid sig &amp; keyless sig)</td>
+<td><code>2^32</code>, <code>2^32 + 10</code>, <code>2^32 + 82</code></td>
+<td>Infinite loop caught by <code>alarm(1)</code> (<strong><code>SIGALRM</code></strong>, <code>rc = -14</code>, <code>4/4</code>)</td>
+</tr>
+<tr>
+<td><code>Optimized</code> <code>cat1_fast</code> (<code>AVX2</code>, <code>B = 167, R = 168</code>)</td>
+<td><code>sdith_verify</code> (valid sig &amp; keyless sig) and <code>sdith_sign</code></td>
+<td><code>2^32 - 167</code>, <code>2^32 - 1</code></td>
+<td>Immediate <strong><code>SIGSEGV</code></strong> (<code>rc = -11</code>, <code>5/5</code>)</td>
+</tr>
+<tr>
+<td><code>Optimized</code> <code>cat1_fast</code> (<code>AVX2</code>, <code>B = 167, R = 168</code>)</td>
+<td><code>sdith_verify</code> (valid sig) and <code>sdith_sign</code></td>
+<td><code>2^32</code></td>
+<td>Infinite loop caught by <code>alarm(1)</code> (<strong><code>SIGALRM</code></strong>, <code>rc = -14</code>, <code>2/2</code>)</td>
+</tr>
+<tr>
+<td><strong>Control (below threshold):</strong> <code>Reference</code> <code>cat1_fast</code></td>
+<td><code>sdith_verify</code> (valid sig on <code>"abc"</code>)</td>
+<td><code>2^32 - 168</code> (<code>2^32 - B - 1</code>)</td>
+<td>Returns <strong><code>0</code></strong> cleanly (no crash or hang; <code>(2^32 - 168) + 167 = 2^32 - 1 &gt; 168</code> clamps <code>partialBlock = 1</code>)</td>
+</tr>
+<tr>
+<td><strong>Control (short message):</strong> <code>Reference</code> (<code>cat1</code>/<code>cat3</code>/<code>cat5_fast</code>), <code>Optimized</code> <code>cat1_fast</code>, <code>Patched</code> <code>cat1_fast</code></td>
+<td><code>sdith_sign</code> + <code>sdith_verify</code> on <code>"abc"</code> / <code>"abd"</code> / keyless sig</td>
+<td><code>3</code> B</td>
+<td>Valid <code>"abc"</code> returns <strong><code>1</code></strong> (byte-identical across <code>Reference</code>, <code>Optimized</code>, and <code>Patched</code>); wrong <code>"abd"</code> and keyless sig return <strong><code>0</code></strong></td>
+</tr>
+<tr>
+<td><strong>Control (repaired sponge):</strong> <code>Patched</code> <code>Reference</code> <code>cat1_fast</code></td>
+<td><code>sdith_verify</code> (valid sig on <code>"abc"</code>)</td>
+<td><code>2^32 - 167</code>, <code>2^32</code></td>
+<td>Both return <strong><code>0</code></strong> cleanly without crashing or hanging (<code>2/2</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under the classification policy:</p>
+<ul>
+<li>Executed witnesses demonstrate the out-of-bounds stack/state XOR crash
+    (<code>SIGSEGV</code>) and deterministic infinite loop through direct <code>sdith_verify</code>
+    without a key and direct <code>sdith_sign</code> with a key on the listed 64-bit host
+    builds. Source review derives the same condition for the other sets and the
+    NIST wrappers; the wrappers were not executed and require valid ~4 GiB caller
+    buffers/copies. The message sizes around <code>2^32</code> bytes (<code>2^35</code> bits) are well
+    within NIST's <code>2^63</code>-bit acceptability requirement.</li>
+<li>In <code>sdith_verify</code>, the out-of-bounds XOR write combines public message bytes
+    into stack memory (or faults immediately on the first over-indexed <code>mapState</code>
+    entry in <code>Optimized_Implementation</code>), terminating the process before the final
+    <code>memcmp</code> without producing a forgery or disclosing secret keys.</li>
+<li>Compare sibling bundled XKCP findings <a href="FAEST-16.html">FAEST-16</a> and
+    <a href="MQOM-18.html">MQOM-18</a>.</li>
+</ul>
+<p><strong>Remediation:</strong> Apply the upstream XKCP <code>CVE-2022-37454</code> fix in both
+<code>SpongeAbsorb</code> and <code>SpongeSqueeze</code> across <code>lib/sha3/KeccakSponge.inc</code> and
+<code>lib/sha3/KeccakSpongetimes4.inc</code>, comparing in <code>size_t</code> via subtraction before
+casting <code>partialBlock</code> to <code>unsigned int</code>:</p>
+<pre><code class="language-c">if (dataByteLen - i &gt; rateInBytes - instance-&gt;byteIOIndex)
+    partialBlock = rateInBytes - instance-&gt;byteIOIndex;
+else
+    partialBlock = (unsigned int)(dataByteLen - i);
+</code></pre>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_18.py
+</code></pre>
+<p>Requires Python 3, a 64-bit LP64 host with 32-bit <code>unsigned int</code>, GCC, CMake,
+<code>make</code> (the script selects <code>Unix Makefiles</code>), and a ~4.1 GiB <code>PROT_READ</code>
+<code>MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE</code> mapping; it exits <code>77</code> (<code>SKIP</code>)
+if these are unavailable. The optional Optimized AVX2 <code>cat1_fast</code> runtime witnesses
+additionally require x86-64 AVX2, AES-NI, PCLMULQDQ, and SSE2; Reference witnesses
+and the all-directory source pins do not. Builds occur only in a temporary
+directory and leave <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-18
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

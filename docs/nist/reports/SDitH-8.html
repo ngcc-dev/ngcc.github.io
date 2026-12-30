@@ -16,19 +16,19 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-8</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>On-Ramp Round 3 Reference_Implementation and Optimized_Implementation signing across all 24 directories (byte-identical prover_cst_vole_packed_secret_input_ct_ref in src/piop_circuit.c:10-41; Category I physically measured on an isolated Cortex-M4 loop, Categories III and V analyzed algebraically)</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Published single-trace profiled Cortex-M4 power attack on the isolated witness-embedding loop (100/100 witnesses at -Os with 4,000 profiling traces, 91/100 at -O3 with 16,000 profiling traces); local reproduction verifies the 24-directory unmasked C target and runs the quotient-syndrome meet-in-the-middle decoder to recover 616-bit cat1_fast witnesses from noisy mux-digit rankings and forge fresh signatures</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Profiled power attack and quotient-syndrome decoder by Jaeyeon Lee, Jaeho Jeon, and Young-Sik Kim (ePrint 2026/2760); Round-3 24-directory source verification and local quotient-syndrome recovery and forgery reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-8</code><br><small>source: <code>nist/SDitH/reproduce_sdith_8.py</code> · SHA-256 <code class="digest">52857954<wbr>48fe2c03<wbr>c9383c80<wbr>5f739a94<wbr>4bed1040<wbr>2b9a0293<wbr>0271a53b<wbr>319de4e8</code></small><br><small>24-directory piop_circuit.c source check and clean-checkout reference cat1_fast build with Algorithm 1 quotient-syndrome meet-in-the-middle witness recovery (8/8 keys) and fresh-message forgery verification</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Reference and Optimized signing across all 12 parameter sets under physical power side-channel access</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>Published single-trace Cortex-M4 power witness recovery on the isolated embedding loop; local decoder recovers 8/8 cat1_fast keys from simulated rankings (unclaimed physical model)</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Profiled power attack and quotient-syndrome decoder by Jaeyeon Lee, Jaeho Jeon, and Young-Sik Kim (ePrint 2026/2760); Round-3 24-directory source verification and local quotient-syndrome recovery and forgery reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-8</code><br><small>source: <code>nist/SDitH/reproduce_sdith_8.py</code> · SHA-256 <code class="digest">52857954<wbr>48fe2c03<wbr>c9383c80<wbr>5f739a94<wbr>4bed1040<wbr>2b9a0293<wbr>0271a53b<wbr>319de4e8</code></small><br><small>24-directory piop_circuit.c check and Reference cat1_fast build running Algorithm 1 quotient-syndrome witness recovery (8/8 keys) and fresh-message verification</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sdith-8-informational-unmasked-witness-embedding-and-quotient-syndrome-decoding-enable-single-trace-power-witness-recovery">SDitH-8 — Informational: Unmasked witness embedding and quotient-syndrome decoding enable single-trace power witness recovery</h1>
 <h2 id="target-operation-in-the-round-3-c-package">Target operation in the Round-3 C package</h2>
-<p>Across all 12 <code>Reference_Implementation</code> and all 12 <code>Optimized_Implementation</code>
-directories in the pinned On-Ramp Round 3 package, <code>src/piop_circuit.c</code> is
-byte-identical (SHA-256
-<code>7c3ede763f8556b7c9eedb1ea7908867945227a1fb1c2ad1a00c61468009c729</code>). During
-every signature, <code>sdith_signature.c:403-409</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L403</code>)
+<p>During every signature,
+<code>sdith_signature.c:403-409</code>
 calls <code>prover_cst_vole_packed_secret_input_ct_ref</code> directly on the long-term
-serialized witness <code>sk.skey_encoded_solution</code>; <code>Optimized_Implementation</code> has
-no <code>piop_circuit_avx2.c</code> and no AVX2 dispatch override for this routine.</p>
-<p>Inside <code>piop_circuit.c:35-40</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/piop_circuit.c#L35</code>),
+serialized witness <code>sk.skey_encoded_solution</code>. Across all 12
+<code>Reference_Implementation</code> and all 12 <code>Optimized_Implementation</code> directories in
+the pinned On-Ramp Round 3 package, <code>src/piop_circuit.c</code> is byte-identical, and
+<code>Optimized_Implementation</code> has no <code>piop_circuit_avx2.c</code> and no AVX2 dispatch
+override for this routine.</p>
+<p>Inside <code>piop_circuit.c:35-40</code>,
 after <code>memset(out_f, 0, 2 * num_inputs * lambda_bytes)</code>, the prover embeds each
 serialized witness bit in the clear as the constant term of its degree-1 VOLE
 polynomial <code>P_i(X) = wit_i + v_i X</code>:</p>
@@ -65,9 +65,9 @@ several true block positions fall outside small per-block candidate lists:</p>
    (<code>2 &lt;= j &lt;= 8</code>), leaving a margin of <code>g = R - 7w = 40</code> parity equations
    (<code>g_8 = 81</code> with <code>K_lin = 9</code> at Category III; <code>g_8 = 72</code> with <code>K_lin = 8</code> at
    Category V). (In the submitted C package,
-   <code>rsd.c:69-90</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L69</code>)
+   <code>rsd.c:69-90</code>
    places the identity block on the left, <code>H = [I_R | H']</code>, and
-   <code>rsd.c:269</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L269</code>)
+   <code>rsd.c:269</code>
    omits coordinate <code>0</code> of each one-hot mux digit; <code>ePrint 2026/2760</code> §2.2–2.3
    follows the specification prose <code>[H' | I_R]</code> and omitted last coordinate,
    while its Table 2 records the C code's <code>H = [I_R | H']</code>.)</li>

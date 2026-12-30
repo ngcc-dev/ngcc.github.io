@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-19</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-19</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized C portable bitsliced and reference software Rijndael backends, all 18 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Dead-stack residue witness: unwiped software Rijndael states after low-memory or finalized signing enable full sk recovery and fresh forgery given in-process stack disclosure</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Upstream mqom/mqom-v3 commits a698752 and 951a729; Freeman Slaughter, with AI assistance (downstream liboqs gap audit); Round 3 submission scope discovery, rijndael_ref.c dead-store elimination analysis, and blind dead-stack key-recovery reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-19</code><br><small>source: <code>nist/MQOM/reproduce_mqom_19.py</code> · SHA-256 <code class="digest">6bdf7ae6<wbr>02f865a6<wbr>0073a027<wbr>01d59db8<wbr>981f22e1<wbr>260cce31<wbr>6dfe805b<wbr>db9ca59f</code></small><br><small>36-directory Rijndael pin, GCC -O3 DSE objdump check, and Cat-1 CT/OT pthread dead-stack blind sk recovery and fresh-forgery witnesses across 7 configs, with wipe controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-19-low-bitsliced-and-reference-rijndael-leave-ggm-leaf-seed-states-unwiped-on-the-stack-with-category-1-dead-stack-key-recovery-witnesses">MQOM-19 — Low: Bitsliced and reference Rijndael leave GGM leaf-seed states unwiped on the stack, with Category-1 dead-stack key-recovery witnesses</h1>
+<h2 id="defect">Defect</h2>
+<p>Across all 36 submitted C directories (18 <code>Reference_Implementation</code> and 18
+<code>Optimized_Implementation</code>, identical per parameter set), top-level signing
+routines wipe their own stack frames with <code>mqom_cleanse</code> and
+<code>rijndael/rijndael_ct64.c</code> wipes temporary key-schedule structs with
+<code>rijndael_cleanse</code>, yet the software Rijndael encryption primitives leave secret
+GGM leaf-seed cipher states unwiped on the dead callee stack.</p>
+<p>In MQOM v3, block-cipher encryption inverts the secret/public roles of standard
+symmetric encryption: <strong>every Rijndael key is public</strong> (<code>TweakSalt(salt, ...)</code>
+during GGM tree expansion, <code>SeedCommit</code>, and <code>SeedExpand</code>; <code>mseed_eq</code> during
+<code>ExpandEquations</code>; and <code>sig_id</code>-derived keys during grinding), whereas <strong>the
+secrets are the GGM seed plaintexts (<code>lseed</code>) and their raw unmasked
+ciphertexts <code>Enc(ts, lseed)</code></strong> before the Davies–Meyer-style <code>XOR LinOrtho(lseed)</code>
+feedforward in <code>SeedCommit</code> and <code>SeedExpand</code>. Because <code>ts = TweakSalt(sig.salt,
+...)</code> is published via <code>sig.salt</code>, any surviving raw ciphertext block
+<code>Enc(ts, lseed)</code> on the dead stack immediately decrypts offline under public
+<code>ts</code> back to the secret <code>lseed</code>:</p>
+<ol>
+<li>
+<p><strong>Portable constant-time bitsliced Rijndael (<code>RIJNDAEL_BITSLICE</code>) omits stack
+    cleansing completely — even under <code>USE_ENC_CTX_CLEANSING=1</code>
+    (<code>rijndael/rijndael_ct64_enc.h:853-1085</code>):</strong>
+    <code>RIJNDAEL_BITSLICE</code> is the default portable constant-time backend selected
+    by <code>rijndael/rijndael_platform.h:26-41</code>
+    whenever hardware AES is unavailable, and explicitly selected by <code>Makefile</code>
+    under <code>FORCE_PLATFORM_REF=1</code> (<code>Makefile:549-567</code>),
+    <code>FORCE_PLATFORM_AARCH64=1</code> (<code>Makefile:613-629</code>),
+    <code>FORCE_PLATFORM_AARCH64_SHA3=1</code> (<code>Makefile:646-662</code>), and
+    <code>FORCE_PLATFORM_ARM32_NEON=1</code> (<code>Makefile:681-698</code>). Both encryption macros
+    <code>CORE_CT64_BITSLICE_ENCRYPT</code> (<code>lines 855-981</code>) and
+    <code>CORE_CT64_BITSLICE_ENCRYPT_ALREADY_BITSLICED</code> (<code>lines 983-1085</code>) allocate
+    stack-local <code>uint64_t q[8]</code> (<code>64</code> B bitsliced state), <code>uint32_t w[16]</code>
+    (<code>64</code> B de-interleaved blocks), and — on Categories 3 and 5
+    (<code>RIJNDAEL_256_256</code>) — block-scoped <code>uint32_t w_tmp[8]</code> (<code>32</code> B at lines
+    <code>907, 949, 1010, 1052</code>), write the raw unmasked ciphertexts <code>Enc(ts_0,
+    lseed)</code> and <code>Enc(ts_1, lseed)</code> into <code>w</code> (and <code>w_tmp</code>) right before returning,
+    and <strong>never call <code>rijndael_cleanse</code> on <code>q</code>, <code>w</code>, or <code>w_tmp</code></strong> (nor on
+    <code>comp_skey[120]</code>, which holds public <code>TweakSalt</code> round keys). Moreover,
+    <code>USE_ENC_CTX_CLEANSING</code> is disabled by default (<code>Makefile:488-490</code>), and
+    even when enabled (<code>USE_ENC_CTX_CLEANSING=1</code>, forced under
+    <code>MQOM3_FOR_LIBOQS</code>), <code>enc_clean_ctx*</code> wipes only the caller's public
+    key-schedule struct while leaving <code>q</code>, <code>w</code>, and <code>w_tmp</code> untouched in the
+    dead encryption frame.</p>
+</li>
+<li>
+<p><strong>Reference constant-time Rijndael (<code>RIJNDAEL_CONSTANT_TIME_REF=1</code>) uses
+    plain <code>memset</code>, which the tested host GCC <code>-O3</code> dead-store-eliminates
+    (<code>rijndael/rijndael_ref.c:88-89,172-173,316</code>):</strong>
+    <code>RIJNDAEL_ENC</code> ends at line <code>316</code> with <code>memset(state, 0, sizeof(state));</code>
+    instead of <code>rijndael_cleanse(state, sizeof(state))</code> (while <code>SUB_BYTES_SR</code>
+    and <code>MIX_COLUMNS</code> at lines <code>89</code> and <code>173</code> declare <code>uint8_t s[32]</code> with no
+    wipe at all). In the tested host GCC <code>-O3</code> objects, the compiler completely
+    eliminates the dead <code>memset</code> on <code>state</code> (other compilers and targets were not
+    assessed), leaving the final <code>16</code>- or <code>32</code>-byte raw ciphertext
+    <code>Enc(ts_1, lseed)</code> (from the second block of <code>*_ref_enc_x2_x2</code>) intact on the
+    dead stack. Similarly, <code>rijndael/rijndael_table.c:682-690</code> uses plain
+    <code>memset</code> on <code>X0..X7</code> and <code>Y0..Y7</code>.</p>
+</li>
+<li>
+<p><strong>Latent unwiped helpers and <code>keygen.c</code> error cleanup:</strong>
+    In <code>blc/seed_commit_impl.h:139-294</code>
+    (<code>SeedCommit_x2</code>, <code>SeedCommit_x4_x4</code>, <code>SeedCommit_x4_ecb</code>) and
+    <code>blc/seed_commit_memopt_impl.h:161-206</code>
+    (<code>SeedCommit_x4_ecb</code>), stack-local <code>linortho_seed*</code>, <code>seeds_flat</code>, and
+    <code>ct*_out</code> omit <code>#ifndef SEED_COMMIT_PUBLIC</code> <code>mqom_cleanse</code> calls (unlike
+    active <code>SeedCommit</code> and <code>SeedCommit_x8_ecb</code>); all three helpers are
+    currently uncalled in <code>v3.0.0</code>. In addition,
+    <code>keygen.c:185</code>
+    uses plain <code>memset(sk, 0, MQOM3_SK_SIZE)</code> instead of <code>mqom_cleanse</code> on
+    key-generation error paths; these uncalled helpers and the keygen error path are source-only observations rather than exercised recovery paths.</p>
+</li>
+</ol>
+<h3 id="why-a-single-surviving-blc_open-frame-exposes-100-of-sk-x">Why a single surviving <code>BLC_Open</code> frame exposes 100% of <code>sk</code> (<code>x</code>)</h3>
+<p>In <code>Sign_memopt</code> (<code>SIGN_MEMOPT=1</code>), <code>Sign_default</code> with
+<code>BLC_DEFAULT_NO_KEEP_TREES=1</code>, and <code>Sign_Finalize</code> (<code>crypto_sign_finalize</code>), the
+final protocol subroutine before <code>Sign_*</code> cleans its own frame and returns is
+<code>BLC_Open*</code> (<code>CT_BLC_Open_memopt</code> at <code>blc/blc_ct_memopt.c:167-212</code>,
+<code>CT_BLC_Open_default</code> <code>!BLC_KEEP_ALL_TREES_IN_MEMORY</code> at
+<code>blc/blc_ct_default.c:156-166</code>, <code>OT_BLC_Open_memopt</code> at
+<code>blc/blc_ot_memopt.c:250-259</code>, and <code>OT_BLC_Open_default</code>
+<code>!BLC_KEEP_ALL_TREES_IN_MEMORY</code> at <code>blc/blc_ot_default.c:168-177</code>). On its last
+iteration <code>e = tau - 1</code>, <code>BLC_Open*</code> calls <code>SeedCommit(&amp;seedcommit_ctx,
+lseed_hidden, ls_com[tau - 1])</code> specifically on the <strong>hidden leaf seed
+<code>lseed[tau - 1][i_star[tau - 1]]</code></strong> that the signature is designed to conceal.
+Nothing called afterward in <code>Sign_*</code>'s <code>err:</code> epilogue descends as deep as that
+<code>SeedCommit -&gt; sc_encrypt_x2_x2</code> callee frame:</p>
+<ol>
+<li>From the public signature alone (<code>sig.salt</code>, <code>sig.nonce</code>, <code>sig.sig_id</code>), an
+    observer with dead-stack read access derives <code>i_star[0..tau-1]</code> and the
+    public keys <code>ts_0 = TweakSalt(sig.salt, SALT_SEL_BLC_LEFT, tau - 1)</code> and
+    <code>ts_1 = TweakSalt(sig.salt, SALT_SEL_BLC_RIGHT, tau - 1)</code>, slides a
+    <code>SEED_SIZE</code>-byte window <code>W</code> over the dead stack, decrypts <code>cand = Dec(ts_b,
+    W)</code> (<code>b = 0</code> hits <code>w[0..3]</code> in <code>RIJNDAEL_BITSLICE</code>; <code>b = 1</code> hits both
+    <code>w[4..7]</code> in <code>RIJNDAEL_BITSLICE</code> and <code>state[0..15]</code> in
+    <code>RIJNDAEL_CONSTANT_TIME_REF=1</code>), and checks <code>SeedCommit_pub(ts_0, ts_1,
+    cand) == ls_com[tau - 1]</code> (<code>2 * lambda</code>-bit commitment check).</li>
+<li>Combining the recovered hidden leaf seed <code>lseed[tau - 1][i_star[tau - 1]]</code>
+    with the <code>N - 1</code> sibling leaf seeds publicly opened in <code>sig</code> yields <strong>all <code>N</code>
+    leaf seeds</strong> of execution <code>e = tau - 1</code>:<ul>
+<li><strong>Correlated-Tree (<code>-ct</code>):</strong> in <code>CT</code>, the XOR of all <code>N</code> leaf seeds equals
+  <code>delta = DeriveDelta(x) = x[0 .. SEED_SIZE - 1]</code>, while expanding all <code>N</code>
+  leaves via <code>SeedExpand_pub</code> and XORing their tail accumulator with public
+  <code>partial_delta_x[tau - 1]</code> recovers <code>x[SEED_SIZE .. |x|_8 - 1]</code> — yielding
+  <strong>100% of <code>x</code></strong> (and <code>sk = pk || x</code>).</li>
+<li><strong>One-Tree (<code>-ot</code>):</strong> expanding all <code>N</code> leaves of execution <code>e = tau - 1</code>
+  via <code>SeedExpand_pub</code> gives <code>acc_x</code>, and XORing with public
+  <code>delta_x[tau - 1] = x XOR acc_x</code> immediately yields <strong>100% of <code>x</code></strong> (and
+  <code>sk = pk || x</code>).</li>
+</ul>
+</li>
+</ol>
+<p>(By contrast, in default <code>BLC_KEEP_ALL_TREES_IN_MEMORY</code> <code>Sign_default</code>,
+<code>BLC_Open_default</code> copies precomputed <code>key-&gt;ls_com</code> from the heap without
+calling <code>SeedCommit</code>, and intermediate <code>ComputePAlpha</code> / <code>Hash_1</code>–<code>Hash_4</code> /
+<code>SampleChallenge</code> frames overwrite <code>BLC_Commit</code>'s earlier cipher frame.)</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer <span class="citation-path"><code>reproduce_mqom_19.py</code></span> pins
+<code>rijndael/rijndael_ct64_enc.h</code>, <code>rijndael/rijndael_ct64.c</code>,
+<code>rijndael/rijndael_ref.c</code>, <code>rijndael/rijndael_table.c</code>,
+<code>rijndael/rijndael_common.h</code>, <code>rijndael/rijndael_platform.h</code>,
+<code>blc/seed_commit_impl.h</code>, <code>blc/seed_commit_memopt_impl.h</code>, <code>keygen.c</code>,
+<code>common.h</code>, and all 36 <code>Makefile</code>s by SHA-256 across all 36 C directories,
+verifies dead-store elimination of <code>memset(state, 0, sizeof(state))</code> in the
+tested host GCC <code>-O3</code> <code>rijndael_ref.o</code> via <code>objdump -dr</code>, and runs process-isolated pthread
+dead-stack key-recovery witnesses on unmodified <code>mqom3_cat1_gf16_fast_ct</code> and
+<code>mqom3_cat1_gf16_fast_ot</code> built with <code>FORCE_PLATFORM_REF=1
+USE_ENC_CTX_CLEANSING=1</code> (prefilling an <code>8</code> MiB worker pthread stack with
+<code>0xA5</code>, zeroing the driver's copy of <code>sk</code> with <code>mqom_cleanse</code> before scanning,
+recovering <code>sk</code> solely from the dead stack + public <code>(pk, sig)</code>, and forging a
+signature on a never-signed message verified by unmodified <code>crypto_sign_open</code>):</p>
+<p>The all-36 directory pins establish source-defect presence, not end-to-end
+exploitability in every configuration. The recovery and forgery witnesses below
+are limited to seven configurations of the two named Category-1 CT/OT sets on
+the tested host.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Build / path (<code>USE_ENC_CTX_CLEANSING=1</code>)</th>
+<th style="text-align: right;"><code>ts_0</code> hits</th>
+<th style="text-align: right;"><code>ts_1</code> hits</th>
+<th style="text-align: center;"><code>100%</code> <code>sk</code> (<code>96 / 96</code> B)</th>
+<th style="text-align: center;">Fresh-message forgery (<code>crypto_sign_open == 0</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cat1_gf16_fast_ct</code> <code>RIJNDAEL_BITSLICE</code> (<code>SIGN_MEMOPT=1</code>)</td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: center;">Yes</td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td><code>cat1_gf16_fast_ct</code> <code>RIJNDAEL_BITSLICE</code> (<code>BLC_DEFAULT_NO_KEEP_TREES=1</code>)</td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: center;">Yes</td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td><code>cat1_gf16_fast_ct</code> <code>RIJNDAEL_BITSLICE</code> (<code>crypto_sign_finalize</code>)</td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: center;">Yes</td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td><code>cat1_gf16_fast_ot</code> <code>RIJNDAEL_BITSLICE</code> (<code>SIGN_MEMOPT=1</code>)</td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: center;">Yes</td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td><code>cat1_gf16_fast_ot</code> <code>RIJNDAEL_BITSLICE</code> (<code>BLC_DEFAULT_NO_KEEP_TREES=1</code>)</td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: center;">Yes</td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td><code>cat1_gf16_fast_ot</code> <code>RIJNDAEL_BITSLICE</code> (<code>crypto_sign_finalize</code>)</td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: center;">Yes</td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td><code>cat1_gf16_fast_ct</code> <code>RIJNDAEL_CONSTANT_TIME_REF=1</code> (<code>crypto_sign_finalize</code>, GCC <code>-O3</code> DSE)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>1</code></td>
+<td style="text-align: center;">Yes</td>
+<td style="text-align: center;">Yes</td>
+</tr>
+<tr>
+<td>Prefill-only negative control (<code>0xA5</code>, no signing call on worker stack)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: center;">No (<code>0</code>)</td>
+<td style="text-align: center;">n/a</td>
+</tr>
+<tr>
+<td><code>cat1_gf16_fast_ct</code> default <code>BLC_KEEP_ALL_TREES_IN_MEMORY</code> <code>Sign_default</code> (frame-overwrite control)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: center;">No (<code>0</code>)</td>
+<td style="text-align: center;">n/a</td>
+</tr>
+<tr>
+<td>Repaired <code>rijndael_cleanse</code> controls (<code>ct64</code> CT, <code>ct64</code> OT, and <code>rijndael_ref</code> CT)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: center;">No (<code>0</code>)</td>
+<td style="text-align: center;">n/a</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under the classification policy. Unwiped
+post-return stack residue of key-equivalent GGM leaf-seed ciphertexts requires
+an in-process memory-disclosure primitive or uninitialized stack read in the
+signer's address space, matching the <code>Low</code> stack/heap-residue precedent of
+<a href="FAEST-8.html">FAEST-8</a>, <a href="FAEST-10.html">FAEST-10</a>,
+<a href="QR-UOV-5.html">QR-UOV-5</a>, and <a href="SDitH-10.html">SDitH-10</a>.
+The all-36 source pins do not imply end-to-end recovery in every parameter set
+or backend; demonstrated recovery is limited to the seven tested Category-1
+CT/OT configurations. Hardware AES backends (<code>RIJNDAEL_AES_NI</code>, <code>RIJNDAEL_VAES</code>,
+<code>RIJNDAEL_ARM_AES</code>) and <code>Reference_Implementation_Python</code> were not evaluated and
+are outside the tested C stack-residue path; no unaffected claim is made.</p>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>Upstream <code>mqom/mqom-v3</code> commits <code>a698752</code> and <code>951a729</code> add cleansing to
+<code>rijndael/rijndael_ct64_enc.h</code>, <code>blc/seed_commit_impl.h</code>, and <code>keygen.c</code>:</p>
+<ol>
+<li><strong><code>rijndael/rijndael_ct64_enc.h</code> (upstream <code>mqom/mqom-v3</code> commit
+    <code>a698752</code>):</strong> hoist <code>uint32_t w_tmp[8]</code> to macro top scope and
+    unconditionally call <code>rijndael_cleanse(q, sizeof(q))</code>,
+    <code>rijndael_cleanse(w, sizeof(w))</code>, and <code>rijndael_cleanse(w_tmp,
+    sizeof(w_tmp))</code> (plus <code>comp_skey</code> in <code>CORE_CT64_BITSLICE_ENCRYPT</code>) before
+    exiting both <code>CORE_CT64_BITSLICE_ENCRYPT</code> and
+    <code>CORE_CT64_BITSLICE_ENCRYPT_ALREADY_BITSLICED</code>.</li>
+<li><strong><code>rijndael/rijndael_ref.c</code> and <code>rijndael/rijndael_table.c</code>:</strong> replace plain
+    <code>memset(state, 0, sizeof(state))</code> at <code>rijndael/rijndael_ref.c:316</code> with
+    <code>rijndael_cleanse(state, sizeof(state))</code>, wipe <code>uint8_t s[32]</code> in
+    <code>SUB_BYTES_SR</code> and <code>MIX_COLUMNS</code> (<code>lines 89, 173</code>) with <code>rijndael_cleanse</code>,
+    and replace the plain <code>memset</code> calls at <code>rijndael/rijndael_table.c:682-690</code>
+    with <code>rijndael_cleanse</code> (or remove misleading dead <code>memset</code>s).</li>
+<li><strong><code>blc/seed_commit_impl.h</code>, <code>blc/seed_commit_memopt_impl.h</code>, and <code>keygen.c</code>
+    (upstream <code>mqom/mqom-v3</code> commit <code>951a729</code> for <code>seed_commit_impl.h</code> and
+    <code>keygen.c</code>):</strong> add <code>#ifndef SEED_COMMIT_PUBLIC</code> <code>mqom_cleanse</code> on
+    <code>linortho_seed*</code>, <code>seeds_flat</code>, and <code>ct*_out</code> in
+    <code>blc/seed_commit_impl.h:139-294</code> and <code>SeedCommit_x4_ecb_F</code> in
+    <code>blc/seed_commit_memopt_impl.h:161-206</code>, and replace <code>memset</code> with
+    <code>mqom_cleanse(sk, MQOM3_SK_SIZE)</code> at <code>keygen.c:185</code>. Enable
+    <code>USE_ENC_CTX_CLEANSING=1</code> by default when <code>RIJNDAEL_EXTERNAL=1</code> is used (cf.
+    <a href="MQOM-9.html">MQOM-9</a>).</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_19.py
+</code></pre>
+<p>Requires Python 3, GCC with POSIX <code>pthread</code>, <code>make</code>, and <code>objdump</code> (exits <code>77</code>
+/ <code>SKIP</code> if any prerequisite is absent). Builds strictly in a temporary
+directory and leaves <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-19
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

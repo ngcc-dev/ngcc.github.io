@@ -51,17 +51,17 @@ require signature uniqueness cannot infer it from raw SQIsign signatures.</p>
 <li>Algorithms 3.23 and 3.24 (physical PDF page 24) encode the response matrix
   modulo <code>2^(ersp+2)</code> and require the range and that sign normalization.</li>
 <li>The implementation decodes four fixed-width <code>RESPONSE_BYTES</code> scalars at
-  <code>encode_public.c:156</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/encode_public.c#L156</code>)
+  <code>encode_public.c:156</code>
   and checks exactly those canonicality rules at
-  <code>verify.c:7</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L7</code>).</li>
+  <code>verify.c:7</code>.</li>
 <li>It applies the matrix to points of order <code>2^(RESPONSE_BITS+2)</code> at
-  <code>verify.c:102</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L102</code>)
+  <code>verify.c:102</code>
   and verifies the represented response with a <code>RESPONSE_BITS</code> theta chain at
-  <code>verify.c:156</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L156</code>).</li>
+  <code>verify.c:156</code>.</li>
 </ul>
 <p>The accepted witnesses pass the range and <code>M</code>/<code>-M</code> normalization test; this is
 not an ignored-byte or decoder-length bug. Specifically, <code>matrix_scalar_application_even_basis</code>
-(<code>verify.c:76-90</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L76</code>))
+(<code>verify.c:76-90</code>)
 computes only the two independent Montgomery <code>x</code>-only points <code>R = [a]P + [b]Q</code>
 and <code>S = [c]P + [d]Q</code> (not <code>R - S</code>), so all four column-sign choices <code>(±R, ±S)</code>
 yield identical Kummer kernel inputs <code>(x(R), x(S))</code> while <code>NormalizeMatrix</code>

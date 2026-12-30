@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-21</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-21</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized C internal one-tree DFS helpers (unreachable via public APIs), nine one-tree (OT) parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted MQOM API: fail-open goto err guards in ggm_tree_large_dfs.c are algebraically unreachable on valid challenges and fire only on direct duplicate-leaf unit calls</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; independent 36-directory source pin, exact 9-set copath reachability proof, and cat1 direct unit reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-21</code><br><small>source: <code>nist/MQOM/reproduce_mqom_21.py</code> · SHA-256 <code class="digest">252ca392<wbr>910f6d64<wbr>9fd47e01<wbr>62e0e221<wbr>23e510fe<wbr>d76587a9<wbr>2eb48e6c<wbr>dae50fee</code></small><br><small>36-directory source pin, 9-set nb_path_nodes == T_open proof, and cat1_gf16_fast_ot unit tests confirming valid-challenge invariance, duplicate-leaf DFS fail-open, and repair</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-21-informational-one-tree-dfs-path-budget-guards-in-ggm_tree_large_dfsc-omit-ret-1-and-are-algebraically-unreachable-across-all-valid-challenges">MQOM-21 — Informational: One-Tree DFS path-budget guards in <code>ggm_tree_large_dfs.c</code> omit <code>ret = -1</code> and are algebraically unreachable across all valid challenges</h1>
+<h2 id="defect">Defect</h2>
+<p>In <code>ggm_tree/ggm_tree_large_dfs.c</code>,
+both on-the-fly One-Tree (<code>-ot</code>) DFS co-path helpers —
+<code>LargeGGMTree_ExpandPath_dfs</code>
+(<code>ggm_tree/ggm_tree_large_dfs.c:70-153</code>)
+and <code>LargeGGMTree_PartiallyExpand_dfs</code>
+(<code>ggm_tree/ggm_tree_large_dfs.c:155-257</code>),
+used in One-Tree signing without <code>BLC_KEEP_ALL_TREES_IN_MEMORY</code> and
+non-incremental verification when <code>LARGE_TREE_BFS</code> is unset (such as
+<code>NO_LARGE_TREE_BFS=1</code>) — omit <code>ret = -1;</code> before <code>goto err;</code> in their inner
+path-budget overflow guards, pairing a latent fail-open return (<code>0</code>) with a
+condition that is algebraically unreachable across all valid MQOM challenges:</p>
+<ol>
+<li><strong>Exact co-path cardinality identity and API unreachability across all 9
+   One-Tree parameter sets:</strong>
+   In MQOM v3, every One-Tree caller constructs
+   <code>hidden_leaf_idxs[e] = tau * i_star[e] + e</code> for <code>0 &lt;= e &lt; tau</code> (<code>0 &lt;=
+   i_star[e] &lt; N</code>), so the <code>tau</code> hidden leaves are <strong>pairwise distinct</strong>
+   (<code>hidden_leaf_idxs[e] equiv e mod tau</code>) inside the <code>tau * N</code>-leaf binary tree
+   (<code>ggm_tree/ggm_tree_large.h:9-50</code>).
+   The root-to-leaf ancestor union <code>S</code> of <code>tau</code> distinct leaves in a full binary
+   tree (where every internal node <code>1 &lt;= k &lt; tau * N</code> has two children <code>2k</code> and
+   <code>2k + 1</code>) is a rooted binary subtree with <code>tau</code> leaves, <code>tau - 1</code> internal
+   nodes of out-degree <code>2</code> in <code>S</code>, and <code>c_1</code> internal nodes of out-degree <code>1</code> in
+   <code>S</code> (each having exactly one child outside <code>S</code>, i.e., on the minimal co-path
+   frontier). Summing vertices of <code>S</code> gives:
+   <code>nb_hidden_nodes = |S| = tau + (tau - 1) + c_1 = 2 * tau - 1 + c_1</code>, so the
+   initial budget variable
+   <code>size = nb_hidden_nodes - 2 * tau + 1</code>
+   (<code>ggm_tree/ggm_tree_large_common_impl.c:76-78</code>,
+   <code>ggm_tree_large_dfs.c:86-89,176-179</code>) equals <code>c_1</code> <strong>identically</strong>.
+   Whenever <code>c_1 &lt;= T_open</code> (enforced up front before traversal), the DFS starts
+   with a frontier of <code>c_1</code> non-hidden subtrees, and each split of a non-hidden
+   internal node increments both <code>size</code> and the revealed-frontier count by <code>+1</code>,
+   stopping splits as soon as <code>size == T_open</code> or all <code>tau * (N - 1)</code> non-hidden
+   leaves are reached. Every valid challenge therefore reveals exactly
+   <code>nb_path_nodes = min(T_open, tau * (N - 1))</code> nodes:</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>One-Tree parameter set</th>
+<th style="text-align: right;"><code>tau</code></th>
+<th style="text-align: right;"><code>N</code></th>
+<th style="text-align: right;"><code>tau * (N - 1)</code></th>
+<th style="text-align: right;"><code>T_open</code></th>
+<th style="text-align: right;">Ratio <code>tau * (N - 1) / T_open</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cat1_gf16_fast_ot</code></td>
+<td style="text-align: right;"><code>17</code></td>
+<td style="text-align: right;"><code>256</code></td>
+<td style="text-align: right;"><code>4,335</code></td>
+<td style="text-align: right;"><code>119</code></td>
+<td style="text-align: right;"><code>36.4x</code></td>
+</tr>
+<tr>
+<td><code>cat1_gf16_short_ot</code></td>
+<td style="text-align: right;"><code>12</code></td>
+<td style="text-align: right;"><code>2,048</code></td>
+<td style="text-align: right;"><code>24,564</code></td>
+<td style="text-align: right;"><code>120</code></td>
+<td style="text-align: right;"><code>204.7x</code></td>
+</tr>
+<tr>
+<td><code>cat1_gf2_shorter_ot</code></td>
+<td style="text-align: right;"><code>10</code></td>
+<td style="text-align: right;"><code>8,192</code></td>
+<td style="text-align: right;"><code>81,910</code></td>
+<td style="text-align: right;"><code>110</code></td>
+<td style="text-align: right;"><code>744.6x</code></td>
+</tr>
+<tr>
+<td><code>cat3_gf16_fast_ot</code></td>
+<td style="text-align: right;"><code>26</code></td>
+<td style="text-align: right;"><code>256</code></td>
+<td style="text-align: right;"><code>6,630</code></td>
+<td style="text-align: right;"><code>186</code></td>
+<td style="text-align: right;"><code>35.6x</code></td>
+</tr>
+<tr>
+<td><code>cat3_gf16_short_ot</code></td>
+<td style="text-align: right;"><code>19</code></td>
+<td style="text-align: right;"><code>2,048</code></td>
+<td style="text-align: right;"><code>38,893</code></td>
+<td style="text-align: right;"><code>175</code></td>
+<td style="text-align: right;"><code>222.2x</code></td>
+</tr>
+<tr>
+<td><code>cat3_gf2_shorter_ot</code></td>
+<td style="text-align: right;"><code>17</code></td>
+<td style="text-align: right;"><code>4,096</code></td>
+<td style="text-align: right;"><code>69,615</code></td>
+<td style="text-align: right;"><code>170</code></td>
+<td style="text-align: right;"><code>409.5x</code></td>
+</tr>
+<tr>
+<td><code>cat5_gf16_fast_ot</code></td>
+<td style="text-align: right;"><code>36</code></td>
+<td style="text-align: right;"><code>256</code></td>
+<td style="text-align: right;"><code>9,180</code></td>
+<td style="text-align: right;"><code>235</code></td>
+<td style="text-align: right;"><code>39.1x</code></td>
+</tr>
+<tr>
+<td><code>cat5_gf16_short_ot</code></td>
+<td style="text-align: right;"><code>25</code></td>
+<td style="text-align: right;"><code>2,048</code></td>
+<td style="text-align: right;"><code>51,175</code></td>
+<td style="text-align: right;"><code>238</code></td>
+<td style="text-align: right;"><code>215.0x</code></td>
+</tr>
+<tr>
+<td><code>cat5_gf2_shorter_ot</code></td>
+<td style="text-align: right;"><code>22</code></td>
+<td style="text-align: right;"><code>4,096</code></td>
+<td style="text-align: right;"><code>90,090</code></td>
+<td style="text-align: right;"><code>241</code></td>
+<td style="text-align: right;"><code>373.8x</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Because <code>tau * (N - 1) &gt;= 4,335 &gt;&gt; 241 &gt;= T_open</code> across all nine One-Tree
+   sets, <code>nb_path_nodes == T_open</code> holds identically on <strong>100% of valid
+   challenges</strong>, making the inner-loop overflow guards
+   <code>if (path_len &gt;= MQOM3_PARAM_LARGE_GGM_T_OPEN) { goto err; }</code> (<code>line 111</code>)
+   and <code>if (path_idx &gt;= MQOM3_PARAM_LARGE_GGM_T_OPEN) { goto err; }</code> (<code>line 209</code>)
+   — as well as the post-loop <code>!= T_OPEN</code> checks in <code>ggm_tree_large_dfs.c:140</code>,
+   <code>ggm_tree_large_bfs.c:426</code>, and <code>ggm_tree_large_common_impl.c:147</code> —
+   algebraically unreachable through <code>Sign</code> or <code>Verify</code>.</p>
+<ol start="2">
+<li><strong>Latent fail-open <code>goto err;</code> (<code>ret == 0</code>) in <code>ggm_tree_large_dfs.c</code> versus
+   fail-closed <code>-1</code> in BFS and incremental siblings:</strong>
+   Both <code>LargeGGMTree_ExpandPath_dfs</code> (<code>line 83</code>) and
+   <code>LargeGGMTree_PartiallyExpand_dfs</code> (<code>line 173</code>) initialize <code>int ret = -1;</code>,
+   which makes the pre-loop <code>if (size &gt; T_OPEN) goto err;</code> return <code>-1</code>. Inside
+   the <code>while (sp &gt; 0)</code> loop, however, <code>enc_key_sched</code> / <code>SeedDerive</code> (at root
+   <code>k = 1</code>, <code>lines 123-125</code>) and <code>enc_key_sched_pub</code> / <code>SeedDerive_pub</code> (on the
+   first revealed internal node, <code>lines 222-224</code>) overwrite <code>ret = 0</code> long
+   before <code>path_len</code> or <code>path_idx</code> can reach <code>T_open</code> (<code>&gt;= 110</code>). Consequently,
+   if either DFS helper is called directly in a unit test or downstream caller
+   with non-distinct <code>hidden_leaf_idxs</code> (<code>tau_eff &lt; tau</code> distinct leaves, so
+   <code>nb_hidden_nodes = 2 * tau_eff - 1 + c_1</code> undercounts <code>c_1</code> by
+   <code>2 * (tau - tau_eff)</code>), the guard at line <code>111</code> or line <code>209</code> executes
+   <code>goto err;</code> without resetting <code>ret = -1</code> (and <code>PartiallyExpand_dfs</code> also
+   omits a post-loop <code>path_idx != T_OPEN</code> check), <strong>returning <code>0</code> (success) on
+   a truncated/incomplete expansion</strong>. By contrast, <code>GetNodeIndexesInPath</code>
+   (<code>ggm_tree_large_common_impl.c:105-107</code>, called by <code>LargeGGMTree_Open</code>,
+   <code>LargeGGMTree_ExpandPath_bfs</code>, and <code>LargeGGMTree_PartiallyExpand_bfs</code>),
+   <code>LargeGGMTree_GetNextLeafPartial</code> (<code>ggm_tree_large_incr.c:145-147,199</code>), and
+   <code>LargeGGMTree_GetNextLeafPartial_batch</code>
+   (<code>ggm_tree_large_incr_batch.c:291-293</code>) all explicitly return <code>-1</code>.</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer <span class="citation-path"><code>reproduce_mqom_21.py</code></span> pins
+<code>ggm_tree/ggm_tree_large_dfs.c</code>, <code>ggm_tree/ggm_tree_large_bfs.c</code>,
+<code>ggm_tree/ggm_tree_large_common_impl.c</code>, <code>ggm_tree/ggm_tree_large.h</code>,
+<code>ggm_tree/ggm_tree_large_incr.c</code>, <code>ggm_tree/ggm_tree_large_incr_batch.c</code>, and
+all 18 <code>mqom3_parameters_*.h</code> headers by SHA-256 across all 36
+<code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories and
+PASS-gates every claim:</p>
+<ul>
+<li><strong>9-set algebraic bound check + 1,000-challenge runtime verification:</strong>
+  verifies <code>tau * (N - 1) in [4,335, 90,090] &gt;&gt; T_open in [110, 241]</code> across all
+  nine One-Tree parameter sets, and tests <code>1,000</code> sampled valid challenges plus
+  extremal valid patterns (<code>i_star = 0</code>, <code>i_star = N - 1</code>, alternating
+  <code>0 / (N - 1)</code>) on unmodified <code>mqom3_cat1_gf16_fast_ot</code> (<code>T_open = 119</code>),
+  confirming <code>nb_path_nodes == 119</code> identically and exact leaf agreement between
+  DFS, BFS, and incremental partial expansion.</li>
+<li><strong>Direct non-distinct index unit witness on unmodified
+  <code>mqom3_cat1_gf16_fast_ot</code> (<code>T_open = 119</code>):</strong> with one duplicate leaf
+  (<code>hidden_leaf_idxs = {0, 1, ..., 15, 15}</code>, <code>tau_eff = 16</code>,
+  <code>nb_hidden_nodes = 40</code>, <code>size = 40 - 34 + 1 = 7 &lt;= 119</code>, which attempts to
+  reveal <code>119 + 2 = 121 &gt; 119</code> frontier nodes):</li>
+<li><code>GetNodeIndexesInPath</code>, <code>LargeGGMTree_ExpandPath_bfs</code>,
+    <code>LargeGGMTree_PartiallyExpand_bfs</code>, and <code>LargeGGMTree_GetNextLeafPartial</code>
+    all fail closed with <code>-1</code>;</li>
+<li>Unmodified <code>LargeGGMTree_ExpandPath_dfs</code> and
+    <code>LargeGGMTree_PartiallyExpand_dfs</code> hit <code>path_len &gt;= T_OPEN</code> (<code>line 111</code>) and
+    <code>path_idx &gt;= T_OPEN</code> (<code>line 209</code>) after <code>ret = 0</code> and return <strong><code>0</code>
+    (fail-open)</strong> (leaving trailing non-hidden leaves in <code>lseed</code> unwritten).</li>
+<li><strong>Repaired <code>ggm_tree_large_dfs.c</code> control:</strong> adding <code>ret = -1;</code> before
+  <code>goto err;</code> at lines <code>112</code> and <code>210</code> in a temporary copy makes both
+  <code>LargeGGMTree_ExpandPath_dfs</code> and <code>LargeGGMTree_PartiallyExpand_dfs</code> return
+  <code>-1</code> while preserving <code>100%</code> of valid-challenge expansions.</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation under the classification policy.
+Because every valid MQOM One-Tree challenge constructs <code>tau</code> pairwise distinct
+leaves <code>tau * i_star[e] + e</code> and <code>tau * (N - 1) &gt;&gt; T_open</code> across all nine
+One-Tree parameter sets, the faulty <code>goto err;</code> branches in
+<code>ggm_tree_large_dfs.c</code> cannot be reached through <code>crypto_sign</code>,
+<code>crypto_sign_verify</code>, <code>crypto_sign_open</code>, <code>crypto_sign_prepare</code> /
+<code>crypto_sign_finalize</code>, or <code>OT_StreamedVerify</code>, and no security break or
+interoperability divergence occurs on valid inputs. The 18 Correlated-Tree (<code>-ct</code>) directories do not expose these One-Tree helpers by source inspection, and runtime unit execution was performed on <code>mqom3_cat1_gf16_fast_ot</code> (<code>Reference_Implementation_Python</code> and runtime behavior on the remaining eight One-Tree sets were not assessed). Compare unreachable/bounded
+internal-helper implementation precedent <a href="MAYO-8.html">MAYO-8</a> and
+fail-open <code>goto err;</code> defects <a href="MQOM-7.html">MQOM-7</a> and <a href="MQOM-16.html">MQOM-16</a>
+(and build/evaluation report <a href="MQOM-20.html">MQOM-20</a>).</p>
+<h2 id="remediation">Remediation</h2>
+<p>In <code>ggm_tree/ggm_tree_large_dfs.c</code>, set <code>ret = -1;</code> immediately before
+<code>goto err;</code> in both inner-loop bounds checks (<code>lines 111-113</code> and <code>209-211</code>),
+add a post-loop <code>if (path_idx != MQOM3_PARAM_LARGE_GGM_T_OPEN) { ret = -1; goto
+err; }</code> check in <code>LargeGGMTree_PartiallyExpand_dfs</code> mirroring
+<code>LargeGGMTree_ExpandPath_dfs:140-143</code>, and optionally validate pairwise
+distinctness of <code>hidden_leaf_idxs</code> at helper entry.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_21.py
+</code></pre>
+<p>Requires Python 3 and GCC (exits <code>77</code> / <code>SKIP</code> if <code>gcc</code> is absent). Compiles
+strictly in a temporary directory and leaves <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-21
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

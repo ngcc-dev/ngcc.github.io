@@ -16,14 +16,14 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-9</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All 18 parameter sets across all 36 Reference_Implementation and Optimized_Implementation directories (byte-identical common.h, prg.c, rijndael/rijndael_external.h, and Makefile RIJNDAEL_EXTERNAL=1 rules) when built with RIJNDAEL_EXTERNAL=1 without USE_ENC_CTX_CLEANSING=1 and linked against an allocating external AES backend; in-tree Rijndael backends, liboqs (which forces USE_ENC_CTX_CLEANSING), and RIJNDAEL_EXTERNAL=1 USE_ENC_CTX_CLEANSING=1 builds are unaffected (runtime witnesses run on mqom3_cat1_gf16_fast_ct and mqom3_cat1_gf16_fast_ot)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Deterministic memory-safety crash with zero fault injection under RIJNDAEL_EXTERNAL=1 and a clean allocating external AES backend (matching enc_liboqs.h re-key semantics): uninitialized stack-residue opaque pointers cause crypto_sign_keypair and crypto_sign_verify on valid signatures to call free() on unowned pointers and terminate with SIGABRT or SIGSEGV on both CT and OT sets</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification across CT and OT modes and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-9</code><br><small>source: <code>nist/MQOM/reproduce_mqom_9.py</code> · SHA-256 <code class="digest">199c1751<wbr>93c9e02a<wbr>060a975d<wbr>194699b3<wbr>8ed707d7<wbr>5b8c796d<wbr>5060f3c2<wbr>23ba9f46</code></small><br><small>36-directory common.h and Makefile check and clean-checkout builds of mqom3_cat1_gf16_fast_ct and mqom3_cat1_gf16_fast_ot with RIJNDAEL_EXTERNAL=1 and an allocating external AES backend confirming unowned stale opaque pointers on every API call, deterministic SIGABRT in KeyGen and SIGSEGV in Verify on valid signatures without USE_ENC_CTX_CLEANSING=1, and clean rc=0 controls with USE_ENC_CTX_CLEANSING=1 or a 1-line common.h fix</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized C external-Rijndael builds without context cleansing (allocating external backend), all 18 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Deterministic SIGABRT/SIGSEGV crash in keygen and verify under default RIJNDAEL_EXTERNAL=1 with an allocating AES backend via uninitialized context free(); in-tree backends unaffected</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent verification across CT and OT modes and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-9</code><br><small>source: <code>nist/MQOM/reproduce_mqom_9.py</code> · SHA-256 <code class="digest">199c1751<wbr>93c9e02a<wbr>060a975d<wbr>194699b3<wbr>8ed707d7<wbr>5b8c796d<wbr>5060f3c2<wbr>23ba9f46</code></small><br><small>36-directory source/Makefile pin and Cat-1 CT/OT RIJNDAEL_EXTERNAL allocating-backend runs confirming keygen SIGABRT, verify SIGSEGV, and context-cleansing controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="mqom-9-low-rijndael_external-builds-leave-cipher-contexts-uninitialized-and-crash-allocating-backends">MQOM-9 — Low: RIJNDAEL_EXTERNAL builds leave cipher contexts uninitialized and crash allocating backends</h1>
 <h2 id="defect">Defect</h2>
 <p>Under the documented <code>RIJNDAEL_EXTERNAL=1</code> build option
-(<code>Makefile:172-175</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/Makefile#L172-L175</code>)),
+(<code>Makefile:172-175</code>),
 every external Rijndael context is <code>{ void *opaque }</code>
-(<code>rijndael/rijndael_external.h:56-66</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/rijndael/rijndael_external.h#L56-L66</code>)).
+(<code>rijndael/rijndael_external.h:56-66</code>).
 Because a full AES/Rijndael key schedule does not fit in a pointer, an external
 backend stores allocated schedule state behind <code>opaque</code>. Moreover, MQOM re-keys
 live contexts without cleansing them first (<code>102</code> times in <code>Sign</code>, <code>102</code> in
@@ -31,38 +31,38 @@ live contexts without cleansing them first (<code>102</code> times in <code>Sign
 <code>Prepare+Finalize</code> on <code>cat1_gf16_fast_ot</code>), so an allocating backend must
 release a previously allocated schedule on re-key — matching the package's own
 libOQS adapter at
-<code>enc_liboqs.h:33-37</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/enc_liboqs.h#L33-L37</code>)
+<code>enc_liboqs.h:33-37</code>
 (<code>/* Free the context if it has already been previously allocated */</code>).</p>
 <p>However, cipher contexts across the codebase are declared with <code>DECL_VAR(x)</code>,
 which zero-initializes only when <code>USE_ENC_CTX_CLEANSING</code> is defined
-(<code>common.h:71-75</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/common.h#L71-L75</code>)):</p>
+(<code>common.h:71-75</code>):</p>
 <pre><code class="language-c">#if defined(USE_ENC_CTX_CLEANSING)
 #define DECL_VAR(x) x = { 0 }
 #else
 #define DECL_VAR(x) x
 #endif
 </code></pre>
-<p><code>common.h:51-52,66-69</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/common.h#L51-L69</code>)
+<p><code>common.h:51-52,66-69</code>
 auto-enables <code>USE_ENC_CTX_CLEANSING</code> only for <code>MQOM3_FOR_LIBOQS</code>, not for
 <code>RIJNDAEL_EXTERNAL</code>, and <code>Makefile:172-175</code> defines <code>-DRIJNDAEL_EXTERNAL</code>
 without <code>-DUSE_ENC_CTX_CLEANSING</code>. The authors already noted this exact hazard
 at
-<code>blc/blc_ct_memopt.c:46-49</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/blc/blc_ct_memopt.c#L46-L49</code>)
+<code>blc/blc_ct_memopt.c:46-49</code>
 (<em>"On backends whose contexts hold allocated state (libOQS, RIJNDAEL_EXTERNAL)
 cleaning an indeterminate context is a free() on a garbage pointer"</em>) and
-<code>sign_memopt.c:110-113</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/sign_memopt.c#L110-L113</code>),
+<code>sign_memopt.c:110-113</code>,
 but left all other <code>DECL_VAR(ctx)</code> sites uninitialized (such as
-<code>prg.c:64,69</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/prg.c#L64-L69</code>),
-<code>ggm_tree/ggm_tree_small.c:97,169</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/ggm_tree/ggm_tree_small.c#L169</code>),
+<code>prg.c:64,69</code>,
+<code>ggm_tree/ggm_tree_small.c:97,169</code>,
 and error-path cleans in <code>ggm_tree_small_incr_batch.c:137</code> and
 <code>blc_convert.h:221,373</code>), and the external-backend contract comment in
-<code>rijndael/rijndael_external.c:12-24</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/rijndael/rijndael_external.c#L12-L24</code>)
+<code>rijndael/rijndael_external.c:12-24</code>
 documents only input/output aliasing, not context initialization.</p>
 <p>Consequently, in a default <code>RIJNDAEL_EXTERNAL=1</code> build, every API call hands
 uninitialized stack-residue <code>opaque</code> pointers to <code>setkey</code> (and to cleanup hooks
 on error exits). With a clean allocating backend (zero fault injection),
 <code>crypto_sign_keypair</code> corrupts the heap / frees live stack-resident pointer
-values (such as <code>A_hat</code> from <code>keygen.c:32,55</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/keygen.c#L32-L55</code>))
+values (such as <code>A_hat</code> from <code>keygen.c:32,55</code>)
 and aborts, and <code>crypto_sign_verify</code> on a <strong>valid</strong> signature calls <code>free()</code> on
 garbage stack residue and crashes with <code>SIGSEGV</code>.</p>
 <p>Reported in <a href="https://github.com/ngcc-dev/ngcc-harness/issues/254">ngcc-harness#254</a>

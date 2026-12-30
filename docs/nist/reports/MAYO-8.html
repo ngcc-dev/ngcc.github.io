@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-8</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>EF and sample_solution in all five submitted C trees (Reference_Implementation, Optimized_Implementation, and Additional_Implementations/{AVX2,GFNI,NEON}; byte-identical src/arithmetic.c, src/generic/echelon_form.h, src/AVX2/echelon_form.h, src/AVX2/echelon_form_loop.h, src/neon/echelon_form.h, and src/neon/echelon_form_loop.h): back-substitution column window affects MAYO_2, MAYO_3, and MAYO_5 (MAYO_1 has square ko = m = 80 and is structurally immune to the back-substitution window), while EF's +32 row window affects all four sets MAYO_1, MAYO_2, MAYO_3, and MAYO_5</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: direct sample_solution calls on crafted full-rank matrices return 1 with x violating <code>A * x = y</code> on MAYO_2/3/5 via the back-substitution column window (row r &lt;= m - 33) and across all four sets including MAYO_1 via EF's +32 row window (col 0 rows 0..32 zero, row 33 = 1; generic/REF returns 1 with <code>A * x != y</code> while AVX2 diverges and returns 0), and return 1 on crafted unsolvable rank-(m - 1) systems across all four sets MAYO_1/2/3/5 on generic/REF and AVX2 (with AVX2 vs generic/REF also diverging when y[m - 1] != 0); honest random systems hit the missed windows with negligible probability (~2^-132 back-substitution; &lt;= <code>(m - 33) * 2^-132</code> &lt;= 2^-125 EF row window per signing attempt), with no forgery or secret leakage</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (windowed back-substitution); independent verification and EF +32 row-window divergence by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-8</code><br><small>source: <code>nist/MAYO/reproduce_mayo_8.py</code> · SHA-256 <code class="digest">66156767<wbr>7a26ca13<wbr>72d00040<wbr>06f45df0<wbr>b79e8e98<wbr>8a0ed204<wbr>f50354df<wbr>38298304</code></small><br><small>pinned MAYO-spec.pdf Algorithms 1-2 and 5-tree C (6 files) + Sage source checks plus direct generic and AVX2 sample_solution runs across MAYO_1/2/3/5 confirming back-substitution col0_zero and row m-33/m-32 boundary failures (MAYO_1 backsub-immune), EF +32 row-33 full-rank failures including MAYO_1 (REF ret=1 with Ax!=y vs AVX2 ret=0 divergence), row-32 boundary control, unsolvable rank-(m-1) ret=1 across all 4 sets (plus y[m-1]!=0 AVX2-vs-REF divergence), random controls, exact honest probabilities, and unbounded-search repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All five C implementations across MAYO-1/2/3/5 (EF row window on all four sets; back-substitution column window on MAYO-2/3/5)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Direct sample_solution witness on crafted matrices (false success with A*x != y and AVX2/REF divergence); &lt;= 2^-125 honest-signer rate via the NIST API, with no forgery or leakage</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (windowed back-substitution); independent verification and EF +32 row-window divergence by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-8</code><br><small>source: <code>nist/MAYO/reproduce_mayo_8.py</code> · SHA-256 <code class="digest">66156767<wbr>7a26ca13<wbr>72d00040<wbr>06f45df0<wbr>b79e8e98<wbr>8a0ed204<wbr>f50354df<wbr>38298304</code></small><br><small>5-tree source/spec check and generic/AVX2 sample_solution runs across MAYO-1/2/3/5 testing both bounded windows, unsolvable rank-(m-1) inputs, and unbounded-search controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="mayo-8-informational-bounded-ef-row-and-back-substitution-column-windows-in-sample_solution-diverge-from-algorithms-12-on-crafted-linear-systems">MAYO-8 — Informational: Bounded EF row and back-substitution column windows in sample_solution diverge from Algorithms 1–2 on crafted linear systems</h1>
 <p>Bhabani Sankar Das (<code>@007bsd</code>) reported on 18 December 2026 that
@@ -42,7 +42,7 @@ and Algorithm 2 (<code>SampleSolution(A, y, r)</code>) specifies output <code>x<
 solvable), using an unbounded back-substitution scan in lines 13–16: for <code>r</code>
 from <code>m - 1</code> down to <code>0</code>, <em>"Let <code>c</code> be the index of the first non-zero element
 of <code>A[r, :]</code>."</em> The submitted Sage implementation
-(<code>mayo.sage</code> (<code>MAYO/submission/MAYO/Additional_Implementations/sage/mayo.sage#L500-L585</code>))
+(<code>mayo.sage</code>)
 follows both unbounded specifications (<code>while next_pivot_row &lt; self.m and
 B[next_pivot_row,pivot_col] == 0:</code> in <code>_ef</code>, <code>while A[r,c] == 0: c += 1</code> in its
 spec-faithful <code>_sample_solution</code> path, and <code>A.solve_right</code> with <code>assert A*x ==
@@ -53,13 +53,10 @@ ship byte-identical copies of six solver files containing two undocumented
 bounded windows:</p>
 <ol>
 <li><strong>Back-substitution column window</strong> in
-   <code>src/arithmetic.c</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/arithmetic.c#L97-L107</code>)
-   (<code>SHA-256</code> <code>5823524f2d75d2f7dc29b403547748f2b27d03dc503a9a76d1d1acba716f07b7</code>),
-   <code>src/AVX2/echelon_form.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/AVX2/echelon_form.h#L449-L459</code>)
-   (<code>SHA-256</code> <code>256c129adf8d18946c94a3c4fb4234e2ae3376baaaec9c86fa71984bf4d57090</code>),
+   <code>src/arithmetic.c</code>,
+   <code>src/AVX2/echelon_form.h</code>,
    and
-   <code>src/neon/echelon_form.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/neon/echelon_form.h#L192-L202</code>)
-   (<code>SHA-256</code> <code>3bf7a8905b27dcd77fcd1f344f3c41b5b552ae987869c225cfa9a8735cc8930c</code>):</li>
+   <code>src/neon/echelon_form.h</code>:</li>
 </ol>
 <p><code>c
    col_upper_bound = MAYO_MIN(row + (32/(m-row)), k*o);
@@ -78,15 +75,12 @@ bounded windows:</p>
    (<code>m = 142, ko = 144</code>) all satisfy <code>ko &gt; m &gt; 32</code> and are affected.</p>
 <ol start="2">
 <li><strong><code>EF</code> <code>+32</code> row window</strong> in
-   <code>src/generic/echelon_form.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/generic/echelon_form.h#L80-L81</code>)
-   (<code>SHA-256</code> <code>98fab8fb6ac03ff1bb530f3d5fb7702912710577e5d7f10d7ebbe3a8d06382b8</code>),
-   <code>src/AVX2/echelon_form.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/AVX2/echelon_form.h#L120</code>)
+   <code>src/generic/echelon_form.h</code>,
+   <code>src/AVX2/echelon_form.h</code>
    (<code>GFNI</code> path),
-   <code>src/AVX2/echelon_form_loop.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/AVX2/echelon_form_loop.h#L23</code>)
-   (<code>SHA-256</code> <code>1c955ccc6b862b1815a49e92186bb0db4e9d666a879125392ec5f0f5a86703d1</code>),
+   <code>src/AVX2/echelon_form_loop.h</code>,
    and
-   <code>src/neon/echelon_form_loop.h</code> (<code>MAYO/submission/MAYO/Reference_Implementation/src/neon/echelon_form_loop.h#L23</code>)
-   (<code>SHA-256</code> <code>85b8153401c9aec07c7b347e82b5ba21f609ca151df5a42c7cf294ab5990a2ca</code>):</li>
+   <code>src/neon/echelon_form_loop.h</code>:</li>
 </ol>
 <p><code>c
    row &lt;= MAYO_MIN(nrows - 1, pivot_row_upper_bound + 32)</code></p>

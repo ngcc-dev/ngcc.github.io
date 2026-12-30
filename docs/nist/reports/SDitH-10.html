@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-10</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All 12 parameter sets across all 24 Reference_Implementation and Optimized_Implementation directories (byte-identical rsd.c, sdith_prng.h, sdith_prng_private.h, sdith_signature.h, and generator/sign.c); both the portable and AVX2 key-generation PRG backends leave keygen_rng_ctx sk_rng unwiped on the dead stack</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Unwiped stack residue after crypto_sign_keypair exposes the complete sk_seed, the full AES-128 (176 B) or Rijndael-256 (480 B) round-key schedule, and 4 CTR keystream blocks to a local stack-memory reader; blind recovery of sk_seed from the dead stack plus the public key reconstructs the exact full secret key and produces fresh signatures accepted by unmodified crypto_sign_open</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent multi-category stack-residue recovery, fresh-message verification, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-10</code><br><small>source: <code>nist/SDitH/reproduce_sdith_10.py</code> · SHA-256 <code class="digest">85f61758<wbr>f29d6c2c<wbr>9065aec8<wbr>896ce1ac<wbr>0e7b9ff1<wbr>21006e77<wbr>70f2abd9<wbr>c02780b4</code></small><br><small>24-directory source hash check and clean-checkout Release (-O3 -DNDEBUG) Reference and AVX2 Optimized builds across Categories I, III, and V with driver-owned prefilled pthread stack scans, blind sk_seed recovery, full secret-key reconstruction and fresh-message verification, plus prefill, negative-control, and volatile-wipe controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized key generation (plus direct signing API scratch buffer) across all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Local post-keygen dead-stack read recovers unwiped sk_seed and cipher round keys after crypto_sign_keypair, reconstructing the full secret key from pk (outside black-box EUF-CMA)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent multi-category stack-residue recovery, fresh-message verification, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-10</code><br><small>source: <code>nist/SDitH/reproduce_sdith_10.py</code> · SHA-256 <code class="digest">85f61758<wbr>f29d6c2c<wbr>9065aec8<wbr>896ce1ac<wbr>0e7b9ff1<wbr>21006e77<wbr>70f2abd9<wbr>c02780b4</code></small><br><small>24-directory source check and Release Reference/AVX2 builds (Cat I/III/V) with prefilled pthread stack scans, blind sk_seed key reconstruction, and volatile-wipe controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sdith-10-low-key-generation-leaves-sk_seed-full-cipher-round-key-schedule-and-keystream-blocks-unwiped-on-the-stack">SDitH-10 — Low: Key generation leaves sk_seed, full cipher round-key schedule, and keystream blocks unwiped on the stack</h1>
 <h2 id="defect">Defect</h2>
@@ -25,17 +25,18 @@ ephemeral secret key-generation state before returning
 (<a href="https://github.com/ngcc-dev/ngcc-harness/issues/257">ngcc-harness#257</a>):
 <code>generator/sign.c:10-13,28-30</code> defines a <code>volatile</code>-pointer <code>secure_zeroize</code>
 helper and wipes both <code>tmp_space</code> and <code>entropy</code> before <code>free()</code>, and comments
-at <code>rsd.c:20-23</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L20</code>),
-<code>sdith_signature.c:293-295</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L293</code>),
-and <code>sdith_signature.h:64-65</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.h#L64</code>)
+at <code>rsd.c:20-23</code>,
+<code>sdith_signature.c:293-295</code>,
+and <code>sdith_signature.h:64-65</code>
 instruct callers to scrub <code>tmp_space</code> after <code>sdith_keygen</code> because it retains
 the raw RSD solution.</p>
 <p>However, <code>rsd_generate_random_instance_ref</code>
-(<code>rsd.c:48-91</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L48</code>))
+(<code>rsd.c:48-91</code>)
 — which is byte-identical across all 24 <code>Reference_Implementation</code> and
-<code>Optimized_Implementation</code> directories — allocates a 1,024-byte
+<code>Optimized_Implementation</code> directories covering all 12 parameter sets —
+allocates a 1,024-byte
 <code>keygen_rng_ctx sk_rng</code> structure on the stack
-(<code>sdith_prng.h:535-537</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_prng.h#L535</code>))
+(<code>sdith_prng.h:535-537</code>)
 and never clears it before returning:</p>
 <pre><code class="language-c">  keygen_rng_ctx sk_rng;
   vole_params-&gt;keygen_rng.init(&amp;sk_rng, sk_seed);
@@ -50,7 +51,7 @@ and never clears it before returning:</p>
   /* ... pk_rng and y computation ... */
 } /* sk_rng is never wiped before returning */
 </code></pre>
-<p>Per <code>sdith_prng_private.h:248-264</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_prng_private.h#L248</code>),
+<p>Per <code>sdith_prng_private.h:248-264</code>,
 <code>sk_rng</code> holds the complete secret key-generation PRG state in plain stack
 memory for both the portable and AVX2 backends:</p>
 <ul>
@@ -71,10 +72,10 @@ directly from the intact round-key schedule, re-run key generation on
 <code>(pk_seed || sk_seed)</code> to reconstruct the exact full secret key, and sign
 arbitrary fresh messages.</p>
 <p>As a secondary library-API observation, <code>sdith_sign</code>
-(<code>sdith_signature.c:319,350</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L319</code>))
+(<code>sdith_signature.c:319,350</code>)
 retains <code>root_seed</code> and signing VOLE/GGM intermediates in the caller-supplied
 <code>tmp_space</code> on return; while <code>generator/sign.c:47-48</code> scrubs <code>tmp_space</code> after
-signing, <code>sdith_signature.h:100</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.h#L100</code>)
+signing, <code>sdith_signature.h:100</code>
 documents caller scrubbing only on <code>sdith_keygen</code> (<code>lines 64-65</code>), not on
 <code>sdith_sign</code>. The reporter also noted that the same <code>rsd.c</code> key-generation code
 is integrated in <code>liboqs 0.17.0</code> (<code>SDitH3-L{1,3,5}-gf2-*</code>).</p>

@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-5</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification text for all 12 parameter sets; the submitted code and KATs are internally consistent</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability, pseudocode correctness, and deterministic KAT keypair generation failures; no forgery or key-recovery consequence shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Items 1-5 and 14-17 by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; items 6-8 identified in ePrint 2026/3185 by Xiangzheng Zhao, Yihang Cheng, Zhiyu Zhang, and Siwei Sun and independently verified against the submitted C package by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; items 9-12 reported by Bhabani Sankar Das (@007bsd) and independently verified against the submitted C package by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; item 13 identified in Anthropic crypto-notes (000008-threshold-mpc-in-the-head) and independently verified against the submitted C package by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-5</code><br><small>source: <code>nist/SDitH/reproduce_sdith_5.py</code> · SHA-256 <code class="digest">28a8af41<wbr>58899503<wbr>135f8ffb<wbr>85575372<wbr>70da8f7a<wbr>40f3b956<wbr>7d05fd7d<wbr>28471f81</code></small><br><small>24-directory Reference and Optimized source hash check (including generator/sign.c, sdith_prng_private.h, and vole_parameters.c, plus 12-directory Optimized sdith_prng_avx2.c), clean-checkout reference builds across cat1_fast/cat1_fast_cipherpow/cat3_fast/cat3_fast_cipherpow/cat3_short/cat5_fast, and specification anchor checks testing all seventeen items against their cited specification pages with submitted C conventions as controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification pseudocode and prose across all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability, pseudocode correctness, and deterministic KAT keypair generation failures; no forgery or key-recovery consequence shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Items 1-5 and 14-17 by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; items 6-8 identified in ePrint 2026/3185 by Xiangzheng Zhao, Yihang Cheng, Zhiyu Zhang, and Siwei Sun and independently verified against the submitted C package by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; items 9-12 reported by Bhabani Sankar Das (@007bsd) and independently verified against the submitted C package by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; item 13 identified in Anthropic crypto-notes (000008-threshold-mpc-in-the-head) and independently verified against the submitted C package by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-5</code><br><small>source: <code>nist/SDitH/reproduce_sdith_5.py</code> · SHA-256 <code class="digest">28a8af41<wbr>58899503<wbr>135f8ffb<wbr>85575372<wbr>70da8f7a<wbr>40f3b956<wbr>7d05fd7d<wbr>28471f81</code></small><br><small>spec-page anchor and 24-directory source checks plus isolated Reference builds across six parameter sets testing all 17 items against unmodified C controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sdith-5-low-seventeen-further-places-where-the-code-and-kats-depart-from-the-literal-specification">SDitH-5 — Low: Seventeen further places where the code and KATs depart from the literal specification</h1>
 <h2 id="inconsistencies">Inconsistencies</h2>
@@ -57,7 +57,7 @@ independently verified here against the submitted C package.</p>
    (25.0 expected by chance; 400 of 400 under the code layout).</li>
 <li><strong>Signature field order.</strong> Algorithm 3 line 9 (p.13) serializes <code>h_piop</code>
    immediately after <code>salt</code>, whereas <code>map_signature</code>
-   (<code>sdith_signature.c:238-250</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L238</code>))
+   (<code>sdith_signature.c:238-250</code>)
    places <code>hash_piop</code> immediately before the 4-byte grinding counter at the
    tail of the signature: reading <code>h_piop</code> at Algorithm 3's offset satisfies
    grinding in 25 of 400 signatures (about chance; 400 of 400 at the code tail).</li>
@@ -68,7 +68,7 @@ independently verified here against the submitted C package.</p>
    instead of <code>seeds[e][i]</code> and line 16 printing undefined <code>phi_{mu_e}</code> instead
    of <code>phi_Gray</code>) and line 17 forms <code>Q &lt;- [r_share[0], ..., r_share[tau-1]]</code>.
    In the submitted C verifier,
-   <code>vole_expansion.c:433</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L433</code>)
+   <code>vole_expansion.c:433</code>
    explicitly zeroes the accumulator via <code>memset(q, 0, TAU * KAPPA * Lslice)</code>.
    Omitting that <code>memset</code> rejects 8 of 8 honest <code>cat1_fast</code> signatures when the
    caller's scratch buffer contains non-zero prior bytes (8 of 8 accepted by
@@ -78,9 +78,9 @@ independently verified here against the submitted C package.</p>
    - Both Algorithm 8 line 8 and Algorithm 9 line 8 test <code>if |queue| &gt;= 2</code>
      <em>after</em> popping <code>node_idx &lt;- queue.Dequeue()</code> at line 7 and omit the C
      code's climb-to-root loop
-     (<code>ggm.c:212-215</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/ggm.c#L212</code>),
-     <code>vole_expansion.c:376-378</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L376</code>),
-     <code>vole_expansion.c:657-665</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L657</code>)).
+     (<code>ggm.c:212-215</code>,
+     <code>vole_expansion.c:376-378</code>,
+     <code>vole_expansion.c:657-665</code>).
      Whenever all hidden paths merge in a proper subtree below the root or the
      last two active nodes sit at different depths, sibling seeds are silently
      dropped: 14 of the 400 tested <code>cat1_fast</code> signatures (3.5%, omitting up to
@@ -99,9 +99,9 @@ independently verified here against the submitted C package.</p>
    Algorithm 8 line 18 and Algorithm 9 lines 22–29 (pp.23–24 / PDF pp.25–26)
    serialize and consume <code>commit_{i*}</code> in repetition order <code>e = 0, ..., tau - 1</code>.
    The submitted C implementation
-   (<code>ggm.c:155-161</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/ggm.c#L155</code>),
-   <code>vole_expansion.c:465-472</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L465</code>),
-   <code>vole_expansion.c:725-729</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L725</code>))
+   (<code>ggm.c:155-161</code>,
+   <code>vole_expansion.c:465-472</code>,
+   <code>vole_expansion.c:725-729</code>)
    sorts <code>hidden_leaves_idx</code> with <code>quickSort</code> and serializes
    <code>ggm_hidden_leaf_cmt</code> in increasing GGM leaf-index order
    <code>L + i*[e] * tau + e</code>. Across 400 honest <code>cat1_fast</code> signatures, 0 of 400
@@ -116,7 +116,7 @@ independently verified here against the submitted C package.</p>
    <code>psi(v) = sum_{i=0}^{tau*kappa - 1} v_i * xi^i</code>. Read literally, coordinate
    0 of each <code>kappa</code>-bit block holds the <em>most</em> significant Gray bit, whereas
    <code>delta1_from_delta0_ref</code>
-   (<code>vole_expansion.c:36-48</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L36</code>),
+   (<code>vole_expansion.c:36-48</code>,
    line 46) writes <code>pos ^ (pos &gt;&gt; 1)</code> LSB-first via <code>xorto_kappabit_uint</code> (and
    the prover/verifier <code>v</code>/<code>q</code> row loops follow the same LSB-first order).
    Even after restoring <code>phi_Gray</code> to Algorithms 11 and 12 (item 2), the
@@ -140,8 +140,8 @@ independently verified here against the submitted C package.</p>
     Appendix B.1, which analyzed Categories I and V), and Category V has
     <code>m = 191 &lt; 192</code> (<code>[4,4,4,3]</code>). The submitted prover and verifier resolve
     this via an unstated incomplete-last-mux rule per layer
-    (<code>piop_circuit.c:701-711</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/piop_circuit.c#L701</code>),
-    <code>piop_circuit.c:831-842</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/piop_circuit.c#L831</code>)).
+    (<code>piop_circuit.c:701-711</code>,
+    <code>piop_circuit.c:831-842</code>).
     Exhaustive evaluation of the compiled verifier mux circuit across all
     <code>2^11 = 2,048</code> (Categories I and V) and <code>2^12 = 4,096</code> (Category III)
     control patterns confirms that regular-SD soundness holds in all three
@@ -165,8 +165,8 @@ independently verified here against the submitted C package.</p>
     input polynomials", the specification writes <code>X^i</code> instead (and declares
     1-based <code>P_{rnd,1,1} .. P_{rnd,d-1,lambda}</code> while summing from <code>0</code>). Since
     <code>d = 4</code> in every set, the two orderings differ; the submitted code
-    (<code>vole_to_piop.c:9-30,55-160</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_to_piop.c#L9</code>),
-    <code>sdith_signature.c:393-397,714-719</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L714</code>))
+    (<code>vole_to_piop.c:9-30,55-160</code>,
+    <code>sdith_signature.c:393-397,714-719</code>)
     follows Algorithms 13/14 (<code>X^(d-2-i)</code>). Applying the literal-prose <code>X^i</code>
     ordering via a 2-line edit to the <code>cat1_fast</code> verifier (<code>sdith_signature.c:716,718</code>)
     rejects 8 of 8 honest signatures (8 of 8 accepted by the unmodified
@@ -177,7 +177,7 @@ independently verified here against the submitted C package.</p>
     <code>"fast"</code> uses <code>N = 2^8</code> for all three categories, and that the strategy
     yields <code>w_pow = 2</code> for every <code>"fast"</code> variant and <code>w_pow in {2, 6, 9}</code> for
     <code>"short"</code>. By contrast, Tables 4 and 5 (pp.40–41 / PDF pp.42–43) and
-    <code>sdith_signature_parameters.c</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature_parameters.c</code>)
+    <code>sdith_signature_parameters.c</code>
     agree on all 12 sets with <code>kappa = 11</code> (<code>N = 2^11</code>) for all <code>"short"</code> sets,
     <code>kappa = 7</code> (<code>N = 2^7</code>) for all <code>"fast"</code> sets, and <code>w_pow</code> values of
     <code>9, 7, 5</code> (short), <code>4, 5, 6</code> (fast, hash grinding), and <code>11, 12, 6</code> (fast,
@@ -191,13 +191,13 @@ independently verified here against the submitted C package.</p>
     <code>seed_sk &lt;- {0, 1}^lambda</code> first and <code>seed_pk &lt;- {0, 1}^lambda</code> second, and
     the §3.1.1 prose (p.11 / PDF p.13) likewise introduces <code>seed_sk</code> first and
     <code>seed_pk</code> second. By contrast, the submitted C implementation
-    (<code>generator/sign.c:26-27</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c#L26</code>),
-    <code>sdith_signature.c:273-274</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L273</code>),
+    (<code>generator/sign.c:26-27</code>,
+    <code>sdith_signature.c:273-274</code>,
     both byte-identical across all 24 <code>Reference_Implementation</code> and
     <code>Optimized_Implementation</code> directories) draws one <code>2 * lambda</code>-bit buffer
     via <code>randombytes(entropy, entropy_bytes)</code> (<code>2 * lambda_bytes</code>,
-    <code>sdith_signature.c:184-188</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L184</code>))
-    and assigns <code>pk.pkey_seed = entropy0..lambda_bytes)</code> <em>first</em> and
+    <code>sdith_signature.c:184-188</code>)
+    and assigns <code>pk.pkey_seed = entropy[0..lambda_bytes)</code> <em>first</em> and
     <code>skey_seed = entropy[lambda_bytes..2*lambda_bytes)</code> <em>second</em>. Across 24
     deterministic seeds spanning <code>cat1_fast</code>, <code>cat3_fast</code>, and <code>cat5_fast</code> (8
     keys per set), <code>crypto_sign_keypair</code> makes one <code>2 * lambda_bytes</code>
@@ -212,9 +212,9 @@ independently verified here against the submitted C package.</p>
     seed/DRBG-to-keypair KAT reproducibility rather than verification
     interoperability or security. As a positive control, signing Algorithm 3
     lines 3–4 (p.13 / PDF p.15) draws <code>salt</code> first and <code>rseed</code> second, matching
-    [<code>generator/sign.c:42,45</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/generator/sign.c#L42</code>)
-    and <code>sdith_signature.c:349-350</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L349</code>)
-    (<code>sig.global_salt == entropy0..lambda_bytes)</code> in <code>24/24</code> signatures).</li>
+    <code>generator/sign.c:42,45</code>
+    and <code>sdith_signature.c:349-350</code>
+    (<code>sig.global_salt == entropy[0..lambda_bytes)</code> in <code>24/24</code> signatures).</li>
 <li><strong>Underspecified <code>alpha'_base</code> serialization width in <code>Hash_lines</code>.</strong>
     Algorithm 10 lines 13, 17, 19, and 24 (p.28 / PDF p.30) and Algorithm 12
     lines 17, 20–21, and 26 (p.30 / PDF p.32) type <code>V</code>, <code>Q</code>, <code>alpha'_eval</code>,
@@ -224,8 +224,8 @@ independently verified here against the submitted C package.</p>
     the witness and randomness rows (lines 19 and 22), without specifying how
     <code>Hash_lines</code> serializes or pads <code>alpha'_base</code>. The submitted C
     implementation
-    ([<code>sdith_signature.c:362-363,415,679-680,703</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L362</code>),
-    <code>vole_expansion.c:797-844</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/vole_expansion.c#L797</code>),
+    (<code>sdith_signature.c:362-363,415,679-680,703</code>,
+    <code>vole_expansion.c:797-844</code>,
     byte-identical across all 24 directories) zero-pads <code>v</code> and <code>q</code> from
     <code>tau * kappa</code> to <code>lambda</code> rows before transposing and hashes <code>lambda</code>-bit
     (<code>lambda / 8</code>-byte) rows for <code>alpha'_base</code> (<code>2,304 / 4,992 / 8,704</code> bytes
@@ -257,8 +257,8 @@ independently verified here against the submitted C package.</p>
     <code>|wit| + (d - 1) * lambda = 1,452</code> columns (lines 15 and 19), and state no
     verifier check on the unused high bits <code>4..7</code> of byte <code>109</code> of <code>Delta_wit</code>.
     The submitted C code
-    (<code>sdith_signature.c:74-80,378-382,615-620,683-685</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/sdith_signature.c#L74</code>),
-    <code>vole_expansion.c:771-795</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/vole_expansion.c#L771</code>),
+    (<code>sdith_signature.c:74-80,378-382,615-620,683-685</code>,
+    <code>vole_expansion.c:771-795</code>,
     all 24 directories) instead rounds <code>L</code> from <code>1,660</code> to <code>1,664</code>, pads
     <code>num_inputs_pairs</code> to <code>880</code> (inserting four unused VOLE slots
     <code>[1084..1087]</code> and shifting <code>r_rnd</code> to <code>1088</code>), sets <code>M</code> to <code>1,456</code>
@@ -287,11 +287,11 @@ independently verified here against the submitted C package.</p>
     bytes per block on Category III instead of <code>n_{ctx-bitsize} / 8 = 32</code>
     bytes per block. All three Category III PRG paths in the submitted code —
     VOLE PRG (<code>vole_rng_ext_cat3_rijndael256_ctrle_ref</code> at
-    <code>sdith_prng.c:137-145</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/sdith_prng.c#L137</code>)
+    <code>sdith_prng.c:137-145</code>
     and AVX2 at <code>sdith_prng_avx2.c:132-139</code>), <code>ExpandWitness</code> keygen PRG
-    (<code>sdith_prng.c:1012-1030</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/sdith_prng.c#L1012</code>),
-    <code>sdith_prng_private.h:265-290</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/sdith_prng_private.h#L265</code>)),
-    and <code>ExpandH</code> (<code>sdith_prng.c:792-802,823-833</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat3_fast/src/sdith_prng.c#L792</code>))
+    (<code>sdith_prng.c:1012-1030</code>,
+    <code>sdith_prng_private.h:265-290</code>),
+    and <code>ExpandH</code> (<code>sdith_prng.c:792-802,823-833</code>)
     — consume all 32 bytes per Rijndael-256 block. On <code>cat3_fast</code>, parsing
     <code>24</code> bytes per block per Algorithm 6 line 5 in the VOLE PRG self-verifies
     <code>8/8</code> but fails <code>0/8</code> bidirectionally against unmodified C, and parsing
@@ -309,9 +309,9 @@ independently verified here against the submitted C package.</p>
     <code>h_com, seeds &lt;- BAVC.Reconstruct(...)</code> and proceeds straight to Phase 3
     without checking for or propagating <code>bot</code>. By contrast, the submitted C
     verifier enforces both checks explicitly (<code>topen &lt;= par.target_topen</code> at
-    <code>sdith_signature.c:638</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L638</code>)
+    <code>sdith_signature.c:638</code>
     and full trailing-zero sibling-path cleanliness at
-    <code>sdith_signature.c:646-647</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/sdith_signature.c#L646</code>)).
+    <code>sdith_signature.c:646-647</code>).
     As a separate C runtime control illustrating the effect of omitting
     trailing-path validation (rather than testing how a literal Algorithm 12
     implementation handles a returned <code>bot</code>), on <code>cat1_fast</code> across 8 honest

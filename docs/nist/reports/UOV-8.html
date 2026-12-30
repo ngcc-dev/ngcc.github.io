@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-8</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All 60 directories across Reference_Implementation and Optimized_Implementation (amd64, avx2, gfni, and neon), including unwiped heap sk_t buffers in all 20 _pkc_skc directories (utils_malloc.h:14-17)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Residue witness: ov_free frees the heap-allocated expanded secret key sk_t (272 KiB to 2.67 MiB, holding sk_seed, O, P1, and S) without clearing it in all _pkc_skc variants, and key generation and signing leave sk_seed, O, vinegar, and x_o1 on the dead stack across all variants; reading the residue requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-8</code><br><small>source: <code>nist/UOV/reproduce_uov_8.py</code> · SHA-256 <code class="digest">3743caeb<wbr>f379aa2a<wbr>e134e981<wbr>86b7891f<wbr>5d45314f<wbr>e13ea418<wbr>52675982<wbr>02f83a5e</code></small><br><small>all-60-directory source check and clean-checkout Ip_pkc_skc and Ip builds with --wrap=free heap snapshots, driver-owned pthread stack scans, sk_seed key reconstruction and fresh-message verification, and explicit_bzero controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized implementations (amd64, avx2, gfni, and neon) across all 12 parameter-set variants (heap residue in PKC+SKC)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Heap and dead-stack residue witness after keypair and signing calls enables full signing-key reconstruction from unwiped sk_seed; requires an in-process memory-disclosure primitive</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-8</code><br><small>source: <code>nist/UOV/reproduce_uov_8.py</code> · SHA-256 <code class="digest">3743caeb<wbr>f379aa2a<wbr>e134e981<wbr>86b7891f<wbr>5d45314f<wbr>e13ea418<wbr>52675982<wbr>02f83a5e</code></small><br><small>60-directory source check and clean-checkout Ip/Ip_pkc_skc builds with --wrap=free heap snapshots, dead-stack scans, key-recovery forgery, and explicit_bzero controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="uov-8-low-key-generation-and-signing-leave-secret-keys-and-oil-vectors-unwiped-in-heap-and-stack-memory">UOV-8 — Low: Key generation and signing leave secret keys and oil vectors unwiped in heap and stack memory</h1>
 <h2 id="defect">Defect</h2>
@@ -28,7 +28,7 @@ directories; byte-identical <code>utils_malloc.h</code>, <code>sign.c</code>, <c
 <ol>
 <li>
 <p><strong>Unwiped heap secret-key buffers in all 20 <code>*_pkc_skc</code> directories.</strong>
-   <code>utils_malloc.h:14-17</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip_pkc_skc/utils_malloc.h#L14-L17</code>)
+   <code>utils_malloc.h:14-17</code>
    defines a length-parameterized deallocator that discards its <code>len</code> argument
    and calls <code>free(ptr)</code> directly:
    <code>c
@@ -37,9 +37,9 @@ directories; byte-identical <code>utils_malloc.h</code>, <code>sign.c</code>, <c
        free(ptr);
    }</code>
    Both <code>generate_keypair_pkc_skc</code>
-   (<code>ov_keypair.c:216-228</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip_pkc_skc/ov_keypair.c#L216-L228</code>))
+   (<code>ov_keypair.c:216-228</code>)
    and <code>ov_expand_and_sign</code>
-   (<code>ov.c:240-255</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip_pkc_skc/ov.c#L240-L255</code>))
+   (<code>ov.c:240-255</code>)
    allocate <code>sk_t *sk = ov_malloc(sizeof(sk_t))</code> (<code>278,087</code> bytes = <code>271.6 KiB</code>
    in <code>Ip_pkc_skc</code>, <code>348,704</code> bytes = <code>340.5 KiB</code> in <code>Is_pkc_skc</code>, <code>1,167,440</code>
    bytes = <code>1.11 MiB</code> in <code>III_pkc_skc</code>, and <code>2,801,024</code> bytes = <code>2.67 MiB</code> in
@@ -52,13 +52,13 @@ directories; byte-identical <code>utils_malloc.h</code>, <code>sign.c</code>, <c
 <p><strong>Unwiped stack secrets across all 60 directories (<code>classic</code>, <code>_pkc</code>, and
    <code>_pkc_skc</code>).</strong>
    <code>crypto_sign_keypair</code> leaves <code>sk_seed[32]</code> on the stack
-   (<code>sign.c:28</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c#L28</code>)),
+   (<code>sign.c:28</code>),
    and <code>generate_keypair</code>, <code>derive_sk_from_seed</code>, and <code>generate_keypair_pkc</code>
    leave <code>buf[LEN_PKSEED + sizeof(sk-&gt;O)]</code> (<code>pk_seed || O</code>, e.g., <code>16 + 3,330</code>
    bytes in <code>Ip</code>) on the stack
-   (<code>ov_keypair.c:34,117,174</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov_keypair.c#L34</code>)).
+   (<code>ov_keypair.c:34,117,174</code>).
    During signing, <code>ov_sign_core</code>
-   (<code>ov.c:97-189</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/ov.c#L97-L189</code>))
+   (<code>ov.c:97-189</code>)
    leaves <code>vinegar</code>, <code>x_o1</code>, <code>y</code> (whose first <code>_V_BYTE</code> bytes hold <code>O * x_o1</code>),
    and <code>mat_l1</code> unwiped on the stack; in <code>_pkc_skc</code> signing,
    <code>derive_sk_from_seed</code> additionally leaves <code>pk_seed || O</code> on the stack.</p>

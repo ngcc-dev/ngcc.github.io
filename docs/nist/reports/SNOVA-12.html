@@ -16,24 +16,24 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-12</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Default native build (ARCH=x86_avx2, GFNI=0, SNOVA_WRAPPER_STACK=1) of all twelve recommended Category I and III directories in Additional_Implementations/AVX2 (rct_verify_avx2.h:91), plus ARCH=ref and ARCH=portable_opt (rct_verify_scalar.h:10,21), RCT_TILE4_PREBAKE=1 (rct_verify_tile4.h:175), odd-q AVX2 paths, and all 36 Additional_Implementations/AVX2 and GFNI directories (shared src/ tree) whenever compiled with SNOVA_WRAPPER_STACK=0 or undefined (the C source default outside makefile's SNOVA_FLAGS, also used by the shipped single-threaded wasm and build_wasmapi targets)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Under the default SNOVA_WRAPPER_STACK=1 build, concurrent multi-key verification rejects honest signatures and a public-key-only crafted attacker key makes crypto_sign_open accept a keyless fresh-message signature under the victim's public key; when compiled with SNOVA_WRAPPER_STACK=0 or undefined, steady-state concurrent key generation emits inconsistent keys and keyless-forgeable P22 = 0 keys, concurrent signing corrupts signatures, and concurrent verification accepts an honest signature under a different honest public key with no crafted key; single-threaded execution is unaffected</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; SNOVA_WRAPPER_STACK=0/undefined static-mode extension by Bhabani Sankar Das (@007bsd), with AI assistance; static verifier-buffer race pattern in NGCC TSUOV by LK-PQC-Hunter</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-12</code><br><small>source: <code>nist/SNOVA/reproduce_snova_12.py</code> · SHA-256 <code class="digest">5397d0db<wbr>67353bd3<wbr>33f993c5<wbr>02b12a32<wbr>93f603bb<wbr>fcdcaaed<wbr>dd0dba53<wbr>bbad2536</code></small><br><small>36-directory AVX2/GFNI source and makefile check, nm -S .bss symbol audit, and clean-checkout SNOVA_I_K concurrent witnesses covering default WRAPPER_STACK=1 (honest rejection, GF(2)-crafted cross-key race forgery, RCT_SCRATCH repair) and WRAPPER_STACK=0/undefined (steady-state P22=0 keygen with direct pk-only fresh-message signature verification, signing corruption, honest-signature cross-key acceptance, WRAPPER_STACK=1 and serial controls)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Concurrent use of AVX2 default Category I/III builds (plus portable, tile4, and odd-q modes) and all 36 AVX2/GFNI directories without wrapper-stack mode</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Concurrent AVX2 verification accepts keyless fresh-message forgeries via a raced crafted pk, and static mode also emits keyless-forgeable P22 = 0 keys; single-threaded use is unaffected</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; SNOVA_WRAPPER_STACK=0/undefined static-mode extension by Bhabani Sankar Das (@007bsd), with AI assistance; static verifier-buffer race pattern in NGCC TSUOV by LK-PQC-Hunter</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-12</code><br><small>source: <code>nist/SNOVA/reproduce_snova_12.py</code> · SHA-256 <code class="digest">5397d0db<wbr>67353bd3<wbr>33f993c5<wbr>02b12a32<wbr>93f603bb<wbr>fcdcaaed<wbr>dd0dba53<wbr>bbad2536</code></small><br><small>36-dir AVX2/GFNI source/.bss audit plus concurrent SNOVA_I_K crafted-pk verify-race forgery and static-mode P22=0 keygen/sign/verify races with serial and repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="snova-12-medium-shared-static-buffers-in-the-avx2gfni-tree-cause-cross-key-verification-acceptance-and-static-mode-state-races">SNOVA-12 — Medium: Shared static buffers in the AVX2/GFNI tree cause cross-key verification acceptance and static-mode state races</h1>
 <h2 id="defect">Defect</h2>
 <p>The <code>Additional_Implementations/AVX2</code> and <code>GFNI</code> codebases (36 directories
 sharing a byte-identical 113-file <code>src/</code> tree and <code>makefile</code>) enable
 stack-local scratch state in native <code>make</code> targets (<code>WRAPPER_STACK ?= 1</code> at
-<code>makefile:142-143</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/makefile#L142</code>),
+<code>makefile:142-143</code>,
 passing <code>-DSNOVA_WRAPPER_STACK=$(WRAPPER_STACK)</code> via <code>SNOVA_FLAGS</code>). Under
 <code>SNOVA_WRAPPER_STACK=1</code>,
-<code>snova_rect.h:22-26</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L22</code>)
+<code>snova_rect.h:22-26</code>
 expands <code>RCT_SCRATCH</code> to empty so scratch arrays are automatic stack locals, and
 <code>snova_crypto_sign_open</code>
-(<code>snova_rect_api.h:29-44</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L29</code>))
+(<code>snova_rect_api.h:29-44</code>)
 places the expanded public key <code>pkx_l</code> on the caller's stack.</p>
 <h3 id="default-build-snova_wrapper_stack1-forgotten-static-rct_vf_ppair">Default build (<code>SNOVA_WRAPPER_STACK=1</code>): forgotten <code>static rct_vf_ppair</code></h3>
 <p>In the non-GFNI <code>l = 4</code> AVX2 verification kernel <code>rct_vf_contract_nonaq</code>
-(<code>rct_verify_avx2.h:86-175</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_verify_avx2.h#L86</code>)),
+(<code>rct_verify_avx2.h:86-175</code>),
 line 91 omits <code>RCT_SCRATCH</code>:</p>
 <pre><code class="language-c">static uint16_t rct_vf_ppair[SNOVA_m1 * SNOVA_n * SNOVA_n * 8];
 RCT_SCRATCH _Alignas(32) uint16_t rct_vf_wpair[SNOVA_n * SNOVA_l * 16];
@@ -45,7 +45,7 @@ process-wide mutable <code>static</code> buffer. Every Category I and III direct
 counterparts — twelve of the eighteen directories benchmarked in
 <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">SNOVA-spec.pdf</a> Table 7, physical p. 31) configures
 <code>ARCH=x86_avx2</code>, <code>GFNI=0</code>, and <code>SNOVA_L=4</code> in
-<code>snova_config.mk:1-6</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/snova_config.mk#L1</code>),
+<code>snova_config.mk:1-6</code>,
 so <code>RCT_VF_AQ == 0</code>, <code>RCT_VF_JOG == 0</code>, and <code>RCT_VF_MTK2 == 1</code>, routing every
 <code>crypto_sign_open</code> call through <code>rct_vf_contract_nonaq</code>. (By default,
 <code>Additional_Implementations/GFNI</code> sets <code>GFNI=1</code> -&gt; <code>RCT_VF_AQ=1</code>, and the six
@@ -55,16 +55,16 @@ with <code>GFNI=0</code> on <code>l = 4</code>.)</p>
 <code>RCT_SCRATCH</code> defect even under <code>SNOVA_WRAPPER_STACK=1</code>:</p>
 <ul>
 <li><code>ARCH=ref</code> and <code>ARCH=portable_opt</code> (<code>rct_vf_contract_ref</code> in
-  <code>rct_verify_scalar.h:10,21</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/generic/rct_verify_scalar.h#L10</code>))
+  <code>rct_verify_scalar.h:10,21</code>)
   declare <code>static gf_t whipped_sig[...]</code> and <code>static gf_t sum_t0[...]</code>.</li>
 <li><code>RCT_TILE4_PREBAKE=1</code>
-  (<code>rct_verify_tile4.h:175</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_verify_tile4.h#L175</code>))
+  (<code>rct_verify_tile4.h:175</code>)
   stores prebaked public-key tables in <code>static uint8_t rct_t4_qall[...]</code>.</li>
 <li>The odd-<code>q</code> AVX2 kernels declare mutable <code>static</code> scratch buffers in
-  <code>rct_oddq_avx2.h:115-116,160,177</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_oddq_avx2.h#L115</code>),
-  <code>rct_verify_oddq.h:7,9,105</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_verify_oddq.h#L7</code>),
+  <code>rct_oddq_avx2.h:115-116,160,177</code>,
+  <code>rct_verify_oddq.h:7,9,105</code>,
   and
-  <code>rct_sign_oddq.h:126-804</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_sign_oddq.h#L126</code>).</li>
+  <code>rct_sign_oddq.h:126-804</code>.</li>
 </ul>
 <p>In <code>snova_crypto_sign_open</code> under <code>SNOVA_WRAPPER_STACK=1</code>,
 <code>rct_pk_expand(&amp;pkx_l, pk_A)</code> stores <code>pk_A</code>'s 48-byte public-key hash
@@ -73,7 +73,7 @@ with <code>GFNI=0</code> on <code>l = 4</code>.)</p>
 into the shared <code>rct_vf_ppair</code>, and lines 125–175 read <code>rct_vf_ppair</code>
 sequentially across <code>mi = 0 .. m1 - 1</code> to compute <code>hash_in_GF</code>, which
 <code>rct_verify</code>
-(<code>snova_rect_verify.h:178-190</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_verify.h#L178</code>))
+(<code>snova_rect_verify.h:178-190</code>)
 compares against <code>expand_gf(SHAKE256(pkx_l.pk_hash || SHAKE256(m) || salt))</code>.</p>
 <p>For any fixed target public key <code>pk_A = seed_A || P22_A</code>, fresh message <code>m*</code>,
 and fixed non-degenerate candidate <code>(X*, salt*)</code>, choosing a second public key
@@ -94,13 +94,13 @@ stack-local <code>pk_hash</code> and returns <code>0</code> (<code>Accept</code>
 above:</p>
 <ul>
 <li>Zero files anywhere in <code>src/</code> contain <code>#define SNOVA_WRAPPER_STACK</code>. Only
-  <code>makefile:142-143</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/makefile#L142</code>)
+  <code>makefile:142-143</code>
   defines <code>WRAPPER_STACK ?= 1</code> and passes
   <code>-DSNOVA_WRAPPER_STACK=$(WRAPPER_STACK)</code> in <code>SNOVA_FLAGS</code>. Consequently, any
   external build or integration that compiles <code>src/</code> outside the makefile's
   <code>SNOVA_FLAGS</code> evaluates <code>#if SNOVA_WRAPPER_STACK</code> as <code>0</code> (static mode).</li>
 <li>Within the shipped makefile itself, the <code>wasm</code> and <code>build_wasmapi</code> targets
-  (<code>makefile:455-490</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/makefile#L455</code>))
+  (<code>makefile:455-490</code>)
   omit <code>$(SNOVA_FLAGS)</code> and therefore build in static mode (those WebAssembly
   targets are single-threaded, without <code>-pthread</code>, and expose a synchronous
   API). Passing <code>WRAPPER_STACK=0</code> selects static mode explicitly. Upstream PR
@@ -113,8 +113,8 @@ above:</p>
 global <code>.bss</code>:</p>
 <ul>
 <li><strong>Key generation</strong>
-  (<code>snova_rect_keygen.h:42-49, 53-58, 195-212, 369-375</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_keygen.h#L42</code>);
-  <code>snova_rect.h:724-726</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect.h#L724</code>)):
+  (<code>snova_rect_keygen.h:42-49, 53-58, 195-212, 369-375</code>;
+  <code>snova_rect.h:724-726</code>):
   <code>T12</code>, <code>P22</code>, <code>F12</code>, and <code>rct_pub_Pmatrix</code> are global statics. Because each
   call zeroes <code>P22</code> (<code>:47</code>), writes its trapdoor into <code>T12</code> (<code>:49</code>), compresses
   <code>P22</code> into <code>pk</code> (<code>:369</code>), and clears <code>T12</code> and <code>F12</code> (<code>:374-375</code>),
@@ -125,16 +125,16 @@ global <code>.bss</code>:</p>
   established in <a href="SNOVA-13.html">SNOVA-13</a> and directly verified with
   <code>crypto_sign_open == 0</code> in <code>reproduce_snova_12.py</code>).</li>
 <li><strong>Signing</strong>
-  (<code>snova_rect_sign.h:525-533</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_sign.h#L525</code>);
-  <code>rct_sign_cm.h:23, 82, 337</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/x86_avx2/rct_sign_cm.h#L23</code>)):
+  (<code>snova_rect_sign.h:525-533</code>;
+  <code>rct_sign_cm.h:23, 82, 337</code>):
   <code>rct_sign</code> expands <code>sk</code> into static <code>skx</code>, signs using static <code>RCT_SCRATCH</code>
   buffers (including <code>wF12w</code>, <code>wF12s</code>, <code>wF12sb</code>, <code>gauss</code>, <code>signature_in_GF</code>,
   and <code>sum_t1</code>), and wipes <code>skx</code>. Concurrent signing corrupts signatures or
   exhausts the 255-attempt retry limit.</li>
 <li><strong>Verification</strong>
-  (<code>snova_rect_api.h:2-4, 32-40</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_api.h#L2</code>);
-  <code>snova_rect_verify.h:181-190</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova_core/snova_rect_verify.h#L181</code>);
-  <code>rct_pkx.h:64-68, 73-77, 152-158</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/platforms/generic/rct_pkx.h#L64</code>)):
+  (<code>snova_rect_api.h:2-4, 32-40</code>;
+  <code>snova_rect_verify.h:181-190</code>;
+  <code>rct_pkx.h:64-68, 73-77, 152-158</code>):
   <code>snova_crypto_sign_open</code> expands <code>pk</code> into the global static <code>rct_nist_pkx</code>
   (including <code>pk_hash</code>). Unlike the default <code>WRAPPER_STACK=1</code> build where
   <code>pk_hash</code> stays on the stack and a crafted <code>pk_C</code> is required, a concurrent
@@ -144,7 +144,7 @@ global <code>.bss</code>:</p>
   honest signature <code>(sig_A, m)</code> under the unrelated honest public key <code>pk_B</code>
   with no crafted key. The exported <code>snova_keygen</code>, <code>snova_pk_expand</code>,
   <code>snova_sign_digest_skx</code>, and <code>snova_verify_digest_pkx</code> entry points
-  (<code>snova.h:28-44</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/AVX2/SNOVA_I_K/src/snova.h#L28</code>))
+  (<code>snova.h:28-44</code>)
   share the same helpers and <code>RCT_SCRATCH</code> buffers.</li>
 </ul>
 <h2 id="evidence">Evidence</h2>

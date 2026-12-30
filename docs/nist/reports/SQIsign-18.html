@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-18</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Section 4.5 (Algorithms 4.118, 4.119 lines 14–21, 4.131 line 35, and 4.128 lines 8–9), Section 4.6 (Algorithm 4.150 lines 2–7, 13 and Appendix A.1.2 Eq. 28), and Section 3.4 (Algorithms 3.20, 3.21 line 12, and 3.24 line 12) for p324_3, p500_27, and p664_17; submitted C implementations and KATs use internally consistent formulas</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability failure: implementing any one of the four printed Section 4.5 errata (E1–E4) causes a verifier to reject 100% of honest signatures across all three parameter sets (and by specification reading E1–E3 also affect KeyGen and Sign via shared <code>DimTwoKaniIsogeny</code>); under printed Alg. 4.128, Alg. 4.150 (KeyGen) and Alg. 3.21 (Sign) agree and only Alg. 3.24 (Verify) fails, whereas switching Alg. 4.128 alone to C's <code>splitting.c</code> order breaks literal Alg. 4.150 and Alg. 3.21 on 100% of hybrid KeyGen/Sign runs (<code>0/8</code>, <code>0/4</code>, <code>0/2</code>) because the two <code>c_2</code>-omitting callers conflict with Alg. 3.20's <code>E_3</code>-first contract; no false acceptance, forgery, or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (four Section 4.5 verification errata, upstream SQISign/the-sqisign#36); independent verification and three-caller DimTwoKaniIsogeny / c_2 inconsistency analysis and all-level hybrid KeyGen/Sign witnesses by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-18</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_18.py</code> · SHA-256 <code class="digest">71e79c67<wbr>328e4b5f<wbr>2616e5c5<wbr>81559845<wbr>e2215f37<wbr>65c0b797<wbr>5afe6b8e<wbr>3a1e89eb</code></small><br><small>pinned specification pdftotext anchors (Alg. 4.118, 4.119, 4.131, 4.128, 3.24, 3.21, 4.150, Eq. 28), 6-file 3-tree C source pin, E1 curve-geometry check over 24 ordered 4-torsion bases, and all-level (p324_3, p500_27, p664_17) NIST KAT verifier (16/8/4) and hybrid single-site E4 KeyGen/Sign (8/4/2) switches</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Sections 3.4, 4.5, 4.6, and Appendix A.1.2 two-dimensional isogeny algorithms for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Literal-specification interoperability failure: printed Section 4.5 errata (E1–E4) reject 100% of honest signatures and inconsistent callers block an Alg. 4.128-only fix; no forgery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (four Section 4.5 verification errata, upstream SQISign/the-sqisign#36); independent verification and three-caller DimTwoKaniIsogeny / c_2 inconsistency analysis and all-level hybrid KeyGen/Sign witnesses by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-18</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_18.py</code> · SHA-256 <code class="digest">71e79c67<wbr>328e4b5f<wbr>2616e5c5<wbr>81559845<wbr>e2215f37<wbr>65c0b797<wbr>5afe6b8e<wbr>3a1e89eb</code></small><br><small>pinned spec and 3-tree C source checks, 24-basis E1 curve-geometry test, and all-level NIST KAT verifier (E1–E4) and hybrid single-site E4 KeyGen/Sign runtime switches</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-18-low-section-45-hd-errata-and-three-caller-dimtwokaniisogeny-c_2-inconsistency-break-literal-specification-verify-and-block-a-single-site-e4-fix">SQIsign-18 — Low: Section 4.5 HD errata and three-caller DimTwoKaniIsogeny / c_2 inconsistency break literal-specification Verify and block a single-site E4 fix</h1>
 <p>Bhabani Sankar Das reported the four Section 4.5 verification errata on
@@ -50,25 +50,25 @@ by the <code>Reference_Implementation</code>, <code>broadwell</code>, and <code>
 <td><strong>E1</strong></td>
 <td>Alg. 4.118 <code>CoSymElem</code>, all 6 cases (p. 73)</td>
 <td>Defines $t_2 \leftarrow i \cdot s_2 = i(x^2 + z^2)$ and $n_2 \leftarrow i \cdot m_2 = i \cdot 2xz$, then puts $\pm t_2$ on the diagonal and $\pm n_2$ off-diagonal in the $i$-scaled matrix</td>
-<td>Exposes $r_1 = x^2 + z^2$, $r_2 = 2xz$, and places $\pm i r_2$ on the diagonal (<code>g3.s00</code>) and $\pm i r_1$ off-diagonal (<code>g3.s01</code>, <code>g3.s10</code>) at <code>gluing.c:280</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L280</code>)</td>
+<td>Exposes $r_1 = x^2 + z^2$, $r_2 = 2xz$, and places $\pm i r_2$ on the diagonal (<code>g3.s00</code>) and $\pm i r_1$ off-diagonal (<code>g3.s01</code>, <code>g3.s10</code>) at <code>gluing.c:280</code></td>
 </tr>
 <tr>
 <td><strong>E2</strong></td>
 <td>Alg. 4.119 <code>ThetaChangeOfCoordinates</code>, lines 14–21 (p. 74)</td>
 <td>Builds rows 2 and 3 of $M$ (<code>M_{2,j}</code>, <code>M_{3,j}</code>) using $G^2$ (the second matrix returned by <code>CoSymElem(K'_{1,1}, K'_{2,1})</code>)</td>
-<td>Builds the third and fourth rows (<code>M-&gt;m[2]</code>, <code>M-&gt;m[3]</code>) using <code>Basis_1.g1</code> ($G^1$) at <code>gluing.c:353</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L353</code>)</td>
+<td>Builds the third and fourth rows (<code>M-&gt;m[2]</code>, <code>M-&gt;m[3]</code>) using <code>Basis_1.g1</code> ($G^1$) at <code>gluing.c:353</code></td>
 </tr>
 <tr>
 <td><strong>E3</strong></td>
 <td>Alg. 4.131 <code>FirstIsogeny</code>, line 35 (p. 80)</td>
 <td>Places <code>orders[k] &lt;- orders[k] - 1</code> inside the <code>for m from 1 up to k</code> loop, decrementing only <code>orders[k]</code> $k$ times and leaving <code>orders[0..k-1]</code> unchanged</td>
-<td>Decrements each entry once (<code>--todo[0]</code> and <code>--todo[j]</code> for $j = 1 \dots \text{current}-1$) at <code>gluing.c:697</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L697</code>) and <code>gluing.c:713</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L713</code>), matching Alg. 4.132 line 23 (p. 81)</td>
+<td>Decrements each entry once (<code>--todo[0]</code> and <code>--todo[j]</code> for $j = 1 \dots \text{current}-1$) at <code>gluing.c:697</code> and <code>gluing.c:713</code>, matching Alg. 4.132 line 23 (p. 81)</td>
 </tr>
 <tr>
 <td><strong>E4</strong></td>
 <td>Alg. 4.128 <code>Dim2StructToECCurves</code>, lines 8–9 (p. 78), with Alg. 3.24 line 12 (p. 24)</td>
 <td>Returns <code>E1 &lt;- ThetaToMontgomery(a', b')</code> and <code>E2 &lt;- ThetaToMontgomery(a', c')</code>, and Alg. 3.24 line 12 binds the first output curve to $E'_{\mathrm{com}}$ for challenge hashing</td>
-<td>Maps $(x : z) = (a' : c')$ to <code>P1</code> (<code>codomain.E1</code>) and $(x : y) = (a' : b')$ to <code>P2</code> (<code>codomain.E2</code>) at <code>splitting.c:35</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/splitting.c#L35</code>), then copies <code>codomain.E1</code> to <code>E_com</code> at <code>verify.c:163</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L163</code>)</td>
+<td>Maps $(x : z) = (a' : c')$ to <code>P1</code> (<code>codomain.E1</code>) and $(x : y) = (a' : b')$ to <code>P2</code> (<code>codomain.E2</code>) at <code>splitting.c:35</code>, then copies <code>codomain.E1</code> to <code>E_com</code> at <code>verify.c:163</code></td>
 </tr>
 </tbody>
 </table></div>
@@ -153,18 +153,18 @@ would make literal KeyGen, Sign, and Verify agree without modifying Algorithm
 <p>The submitted C implementation (byte-identical across <code>Reference_Implementation</code>,
 <code>broadwell</code>, and <code>arm64</code>) avoids the inconsistency by deviating from the printed
 pseudocode at all three call sites:
-1. <code>qlapoty.c:825</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/qlapoty.c#L825</code>)
+1. <code>qlapoty.c:825</code>
    conjugates $\theta$, and
-   <code>dim2id2iso.c:50-98</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/id2iso/ref/lvlx/dim2id2iso.c#L50-L98</code>)
+   <code>dim2id2iso.c:50-98</code>
    omits $c_2$, swaps the two domain legs (<code>(&amp;ker, &amp;basis_temp, &amp;BASIS_EVEN)</code>),
    and reads <code>theta_codomain.E2</code> ($(a':b')$).
-2. <code>sign.c:70-118</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L70-L118</code>)
+2. <code>sign.c:70-118</code>
    omits $c_2$ and swaps the outputs (<code>codomain-&gt;E1 = codomain_product.E2</code> for
    $E_{\mathrm{aux}}$, <code>codomain-&gt;E2 = codomain_product.E1</code> for
    $E_{\mathrm{chl}}$).
-3. <code>splitting.c:35-39</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/splitting.c#L35-L39</code>)
+3. <code>splitting.c:35-39</code>
    and
-   <code>verify.c:163</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L163</code>)
+   <code>verify.c:163</code>
    map $(a':c')$ to <code>E1</code> and extract <code>E_com</code> from <code>codomain.E1</code>.</p>
 <h2 id="evidence">Evidence</h2>
 <p>The standalone reproducer pins <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">SQIsign-spec.pdf</a> and all six

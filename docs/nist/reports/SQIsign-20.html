@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-20</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Section 3.4.3 Algorithm 3.11 (physical p. 21) and Algorithm 4.94 output declaration (physical p. 59) for eh &gt; 0 across p324_3, p500_27, and p664_17; Algorithm 4.94 body, Algorithm 3.24 call sites, and all C implementations are correct</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None shown: interface and prose typo only; Algorithm 4.94's body and Algorithm 3.24's explicit decode-order call sites are correct, so an implementer following the algorithms still interoperates with no security consequence</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#38); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-20</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_20.py</code> · SHA-256 <code class="digest">6f2990bb<wbr>32070577<wbr>19a416df<wbr>e50c88d7<wbr>9ed7c252<wbr>6d2c117a<wbr>f8ca4cb9<wbr>f9eb1116</code></small><br><small>pinned specification pdftotext anchors (Alg. 3.11, 4.94, 3.9, 3.24, Sec. 3.1.3, 4.4.2), pinned C source checks, and 32-curve p324_3 runtime hint-order test with eh=0 control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Algorithms 3.11 and 4.94 interface and prose for eh &gt; 0 across p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None shown: specification interface/prose typo only; Algorithm 4.94's body and Algorithm 3.24's call sites use the right hint order, preserving interoperability and security</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#38); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-20</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_20.py</code> · SHA-256 <code class="digest">6f2990bb<wbr>32070577<wbr>19a416df<wbr>e50c88d7<wbr>9ed7c252<wbr>6d2c117a<wbr>f8ca4cb9<wbr>f9eb1116</code></small><br><small>pinned specification pdftotext anchors (Alg. 3.11, 4.94, 3.9, 3.24, Sec. 3.1.3, 4.4.2), pinned C source checks, and 32-curve p324_3 runtime hint-order test with eh=0 control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-20-informational-torsionbasistohint-algorithms-311-and-494-states-the-wrong-hint-order-in-its-interface-and-prose">SQIsign-20 — Informational: TorsionBasisToHint (Algorithms 3.11 and 4.94) states the wrong hint order in its interface and prose</h1>
 <p>Bhabani Sankar Das reported this specification interface/prose discrepancy on
@@ -53,16 +53,16 @@ decode the hint at order $2^{e_h}$ as $([2^{e-e_h}]P, [2^{e-e_h}]Q)$:</p>
   <code>TorsionBasisFromHint(E_aux, e_rsp + 2, hint_aux)</code> and
   <code>TorsionBasisFromHint(E'_chl, e_rsp + 2, hint_chl)</code>.</li>
 <li><strong>Submitted C code (byte-identical across Reference, broadwell, and arm64):</strong>
-  <code>ec.h:344-345</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/include/ec.h#L344</code>)
+  <code>ec.h:344-345</code>
   documents <code>e</code> as matching <code>ec_curve_to_basis_2f_from_hint(&amp;B, E, e)</code>,
-  <code>basis.c:299-300</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/ec/ref/lvlx/basis.c#L299</code>)
-  doubles <code>f - e</code> times, <code>sign.c:146</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L146</code>)
+  <code>basis.c:299-300</code>
+  doubles <code>f - e</code> times, <code>sign.c:146</code>
   passes <code>f = RESPONSE_BITS + HD_EXTRA_TORSION</code>, and
-  <code>verify.c:102</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L102</code>),
+  <code>verify.c:102</code>,
   <code>:105</code> decode at <code>RESPONSE_BITS + HD_EXTRA_TORSION</code>.</li>
 </ul>
 <p>At $e_h = 0$ (KeyGen Algorithm 3.22 line 5,
-<code>keygen.c:45</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/keygen.c#L45</code>)),
+<code>keygen.c:45</code>),
 $e - e_h = e$, so the printed type <code>Hint_{e-eh}</code> coincides with <code>Hint_e</code>.</p>
 <h2 id="evidence">Evidence</h2>
 <p>The reproducer pins <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">SQIsign-spec.pdf</a> and the five C
@@ -72,9 +72,9 @@ runs the unmodified <code>p324_3</code> hint encoder and decoder on 32 determini
 honest public-key curves ($e = 324$, $e_h = e_{\mathrm{rsp}} + 2 = 198$,
 $e - e_h = 126$):</p>
 <ul>
-<li><strong>Caller / Algorithm 4.94 body reading</strong> (<code>decode(order 2^198) == 2^126 (</code>SQIsign/P, Q, P-Q<code>)</code>):
+<li><strong>Caller / Algorithm 4.94 body reading</strong> (<code>decode(order 2^198) == [2^126](P, Q, P-Q)</code>):
   <strong>32/32</strong> curves match.</li>
-<li><strong>Literal Algorithm 3.11 prose reading</strong> (<code>decode(order 2^126) == 2^198 (</code>SQIsign/P, Q, P-Q<code>)</code>):
+<li><strong>Literal Algorithm 3.11 prose reading</strong> (<code>decode(order 2^126) == [2^198](P, Q, P-Q)</code>):
   only <strong>9/32</strong> curves match (matching only when the deterministic sign choice
   at order $2^{126}$ happens to coincide with the adaptation performed at
   order $2^{198}$; the reporter similarly observed 44/100 on the Level-I KAT
@@ -95,9 +95,9 @@ a text defect shown to have no effect stays Informational:</p>
   algorithms produces an interoperable signer and verifier without hitting the
   interface typo.</li>
 <li>The misprinted order $2^{e - e_h}$ ($2^{126}$, $2^{196}$, $2^{262}$ at
-  Levels I, III, V) is strictly smaller than the required $(2^{e_{\mathrm{rsp}}},
-  2^{e_{\mathrm{rsp}}})$ isogeny order, so no silent acceptance or security
-  weakening can arise.</li>
+  Levels I, III, V, i.e., <code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code>) is strictly
+  smaller than the required $(2^{e_{\mathrm{rsp}}}, 2^{e_{\mathrm{rsp}}})$
+  isogeny order, so no silent acceptance or security weakening can arise.</li>
 <li>This is distinct from <a href="SQIsign-15.html">SQIsign-15</a> (Informational), which
   covers the $h \ge 128$ fallback byte encoding in Algorithms 4.94/4.95.</li>
 </ul>

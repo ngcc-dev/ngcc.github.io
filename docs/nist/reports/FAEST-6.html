@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-6</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>All twelve On-Ramp Round 3 FAEST and FAEST-EM parameter sets (specification, Reference_Implementation, and Additional_Implementations/avx2 and aarch64)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Root-cause runtime witness and deterministic gate-cost calculation: planting 7 admissible challenges reduces key-free forgery to 2^lambda / 7 = 2^(lambda - 2.81) single-permutation Keccak-f[1600] calls (2^142.42 to 2^142.87, 2^206.42 to 2^206.87, and 2^270.42 to 2^270.87 gates), reversing Section 10.1.3's SHAKE-versus-AES cost argument; no full-scale search</td></tr><tr><th>Remediation</th><td>Architectural</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; related VOLE-in-the-head third-challenge root-planting observation in NGCC by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-6</code><br><small>source: <code>nist/FAEST/reproduce_faest_6.py</code> · SHA-256 <code class="digest">5fdcb436<wbr>20af1934<wbr>091e184f<wbr>57a25560<wbr>be3a27ef<wbr>86cea2ee<wbr>9e104e9c<wbr>5deb281f</code></small><br><small>36-directory parameter check, sponge-rate permutation instrumentation, key-free 7-root Lagrange interpolation witness on unmodified reference faest_128f with 33 unplanted controls, and Section 10.1.3 gate-cost crossover check</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>All twelve FAEST and FAEST-EM parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Root-cause 7-root witness and gate-cost model: key-free forgery drops to 2^(lambda - 2.81) Keccak-f[1600] calls, reversing Section 10.1.3's cost argument; no full-scale search</td></tr><tr><th>Remediation</th><td>Architectural</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; related VOLE-in-the-head third-challenge root-planting observation in NGCC by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-6</code><br><small>source: <code>nist/FAEST/reproduce_faest_6.py</code> · SHA-256 <code class="digest">5fdcb436<wbr>20af1934<wbr>091e184f<wbr>57a25560<wbr>be3a27ef<wbr>86cea2ee<wbr>9e104e9c<wbr>5deb281f</code></small><br><small>36-dir parameter pin, sponge permutation instrumentation, key-free 7-root Lagrange witness on Reference faest_128f with controls, and Section 10.1.3 gate-cost check</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="faest-6-low-third-challenge-reserves-no-bits-for-the-degree-7-quicksilver-check">FAEST-6 — Low: Third challenge reserves no bits for the degree-7 QuickSilver check</h1>
 <h2 id="mechanism">Mechanism</h2>
@@ -26,11 +26,11 @@
    constraints have maximum degree <code>d_zk = 7</code> across all twelve <code>faest_*</code> and
    <code>faest_em_*</code> parameter sets (<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf"><code>FAEST-spec.pdf</code></a> Table 3.1,
    p. 14;
-   <code>instances.h:22</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/instances.h#L22</code>)
+   <code>instances.h:22</code>
    <code>#define D_ZK 7</code>; AVX2/AArch64
-   <code>constants.hpp:202-210,245-253</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/constants.hpp#L202</code>)
+   <code>constants.hpp:202-210,245-253</code>
    <code>QS_DEGREE = 7</code> via <code>owf::v3</code> and <code>owf::v3_em</code> in
-   <code>parameters.hpp:60-63,347-368</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/parameters.hpp#L60</code>)).</p>
+   <code>parameters.hpp:60-63,347-368</code>).</p>
 </li>
 <li>
 <p><strong>Zero challenge bits reserved for <code>log2(7) = 2.807</code>.</strong> <code>ZK.OWFProve</code>
@@ -40,17 +40,17 @@
    (<code>(3 * (lambda/8) + 8) + 7 * (lambda/8) = 10 * (lambda/8) + 8</code> bytes, i.e.,
    <code>168</code>, <code>248</code>, and <code>328</code> bytes for <code>lambda = 128, 192, 256</code>) before the
    4-byte counter <code>ctr</code>
-   (<code>faest_impl.c:234-262</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L234</code>),
-   <code>faest.inc:208-218,388-399</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/faest.inc#L208</code>)).
-   The output <code>chall_3</code> is <code>lambda</code> bits wide: bits <code>0 .. lambda - w_grind)</code>
+   (<code>faest_impl.c:234-262</code>,
+   <code>faest.inc:208-218,388-399</code>).
+   The output <code>chall_3</code> is <code>lambda</code> bits wide: bits <code>[0 .. lambda - w_grind)</code>
    select the <code>tau</code> BAVC hidden leaves
    (<code>tau1 * k + tau0 * (k - 1) = lambda - w_grind</code>,
-   [<code>instances.c:55-60</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/instances.c#L55</code>),
-   <code>constants.hpp:328</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/constants.hpp#L328</code>))
+   <code>instances.c:55-60</code>,
+   <code>constants.hpp:328</code>)
    and lift injectively via <code>W_crt</code> into the <code>(lambda - w_grind)</code>-dimensional
    <code>F_2</code>-subspace <code>D_Delta subset F_{2^lambda}</code>, while bits
-   <code>lambda - w_grind .. lambda)</code> are zero-checked (<code>w_grind</code> bits,
-   [<code>faest_impl.c:264-273,507</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L264</code>)).
+   <code>[lambda - w_grind .. lambda)</code> are zero-checked (<code>w_grind</code> bits,
+   <code>faest_impl.c:264-273,507</code>).
    Together these consume <code>(lambda - w_grind) + w_grind = lambda</code> bits and leave
    <strong>zero</strong> checked bits outside <code>chall_3</code> for the degree-7 QuickSilver factor
    <code>log2(7) = 2.807</code> bits (contrast MQOM, where <code>tau * log2(N/2) + w = lambda</code>
@@ -63,13 +63,13 @@
    its extended witness <code>w*</code> on <code>owf_in</code>, and commits honestly to VOLE with
    <code>d = w* XOR u</code>. Because VOLE commitment and masking are honest, VOLE
    consistency (<code>compute_D</code>,
-   <code>faest_impl.c:308-355,554</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_impl.c#L308</code>))
+   <code>faest_impl.c:308-355,554</code>)
    holds identically at every admissible <code>Delta</code>, fixing <code>chall_1</code> and
    <code>chall_2</code>. The forger then pre-selects <strong>7 distinct</strong> <code>chall_3</code> strings that
    already have <code>w_grind</code> trailing zero bits and BAVC opening size <code>&lt;= T_open</code>
    (so <code>T_open</code> imposes no grinding loss), obtains their distinct CRT lifts
    <code>z_1, ..., z_7 in D_Delta</code>, evaluates the verifier's <code>q_tilde(z_r)</code>
-   (<code>faest_aes_128.c:1438-1456</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_aes_128.c#L1438</code>)),
+   (<code>faest_aes_128.c:1438-1456</code>),
    and Lagrange-interpolates <code>P(z) = sum_{j=0}^6 a_j_tilde * z^j</code> of degree
    <code>&lt;= 6</code> over <code>F_{2^lambda}</code> so <code>P(z_r) = q_tilde(z_r)</code> for all <code>r = 1..7</code>.
    At every planted <code>z_r</code>, the verifier reconstructs
@@ -81,7 +81,7 @@
    <code>lambda = 128</code>) or SHAKE256 (rate <code>136</code> at <code>lambda in {192, 256}</code>) runs
    <code>1</code>, <code>1</code>, and <code>2</code> permutations once and leaves <code>0</code>, <code>112</code>, and <code>56</code> buffered
    bytes. Appending the 4-byte <code>ctr</code>, 1-byte domain separator <code>11</code>
-   (<code>random_oracle.c:90-96</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/random_oracle.c#L90</code>)),
+   (<code>random_oracle.c:90-96</code>),
    and SHAKE padding (<code>5 &lt; 168</code>, <code>117 &lt; 136</code>, <code>61 &lt; 136</code>) fits inside one rate
    block, and squeezing <code>lambda / 8</code> bytes (<code>16, 24, 32 &lt;= rate</code>) needs no
    second permutation. Each <code>ctr</code> trial therefore costs <strong>1 <code>Keccak-f[1600]</code>
@@ -149,8 +149,8 @@ exhaustive AES-128/192/256 key search.</p>
 <p>Accounting for <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf"><code>FAEST-spec.pdf</code></a> §10.2.4 (physical p. 77), all
 twelve <code>faest_*</code> and <code>faest_em_*</code> parameter sets constrain the first two OWF key
 bits <code>(k_0 &amp; k_1) == 0</code>
-(<code>faest_128f.c:41,78</code> (<code>FAEST/submission/nist_submission_round3/Reference_Implementation/faest_128f/faest_128f.c#L41</code>),
-<code>parameters.hpp:60-63</code> (<code>FAEST/submission/nist_submission_round3/Additional_Implementations/avx2/faest_128f/parameters.hpp#L60</code>)
+(<code>faest_128f.c:41,78</code>,
+<code>parameters.hpp:60-63</code>
 <code>owf_flag_shrunk_keyspace</code>), leaving <code>(3/4) * 2^lambda = 2^(lambda - 0.415)</code>
 valid keys. Discarding the forbidden <code>11</code> quadrant reduces without-replacement
 average OWF key search by <code>0.415</code> bits to <code>(3/8) * 2^lambda = 2^(lambda - 1.415)</code>

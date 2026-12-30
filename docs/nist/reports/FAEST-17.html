@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: FAEST-17</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-17</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>AVX2 implementation (and shared AArch64 source) on constrained thread stacks, all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Deterministic SIGSEGV stack-overflow crash in AVX2 signing and unauthenticated verification on constrained thread stacks (128–384 KiB on tested sets); no forgery or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; independent verification and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-17</code><br><small>source: <code>nist/FAEST/reproduce_faest_17.py</code> · SHA-256 <code class="digest">0f37697e<wbr>9b99442c<wbr>00235249<wbr>3678db24<wbr>63f4871e<wbr>a3e1c13f<wbr>865f3747<wbr>acf6b0aa</code></small><br><small>36-dir QuickSilver pin, 12-set sizeof/-fstack-usage audit, and AVX2 faest_128f (128 KiB) and faest_em_256f (384 KiB) pthread-stack SIGSEGV witnesses with repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="faest-17-low-optimized-quicksilver-constraint-builder-allocates-125495-kib-stack-frames-and-crashes-signing-and-verification-on-constrained-thread-stacks">FAEST-17 — Low: Optimized QuickSilver constraint builder allocates 125–495 KiB stack frames and crashes signing and verification on constrained thread stacks</h1>
+<h2 id="defect">Defect</h2>
+<p>In <code>Additional_Implementations/avx2</code> (and byte-identically in source across
+<code>Additional_Implementations/aarch64</code>), QuickSilver OWF circuit evaluation in
+<code>owf_constraints</code>
+(<code>owf_proof.inc:119-124</code>)
+allocates three full expanded-round-key QuickSilver MAC arrays simultaneously as
+automatic stack locals during both signing (<code>verifier = false</code>) and verification
+(<code>verifier = true</code>):</p>
+<pre><code class="language-cpp">auto round_key_bits =
+    state-&gt;template const_gf2_array&lt;8 * OC::OWF_BLOCK_SIZE*(OC::OWF_ROUNDS + 1)&gt;();
+auto round_key_bytes =
+    state-&gt;template const_gfsecpar_array&lt;OC::OWF_BLOCK_SIZE*(OC::OWF_ROUNDS + 1)&gt;();
+auto round_key_bytes_sq =
+    state-&gt;template const_gfsecpar_array&lt;OC::OWF_BLOCK_SIZE*(OC::OWF_ROUNDS + 1)&gt;();
+</code></pre>
+<p>Two implementation choices inflate this stack frame well beyond the live circuit
+state:</p>
+<ol>
+<li><strong>Unused Round 1 (<code>v1</code>) <code>round_key_bytes_sq</code> local (<code>5.5</code>–<code>30</code> KiB):</strong>
+    <code>round_key_bytes_sq</code> is declared alongside the other round-key arrays and
+    forwarded to <code>enc_constraints</code>. On the v2/v3 branches used here,
+    <code>enc_constraints</code> calls <code>enc_constraints_v2</code> / <code>enc_constraints_v3</code> without
+    this argument; only the <code>if constexpr</code> v1 <code>else</code> branch forwards it to
+    <code>enc_constraints_v1</code>. It is simply unused on the v2/v3 paths—there is no
+    <code>(void)</code> cast (<code>owf_proof.inc:67-82</code>).</li>
+<li>
+<p><strong>Temporary C stack array <code>out[len]</code> before <code>std::to_array(out)</code>
+    (<code>+44</code>–<code>180</code> KiB when inlined):</strong>
+    <code>const_gf2_array&lt;len&gt;()</code> and <code>const_gfsecpar_array&lt;len&gt;()</code>
+    (<code>quicksilver.hpp:445-471</code>)
+    materialize a raw C stack array <code>out[len]</code>, populate it with <code>std::fill</code>,
+    and copy it out into <code>std::array</code> via <code>std::to_array(out)</code> rather than
+    initializing a single array in place:</p>
+<pre><code>template &lt;size_t len, size_t deg = 1&gt;
+inline std::array&lt;quicksilver_gf2&lt;quicksilver_state, deg&gt;, len&gt;
+const_gf2_array(poly1 val = 0) const
+{
+    quicksilver_gf2&lt;quicksilver_state, deg&gt; out[len];
+    std::fill(std::begin(out), std::end(out), quicksilver_gf2&lt;quicksilver_state, deg&gt;(val, this));
+    return std::to_array(out);
+}
+</code></pre>
+<p>When inlined into <code>owf_constraints</code> under <code>-O3</code>, the temporary <code>out[n_bits]</code>
+for <code>round_key_bits</code> (<code>45,056</code>–<code>184,320</code> B) adds a second copy of the largest
+array to <code>owf_constraints</code>'s own frame (<code>101,552</code> B on <code>faest_128f</code>,
+<code>430,912</code> B on <code>faest_em_256f</code>), on top of which <code>owf_constraints</code> calls
+<code>key_sched_constraints</code> (<code>24,560</code> B on 128-bit sets) and <code>enc_constraints_v3</code>
+(<code>20,192</code>–<code>58,784</code> B).</p>
+</li>
+</ol>
+<p>Across the twelve Round 3 parameter sets, peak call-chain stack demand spans
+<strong>~126–137 KiB</strong> on the four 128-bit sets to <strong>~486–495 KiB</strong> on
+<code>faest_em_256{s,f}</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter sets</th>
+<th style="text-align: right;"><code>n_bytes</code> / <code>n_bits</code></th>
+<th style="text-align: right;"><code>round_key_bits</code></th>
+<th style="text-align: right;"><code>round_key_bytes</code> (P / V)</th>
+<th style="text-align: right;">Unused <code>round_key_bytes_sq</code> (P / V)</th>
+<th style="text-align: right;">3 locals + <code>const_gf2_array</code> temp (P)</th>
+<th style="text-align: right;">Peak <code>owf_constraints</code> + callee (<code>g++ -O3 -fstack-usage</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>faest_128{s,f}</code>, <code>faest_em_128{s,f}</code></td>
+<td style="text-align: right;"><code>176</code> / <code>1,408</code></td>
+<td style="text-align: right;"><code>45,056</code> B</td>
+<td style="text-align: right;"><code>5,632</code> / <code>5,632</code> B</td>
+<td style="text-align: right;"><code>5,632</code> / <code>5,632</code> B</td>
+<td style="text-align: right;"><code>101,376</code> B (<code>99.0</code> KiB)</td>
+<td style="text-align: right;"><code>126,112</code> B (<code>123.2</code> KiB, + <code>faest_verify</code> <code>2.6</code> KiB / <code>faest_sign</code> <code>6.0</code> KiB -&gt; <strong>~126–129 KiB</strong>; monolithic <code>api.cpp</code> <strong>~129–137 KiB</strong>)</td>
+</tr>
+<tr>
+<td><code>faest_192{s,f}</code></td>
+<td style="text-align: right;"><code>208</code> / <code>1,664</code></td>
+<td style="text-align: right;"><code>79,872</code> B</td>
+<td style="text-align: right;"><code>13,312</code> / <code>9,984</code> B</td>
+<td style="text-align: right;"><code>13,312</code> / <code>9,984</code> B</td>
+<td style="text-align: right;"><code>186,368</code> B (<code>182.0</code> KiB)</td>
+<td style="text-align: right;">~<code>218</code> KiB</td>
+</tr>
+<tr>
+<td><code>faest_256{s,f}</code></td>
+<td style="text-align: right;"><code>240</code> / <code>1,920</code></td>
+<td style="text-align: right;"><code>92,160</code> B</td>
+<td style="text-align: right;"><code>15,360</code> / <code>11,520</code> B</td>
+<td style="text-align: right;"><code>15,360</code> / <code>11,520</code> B</td>
+<td style="text-align: right;"><code>215,040</code> B (<code>210.0</code> KiB)</td>
+<td style="text-align: right;">~<code>265</code> KiB</td>
+</tr>
+<tr>
+<td><code>faest_em_192{s,f}</code></td>
+<td style="text-align: right;"><code>312</code> / <code>2,496</code></td>
+<td style="text-align: right;"><code>119,808</code> B</td>
+<td style="text-align: right;"><code>19,968</code> / <code>14,976</code> B</td>
+<td style="text-align: right;"><code>19,968</code> / <code>14,976</code> B</td>
+<td style="text-align: right;"><code>279,552</code> B (<code>273.0</code> KiB)</td>
+<td style="text-align: right;">~<code>316</code> KiB</td>
+</tr>
+<tr>
+<td><code>faest_em_256{s,f}</code></td>
+<td style="text-align: right;"><code>480</code> / <code>3,840</code></td>
+<td style="text-align: right;"><code>184,320</code> B</td>
+<td style="text-align: right;"><code>30,720</code> / <code>23,040</code> B</td>
+<td style="text-align: right;"><code>30,720</code> / <code>23,040</code> B</td>
+<td style="text-align: right;"><code>430,080</code> B (<code>420.0</code> KiB)</td>
+<td style="text-align: right;"><code>489,696</code> B (<code>478.2</code> KiB, + <code>faest_sign</code> <code>8,160</code> B = <strong><code>497,856</code> B / <code>486.2</code> KiB</strong>; monolithic <code>api.cpp</code> <strong><code>507,072</code> B / <code>495.2</code> KiB</strong>)</td>
+</tr>
+</tbody>
+</table></div>
+<p>By contrast, <code>Reference_Implementation</code> heap-allocates its QuickSilver round-key
+tags/keys (<code>BFSSS_ALLOC</code> in <code>faest_aes_{128,192,256}.c</code>) and executes both
+<code>crypto_sign</code> and <code>crypto_sign_open</code> comfortably within a 64 KiB thread stack.
+On deployments with constrained worker-thread stacks — such as musl libc's
+128 KiB default <code>pthread</code> stack (Alpine Linux containers) or 256–384 KiB
+language-runtime/coroutine/embedded thread pools — in the tested configurations,
+invoking unmodified <code>avx2</code> <code>crypto_sign</code> or <code>crypto_sign_open</code> (verification is
+reachable unauthenticated by a caller checking a candidate signature) overflows
+the thread stack into the guard page and terminates the process with <code>SIGSEGV</code>;
+other parameter sets are source/compile-time-size derived, not runtime-tested.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>FAEST/reproduce_faest_17.py</code> verifies the defect statically across all 36
+submitted directories and dynamically on clean-checkout <code>avx2</code> and
+<code>Reference_Implementation</code> builds in a temporary directory:</p>
+<ol>
+<li><strong>Source pins and 12-set compile-time size audit:</strong> pins SHA-256 digests of
+    <code>owf_proof.inc</code>, <code>owf_proof.hpp</code>, <code>quicksilver.hpp</code>, <code>owf_proof_enc_v3.inc</code>,
+    <code>owf_proof_key_sched.inc</code>, and <code>api.hpp</code> across all 12 <code>avx2</code> and all 12
+    <code>aarch64</code> directories (plus <code>faest_impl.c</code> and <code>faest_aes_{128,192,256}.c</code>
+    across all 12 <code>Reference_Implementation</code> directories), compiles a C++23
+    <code>sizeof</code> probe across all 12 <code>v3::faest_*</code> parameter sets matching the table
+    above, and records <code>g++ -O3 -fstack-usage</code> frame sizes on <code>avx2</code>
+    <code>faest_128f</code> (<code>owf_constraints</code> <code>101,552</code> B + <code>key_sched_constraints</code>
+    <code>24,560</code> B = <code>126,112</code> B) and <code>avx2</code> <code>faest_em_256f</code> (<code>owf_constraints</code>
+    <code>430,912</code> B + <code>enc_constraints_v3</code> <code>58,784</code> B = <code>489,696</code> B).</li>
+<li><strong>Constrained-<code>pthread</code>-stack runtime witnesses and controls:</strong> executes
+    <code>crypto_sign</code> and <code>crypto_sign_open</code> inside isolated child processes on
+    worker threads configured via <code>pthread_attr_setstacksize</code>:</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Build</th>
+<th>Parameter set</th>
+<th><code>64</code> KiB stack</th>
+<th><code>128</code> KiB stack (<code>sign</code> / <code>open</code>)</th>
+<th><code>256</code> KiB stack</th>
+<th><code>384</code> KiB stack (<code>sign</code> / <code>open</code>)</th>
+<th><code>512</code> KiB stack</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unmodified <code>Reference_Implementation</code></td>
+<td><code>faest_128f</code></td>
+<td><code>PASS</code> (<code>rc = 0</code>)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Unmodified <code>Additional_Implementations/avx2</code></td>
+<td><code>faest_128f</code></td>
+<td>—</td>
+<td><strong><code>SIGSEGV</code> / <code>SIGSEGV</code></strong></td>
+<td><code>PASS</code> (<code>rc = 0</code>)</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Unmodified <code>Additional_Implementations/avx2</code></td>
+<td><code>faest_em_256f</code></td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td><strong><code>SIGSEGV</code> / <code>SIGSEGV</code></strong></td>
+<td><code>PASS</code> (<code>rc = 0</code>)</td>
+</tr>
+<tr>
+<td>Repaired <code>avx2</code> (<code>std::unique_ptr</code> <code>owf_constraints</code> buffers)</td>
+<td><code>faest_128f</code></td>
+<td>—</td>
+<td><strong><code>PASS</code> / <code>PASS</code></strong> (byte-identical sig)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Repaired <code>avx2</code> (<code>std::unique_ptr</code> <code>owf_constraints</code> buffers)</td>
+<td><code>faest_em_256f</code></td>
+<td>—</td>
+<td><strong><code>PASS</code> / <code>PASS</code></strong> (byte-identical sig)</td>
+<td>—</td>
+<td><strong><code>PASS</code> / <code>PASS</code></strong> (byte-identical sig)</td>
+<td>—</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under the project classification policy:</p>
+<ul>
+<li><strong>Severity rationale:</strong> deterministic memory-exhaustion crash (<code>SIGSEGV</code> on
+    the thread stack guard page) in both <code>crypto_sign</code> and <code>crypto_sign_open</code> on
+    constrained worker-thread stacks. Executed witnesses cover <code>faest_128f</code> at
+    <code>128</code> KiB and <code>faest_em_256f</code> at <code>384</code> KiB; other sets are compile-time-size
+    derived. A <code>128</code> KiB stack matches musl's default <code>pthread</code> size as a deployment
+    example, but musl itself was not tested. No signature forgery or secret-key
+    recovery was shown.</li>
+<li><strong>Scope limits:</strong> the unmodified AVX2 <code>256</code> KiB (<code>faest_128f</code>) and <code>512</code> KiB
+    (<code>faest_em_256f</code>) thread-stack controls and <code>Reference_Implementation</code>
+    <code>faest_128f</code> <code>64</code> KiB control pass. A default 8 MiB process stack was not
+    separately executed, so no default-stack unaffected claim is made.
+    <code>Additional_Implementations/aarch64</code> compiles the byte-identical
+    <code>owf_proof.inc</code> and <code>quicksilver.hpp</code> templates (pinned across all 12
+    <code>aarch64</code> directories) and was not executed locally on AArch64 hardware.</li>
+</ul>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>Eliminate the unused <code>v1</code> <code>round_key_bytes_sq</code> local from <code>owf_constraints</code>,
+construct <code>std::array</code> directly in <code>const_gf2_array</code> / <code>const_gfsecpar_array</code>
+without an intermediate C stack array <code>out[len]</code>, and place <code>owf_constraints</code>'s
+expanded round-key MAC workspace (<code>45</code>–<code>246</code> KiB) in RAII heap storage (with
+explicit zeroization on prover destruction per <a href="FAEST-8.html">FAEST-8</a>). In our
+clean-checkout control, moving <code>owf_constraints</code>'s round-key arrays into a
+<code>std::unique_ptr</code>-managed struct reduces <code>owf_constraints</code>'s own <code>-O3</code> stack
+frame from <code>101.5</code>–<code>430.9</code> KiB to <code>48</code>–<code>1,096</code> bytes (<code>&lt;= 1.1</code> KiB) and allows
+both <code>avx2</code> <code>faest_128f</code> and <code>avx2</code> <code>faest_em_256f</code> to sign and verify within a
+<code>128</code> KiB <code>pthread</code> stack while producing byte-identical signatures.</p>
+<h2 id="reproduction">Reproduction</h2>
+<p>Requires 64-bit Linux x86-64 with AVX, AVX2, BMI1, BMI2, FMA, MOVBE, ABM,
+POPCNT, F16C, RDRAND, FSGSBASE, AES-NI, and PCLMULQDQ; <code>gcc</code>, <code>g++</code> (<code>-std=c++23</code>),
+POSIX <code>pthread</code>, and OpenSSL <code>libcrypto</code> development headers; exits <code>77</code> (<code>SKIP</code>)
+cleanly if any prerequisite is absent. Builds strictly in a temporary directory
+and leaves <code>submission/</code> untouched.</p>
+<pre><code class="language-sh">python3 FAEST/reproduce_faest_17.py
+</code></pre>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py FAEST-17
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MQOM-20</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-20</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>evaluation</td></tr><tr><th>Affected</th><td>Reference and Optimized C build system (incremental Keccak archive and ARM32 NEON rule), KAT checker, and parameter headers, all 18 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Build and QA defects with no attacker trigger on clean builds: incremental KECCAK_PLATFORM switches corrupt libhash.a SHAKE output (masked by kat_check) and arm32_neon lacks its .s file</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Upstream mqom/mqom-v3 commits 22fd585 and 640f367; Freeman Slaughter, with AI assistance; independent 36-directory source/parameter-header audit and tested-host build/KAT-checker reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-20</code><br><small>source: <code>nist/MQOM/reproduce_mqom_20.py</code> · SHA-256 <code class="digest">76ddc2ed<wbr>7bf5beb3<wbr>638a950b<wbr>a084cd63<wbr>c3ee9a90<wbr>fceb8489<wbr>bce5ea0b<wbr>3b9b8091</code></small><br><small>36-directory sha3/Makefile and header audit, x86-64 cat1_gf16_fast_ct stale-libhash.a SHAKE corruption and kat_check false-pass runs, arm32_neon rule check, and repair control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mqom-20-informational-stale-sha3makefile-libhasha-rebuilds-silently-corrupt-hashes-across-keccak_platform-switches-arm32_neon-lacks-its-keccak-assembly-file-and-parameter-headers-misstate-w_tot">MQOM-20 — Informational: Stale <code>sha3/Makefile</code> <code>libhash.a</code> rebuilds silently corrupt hashes across <code>KECCAK_PLATFORM</code> switches, <code>arm32_neon</code> lacks its Keccak assembly file, and parameter headers misstate <code>w_tot</code></h1>
+<h2 id="defect">Defect</h2>
+<p>Three build-system, portability, and header-documentation defects appear
+identically across all 36 submitted C directories (18
+<code>Reference_Implementation</code> and 18 <code>Optimized_Implementation</code>, byte-identical
+per variant):</p>
+<ol>
+<li>
+<p><strong>In-place <code>KECCAK_PLATFORM</code> switches leave stale members in
+    <code>sha3/libhash.a</code> and silently corrupt SHAKE output while self-referential
+    <code>kat_check</code> passes
+    (<code>sha3/Makefile:111-166</code>,
+    <code>generator/PQCgenKAT_check.c:30-31,115-166</code>):</strong>
+    <code>sha3/Makefile</code> introduces a <code>.build-flags-$(CFLAGS_FINGERPRINT)</code> stamp
+    explicitly to avoid mixed-ABI rebuilds without <code>make clean</code> (<code>lines 115-154</code>),
+    but two omissions defeat that mechanism across <code>KECCAK_PLATFORM</code> switches:</p>
+<ul>
+<li>Line <code>166</code> updates <code>libhash.a</code> in place via <code>$(AR) rcs $@ $^</code> without
+  first removing <code>$@</code> (<code>rm -f $@</code>), and <code>clean</code> (<code>line 183</code>) only removes the
+  <em>current</em> <code>$(SPECIFIC_OBJECTS)</code>. When <code>KECCAK_PLATFORM</code> changes (for
+  example <code>opt64 -&gt; avx2</code>, or <code>avx2 -&gt; avx512</code> when benchmarking backends),
+  <code>ar rcs</code> replaces <code>COMMON_OBJECTS</code> (<code>KeccakHash.o</code>, <code>KeccakSponge.o</code>,
+  <code>KeccakSpongetimes4.o</code>, <code>KeccakHashtimes4.o</code> — now compiled against the
+  <em>new</em> platform's <code>KeccakP-1600*-SnP.h</code> state layout and macros) while
+  <strong>appending</strong> the new platform's permutation objects (<code>KeccakP-1600-AVX2.o</code>,
+  <code>KeccakP-1600-times4-SIMD256.o</code>) <strong>behind</strong> the old platform's objects
+  (<code>KeccakP-1600-opt64.o</code>, <code>KeccakP-1600-times4-on1.o</code>), which remain at the
+  front of <code>libhash.a</code>. The linker resolves <code>KeccakP1600*</code> symbols from the
+  first matching archive member, linking <code>avx2</code>-compiled sponge callers
+  (lane-interleaved 256-bit state, no lane complementing) against
+  <code>opt64</code>-compiled permutation kernels (sequential 200-byte states with
+  6-lane bitwise complementing) — or <code>avx512</code>-compiled callers against stale
+  <code>avx2</code> kernels.</li>
+<li>In addition, line <code>129</code> computes <code>CFLAGS_FINGERPRINT</code> over <code>'$(CC)
+  $(CFLAGS)'</code> without <code>$(HEADERS_INCLUDE)</code> or <code>$(KECCAK_PLATFORM)</code>, so
+  switching between two backends with identical <code>CFLAGS</code> (e.g.
+  <code>opt64 &lt;-&gt; plain32</code> or <code>opt64 &lt;-&gt; aarch64</code>) produces the identical stamp
+  hash and does not even trigger recompilation of <code>COMMON_OBJECTS</code>.</li>
+<li>The resulting binary executes without crashing and deterministically
+  computes a corrupted non-SHAKE hash function: <code>100%</code> of produced signatures
+  disagree with official <code>KAT/</code> vectors and fail bidirectional verification
+  (<code>0%</code>) against any clean build. Worse, running <code>./kat_gen</code> followed by
+  <code>./kat_check</code> (<code>generator/PQCgenKAT_check.c:30-31</code>) writes and re-reads
+  <code>./PQCsignKAT_&lt;SK&gt;.rsp</code> in the local working directory under the same
+  corrupted <code>libhash.a</code>, printing <code>Everything is fine!</code> (<code>rc == 0</code>).</li>
+<li>Addressed post-submission upstream in <code>mqom/mqom-v3</code> commit <code>22fd585</code>
+  (<code>rm -f $@</code> before <code>$(AR) rcs</code> and adding <code>$(HEADERS_INCLUDE)</code> to
+  <code>CFLAGS_FINGERPRINT</code>).</li>
+</ul>
+</li>
+<li>
+<p><strong>Missing ARMv7-A NEON Keccak assembly source breaks <code>KECCAK_PLATFORM=arm32_neon</code>
+    and <code>FORCE_PLATFORM_ARM32_NEON=1</code> across all 36 directories
+    (<code>sha3/Makefile:83-93</code>,
+    <code>Makefile:681-698</code>):</strong>
+    <code>sha3/Makefile:87-90</code> declares
+    <code>SPECIFIC_SOURCES=arm32_neon/KeccakP-1600-armv7a-le-neon-gcc.s
+    arm32_neon/KeccakP-1600-times4-on1.c</code>, and top-level <code>Makefile:695-697</code>
+    selects <code>KECCAK_PLATFORM = arm32_neon</code> under <code>FORCE_PLATFORM_ARM32_NEON=1</code>
+    (and auto-selects it on 32-bit ARMv7-A NEON hosts at <code>lines 786-789</code>).
+    Across all 36 directories, <code>sha3/arm32_neon/</code> ships only four files
+    (<code>KeccakP-1600-SnP.h</code>, <code>KeccakP-1600-times4-SnP.h</code>,
+    <code>KeccakP-1600-times4-on1.c</code>, and <code>PlSnP-Fallback.inc</code>), omitting
+    <code>KeccakP-1600-armv7a-le-neon-gcc.s</code>, so <code>make</code> immediately aborts with
+    <code>No rule to make target 'arm32_neon/KeccakP-1600-armv7a-le-neon-gcc.s'</code>.
+    Addressed post-submission upstream in <code>mqom/mqom-v3</code> commit <code>640f367</code>.</p>
+</li>
+<li>
+<p><strong><code>+1</code>-bit <code>w_tot</code> comment formula typo across all 18 parameter headers
+    (<code>mqom3_parameters_cat1_gf16_fast_ot.h:62-69</code>):</strong>
+    Each <code>mqom3_parameters_*.h</code> comment defines <code>w_tot = -log2(p1*p2)</code> where <code>p1</code>
+    is the AES truncation-check acceptance probability and <code>p2</code> is the One-Tree
+    <code>T_open</code> acceptance probability (<code>p2 = 1</code> on Correlated-Tree sets). Because
+    grinding checks <code>Truncate_{W-1}(c_0 XOR c_1) == 0</code> (<code>p1 = 2^{-(W-1)}</code>, <code>2</code>
+    AES calls per trial, specification §4.5 physical p. 70),
+    <code>-log2(p1 * p2) = w_tot - 1</code> (<code>w_tot = 1 - log2(p1 * p2)</code>), off by <code>+1</code> bit
+    in the header comment formula while the numeric macros
+    <code>MQOM3_PARAM_GRIND_WTOT</code> and
+    <code>MQOM3_PARAM_GRIND_MEAN_TRIALS = round(2^(MQOM3_PARAM_GRIND_WTOT - 1))</code> are
+    exact across all 18 headers. (Unreachable One-Tree DFS path-budget guards in
+    <code>ggm_tree/ggm_tree_large_dfs.c</code> are tracked separately at the implementation
+    layer in <a href="MQOM-21.html">MQOM-21</a>.)</p>
+</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone reproducer <span class="citation-path"><code>reproduce_mqom_20.py</code></span> pins
+<code>sha3/Makefile</code>, <code>generator/PQCgenKAT_check.c</code>, and all 18
+<code>mqom3_parameters_*.h</code> headers across all 36 C directories and PASS-gates every
+item:</p>
+<ul>
+<li><strong>Missing <code>arm32_neon</code> assembly (36 directories + <code>make</code> check):</strong> confirms
+    <code>sha3/arm32_neon/KeccakP-1600-armv7a-le-neon-gcc.s</code> is listed at
+    <code>sha3/Makefile:87-90</code> yet absent across all 36 directories, and <code>make -C sha3
+    CC=gcc KECCAK_PLATFORM=arm32_neon</code> fails (<code>rc == 2</code>) with <code>No rule to make
+    target 'arm32_neon/KeccakP-1600-armv7a-le-neon-gcc.s'</code>.</li>
+<li><strong>Live <code>sha3/Makefile</code> stale-archive witnesses on <code>mqom3_cat1_gf16_fast_ct</code>:</strong><ul>
+<li><code>opt64 -&gt; avx2</code> in-place rebuild (without <code>make clean</code>): <code>ar t
+  sha3/libhash.a</code> retains <code>KeccakP-1600-opt64.o</code> and
+  <code>KeccakP-1600-times4-on1.o</code> ahead of <code>KeccakP-1600-AVX2.o</code> and
+  <code>KeccakP-1600-times4-SIMD256.o</code>; <code>count = 0</code> KAT <code>sm</code> SHA-256 changes from
+  official <code>2a26c1a684b9f9e1...</code> (matched by clean <code>opt64</code> and clean <code>avx2</code>)
+  to <code>71950760957a5265...</code>, bidirectional <code>crypto_sign_open</code> cross-verification
+  against clean <code>avx2</code> fails <code>0 / 8</code> in both directions, and self-referential
+  <code>./kat_gen &amp;&amp; ./kat_check</code> prints <code>Everything is fine!</code> (<code>rc == 0</code>) while
+  running <code>./kat_check</code> against clean <code>PQCsignKAT_96.rsp</code> fails (<code>rc == 252</code>,
+  <code>KAT_CRYPTO_FAILURE = -4</code>).</li>
+<li><code>avx2 -&gt; avx512</code> in-place rebuild (executed automatically when the host CPU
+  supports AVX-512F and AVX-512VL): <code>libhash.a</code> retains
+  <code>KeccakP-1600-AVX2.o</code> and <code>KeccakP-1600-times4-SIMD256.o</code> at the front,
+  producing <code>sm</code> SHA-256 <code>bd60fd9b21c04bf8...</code> with <code>0 / 8</code> bidirectional
+  cross-verification against clean <code>avx512</code> while self-referential
+  <code>./kat_gen &amp;&amp; ./kat_check</code> again prints <code>Everything is fine!</code> (<code>rc == 0</code>).</li>
+<li><code>opt64</code> vs <code>plain32</code> stamp collision check: confirms unmodified
+  <code>sha3/Makefile</code> computes identical <code>.build-flags-*</code> stamps under
+  <code>KECCAK_PLATFORM=opt64</code> and <code>KECCAK_PLATFORM=plain32</code> because
+  <code>CFLAGS_FINGERPRINT</code> omits <code>$(HEADERS_INCLUDE)</code>.</li>
+<li><strong>Repaired <code>sha3/Makefile</code> control (<code>rm -f $@</code> + <code>$(HEADERS_INCLUDE)</code> in
+  <code>CFLAGS_FINGERPRINT</code>):</strong> <code>opt64 -&gt; avx2</code> in-place rebuild produces a clean
+  6-member <code>libhash.a</code>, matches official <code>count = 0</code> KAT <code>sm</code> SHA-256
+  <code>2a26c1a684b9f9e1...</code>, cross-verifies <code>8 / 8</code> bidirectionally with clean
+  <code>avx2</code>, and separates <code>opt64</code> vs <code>plain32</code> <code>.build-flags-*</code> stamps.</li>
+</ul>
+</li>
+<li><strong>18-header <code>w_tot</code> comment and macro verification:</strong> confirms all 18
+    <code>mqom3_parameters_*.h</code> headers carry the <code>w_tot = -log2(p1*p2)</code> comment while
+    <code>MQOM3_PARAM_GRIND_MEAN_TRIALS == round(2^(MQOM3_PARAM_GRIND_WTOT - 1))</code> holds
+    across all 18 sets (and <code>MQOM3_PARAM_GRIND_WTOT == MQOM3_PARAM_W</code> across all 9
+    CT sets).</li>
+</ul>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Evaluation under the classification policy. The
+tested clean x86-64 controls pass, and the public harness's shared-library KAT
+harness compiles source units directly without <code>sha3/Makefile</code> by source
+inspection. AArch64/ARM32 targets and <code>Reference_Implementation_Python</code> were not
+executed or assessed, so no broad unaffected claim is made. All numeric grinding
+parameters are exact, and no attacker-reachable vulnerability on the tested clean
+builds follows. Compare build/portability evaluation precedent
+<a href="SDitH-13.html">SDitH-13</a> and One-Tree DFS implementation note
+<a href="MQOM-21.html">MQOM-21</a>.</p>
+<h2 id="remediation">Remediation</h2>
+<ol>
+<li>In <code>sha3/Makefile</code>, apply upstream commit <code>22fd585</code>: add <code>rm -f $@</code> before
+    <code>$(AR) rcs $@ $^</code> at line <code>166</code>, include <code>$(HEADERS_INCLUDE)</code> in
+    <code>CFLAGS_FINGERPRINT</code> at line <code>129</code>, and delete all platform <code>*.o</code> files in
+    <code>clean</code>. In <code>generator/PQCgenKAT_check.c</code>, accept an explicit reference
+    <code>.rsp</code> path (or compare against <code>KAT/</code>) so developer self-tests cannot pass
+    against freshly self-generated corrupted vectors.</li>
+<li>Add the missing <code>sha3/arm32_neon/KeccakP-1600-armv7a-le-neon-gcc.s</code> assembly
+    unit (upstream commit <code>640f367</code>).</li>
+<li>Update the grinding comment in <code>mqom3_parameters_*.h</code> to
+    <code>w_tot = 1 - log2(p1*p2)</code> (accounting for the two AES calls per grinding
+    trial).</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MQOM/reproduce_mqom_20.py
+</code></pre>
+<p>Requires Python 3, x86-64 GCC with AVX2, OpenSSL <code>libcrypto</code>, <code>make</code>, and <code>ar</code>
+(exits <code>77</code> / <code>SKIP</code> if any prerequisite is absent; automatically runs the
+additional <code>avx2 -&gt; avx512</code> check when the host CPU advertises AVX-512F and
+AVX-512VL). Builds strictly in a temporary directory and leaves <code>submission/</code>
+untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MQOM-20
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

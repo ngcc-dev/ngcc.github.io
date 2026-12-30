@@ -16,12 +16,12 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-21</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td><code>Additional_Implementations/sage/snova.sage</code> (<code>expand_gf</code> lines 124–138, <code>verify</code> lines 478–481) across all nine recommended Table 5 <code>q = 16</code> parameter sets and Table 6 partial-block sets (<code>q16-III-l5</code> and odd-<code>q</code> alternatives including <code>Alt-A</code>); all five submitted C trees (<code>Reference_Implementation</code>, <code>Optimized_Implementation</code>, <code>Additional_Implementations/{generic,AVX2,GFNI}</code>) and EUF-CMA are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Trivial same-message SUF-CMA forgery in the submitted Sage reference verifier: inserting any arbitrary byte sequence immediately before the 16-byte salt of a valid unmodified C-generated signature (<code>c_sig[:-16] + extra + c_sig[-16:]</code>) produces distinct accepted signatures across all nine recommended Table 5 <code>q = 16</code> sets (<code>SNOVA_I_S</code> and <code>SNOVA_I_K</code> verified), while Table 6 <code>q16-III-l5</code> accepts <code>15/15</code> non-zero high-nibble mutations in byte <code>387</code> and <code>Alt-A</code> accepts both same-length non-canonical final blocks (<code>+19^9</code>) and <code>+8</code> zero bytes before the salt; unmodified C <code>crypto_sign_open</code> rejects every mutated signature and EUF-CMA remains intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-21</code><br><small>source: <code>nist/SNOVA/reproduce_snova_21.py</code> · SHA-256 <code class="digest">8a879735<wbr>5771d8fa<wbr>b87aba1c<wbr>daccf85a<wbr>6c45adb3<wbr>fae4ae7a<wbr>70a85fcd<wbr>e83a24b7</code></small><br><small>pinned snova.sage and snova_ref.c check, clean-checkout unmodified C Reference_Implementation (SNOVA_I_S, SNOVA_I_K) and generic (q16-III-l5, Alt-A) signature generation, C-vs-Sage differential verification confirming pre-salt insertion, 15/15 high-nibble, and +19^9/+8B acceptance in unmodified snova.sage vs C rejection, and repaired-source control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Sage reference implementation across all nine recommended parameter sets and Table 6 alternatives (C implementations unaffected)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Trivial same-message SUF-CMA malleability in the Sage verifier via arbitrary pre-salt byte insertion and non-canonical partial blocks; all C verifiers reject and EUF-CMA remains intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-21</code><br><small>source: <code>nist/SNOVA/reproduce_snova_21.py</code> · SHA-256 <code class="digest">8a879735<wbr>5771d8fa<wbr>b87aba1c<wbr>daccf85a<wbr>6c45adb3<wbr>fae4ae7a<wbr>70a85fcd<wbr>e83a24b7</code></small><br><small>pinned snova.sage/snova_ref.c check plus C-vs-Sage differential tests on I_S, I_K, q16-III-l5, and Alt-A confirming pre-salt and partial-block aliases with repaired control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="snova-21-medium-sage-reference-verifier-accepts-arbitrary-bytes-before-the-salt-and-non-canonical-partial-blocks-suf-cma-malleability">SNOVA-21 — Medium: Sage reference verifier accepts arbitrary bytes before the salt and non-canonical partial blocks (SUF-CMA malleability)</h1>
 <h2 id="defect">Defect</h2>
 <p>The submitted SageMath reference implementation
-(<code>Additional_Implementations/sage/snova.sage</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/sage/snova.sage</code>))
+(<code>Additional_Implementations/sage/snova.sage</code>)
 shares one parser (<code>expand_gf</code>) and one verifier (<code>verify</code>) across all
 parameter sets supported by the script (all nine recommended Table 5 <code>q = 16</code>
 sets as well as Table 6 alternatives over <code>q in {11, 13, 16, 19, 23}</code>). Two
@@ -30,8 +30,8 @@ Algorithms 2, 20, and 21 (see <a href="SNOVA-22.html">SNOVA-22</a>) — break st
 unforgeability (SUF-CMA) and encoding canonicality:</p>
 <ol>
 <li><strong>Unbounded pre-salt signature insertion
-   (<code>snova.sage:478-481</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/sage/snova.sage#L478</code>),
-   <code>snova.sage:124-138</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/sage/snova.sage#L124</code>)):</strong>
+   (<code>snova.sage:478-481</code>,
+   <code>snova.sage:124-138</code>):</strong>
    <code>verify(pk, sig_bytes, msg)</code> (lines 474–512; indicates acceptance by
    returning <code>None</code> without raising and rejection by raising <code>Exception</code>) slices
    the 16-byte salt from the <em>end</em> of <code>sig_bytes</code>, decodes the entire prefix
@@ -75,10 +75,10 @@ unforgeability (SUF-CMA) and encoding canonicality:</p>
    <code>verify()</code> without raising.</p>
 <ol start="2">
 <li><strong>Missing partial-block canonicality check
-   (<code>snova.sage:133-137</code> (<code>SNOVA/submission/SNOVA_Round3/Additional_Implementations/sage/snova.sage#L133</code>)):</strong>
+   (<code>snova.sage:133-137</code>):</strong>
    Because the inner loop unconditionally runs <code>for i in range(PACK_GF)</code> rather
    than stopping at <code>len(res) &lt; num</code> (as C's <code>expand_gf</code> does at
-   <code>snova_ref.c:319-332</code> (<code>SNOVA/submission/SNOVA_Round3/Reference_Implementation/SNOVA_I_K/snova_ref.c#L319</code>)),
+   <code>snova_ref.c:319-332</code>),
    the remainder check <code>if check and sum:</code> tests only <code>&lt; q^{PACK_GF}</code> rather
    than <code>&lt; q^{rem}</code> on a partial final block:
    - On Table 6 <code>q16-III-l5</code> (<code>n * l * r = 31 * 5 * 5 = 775</code>, odd), the final
@@ -226,7 +226,10 @@ parallel to <a href="MQOM-6.html">MQOM-6</a>:</p>
   recommended Table 5 parameter sets (plus same-length non-canonical aliases on
   partial-block Table 6 sets), breaking SUF-CMA end to end.</li>
 <li>The defect is confined to <code>Additional_Implementations/sage/snova.sage</code>. All
-  five submitted C implementation trees reject every mutated signature, and
+  five submitted C implementation trees (<code>Reference_Implementation</code>,
+  <code>Optimized_Implementation</code>, and
+  <code>Additional_Implementations/{generic,AVX2,GFNI}</code>) reject every mutated
+  signature, and
   NIST's required EUF-CMA security property remains intact with no fresh-message
   forgery or secret-key leakage.</li>
 </ul>

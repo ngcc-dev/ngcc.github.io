@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-12</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Exported SIMD matrix-vector kernels gf16mat_prod_avx2 (Optimized_Implementation/avx2, GF(16) sets Is, Is_pkc, Is_pkc_skc), gf16mat_prod_gfni (Optimized_Implementation/gfni, GF(16) sets Is, Is_pkc, Is_pkc_skc), and gf256mat_prod_avx2_gfni (Optimized_Implementation/gfni, GF(256) sets Ip, III, V in classic, pkc, and pkc_skc); byte-identical blas_matrix_avx2.c across all 24 avx2/gfni directories and byte-identical blas_matrix_avx2_gfni.c across all 12 gfni directories</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: direct kernel calls with out-of-range shapes (n_vec &gt; 96 for GF(16), or 16 &lt;= vec_byte &lt;= 31 with n_vec == 1 for GF(256) GFNI) produce wrong outputs and AddressSanitizer-confirmed stack or heap over-reads, but no shipped keygen, sign, or verify path reaches those shapes</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream pqov/pqov#71); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-12</code><br><small>source: <code>nist/UOV/reproduce_uov_12.py</code> · SHA-256 <code class="digest">92d90837<wbr>d1647528<wbr>8ddc4f4e<wbr>8de022fa<wbr>b4df22ea<wbr>4cd8817f<wbr>735c2c8b<wbr>18aed452</code></small><br><small>24-directory avx2/gfni source pin, native AVX2 and GFNI direct shape sweeps against ref and bit-serial references, AddressSanitizer exact-allocation stack/heap over-read witnesses with repaired controls, and 8-build -Wl,--wrap NIST API reachability check</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Optimized AVX2 and GFNI exported SIMD matrix-vector kernels (AVX2 for Is; GFNI for Is, Ip, III, and V across all key formats)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: direct out-of-range calls to exported AVX2/GFNI kernels cause wrong outputs and ASan stack/heap over-reads, unreachable from shipped API paths</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream pqov/pqov#71); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-12</code><br><small>source: <code>nist/UOV/reproduce_uov_12.py</code> · SHA-256 <code class="digest">92d90837<wbr>d1647528<wbr>8ddc4f4e<wbr>8de022fa<wbr>b4df22ea<wbr>4cd8817f<wbr>735c2c8b<wbr>18aed452</code></small><br><small>24-directory AVX2/GFNI source pin, native kernel shape sweeps against reference products, ASan stack/heap over-read and repaired controls, and 8-build API reachability check</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="uov-12-informational-latent-wrong-output-and-out-of-bounds-read-defects-in-exported-avx2-and-gfni-matrix-vector-kernels">UOV-12 — Informational: Latent wrong-output and out-of-bounds read defects in exported AVX2 and GFNI matrix-vector kernels</h1>
 <p>Bhabani Sankar Das (<code>@007bsd</code>) reported on 18 December 2026 (also filed
@@ -31,18 +31,18 @@ over-reads), verifies minimal repairs in temporary copies, and instruments
 unmodified AVX2 and GFNI API builds to confirm zero out-of-range calls in
 normal NIST API execution.</p>
 <h2 id="defects">Defects</h2>
-<p>All 24 <code>Optimized_Implementation/avx2/*</code> and <code>Optimized_Implementation/gfni/*</code>
-directories ship byte-identical
-<code>blas_matrix_avx2.c</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/avx2/Is/blas_matrix_avx2.c#L196-L215</code>)
-(<code>SHA-256</code> <code>c0b7d0dce4617d49e44c711ac23bdf43c20c4f96318fbcc8db9001ace09730ec</code>),
-and all 12 <code>Optimized_Implementation/gfni/*</code> directories ship byte-identical
-<code>blas_matrix_avx2_gfni.c</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/gfni/Is/blas_matrix_avx2_gfni.c#L154-L173</code>)
-(<code>SHA-256</code> <code>fca9dd016677342bcefbebf31ead62b0fd35db753d9b5899fe184c6e50de5dc3</code>).
-Three exported kernels that compute <code>c = sum_{j &lt; n_vec} b[j] * A_j</code>
-(for <code>n_vec</code> columns of <code>vec_byte</code> bytes) fail on out-of-range shapes:</p>
+<p>Three exported SIMD matrix-vector product kernels in
+<code>blas_matrix_avx2.c</code>
+(byte-identical across all 24 <code>Optimized_Implementation/{avx2,gfni}/*</code>
+directories) and
+<code>blas_matrix_avx2_gfni.c</code>
+(byte-identical across all 12 <code>Optimized_Implementation/gfni/*</code> directories)
+compute <code>c = sum_{j &lt; n_vec} b[j] * A_j</code> (for <code>n_vec</code> columns of <code>vec_byte</code>
+bytes) and fail on out-of-range shapes:</p>
 <ol>
 <li><strong>Wrong chunk-count argument and stack over-read in <code>gf16mat_prod_avx2</code>
-   (<code>blas_matrix_avx2.c:196-215</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/avx2/Is/blas_matrix_avx2.c#L196-L215</code>)).</strong>
+   (<code>blas_matrix_avx2.c:196-215</code>,
+   compiled under <code>_USE_GF16</code> in <code>Is</code>, <code>Is_pkc</code>, and <code>Is_pkc_skc</code>).</strong>
    Line 197 allocates <code>__m256i multabs[_V]</code> on the stack (<code>_V = 96</code> in all
    <code>GF(16)</code> <code>Is</code> sets). Outside the <code>32</code>- and <code>48</code>-byte fast paths, the chunk
    loop builds <code>n_ele = min(matA_n_vec, _V)</code> multiplication tables and then
@@ -58,7 +58,8 @@ Three exported kernels that compute <code>c = sum_{j &lt; n_vec} b[j] * A_j</cod
    stack data, and then accumulates those columns a second time in subsequent
    chunks.
 2. <strong>Identical chunk-count bug and stack over-read in <code>gf16mat_prod_gfni</code>
-   (<code>blas_matrix_avx2_gfni.c:154-173</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/gfni/Is/blas_matrix_avx2_gfni.c#L154-L173</code>)).</strong>
+   (<code>blas_matrix_avx2_gfni.c:154-173</code>,
+   compiled under <code>_USE_GF16</code> in <code>gfni/{Is,Is_pkc,Is_pkc_skc}</code>).</strong>
    Line 155 allocates <code>__m256i multabs[_V]</code> on the stack and line 167 passes
    <code>matA_n_vec</code> instead of <code>n_ele</code> to <code>gf16mat_madd_multab_gfni</code>, causing the
    exact same stack-buffer over-read (in <code>gf16mat_blockmat_madd_gfni</code> at
@@ -66,7 +67,8 @@ Three exported kernels that compute <code>c = sum_{j &lt; n_vec} b[j] * A_j</cod
    whenever <code>n_vec &gt; 96</code>.
 3. <strong>Unconditional two-column load and read in <code>gf256mat_prod_avx2_gfni</code> /
    <code>_gf256mat_prod_smaller</code>
-   (<code>blas_matrix_avx2_gfni.c:206-228,357-367</code> (<code>UOV/submission/UOV-R3/Optimized_Implementation/gfni/Ip/blas_matrix_avx2_gfni.c#L206-L228</code>)).</strong>
+   (<code>blas_matrix_avx2_gfni.c:206-228,357-367</code>,
+   compiled in the nine <code>GF(256)</code> <code>gfni</code> sets <code>Ip</code>, <code>III</code>, and <code>V</code> across <code>classic</code>, <code>pkc</code>, and <code>pkc_skc</code>).</strong>
    For <code>16 &lt;= matA_vec_byte &lt;= 31</code>, <code>gf256mat_prod_avx2_gfni</code> dispatches
    (<code>:366</code>) to <code>_gf256mat_prod_smaller</code>, which unconditionally reads column 0
    with a 32-byte <code>_mm256_loadu_si256</code> (<code>:210</code>), runs

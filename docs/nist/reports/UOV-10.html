@@ -16,19 +16,19 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>UOV-10</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>crypto_sign and crypto_sign_open in all 60 Reference_Implementation and Optimized_Implementation directories (byte-identical sign.c; 12 Reference_Implementation and 12 Optimized_Implementation/avx2 builds live-tested)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>API correctness and silent data corruption on overlapping SUPERCOP/NIST buffers: partial forward overlap m = sm + k (1 &lt;= k &lt; mlen) makes crypto_sign_open return 0 (verified) while silently overwriting m with period-k repetition orig_m[i % k], and makes crypto_sign return 0 while overwriting sm[mlen - k .. mlen - 1] with sig[0 .. k - 1]</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-10</code><br><small>source: <code>nist/UOV/reproduce_uov_10.py</code> · SHA-256 <code class="digest">42eb6465<wbr>ea6958ed<wbr>e4985cef<wbr>fe453c6a<wbr>5fd29362<wbr>809fb289<wbr>7afa5d0d<wbr>a4f06b88</code></small><br><small>all-60-directory sign.c SHA-256 check and clean-checkout builds of all 12 Reference_Implementation and 12 Optimized_Implementation/avx2 instances verifying silent period-k open corruption, sign tail overwrite, in-place controls, and repaired memmove control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized implementations (amd64, avx2, gfni, and neon) across all 12 parameter-set variants (NIST signed-message API)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>API buffer-overlap witness: partial forward overlap (m = sm + k) makes crypto_sign_open return 0 with corrupted plaintext and crypto_sign corrupt sm; no forgery or key leak</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-12">2026-12-12</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py UOV-10</code><br><small>source: <code>nist/UOV/reproduce_uov_10.py</code> · SHA-256 <code class="digest">42eb6465<wbr>ea6958ed<wbr>e4985cef<wbr>fe453c6a<wbr>5fd29362<wbr>809fb289<wbr>7afa5d0d<wbr>a4f06b88</code></small><br><small>60-directory sign.c pin and clean-checkout builds across 12 Reference and 12 AVX2 sets checking partial-overlap open/sign corruption, in-place controls, and memmove fix</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV_Specification_R3.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="uov-10-low-overlapping-msm-buffers-silently-corrupt-the-message-in-crypto_sign_open-and-crypto_sign">UOV-10 — Low: Overlapping m/sm buffers silently corrupt the message in crypto_sign_open and crypto_sign</h1>
 <h2 id="defect">Defect</h2>
 <p>All 60 submitted UOV directories (<code>Reference_Implementation</code> and
 <code>Optimized_Implementation/{amd64,avx2,gfni,neon}</code> across <code>Ip</code>, <code>Is</code>, <code>III</code>, and
 <code>V</code> in <code>classic</code>, <code>pkc</code>, and <code>pkc_skc</code> formats) ship the byte-identical NIST
-API wrapper (<code>sign.c</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c</code>)).
+API wrapper (<code>sign.c</code>).
 Both <code>crypto_sign_open</code> and <code>crypto_sign</code> mishandle partially overlapping
 message and signed-message buffers:</p>
 <ol>
 <li><strong>Silent verified message corruption in <code>crypto_sign_open</code>
-   (<code>sign.c:142-150</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c#L142-L150</code>)):</strong></li>
+   (<code>sign.c:142-150</code>):</strong></li>
 </ol>
 <p><code>c
    *mlen = smlen - OV_SIGNATUREBYTES;
@@ -49,7 +49,7 @@ message and signed-message buffers:</p>
    <code>m[i] == orig_m[i % k]</code>.</p>
 <ol start="2">
 <li><strong>Silent signed-message corruption in <code>crypto_sign</code>
-   (<code>sign.c:88-93</code> (<code>UOV/submission/UOV-R3/Reference_Implementation/Ip/sign.c#L88-L93</code>)):</strong></li>
+   (<code>sign.c:88-93</code>):</strong></li>
 </ol>
 <p>```c
    int r = crypto_sign_signature(sm + mlen, smlen, m, mlen, sk);</p>
@@ -79,8 +79,8 @@ instances (and all 12 <code>Optimized_Implementation/avx2</code> instances when 
 AES-NI, and PCLMUL are available — 24 builds total) in a temporary directory,
 and runs each build with <code>mlen = 64</code> and <code>k in {1, 3, 7, 16, 31, 63}</code>:</p>
 <ul>
-<li><strong>All 60 source directories:</strong> every <code>sign.c</code> file matches the pinned SHA-256
-  <code>a17c11cb832d875a050fad444387ce486a5c2b354c54ea7fe687515e0d7ebc5e</code>.</li>
+<li><strong>All 60 source directories:</strong> every <code>sign.c</code> file matches the pinned source
+  digest across all 60 reference and optimized directories.</li>
 <li><strong>Disjoint control and in-place <code>m == sm</code> (<code>k = 0</code>) control:</strong> pass (<code>rc == 0</code>,
   exact message recovery) across all 24 builds (<code>12</code> Reference + <code>12</code> AVX2).</li>
 <li><strong><code>crypto_sign_open</code> partial overlap (<code>m = sm + k</code>, <code>6</code> offsets per build):</strong>

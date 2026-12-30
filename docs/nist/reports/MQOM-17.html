@@ -16,24 +16,21 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-17</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Section 4.1–4.2 alternative descriptions (MQOM-spec.pdf Algorithms 37, 38, 40, 42, and 43, physical pp. 61–66 / printed pp. 57–62) across all 18 On-Ramp Round 3 parameter sets (all 12 GF(16) sets for Algorithms 37–38, all 9 One-Tree sets for Algorithms 42–43, and all 9 Correlated-Tree sets for Algorithm 40); the primary normative Section 2.5 algorithms (Algorithms 11, 12, 22, 28, 29, and OT.LeafPosition) are complete, and all 36 shipped C directories and Reference_Implementation_Python implement the intended formulas and are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>No interoperability failure against the primary Section 2.5 specification (Algorithms 11, 12, 22, 28, 29, and OT.LeafPosition are complete, and Section 4.1–4.2 explicitly present Algorithms 38–43 as alternative low-memory/incremental descriptions): if implemented literally from Section 4.1, Algorithms 37–38 omit the log2|F| factor and truncate all 12 GF(16) sets to 1/4 width (96/144/192 vs 384/576/768 bits) while Section 4.1 p. 61's invariant prints <code>sum_{k=0}^i</code> (failing 255/255 non-trivial steps); in Section 4.2, Algorithms 42–43 call OT.FromLeafPosition(k) without defining the inverse formula (uniquely determined as the inverse of Section 2.5.4's OT.LeafPosition, verified bijective across all 376,576/376,576 OT leaves in C and Python) and Algorithm 42's Output omits <code>hidden_leaves</code>; as a clarity note, Algorithm 40 line 8's (log2(N) - j)-th bit test is correct under Section 2.5.7's 1-indexed LSB-first <code>Bits_l</code> convention (matching 100% of challenges, though misreading it as 0-based as in Section 3.1's integer decomposition would mismatch 255/256, 2,047/2,048, and 4,095/4,096 challenges, and line 15 writes <code>path</code> instead of <code>path[e]</code>); shipped C and Python implementations use the intended formulas and are unaffected</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-17</code><br><small>source: <code>nist/MQOM/reproduce_mqom_17.py</code> · SHA-256 <code class="digest">14c3a0b5<wbr>40a087d0<wbr>3efe5b74<wbr>741679d5<wbr>abcce9ef<wbr>be2db3fa<wbr>a9b70850<wbr>6df223af</code></small><br><small>pinned MQOM-spec.pdf pdftotext anchors (pp. 36-37, 44, 46, 61-66 confirming Sec. 4.1-4.2 alternative/memory-efficient framing and full 108-page scan) plus 36-directory C (blc_convert.h, ggm_tree_large.h, ggm_tree_small.c, and all 18 `mqom3_parameters_*.h` headers cross-checked against PARAM_SETS) and Python (mqom/blc.py, mqom/ggm.py) pins; 18-set Alg 37/38 bit-width audit and concrete GF(16) folding + p. 61 invariant check (255/255 non-trivial fails vs 256/256 corrected); exhaustive 9-set OT bijection check (376,576/376,576 leaves across C and Python vs Sec. 2.5.4 OT.LeafPosition); and exhaustive Alg 40 1-indexed `Bits_l` (100% match) vs 0-based misreading contrast across N=256, 2048, and 4096</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification Sections 4.1–4.2 alternative pseudocode, all 18 parameter sets (12 GF(16), 9 OT, 9 CT; Section 2.5 and shipped code unaffected)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Pseudocode omissions in Section 4.1-4.2 alternative algorithms (1/4-width GF(16) folding types and undefined OT.FromLeafPosition); normative Section 2.5 and shipped code unaffected</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-17</code><br><small>source: <code>nist/MQOM/reproduce_mqom_17.py</code> · SHA-256 <code class="digest">14c3a0b5<wbr>40a087d0<wbr>3efe5b74<wbr>741679d5<wbr>abcce9ef<wbr>be2db3fa<wbr>a9b70850<wbr>6df223af</code></small><br><small>spec §4.1-4.2 and 36-directory C/Python pins, 18-set Alg 37/38 width and p.61 invariant checks, exhaustive 376,576-leaf OT bijection check, and Alg 40 bit-index checks</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="mqom-17-informational-section-4-alternative-folding-and-low-memory-pseudocode-omits-log2f-leaves-otfromleafposition-undefined-and-relies-on-implicit-1-indexed-bit-numbering">MQOM-17 — Informational: Section 4 alternative folding and low-memory pseudocode omits log2|F|, leaves OT.FromLeafPosition undefined, and relies on implicit 1-indexed bit numbering</h1>
 <h2 id="defect">Defect</h2>
-<p>The primary normative BLC and GGM-tree algorithms in Section 2.5 of
-<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf"><code>MQOM-spec.pdf</code></a> (v3.0, August 31, 2026; SHA-256
-<code>489942de99a8001b77f8abc46bf93524aeb4719c46f23f8f6cb139d9eaeaac45</code>) —
-including Algorithms 11 and 12 (<code>BLC.ConvertToLine</code> /
-<code>BLC.ConvertToLineEvaluation</code>), Algorithm 22 (<code>CT.SmallGGMTree.Open</code>),
-Algorithms 28 and 29 (<code>OT.BigGGMTree.Open</code> / <code>PartiallyExpand</code>), and
-<code>OT.LeafPosition</code> (§2.5.4) — are complete. Section 4 explicitly introduces
-optimized Gray-code folding (§4.1, Algorithms 37–38, physical pp. 61–62 /
-printed pp. 57–58; <em>"Algorithm 38 presents an alternative description of
-<code>BLC.ConvertToLine</code>"</em>) and low-memory GGM-tree routines (§4.2, Algorithms
-39–43, physical pp. 63–66 / printed pp. 59–62; <em>"alternative description"</em> for
-Algorithms 39/40 and 41/42, <em>"memory-efficient description"</em> for Algorithm 43).
-Three pseudocode defects and clarity issues affect these Section 4.1–4.2
-alternative descriptions across all 18 parameter sets:</p>
+<p>Three pseudocode defects and clarity issues affect the alternative Gray-code
+folding (§4.1, Algorithms 37–38, physical pp. 61–62 / printed pp. 57–58) and
+low-memory GGM-tree descriptions (§4.2, Algorithms 39–43, physical pp. 63–66 /
+printed pp. 59–62) in <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf"><code>MQOM-spec.pdf</code></a> (v3.0, August 31, 2026)
+across all 18 parameter sets. The primary normative Section 2.5 definitions —
+Algorithms 11 and 12 (<code>BLC.ConvertToLine</code> / <code>BLC.ConvertToLineEvaluation</code>),
+Algorithm 22 (<code>CT.SmallGGMTree.Open</code>), Algorithms 28 and 29
+(<code>OT.BigGGMTree.Open</code> / <code>PartiallyExpand</code>), and <code>OT.LeafPosition</code> (§2.5.4) — are
+complete, and Sections 4.1–4.2 explicitly introduce Algorithms 38, 39/40, and
+41/42 as <em>"alternative descriptions"</em> (and Algorithm 43 as a <em>"memory-efficient
+description"</em>):</p>
 <ol>
 <li>
 <p><strong>Algorithms 37–38 omit the <code>log2(|F|)</code> factor (1/4 width truncation on all
@@ -68,9 +65,9 @@ alternative descriptions across all 18 parameter sets:</p>
  inner upper bound <code>j</code>: <code>sum_{j=0}^i (omega_j - omega_{j+1}) * sum_{k=0}^j
  raw_k</code>.
    - Shipped C
- (<code>blc/blc_convert.h:14,103-104,260-261</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/blc/blc_convert.h#L103-L104</code>),
+ (<code>blc/blc_convert.h:14,103-104,260-261</code>,
  byte-identical across all 36 directories) and Python
- (<code>mqom/blc.py:61</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/blc.py#L61</code>))
+ (<code>mqom/blc.py:61</code>)
  allocate and fold the full <code>|x|_8 + |u|_8</code> byte strings and are unaffected.</p>
 </li>
 <li>
@@ -93,9 +90,9 @@ alternative descriptions across all 18 parameter sets:</p>
      <code>tau * N .. 2^{h_B} - 1</code>, as <code>tau</code> is never a power of two in any of the
      nine OT sets: <code>tau in {10, 12, 17, 19, 22, 25, 26, 36}</code>), its mathematical
      inverse <code>OT.FromLeafPosition(k)</code> is uniquely determined. Shipped C
-     (<code>ggm_tree/ggm_tree_large.h:32-37</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ot/ggm_tree/ggm_tree_large.h#L32-L37</code>),
+     (<code>ggm_tree/ggm_tree_large.h:32-37</code>,
      byte-identical across all 36 directories) and Python
-     (<code>mqom/ggm.py:117-123</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/ggm.py#L117-L123</code>))
+     (<code>mqom/ggm.py:117-123</code>)
      implement this exact piecewise inverse:</p>
 <p><code>text
  OT.FromLeafPosition(k) = k - 2^{h_B}            if k &gt;= 2^{h_B}
@@ -118,7 +115,7 @@ alternative descriptions across all 18 parameter sets:</p>
      <strong>1-indexed, LSB-first</strong> (bit <code>r</code> has weight <code>2^{r-1}</code>) — <strong>Algorithm 40
      line 8 is correct</strong>: bit <code>log2(N) - j</code> has weight <code>2^{log2(N) - 1 - j}</code>,
      matching Algorithm 22 (<code>CT.SmallGGMTree.Open</code>, physical p. 36) and C
-     <code>ggm_tree/ggm_tree_small.c:242</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/ggm_tree/ggm_tree_small.c#L242</code>)
+     <code>ggm_tree/ggm_tree_small.c:242</code>
      (<code>(num_leaf &gt;&gt; (MQOM3_PARAM_NB_EVALS_LOG - 1 - j)) &amp; 0x01</code>) for <code>100%</code> of
      challenges, while making line 1's <code>N +</code> sentinel bit at weight
      <code>2^{log2(N)}</code> unused.

@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-3</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, broadwell, and arm64 verification code for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Reachable malformed-signature path reads unset stack state; 167 observed paths rejected and no false acceptance was found</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-3</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_3.py</code> · SHA-256 <code class="digest">48c14b0e<wbr>1eec93fa<wbr>f2019e26<wbr>f2d06076<wbr>6f14eb35<wbr>120242cf<wbr>dc48a82d<wbr>076c1a40</code></small><br><small>pinned-source sentinel-instrumented runtime witness</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, Broadwell, and ARM64 verification for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Reachable malformed-signature path reads unset stack state; 167 observed paths rejected and no false acceptance was found</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-3</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_3.py</code> · SHA-256 <code class="digest">48c14b0e<wbr>1eec93fa<wbr>f2019e26<wbr>f2d06076<wbr>6f14eb35<wbr>120242cf<wbr>dc48a82d<wbr>076c1a40</code></small><br><small>pinned-source sentinel-instrumented runtime witness</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-3-low-verification-continues-after-a-gluing-failure">SQIsign-3 — Low: verification continues after a gluing failure</h1>
 <p>The verifier does not propagate failure from the first gluing step of its
@@ -26,16 +26,16 @@ returns <code>0</code>, which its caller treats as a valid chain index and immed
 reads from the unset <code>first_step.codomain</code> stack object.</p>
 <p>The failure is explicit in the submitted contracts and control flow:</p>
 <ul>
-<li><code>gluing_compute</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L407</code>)
+<li><code>gluing_compute</code> (<code>gluing.c:407</code>)
   documents a zero return for an incorrect or malformed kernel. Its earliest
   verification check returns zero at line 444 before writing <code>out</code>.</li>
-<li><code>gluing_start_chain</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/gluing.c#L608</code>)
+<li><code>gluing_start_chain</code> (<code>gluing.c:608</code>)
   returns that same zero at lines 673–674.</li>
-<li><code>theta_chain_compute_impl</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/hd/ref/lvlx/theta_isogenies.c#L102</code>)
+<li><code>theta_chain_compute_impl</code> (<code>theta_isogenies.c:102</code>)
   assigns the return value to <code>current</code> at line 140 without checking for
   failure. Lines 149–151 then consume <code>first_step.codomain</code>.</li>
 <li>Verification reaches this path through
-  <code>theta_chain_compute_and_eval_verify</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/verification/ref/lvlx/verify.c#L157</code>).</li>
+  <code>theta_chain_compute_and_eval_verify</code> (<code>verify.c:157</code>).</li>
 </ul>
 <p>The broadwell and arm64 submissions contain byte-identical <code>gluing.c</code> and
 <code>theta_isogenies.c</code> files, and all three parameter sets compile the shared

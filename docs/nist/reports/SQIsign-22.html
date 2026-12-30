@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-22</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>src/quaternion/ref/lvlx/lll/ (shared across Reference_Implementation, broadwell, and arm64 for p324_3, p500_27, and p664_17) under x86-64 gcc -Os (including stock CMake MinSizeRel, measured on p324_3) and 32-bit x86 gcc -m32 (freestanding codegen); default x86-64 gcc Release (-O2) and clang 21 (-O2/-Os) are unaffected</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Compiled-code disassembly and Valgrind Memcheck taint witness of a secret-dependent branch in libgcc __clrsbdi2 called from sizered_msb inside the lll package claimed constant-time (1-bit predicate d in {-1, -2} at x86-64 -Os; 32-bit word-zero branch on __builtin_clzll at -m32); no timing channel or key recovery is shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#40); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-22</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_22.py</code> · SHA-256 <code class="digest">ad2348da<wbr>3e1d9171<wbr>47c6451f<wbr>a014bc3e<wbr>1704f296<wbr>da3f7804<wbr>15672397<wbr>aa5ac085</code></small><br><small>pinned-source check, gcc 15.2 stock MinSizeRel vs Release and branch-free sizered_msb disassembly and direct/shipped-CT Valgrind Memcheck taint runs on p324_3, plus freestanding gcc -m32 builtin lowering checks</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Shared LLL module in Reference, Broadwell, and ARM64 for p324_3, p500_27, and p664_17 under x86-64 GCC -Os (MinSizeRel) and 32-bit x86 GCC -m32</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Disassembly and Valgrind taint witness of secret-dependent branches in constant-time-claimed lll builtins under GCC -Os and -m32; no timing measurement or key recovery shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance (upstream SQISign/the-sqisign#40); independent verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-19">2026-12-19</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-22</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_22.py</code> · SHA-256 <code class="digest">ad2348da<wbr>3e1d9171<wbr>47c6451f<wbr>a014bc3e<wbr>1704f296<wbr>da3f7804<wbr>15672397<wbr>aa5ac085</code></small><br><small>pinned-source check, gcc 15.2 stock MinSizeRel vs Release and branch-free sizered_msb disassembly and direct/shipped-CT Valgrind Memcheck taint runs on p324_3, plus freestanding gcc -m32 builtin lowering checks</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-22-low-gcc-os-and-32-bit-x86-lower-constant-time-lll-bit-count-builtins-to-secret-dependent-branches">SQIsign-22 — Low: gcc -Os and 32-bit x86 lower constant-time lll bit-count builtins to secret-dependent branches</h1>
 <p>Bhabani Sankar Das reported this compiler-lowering side-channel defect on
@@ -28,23 +28,23 @@ codegen checks confirm the finding below.</p>
 <h2 id="defect">Defect</h2>
 <p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Chapter 7</a> (physical page 100),
 <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 8.5</a> (physical page 112), and
-<code>README.md:122</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/README.md#L122</code>)
+<code>README.md:122</code>
 explicitly identify <code>src/quaternion/ref/lvlx/lll</code> as a <em>"deliberately
 constant-time"</em> lattice-reduction package. Inside that package,
-<code>sizered_msb</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/lll/lehmer_xgcd.c#L186</code>)
+<code>sizered_msb</code> (<code>lehmer_xgcd.c:186</code>)
 computes:</p>
 <pre><code class="language-c">int32_t v1_shift = ct_min((int32_t)__builtin_clzll(b | 1) - 1, (int32_t)__builtin_clrsbll(d | 1));
 </code></pre>
 <p>on secret-derived lattice entries reached via <code>sizered_lehmer</code> (<code>:237</code>) $\to$
 <code>quat_lll_dim2_short_basis</code> (<code>:290</code>–<code>:292</code>) $\to$
 <code>quat_qlapoty_dim2_ct_reduce</code>
-(<code>qlapoty.c:104</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/qlapoty.c#L104</code>))
+(<code>qlapoty.c:104</code>)
 during key generation and signing.</p>
 <p>Although the C source is branch-free, GCC lowers these builtins to branching
 machine code in two configurations:</p>
 <ol>
 <li><strong>x86-64 <code>gcc -Os</code>, including stock CMake <code>MinSizeRel</code>:</strong>
-   <code>.cmake/flags.cmake:31</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/.cmake/flags.cmake#L31</code>)
+   <code>.cmake/flags.cmake:31</code>
    appends <code>-O2</code> to <code>CMAKE_C_FLAGS</code>, which holds for <code>Release</code> and
    <code>RelWithDebInfo</code>, but CMake's stock <code>MinSizeRel</code> appends <code>-Os</code> after
    <code>CMAKE_C_FLAGS</code>, so the effective flags are <code>['-O2', '-Os']</code> and <code>-Os</code> wins.
@@ -57,13 +57,13 @@ machine code in two configurations:</p>
    testing whether the upper 32-bit word is zero (affecting every
    <code>__builtin_clzll</code> site in <code>lehmer_xgcd.c:35-36</code>, <code>lll_lg2.c:58,110-111</code>,
    <code>gaussian_xgcd.c:137-138,187-190</code>, and <code>mp_ct.h:86</code>). While
-   <code>mp_ct.h:1</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/include/mp_ct.h#L1</code>)–7
+   <code>mp_ct.h:1</code>–7
    explicitly restricts its constant-time claim to <code>RADIX_64</code> and warns of
    32-bit <code>clz</code> lowering, <code>README.md</code>'s <code>lll</code> section does not repeat that
    caveat.</li>
 </ol>
 <p>Two testing gaps also keep this hidden from the package's own CT suites:
-<code>lll_ct_ctgrind.c</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/quaternion/ref/lvlx/lll/lll_ct_ctgrind.c#L1</code>)
+<code>lll_ct_ctgrind.c</code>
 (<code>sqisign_test_ct_lattice_&lt;variant&gt;</code>) never exercises
 <code>quat_lll_dim2_short_basis</code>, and <code>test/ct-quaternion.supp</code> suppresses
 quaternion frames by name (the <code>-Os</code> taint report surfaces only because the
@@ -133,7 +133,10 @@ constant-time under stock CMake <code>MinSizeRel</code> (<code>-Os</code>) and 3
 with a clean local repair.</p>
 <ul>
 <li>Default <code>Release</code> and <code>RelWithDebInfo</code> builds on x86-64 GCC use <code>-O2</code> and
-  inline branchless <code>bsrq</code>; x86-64 <code>clang 21</code> at <code>-Os</code> also avoids branches.</li>
+  inline branchless <code>bsrq</code>; x86-64 <code>clang 21</code> avoids branches at both <code>-O2</code> and
+  <code>-Os</code>. Runtime and disassembly builds were executed on <code>p324_3</code>; <code>p500_27</code>,
+  <code>p664_17</code>, <code>broadwell</code>, and <code>arm64</code> share byte-identical
+  <code>src/quaternion/ref/lvlx/lll/</code> sources.</li>
 <li>The 32-bit x86 check is freestanding codegen only (no 32-bit libc link or
   runtime Valgrind run), and ARMv7e-M (Cortex-M4) / AArch64 toolchains were
   not run.</li>

@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MAYO-10</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-10</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Reference and Optimized C implementations across MAYO-1, MAYO-2, MAYO-3, and MAYO-5 on RISC-V GCC builds</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>RISC-V RV32/RV64 disassembly witness: generic EF compiles to a bge branch on secret pivot_row skipping packed_A loads (22/22 GCC builds); no RISC-V timing measurement or key recovery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Lim, Thing-han (upstream PQCMayo/MAYO-C#14 / commit 412cb8a); Freeman Slaughter, with AI assistance (downstream liboqs observation); Round 3 submission scope discovery and RISC-V RV32/RV64 verification by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-10</code><br><small>source: <code>nist/MAYO/reproduce_mayo_10.py</code> · SHA-256 <code class="digest">dd60e969<wbr>772162a6<wbr>a6ff8989<wbr>55f18df9<wbr>ca94f02b<wbr>784badbb<wbr>ce0ce72d<wbr>42a51c9f</code></small><br><small>5-tree C/spec pins and 22-case RV64/RV32 GCC DWARF disassembly check (22/22 unmodified secret bge vs 0/22 repaired), plus x86-64 branchless and 4-set signature controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mayo-10-low-unmasked-below_pivot-multiplication-in-generic-ef-compiles-to-a-secret-dependent-branch-on-risc-v-gcc">MAYO-10 — Low: Unmasked <code>below_pivot</code> multiplication in generic EF compiles to a secret-dependent branch on RISC-V GCC</h1>
+<p>Lim, Thing-han reported and fixed on 4 November 2026 in upstream
+<a href="https://github.com/PQCMayo/MAYO-C/commit/412cb8a"><code>PQCMayo/MAYO-C</code> commit <code>412cb8a</code></a>
+(<code>#14</code>) that on RV32 (<code>riscv32-esp-elf-gcc 14.2.0 -O3</code>, <code>rv32imc</code>/<code>rv32imac</code>),
+GCC compiles the unmasked <code>below_pivot * elt_to_elim</code> product in
+<code>src/generic/echelon_form.h</code> into a conditional <code>bge</code> branch on secret
+<code>pivot_row</code> that skips loading <code>packed_A</code>; Freeman Slaughter independently noted
+the corresponding downstream <code>liboqs</code> history. Verification against the pinned
+On-Ramp Round 3 MAYO package here confirms that the pinned submission predates
+<code>412cb8a</code>, establishes that <strong>both</strong> <code>Reference_Implementation</code>
+(<code>MAYO_BUILD_TYPE=ref</code>) and <code>Optimized_Implementation</code> (<code>MAYO_BUILD_TYPE=opt</code>)
+compile <code>src/generic/echelon_form.h</code> unconditionally across all four parameter
+sets (<code>MAYO_1</code>, <code>MAYO_2</code>, <code>MAYO_3</code>, <code>MAYO_5</code>), and demonstrates via DWARF
+line-attributed disassembly in a retained <strong>22-case, single-toolchain matrix</strong>:
+11 cases per target with <code>riscv64-linux-gnu-gcc</code> 15.2.0 (<code>REF</code> and <code>OPT MAYO_1</code>
+at <code>-O1</code>, <code>-O2</code>, <code>-O3</code>, and <code>-Os</code>; <code>OPT MAYO_2/3/5</code> at <code>-O3</code>). RV64 uses the
+compiler default target/ABI without an explicit <code>-march</code>; RV32 uses explicit
+<code>rv32imc</code>/<code>ilp32</code> freestanding compile checks.</p>
+<h2 id="defect">Defect</h2>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> §2.1.2 (physical page 9, displayed page 8)
+explicitly warns immediately above Algorithm 1 (<code>EF(B)</code>):</p>
+<blockquote>
+<p><em>"Remark. As stated in Algorithm 1, the EF algorithm has secret-dependent
+branching to do the pivot selection. The implementer must take care to realize
+this algorithm in a constant-time manner, to avoid leaking information about
+the input matrix."</em></p>
+</blockquote>
+<p>Chapter 3 (physical page 21, displayed page 20) further claims for all C
+implementations:</p>
+<blockquote>
+<p><em>"All implementations except the Sage textbook implementation are protected
+against side-channel attacks on the software level: they avoid
+secret-dependent data indexing and secret-dependent control flow."</em></p>
+</blockquote>
+<p>In <code>src/CMakeLists.txt</code>
+(byte-identical across all five submitted C trees: <code>Reference_Implementation</code>,
+<code>Optimized_Implementation</code>, and <code>Additional_Implementations/{AVX2,GFNI,NEON}</code>),
+both <code>MAYO_BUILD_TYPE=ref</code> (the default in
+<code>Reference_Implementation/.cmake/target.cmake:29</code>) and <code>MAYO_BUILD_TYPE=opt</code>
+(the default in <code>Optimized_Implementation/.cmake/target.cmake:29</code>) fall into
+<code>set(INC_PLATFORM ${PROJECT_SOURCE_DIR}/src/generic)</code> and compile <code>EF</code> from the
+shared
+<code>src/generic/echelon_form.h</code>.</p>
+<p>While the pivot-selection and conditional-copy loops in
+<code>src/generic/echelon_form.h:78-108</code> use the volatile-blocker helpers
+<code>ct_compare_64</code> and <code>ct_64_is_greater_than</code> (<code>src/arithmetic.h:34-54</code>), the
+row-elimination loop at lines <code>111-117</code> uses a plain C boolean comparison and
+integer multiplication:</p>
+<pre><code class="language-c">        // eliminate entries below pivot
+        for (int row = pivot_row_lower_bound; row &lt; nrows; row++) {
+            unsigned char below_pivot = (row &gt; pivot_row);
+            unsigned char elt_to_elim = m_extract_element(packed_A + row * row_len, pivot_col);
+
+            vec_mul_add_u64(row_len, _pivot_row2, below_pivot * elt_to_elim,
+                                    packed_A + row * row_len);
+        }
+</code></pre>
+<p>(The same unmasked pattern also appears in the unreferenced file
+<code>src/generic/ef_inner_loop.h:48-53</code>.)
+By contrast, all three vector back-ends avoid boolean multiplication and combine
+an all-bits comparison mask with bitwise <code>&amp;</code>:</p>
+<ul>
+<li><code>AVX2</code> (<code>src/AVX2/echelon_form_loop.h:60-63</code>):
+  <code>tbl32_gf16_multab(below_pivot &amp; elt_to_elim)</code> with vector-derived <code>gt32[row]</code>;</li>
+<li><code>GFNI</code> (<code>src/AVX2/echelon_form.h:192-197</code>):
+  <code>_mm512_maskz_mov_epi8(gt, ...)</code> with <code>_mm512_cmpgt_epu8_mask</code>;</li>
+<li><code>NEON</code> (<code>src/neon/echelon_form_loop.h:53-56</code>):
+  <code>gf16v_get_multab(below_pivot &amp; elt_to_elim)</code> with <code>vcgtq_s32</code>-derived <code>gt32[row]</code>.</li>
+</ul>
+<p>On the tested x86-64 host GCC, <code>below_pivot * elt_to_elim</code> loads <code>packed_A</code>
+unconditionally and uses a branchless conditional move (<code>cmp</code> + <code>cmovge</code>, or
+<code>setg</code> + <code>imul</code>), emitting zero conditional branches at this site (consistent
+with the x86-64 Valgrind Memcheck taint testing in
+<code>MAYO/constant_time.md</code>); this control does not establish behavior
+for every x86 compiler. In the retained RISC-V GCC objects (RV64 and RV32,
+which lack a baseline scalar conditional-move instruction), the compiler recognizes that <code>below_pivot</code> is <code>0</code>
+whenever <code>pivot_row &gt;= row</code> and transforms <code>below_pivot * elt_to_elim</code> into a
+short-circuit conditional branch (<code>bge</code>) that skips <code>m_extract_element</code>'s memory
+load (<code>ld</code> / <code>lw</code>) from <code>packed_A</code> and nibble shift/mask:</p>
+<pre><code class="language-asm">; riscv64-linux-gnu-gcc -O3 (MAYO_BUILD_TYPE_REF / MAYO_BUILD_TYPE_OPT)
+53c:  li      a4, 0
+53e:  bge     s2, s0, 54e &lt;.L50&gt;      ; secret pivot_row &gt;= public row -&gt; skip load!
+542:  sh3add  a4, t5, t3
+...   ld      a4, 0(a4)               ; m_extract_element(packed_A + row * row_len, pivot_col)
+54c:  andi    a4, a4, 15
+.L50:
+</code></pre>
+<p>During signing (<code>sample_solution</code> -&gt; <code>EF</code>), <code>A</code> is the secret <code>m x (ko + 1)</code>
+linearized Oil-and-Vinegar matrix and <code>pivot_row</code> (<code>src/generic/echelon_form.h:61</code>,
+explicitly commented <code>// pivot row is secret, pivot col is not</code>) tracks the
+number of linearly independent columns found so far (<code>0 &lt;= pivot_row &lt;= m</code>).
+For every <code>pivot_col</code> in <code>0 .. ko</code>, the emitted inner-loop <code>bge pivot_row, row</code>
+makes both control flow and execution of the <code>packed_A</code> load depend on the
+secret <code>pivot_row</code>: the branch is <strong>taken</strong> (skipping the load) for
+<code>row &lt;= pivot_row</code> and <strong>not taken</strong> (executing the load) for <code>row &gt; pivot_row</code>.
+This is a potential branch/instruction-trace and memory-access side channel; no
+physical channel, timing/cache measurement, or key recovery was demonstrated.</p>
+<h2 id="evidence">Evidence</h2>
+<p><span class="citation-path"><code>reproduce_mayo_10.py</code></span> pins <code>MAYO-spec.pdf</code> (SHA-256 and
+<code>pdftotext</code> anchors on physical pages 9 and 21), pins all 10 solver and CMake
+files across all five submitted C trees, discovers the RISC-V GCC cross-compiler
+and <code>objdump</code> via <code>PATH</code>, and compiles unmodified <code>src/arithmetic.c</code> alongside
+the 2-line masked repair in a temporary directory. The retained run used
+<code>riscv64-linux-gnu-gcc</code> 15.2.0 and produced 11 cases per target (22 total):
+RV64 used the compiler default target/ABI without an explicit <code>-march</code>, while
+RV32 used explicit <code>rv32imc</code>/<code>ilp32</code> freestanding compile checks:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Target ABI</th>
+<th>Build configuration</th>
+<th>Optimization levels tested</th>
+<th style="text-align: right;">Unmodified <code>echelon_form.h:112-116</code> branches</th>
+<th style="text-align: right;">Repaired (<code>ct_compare_8</code> + <code>&amp;</code>) branches</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RISC-V RV64 (compiler default target/ABI; no explicit <code>-march</code>)</td>
+<td><code>MAYO_BUILD_TYPE_REF</code> (<code>-DENABLE_PARAMS_DYNAMIC</code>)</td>
+<td><code>-O1</code>, <code>-O2</code>, <code>-O3</code>, <code>-Os</code></td>
+<td style="text-align: right;"><code>1</code>, <code>1</code>, <code>2</code>, <code>1</code> (<code>bge</code>, skipping <code>packed_A</code> load in <code>4/4</code>)</td>
+<td style="text-align: right;"><code>0</code>, <code>0</code>, <code>0</code>, <code>0</code></td>
+</tr>
+<tr>
+<td>RISC-V RV64 (compiler default target/ABI; no explicit <code>-march</code>)</td>
+<td><code>MAYO_BUILD_TYPE_OPT</code> (<code>MAYO_1</code>)</td>
+<td><code>-O1</code>, <code>-O2</code>, <code>-O3</code>, <code>-Os</code></td>
+<td style="text-align: right;"><code>1</code>, <code>1</code>, <code>2</code>, <code>1</code> (<code>bge</code>, skipping <code>packed_A</code> load in <code>4/4</code>)</td>
+<td style="text-align: right;"><code>0</code>, <code>0</code>, <code>0</code>, <code>0</code></td>
+</tr>
+<tr>
+<td>RISC-V RV64 (compiler default target/ABI; no explicit <code>-march</code>)</td>
+<td><code>MAYO_BUILD_TYPE_OPT</code> (<code>MAYO_2</code>, <code>MAYO_3</code>, <code>MAYO_5</code>)</td>
+<td><code>-O3</code> (CMake default)</td>
+<td style="text-align: right;"><code>2</code>, <code>2</code>, <code>2</code> (<code>bge</code>, skipping <code>packed_A</code> load in <code>3/3</code>)</td>
+<td style="text-align: right;"><code>0</code>, <code>0</code>, <code>0</code></td>
+</tr>
+<tr>
+<td>RISC-V RV32 (<code>-march=rv32imc -mabi=ilp32</code>, freestanding shim headers)</td>
+<td><code>MAYO_BUILD_TYPE_REF</code> (<code>-DENABLE_PARAMS_DYNAMIC</code>)</td>
+<td><code>-O1</code>, <code>-O2</code>, <code>-O3</code>, <code>-Os</code></td>
+<td style="text-align: right;"><code>1</code>, <code>1</code>, <code>2</code>, <code>1</code> (<code>bge</code>, skipping <code>packed_A</code> load in <code>4/4</code>)</td>
+<td style="text-align: right;"><code>0</code>, <code>0</code>, <code>0</code>, <code>0</code></td>
+</tr>
+<tr>
+<td>RISC-V RV32 (<code>-march=rv32imc -mabi=ilp32</code>, freestanding shim headers)</td>
+<td><code>MAYO_BUILD_TYPE_OPT</code> (<code>MAYO_1</code>)</td>
+<td><code>-O1</code>, <code>-O2</code>, <code>-O3</code>, <code>-Os</code></td>
+<td style="text-align: right;"><code>1</code>, <code>1</code>, <code>2</code>, <code>1</code> (<code>bge</code>, skipping <code>packed_A</code> load in <code>4/4</code>)</td>
+<td style="text-align: right;"><code>0</code>, <code>0</code>, <code>0</code>, <code>0</code></td>
+</tr>
+<tr>
+<td>RISC-V RV32 (<code>-march=rv32imc -mabi=ilp32</code>, freestanding shim headers)</td>
+<td><code>MAYO_BUILD_TYPE_OPT</code> (<code>MAYO_2</code>, <code>MAYO_3</code>, <code>MAYO_5</code>)</td>
+<td><code>-O3</code> (CMake default)</td>
+<td style="text-align: right;"><code>2</code>, <code>2</code>, <code>2</code> (<code>bge</code>, skipping <code>packed_A</code> load in <code>3/3</code>)</td>
+<td style="text-align: right;"><code>0</code>, <code>0</code>, <code>0</code></td>
+</tr>
+<tr>
+<td>x86-64 control (host <code>gcc</code>)</td>
+<td><code>MAYO_BUILD_TYPE_REF</code> (<code>-DENABLE_PARAMS_DYNAMIC</code>)</td>
+<td><code>-O1</code>, <code>-O2</code>, <code>-O3</code>, <code>-Os</code></td>
+<td style="text-align: right;"><code>0</code>, <code>0</code>, <code>0</code>, <code>0</code> (branchless <code>cmp</code> + <code>cmovge</code>)</td>
+<td style="text-align: right;"><code>0</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>(<code>-O3</code> reports <code>2</code> branch sites per object file because GCC clones/inlines <code>EF</code>
+into <code>sample_solution</code>, emitting <code>bge</code> in both copies.) Across all <code>22 / 22</code>
+RISC-V RV64 and RV32 cases in the retained matrix, unmodified <code>EF</code> emits the
+secret-dependent <code>bge</code> branch skipping the <code>packed_A</code> load, and the 2-line repair
+reduces those branches at <code>echelon_form.h:112-116</code> to <code>0 / 22</code>. Separately, local
+host-GCC deterministic signature-equivalence controls were byte-identical for
+unmodified and repaired <code>MAYO_1</code>, <code>MAYO_2</code>, <code>MAYO_3</code>, and <code>MAYO_5</code>; official KAT
+vectors were not rerun and no RISC-V code was executed.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Side-channel under the classification policy. Unlike
+<a href="MAYO-1.html">MAYO-1</a> (where the final <code>full_rank</code> retry outcome is explicitly
+declassified and discussed in the specification), <code>pivot_row</code> inside <code>EF</code> is
+explicitly marked secret in specification §2.1.2 (phys. p. 9 Remark) and
+<code>src/generic/echelon_form.h:59</code> (<code>// pivot row is secret, pivot col is not</code>).
+The object-code contradiction is confirmed only in the retained 22-case matrix.
+Severity remains Low because no physical or cycle-accurate RISC-V timing, cache,
+branch-predictor, or instruction-trace measurement and no key-recovery attack
+was executed. The tested x86-64 host control and masked AVX2/GFNI/NEON source
+paths do not establish constant-time behavior for every other compiler or
+target.</p>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>Apply the 2-line constant-time mask repair from upstream
+<a href="https://github.com/PQCMayo/MAYO-C/commit/412cb8a"><code>PQCMayo/MAYO-C</code> commit <code>412cb8a</code></a>
+(<code>#14</code> by Lim, Thing-han, 4 November 2026) in <code>src/generic/echelon_form.h:112-116</code>
+(and update or remove the unreferenced duplicate in
+<code>src/generic/ef_inner_loop.h:49-53</code>):</p>
+<pre><code class="language-c">        // eliminate entries below pivot
+        for (int row = pivot_row_lower_bound; row &lt; nrows; row++) {
+            unsigned char below_pivot = ct_compare_8(row &gt; pivot_row, 0);
+            unsigned char elt_to_elim = m_extract_element(packed_A + row * row_len, pivot_col);
+
+            vec_mul_add_u64(row_len, _pivot_row2, below_pivot &amp; elt_to_elim,
+                                    packed_A + row * row_len);
+        }
+</code></pre>
+<p>In the retained 22-case object-code matrix, the <code>ct_compare_8</code> +
+<code>below_pivot &amp; elt_to_elim</code> repair reduced the targeted conditional branches at
+<code>echelon_form.h:112-116</code> to <code>0 / 22</code>; this is not a proof of every side-channel
+property or of behavior under other compilers. Local host-GCC deterministic
+signature-equivalence controls were byte-identical for <code>MAYO_1..5</code>; official KAT
+vectors were not rerun and no RISC-V code was executed.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MAYO/reproduce_mayo_10.py
+</code></pre>
+<p>Requires Python 3, <code>pdftotext</code>, host <code>gcc</code> and <code>objdump</code>, and a RISC-V GCC
+cross-compiler with matching <code>objdump</code> on <code>PATH</code> (<code>riscv64-linux-gnu-gcc</code>,
+<code>riscv64-unknown-elf-gcc</code>, <code>riscv32-unknown-elf-gcc</code>, or
+<code>riscv32-esp-elf-gcc</code>; exits <code>77</code> SKIP if any required tool is unavailable).
+The retained 22-case witness used <code>riscv64-linux-gnu-gcc</code> 15.2.0 with its
+default RV64 target plus explicit freestanding RV32 checks. Other discovered
+toolchains can produce a different or reduced target set (including RV32-only),
+so their case count and target labels must be checked rather than assumed to
+match this report. Builds strictly inside a temporary directory and modify no
+submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MAYO-10
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

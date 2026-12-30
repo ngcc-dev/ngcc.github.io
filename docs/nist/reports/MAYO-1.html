@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-1</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>submitted On-Ramp Round 3 C implementations (all five trees: Reference, Optimized, AVX2, GFNI, and NEON), MAYO-1, MAYO-2, MAYO-3 and MAYO-5</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>pinned-source data-flow witness plus AVX2 timing measurement of the retry count (64 keys showed no key dependence); no key recovery or forgery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-1</code><br><small>source: <code>nist/MAYO/reproduce_mayo_1.py</code> · SHA-256 <code class="digest">9dab6c9e<wbr>395e9634<wbr>1f02f337<wbr>15cdb897<wbr>6291e504<wbr>0898a0c9<wbr>49accf30<wbr>eb764bef</code></small><br><small>pinned-source data-flow and branch-model witness</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>All five C implementations (Reference, Optimized, AVX2, GFNI, and NEON) across MAYO-1, MAYO-2, MAYO-3, and MAYO-5</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>pinned-source data-flow witness plus AVX2 timing measurement of the retry count (64 keys showed no key dependence); no key recovery or forgery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-1</code><br><small>source: <code>nist/MAYO/reproduce_mayo_1.py</code> · SHA-256 <code class="digest">9dab6c9e<wbr>395e9634<wbr>1f02f337<wbr>15cdb897<wbr>6291e504<wbr>0898a0c9<wbr>49accf30<wbr>eb764bef</code></small><br><small>pinned-source data-flow and branch-model witness</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="mayo-1-low-documented-signing-retry-contradicts-the-broad-constant-control-flow-claim">MAYO-1 — Low: documented signing retry contradicts the broad constant-control-flow claim</h1>
 <h2 id="affected-implementation-and-claim">Affected implementation and claim</h2>
@@ -25,7 +25,7 @@
 which share byte-identical <code>src/</code> and <code>include/</code> directories, for MAYO-1,
 MAYO-2, MAYO-3 and MAYO-5 (confirmed by taint runs on reference, optimized, and
 AVX2 builds and source reading of GFNI and NEON; see
-constant_time.md (<code>MAYO/constant_time.md</code>)). The retained evaluation builds the common code once
+<code>MAYO/constant_time.md</code>). The retained evaluation builds the common code once
 per parameter set. The On-Ramp Round 3 specification, §3, says the C implementations
 “avoid secret-dependent data indexing and secret-dependent control flow.”  It
 also says, more narrowly, that revealing whether the solver must restart is
@@ -38,7 +38,7 @@ restart probability by
 <code>B = (q^(k-(n-o)) + q^(m-ko))/(q-1)</code>.  For the submitted parameters this is
 1/15 (6.67%) for MAYO1, 1/240 (0.417%) for MAYO2, and 1/3840 (0.0260%, about
 2^-11.9) for both MAYO3 and MAYO5.  In the follow-up timing measurement
-recorded in constant_time.md (<code>MAYO/constant_time.md</code>), AVX2 MAYO1 signing time was
+recorded in <code>MAYO/constant_time.md</code>, AVX2 MAYO1 signing time was
 quantized by the retry count (median 268k, 476k, and 683k cycles for 0, 1, and
 2 retries across 6,000 signatures on one key), and 64 keys × 20,000 signatures
 gave an empirical rejection rate of 0.066652 with no detected key dependence
@@ -62,7 +62,7 @@ pivot selection, and public loop indices (<code>src/generic/echelon_form.h:45-13
 No secret-indexed table was found in the portable GF(16) path.</p>
 <h2 id="impact-and-classification">Impact and classification</h2>
 <p>This is a confirmed source-level branch whose retry count is observable by
-plain timing on AVX2 (constant_time.md (<code>MAYO/constant_time.md</code>)).  The number of
+plain timing on AVX2 (<code>MAYO/constant_time.md</code>).  The number of
 attempts is not serialized in the signature.  The specification deliberately
 discusses the retry probability, accounts for its information-theoretic
 leakage in the proof, and states that revealing whether the solver restarts is
@@ -90,7 +90,7 @@ files by SHA-256, checks that the same three source files are byte-identical
 across all five submitted C trees, verifies the ordered secret-to-branch
 source trace, and checks the rank-predicate branch model.  It reports PASS
 only for that root-cause witness; the AVX2 retry-timing measurement is
-recorded separately in constant_time.md (<code>MAYO/constant_time.md</code>) and is not rerun
+recorded separately in <code>MAYO/constant_time.md</code> and is not rerun
 by this script.</p>
 <p>The functional control is:</p>
 <pre><code class="language-sh">make -C MAYO libs

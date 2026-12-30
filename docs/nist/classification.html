@@ -25,8 +25,8 @@ signing queries. Ratings here are independent project assessments, not ratings i
 NGCC findings may supply prior evidence, but their ratings do not transfer
 automatically.</p>
 <p>Each numbered report carries a <code>Credit</code> attribution and independent
-<code>Severity</code>, <code>Status</code>, <code>Layer</code>, <code>Discovery</code>, <code>Exploitation</code>, and <code>Remediation</code>
-fields. These use the same
+<code>Severity</code>, <code>Status</code>, <code>Layer</code>, <code>Affected</code>, <code>Discovery</code>, <code>Exploitation</code>, and
+<code>Remediation</code> fields. These use the same
 classification axes as the NGCC study, but severity is assessed against the
 NIST additional-signature call and the submission's own claims. An earlier
 NGCC rating is evidence, not a rating that automatically transfers here.</p>
@@ -143,6 +143,11 @@ concrete boundary is Informational.</p>
 <li><strong>Evaluation:</strong> the issue is confined to KAT, archive, build, provenance, or
   other evaluation material.</li>
 </ul>
+<p><code>Affected</code> states succinctly which submitted implementations or backends (or,
+for a <code>Design</code> finding, which parameter sets) are affected, together with any
+essential target, compiler, build, backend, or API condition, while excluding
+code snippets, file or line lists, attack summaries, and verification
+matrices.</p>
 <p><code>Discovery</code> records the reasoning needed to identify and substantiate the
 mechanism, rather than severity or attack runtime: <strong>Trivial</strong> for direct local
 inspection; <strong>Moderate</strong> for focused review or a standard attack pattern;
@@ -305,7 +310,7 @@ parameter set, and High when it is confined to alternative sets.</p><h2 id="gove
 </ul>
 </main>
 <footer class="site-footer">
-<p>Updated <time datetime="2026-12-23">2026-12-23</time> · Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+<p>Updated <time datetime="2026-12-30">2026-12-30</time> · Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
 </footer>
 </body>
 </html>

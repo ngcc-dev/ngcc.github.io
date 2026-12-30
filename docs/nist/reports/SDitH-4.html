@@ -16,17 +16,17 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-4</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>All 12 parameter sets; the Reference_Implementation tree, and the Optimized_Implementation tree whenever its run-time dispatch falls back to the reference division helper (including x86-64 CPUs without AVX2 or without AES-NI/PCLMULQDQ, builds with -DUSE_REFERENCE_CODE_ONLY=ON, and non-x86 targets if ported)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Measured fixed-vs-random timing channel in shipped CMake Release key generation isolating rsd.c:264 (and emulated ideal branch trace plus public key recovers the witness for 9 of 9 keys); no key recovery from timings alone</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; measured timing channel and shipped-build verification by Bhabani Sankar Das (@007bsd), with AI assistance (upstream sdith/sdith#20)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-4</code><br><small>source: <code>nist/SDitH/reproduce_sdith_4.py</code> · SHA-256 <code class="digest">dfa29f8b<wbr>c25ec980<wbr>5e5f4ae4<wbr>e4923fb3<wbr>a0f4cd98<wbr>83338154<wbr>2ccb8705<wbr>d2e769bc</code></small><br><small>24-directory source pin, 9/9 ideal branch-trace GF(2) witness recoveries (cat1/3/5_fast), shipped CMake Release objdump check of div_rem_u32_ct_ref, and clean-checkout cat1_fast fixed-vs-random timing witness isolating rsd.c:264 (S264) with branch-free NC and positive controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Reference key generation, and Optimized key generation without AVX2/AES-NI/PCLMULQDQ or in reference-only builds, all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Measured fixed-vs-random timing channel at rsd.c:264 in CMake Release key generation and 9/9 witness recovery from emulated branch traces; no key recovery from timings alone</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; measured timing channel and shipped-build verification by Bhabani Sankar Das (@007bsd), with AI assistance (upstream sdith/sdith#20)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-4</code><br><small>source: <code>nist/SDitH/reproduce_sdith_4.py</code> · SHA-256 <code class="digest">dfa29f8b<wbr>c25ec980<wbr>5e5f4ae4<wbr>e4923fb3<wbr>a0f4cd98<wbr>83338154<wbr>2ccb8705<wbr>d2e769bc</code></small><br><small>24-directory source check, 9/9 emulated branch-trace GF(2) witness recoveries (cat1/3/5_fast), Release objdump check, and cat1_fast rsd.c:264 timing witness with controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sdith-4-medium-measured-division-branch-timing-channel-on-witness-positions-and-ideal-trace-witness-recovery">SDitH-4 — Medium: Measured division-branch timing channel on witness positions and ideal-trace witness recovery</h1>
 <h2 id="defect">Defect</h2>
 <p><a href="SDitH-1.html">SDitH-1</a> records that the reference helper
 <code>div_rem_u32_ct_ref</code> branches on <code>rem &gt;= public_d</code>
-(<code>ct_utils.c:33</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/ct_utils.c#L33</code>)) and cites its use while sampling
+(<code>ct_utils.c:33</code>) and cites its use while sampling
 witness positions (<code>rsd.c:46-64</code>), where the branch outcomes are the quotient
 of a random 32-bit draw. Key generation also calls the same helper on the
 secret witness positions themselves while encoding the solution
-(<code>rsd.c:264</code> (<code>SDitH/submission/submission_package/Reference_Implementation/cat1_fast/src/rsd.c#L264</code>)). At that call site the first-level outcomes
+(<code>rsd.c:264</code>). At that call site the first-level outcomes
 equal <code>pos // mu_1</code> for each secret position.</p>
 <p>Both call sites reach <code>div_rem_u32_ct_ref</code> through the <code>vole_params-&gt;ct</code>
 function table, and the package's default CMake <code>Release</code> build
@@ -130,20 +130,24 @@ measured channel, or material rewrite; no recovery"):</p>
   requires at most one gap between oracle and recovery).</li>
 <li><strong>Coverage:</strong> ideal-trace recovery exercises <code>cat1_fast</code>, <code>cat3_fast</code>, and
   <code>cat5_fast</code>; timing is measured on <code>cat1_fast</code> (<code>ct_utils.c</code> and <code>rsd.c</code> are
-  byte-identical across all 12 parameter directories). The AVX2 helper
+  byte-identical across all 24 <code>Reference_Implementation</code> and
+  <code>Optimized_Implementation</code> directories, and <code>Optimized_Implementation</code>
+  dispatches to <code>div_rem_u32_ct_ref</code> whenever AVX2, AES-NI, or PCLMULQDQ is
+  absent, under <code>-DUSE_REFERENCE_CODE_ONLY=ON</code>, or on non-x86-64 targets). The
+  AVX2 helper
   <code>div_rem_u32_ct_avx</code> uses <code>cmp</code>/<code>sbbq</code> masks and has no secret branch (source
   check).</li>
 </ul>
 <p><strong>Optimized-tree signing/verification availability note:</strong> Although
 <code>README.txt:10-12</code> and
-<code>Optimized_Implementation/cat1_fast/CMakeLists.txt:21-27</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/CMakeLists.txt#L21</code>)
+<code>Optimized_Implementation/cat1_fast/CMakeLists.txt:21-27</code>
 state that <code>Optimized_Implementation</code> binaries run on x86-64 machines without
 AVX2 via <code>__builtin_cpu_supports</code>, only <code>vole_parameters_init_with_variant</code>
-(<code>vole_parameters.c:156-170</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/src/vole_parameters.c#L156</code>))
+(<code>vole_parameters.c:156-170</code>)
 performs run-time dispatch;
-<code>lib/sha3/CMakeLists.txt:46-49</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/lib/sha3/CMakeLists.txt#L46</code>)
+<code>lib/sha3/CMakeLists.txt:46-49</code>
 unconditionally links
-<code>lib/sha3/avx2/KeccakP-1600-AVX2.s</code> (<code>SDitH/submission/submission_package/Optimized_Implementation/cat1_fast/lib/sha3/avx2/KeccakP-1600-AVX2.s#L34</code>)
+<code>lib/sha3/avx2/KeccakP-1600-AVX2.s</code>
 (starting with <code>vpxor %ymm0,%ymm0,%ymm0</code> at <code>KeccakP1600_Initialize</code>, byte-identical
 across all 12 <code>Optimized_Implementation</code> directories) whenever <code>X86_LINUX</code> is
 set and <code>USE_REFERENCE_CODE_ONLY</code> is not enabled

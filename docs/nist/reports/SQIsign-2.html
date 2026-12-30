@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-2</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Reference p324_3, p500_27, and p664_17 signing (measured on shipped ref Release GCC -O2 LTO build of p324_3)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Source-confirmed variable-time multiprecision arithmetic (ibz_invmod retains 211 conditional jumps after LTO) and measured per-signature secret-state timing variance in shipped Release signing (hundreds-fold variance ratio vs A/A); whole-call timing mixes ibz_invmod with rejection sampling and does not isolate the long-term key</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; measured signing timing channel by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-2</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_2.py</code> · SHA-256 <code class="digest">a5ad5c6f<wbr>a146e574<wbr>9c68ff16<wbr>02683284<wbr>8b7d7180<wbr>a70485db<wbr>8f7c982d<wbr>4a57d909</code></small><br><small>pinned-source secret-to-inverse trace, shipped ref Release p324_3 objdump check (211 conditional jumps in sqisign_gen_ibz_invmod), and fixed-vs-random per-signature randomness signing timing witness with A/A and positive controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>side-channel</td></tr><tr><th>Affected</th><td>Reference implementation signing for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Measured per-signature secret-state timing channel in shipped Release crypto_sign (variable-time ibz_invmod and rejection sampling); no long-term key leakage or recovery shown</td></tr><tr><th>Remediation</th><td>Moderate</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; measured signing timing channel by Bhabani Sankar Das (@007bsd), with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-16">2026-12-16</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-2</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_2.py</code> · SHA-256 <code class="digest">a5ad5c6f<wbr>a146e574<wbr>9c68ff16<wbr>02683284<wbr>8b7d7180<wbr>a70485db<wbr>8f7c982d<wbr>4a57d909</code></small><br><small>pinned-source secret-to-inverse check, shipped Release p324_3 LTO objdump branch check, and pinned-CPU fixed-vs-random signing timing witness with A/A and positive controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-2-medium-variable-time-secret-response-arithmetic-produces-a-measured-per-signature-signing-timing-channel">SQIsign-2 — Medium: variable-time secret response arithmetic produces a measured per-signature signing timing channel</h1>
 <p>Upgraded from <code>Low</code> to <code>Medium</code> on 2026-12-16 under the measured-channel row of
@@ -29,9 +29,9 @@ depend on those values. This is a concrete path from per-signature secret state
 to the program's control-flow and memory trace in every submitted parameter set.</p>
 <p>During response generation, <code>quat_response_element</code> derives <code>ideal_skchall</code>
 from the secret ideal, challenge ideal, and randomized response work at
-<code>sign.c:266</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L266</code>).
+<code>sign.c:266</code>.
 The signer passes <code>ideal_skchall.norm</code> to <code>ibz_invmod</code> at
-<code>sign.c:331</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/signature/ref/lvlx/sign.c#L331</code>).
+<code>sign.c:331</code>.
 It also branches on GCD/sampling results at lines 276–313. A second inverse at
 line 359 uses <code>deg_odd</code>; that value is the response degree <code>q_rsp</code> disclosed by
 the signature representation (specification physical pp. 8 and 105), so it does
@@ -40,16 +40,16 @@ inverse and the surrounding variable-time signing helpers.</p>
 <p><code>ibz_invmod</code> labels itself variable time and uses the secret operand to choose
 initial ordering, trim limb lengths, control the outer Lehmer loop, select
 Lehmer versus division steps, size temporary arrays/copies, and terminate at
-<code>mp.c:2446</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/src/mp/ref/lvlx/mp.c#L2446</code>).
+<code>mp.c:2446</code>.
 Representative secret-dependent sites include the comparison at line 2467,
 length scans at lines 2479–2485 and 2549–2555, loop termination at lines
 2488–2491, and the division/Lehmer choice at lines 2495–2508.</p>
 <p>This is not an accidental contradiction in the documentation. The
 <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification</a>, §8.5 (physical PDF page 111), states that the
 supplied implementation is not constant time overall. The submitted
-<code>README.md:100</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/README.md#L100</code>)
+<code>README.md:100</code>
 and
-<code>ct-quaternion.supp:1</code> (<code>SQIsign/submission/SQIsign/Reference_Implementation/test/ct-quaternion.supp#L1</code>)
+<code>ct-quaternion.supp:1</code>
 deliberately exclude the multiprecision, quaternion, and <code>id2iso</code> layers from
 the general ctgrind result. Those disclosures correctly limit the implementation
 claim; they do not remove the secret-dependent execution behavior from the

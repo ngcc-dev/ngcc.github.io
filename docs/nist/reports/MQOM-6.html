@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MQOM-6</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference_Implementation_Python (mqom/parsing.py, mqom/mqom.py, and kats/pqcgenkat_sign.py) for all 18 On-Ramp Round 3 CT and OT parameter sets; C Reference_Implementation verifiers are not affected (runtime witnesses run on Cat 1/3/5 gf16_fast CT and OT sets)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Trivial same-message SUF-CMA forgery in the submitted Python reference verifier: appending any non-empty byte string to a valid signature yields distinct accepted signatures for the same key and message across all 18 parameter sets (all four C verifier paths reject trailing bytes), while the KAT wrapper kats/pqcgenkat_sign.py:crypto_sign_open discards MQOM3.verify's boolean return value and accepts all-zero forged signatures without raising (execute_one_kat_sig comments out its crypto_sign_open call, and MQOM3.verify itself returns False); EUF-CMA in MQOM3.verify remains intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-6</code><br><small>source: <code>nist/MQOM/reproduce_mqom_6.py</code> · SHA-256 <code class="digest">e7c06370<wbr>6305bd24<wbr>f96d0949<wbr>b66a1a8e<wbr>06c40622<wbr>c72201be<wbr>dedcf086<wbr>e469cb9d</code></small><br><small>pinned-source check of mqom/parsing.py, mqom/mqom.py, mqom/params.py, and kats/pqcgenkat_sign.py; clean-checkout C Reference_Implementation signature generation and C-vs-Python differential witness confirming trailing-byte acceptance, truncation AssertionError, VectorFrmt bit/byte bug, kats/pqcgenkat_sign.py:crypto_sign_open all-zero forgery acceptance (while MQOM3.verify returns False and execute_one_kat_sig comments out its call), and repaired-source control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Python reference implementation verifier and KAT wrapper, all 18 parameter sets (C verifiers unaffected)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Same-message SUF-CMA malleability in Python MQOM3.verify via arbitrary trailing bytes (plus fail-open uncalled KAT crypto_sign_open); C verifiers and EUF-CMA remain intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MQOM-6</code><br><small>source: <code>nist/MQOM/reproduce_mqom_6.py</code> · SHA-256 <code class="digest">e7c06370<wbr>6305bd24<wbr>f96d0949<wbr>b66a1a8e<wbr>06c40622<wbr>c72201be<wbr>dedcf086<wbr>e469cb9d</code></small><br><small>Python source pin plus C-vs-Python differential verifier tests (trailing bytes, truncation, VectorFrmt padding, fail-open KAT crypto_sign_open) and repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MQOM_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mqom3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="mqom-6-medium-python-reference-verifier-accepts-arbitrary-trailing-signature-bytes-suf-cma-malleability-and-parser-defects">MQOM-6 — Medium: Python reference verifier accepts arbitrary trailing signature bytes (SUF-CMA malleability and parser defects)</h1>
 <h2 id="defect">Defect</h2>
@@ -26,14 +26,14 @@ defines one shared parser and verifier (<code>MQOM3.verify</code>) and one NIST-
 KAT wrapper (<code>kats/pqcgenkat_sign.py</code>) used by all 18 parameter sets
 (Categories 1, 3, and 5; GF(2) and GF(16); Correlated-Tree and One-Tree).
 Five related parser and wrapper verification defects live in
-<code>parsing.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py</code>),
-<code>mqom.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py</code>),
+<code>parsing.py</code>,
+<code>mqom.py</code>,
 and
-<code>pqcgenkat_sign.py</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/kats/pqcgenkat_sign.py</code>):</p>
+<code>pqcgenkat_sign.py</code>:</p>
 <ol>
 <li><strong>SUF-CMA signature suffix malleability and Python-vs-C verifier divergence
-   (<code>parsing.py:79-85</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py#L79-L85</code>),
-   <code>mqom.py:163-183</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L163-L183</code>)):</strong>
+   (<code>parsing.py:79-85</code>,
+   <code>mqom.py:163-183</code>):</strong>
    <code>ArrayFrmt.parse</code> slices each fixed-size field from the front of <code>bytestr</code>
    and discards any unread remainder without checking <code>len(bytestr) == 0</code>:</li>
 </ol>
@@ -52,30 +52,30 @@ and
    <code>True</code> for the same public key and message. By contrast, all four C
    reference verifier paths (<code>crypto_sign_verify</code>, <code>Verify_default</code>,
    <code>Verify_memopt</code>, and <code>CT/OT_StreamedVerify</code>, e.g.,
-   <code>crypto_sign.c:143-145</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation/mqom3_cat1_gf16_fast_ct/crypto_sign.c#L143-L145</code>))
+   <code>crypto_sign.c:143-145</code>)
    require exact signature length and reject trailing bytes (<code>-1</code>).</p>
 <ol start="2">
 <li>
 <p><strong>Unhandled <code>AssertionError</code> on truncated signatures
-   (<code>parsing.py:18-20</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py#L18-L20</code>),
-   <code>mqom.py:167</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L167</code>)):</strong>
+   (<code>parsing.py:18-20</code>,
+   <code>mqom.py:167</code>):</strong>
    When <code>len(sig) &lt; self.get_signature_bytesize()</code>, <code>ByteStrFrmt.parse</code> raises
    an uncaught <code>AssertionError</code> instead of <code>MQOM3.verify</code> returning <code>False</code>.</p>
 </li>
 <li>
 <p><strong>Trailing bytes ignored by <code>pk_format.parse</code>, <code>MatrixFrmt.parse</code>, and
    <code>parsing.parse</code>
-   (<code>parsing.py:59-65,87-94</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py#L59-L65</code>)):</strong>
+   (<code>parsing.py:59-65,87-94</code>):</strong>
    <code>pk_format.parse(pk + extra)</code> returns the same parsed tuple as
    <code>pk_format.parse(pk)</code>, and <code>MatrixFrmt.parse</code> and module-level <code>parse()</code>
    likewise discard trailing bytes. <code>MQOM3.verify(pk + extra, msg, sig)</code> still
    returns <code>False</code> only because
-   <code>mqom.py:178</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/mqom.py#L178</code>)
+   <code>mqom.py:178</code>
    hashes the raw <code>pk</code> byte string into <code>presig_id</code>.</p>
 </li>
 <li>
 <p><strong>Bit/byte unit mismatch in <code>VectorFrmt.parse</code>
-   (<code>parsing.py:39</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/mqom/parsing.py#L39</code>)):</strong></p>
+   (<code>parsing.py:39</code>):</strong></p>
 </li>
 </ol>
 <p><code>python
@@ -88,7 +88,7 @@ and
    because every MQOM parameter set has byte-aligned vector lengths (<code>bitstr[8*bytes:] == ''</code>).</p>
 <ol start="5">
 <li><strong>KAT wrapper <code>crypto_sign_open</code> discards <code>MQOM3.verify</code>'s return value
-   (<code>kats/pqcgenkat_sign.py:20-26</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/kats/pqcgenkat_sign.py#L20-L26</code>)):</strong></li>
+   (<code>kats/pqcgenkat_sign.py:20-26</code>):</strong></li>
 </ol>
 <p><code>python
    def crypto_sign_open(scheme, pk, sm):
@@ -103,7 +103,7 @@ and
    on any forged signature of length <code>sig_bytesize</code> — including an all-zero
    signature — even though <code>MQOM3.verify</code> itself returns <code>False</code>. During KAT
    generation, <code>execute_one_kat_sig</code>
-   (<code>kats/pqcgenkat_sign.py:57-61</code> (<code>MQOM/submission/submission_package_v3/Reference_Implementation_Python/kats/pqcgenkat_sign.py#L57-L61</code>))
+   (<code>kats/pqcgenkat_sign.py:57-61</code>)
    comments out its <code>#msg2 = crypto_sign_open(scheme, pk, sm)</code> / <code>#assert msg == msg2</code>
    check, so this fail-open wrapper is not invoked by <code>kat.py</code>, but any caller
    importing <code>kats.pqcgenkat_sign.crypto_sign_open</code> as a NIST-style attached
