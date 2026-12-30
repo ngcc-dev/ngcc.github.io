@@ -143,3 +143,34 @@ sh kem-08/reproduce_hash_alloc_failure.sh
 ```
 
 The witness checks the cited lines, and the same zeroing `hash_g` in the other five trees, builds the reference C128, C256 and C512 with `malloc` wrapped, fails the first allocation of `kem_keygen` and of `kem_enc`, and compares with unfaulted runs; C128 is the negative control. It takes about 2 seconds.
+
+## kem-08-6: Algorithm 1's `ξ_l` labeling contradicts the shared C256/C512 codec convention; Reference interoperability failure is confirmed
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: `kem-08-spec.pdf` §3.2 Algorithms 1 and 3 and the shared C256/C512 codec convention found in the source-pattern audit of all 12 submitted trees; end-to-end confirmation is limited to Reference C256 and C512 (20 trials each). Cortex-M4 assembly and SIMD trees were not executed, and C128 was not assessed by this witness
+Discovery: Moderate
+Exploitation: An encoder following Algorithm 1's printed little-endian `ξ_l` formula fails all 20 Reference C256 and all 20 Reference C512 handshakes against shipped decapsulation, while the shipped convention passes all 20 controls at each level. For the normalized composition `π(m) = decode_bw32(alg1_encode_bw32(m))`, exact agreement is `2^26 / 2^32 = 2^-6` under MSB-first word slicing and `2^10 / 2^32 = 2^-22` under LSB-first slicing. This is a limited specification/interoperability defect; no attack, universal all-tree runtime/KAT claim, or per-message DFR change is established
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-30
+Original source: [GitHub issue #545](https://github.com/ngcc-dev/ngcc-harness/issues/545)
+
+Algorithm 1 prints the little-endian weighting `sum omega_j 2^j` (`kem-08-spec.pdf`, §3.2, p. 10). The shared submitted convention reads the 32-bit word MSB-first and packs two-bit halves as `2 omega_0 + omega_1`. In Reference C256, delabel/decode is at `BWcoding.c:582–655` and encode/tables at `:658–676`, especially `:661–672`; the earlier `:13–64,344–387` citation was incorrect. The source-pattern audit covers all 12 C256/C512 trees, including four Cortex-M4 assembly files, but only greps representative shifts/table constants in assembly. It is not an exact 32-row assembly equivalence proof or an all-input functional-identity proof.
+
+The exact counting argument applies to the **composition** `π(m) = decode_bw32(alg1_encode_bw32(m))`, which the witness verifies as an `F_2`-linear bit permutation. Integer weighting and carries mean the individual `alg1_encode_bw32` and `encode_bw32` functions should not individually be called `F_2`-linear bijections as the earlier text did. For the normalized composition, the fixed-space nullities are 32, 26, 10, and 12 for MSB_WORD+code-BE, MSB_WORD+printed-LE, LSB_WORD+printed-LE, and MSB_BYTE+printed-LE, respectively. Thus the exact agreement counts are `2^32`, `2^26`, `2^10`, and `2^12` out of `2^32`; the corresponding probabilities are `1`, `2^-6`, `2^-22`, and `2^-20`.
+
+End-to-end tests execute only Reference C256 and C512, 20 trials per level. C256 has 8 32-bit blocks per 256-bit message and C512 has 16 per 512-bit message. Literal Algorithm 1 encoding is rejected in all 20 trials at each level under both tested word slicings, while the shipped convention is accepted in all 20 controls. No universal statement about every optimized/assembly tree or archived KAT is made, and C128 (`codec_encode`/`codec_decode`, not the previously named `encode_bw8`/`decode_bw8`) was not assessed by this witness.
+
+The generated codebook and minimum distance are unchanged by the labeling permutation, so uniform-message average DFR is unchanged; no claim is made for every individual message. `Low / Confirmed / Design` reflects the limited interoperability impact and the root cause: the current spec-only Fix would correct the printed labeling to match all submitted trees and archived KATs. If Algorithm 1 is instead intended as normative, the implementation and KATs must change and the Layer should be reassessed as Implementation.
+
+Fix: State the MSB-first word convention and correct Algorithm 1's `ξ_l` weighting to the shared big-endian convention, or explicitly declare Algorithm 1 normative and update every implementation and KAT. Preserve the exact composition tests as interoperability controls.
+
+### Reproducing
+
+```sh
+sh kem-08/reproduce_bw32_xi_labeling.sh
+NGCC_LONG=1 sh kem-08/reproduce_bw32_xi_labeling.sh
+```
+
+The witness performs the 12-tree source-pattern audit, sampled C cross-tree comparisons, exact fixed-space calculations for the normalized composition, and 20 Reference C256 plus 20 Reference C512 end-to-end trials. `NGCC_LONG=1` additionally sweeps the composition over all `2^32` inputs. Assembly is not executed, SIMD coverage is sampled/optional, C128 is not assessed, and no universal all-tree runtime or KAT-interoperability claim is printed.

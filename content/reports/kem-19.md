@@ -336,3 +336,42 @@ sh kem-19/reproduce_rej_uniform_q_cast.sh
 ```
 
 The witness checks `rej_uniform_q` and `barrett_reduce` across all 24 trees, builds and runs exhaustive `[0..65535]` tests on Reference and AVX trees against an unsigned-modulo control, verifies zero difference between `-1` and `256` across scalar and AVX2 NTT plus packing, checks Reference/AVX2 bit-identity versus KAT divergence under unsigned modulo, and computes exact TVD, entropy loss, `R_inf` and `R_2` across L1–L4. It needs `gcc`, `python3` and AVX2, and takes about 3 seconds.
+
+## kem-19-13: One-sided `{0, +1}` rounding at `t = 2` invalidates Lore's correctness analysis; a concrete Lore-256 counterexample is confirmed, while joint DFR and FO impact remain unproved
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: Lore specification §2.6, §3.2 Algorithm 3, §4.1 Theorems 4.1–4.2 and Tables 2–3, and the shared rounding/sampling source in all 24 submitted trees; the concrete runtime counterexample is limited to unmodified Reference `Lore-SHAKE-L2` and `Lore-SM3-L2`. Lore-128 runtime failures, joint DFRs, and KEM FO impact are not confirmed
+Discovery: Moderate
+Exploitation: For a fixed valid Lore-256 key, one failing uniformly sampled 256-bit message gives fixed-implementation per-key failure probability at least `2^-256 > 2^-259.28`, contradicting Theorem 4.2's completeness claim for that key. The registered witness finds such key/message pairs by screening, but does not estimate a per-key or joint DFR. No Lore-128 runtime failure, public failure-finding or chosen-ciphertext attack, key recovery, or Theorem 4.4 IND-CCA consequence is established; the numerical DFR models are leads only
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-30
+Original source: [GitHub issue #539](https://github.com/ngcc-dev/ngcc-harness/issues/539)
+
+The specification defines `Sym(t) = {-floor((t-1)/2), ..., ceil((t-1)/2)}` (`kem-19-spec.md:221–227`), so `Sym(2) = {0,1}` and `Sym(4) = {-1,0,1,2}`. In the submitted `sym_mod`/`find_closest_r_idx` path (`poly.h:10–23`, `poly.c:457–469`), `t = 2` has `r_val = 0` and maps residues `0 -> 0`, `1 -> +1`, producing the one-sided law `{0: 1/2, +1: 1/2}` with mean `+1/2`. The `t = 4` L3/L4 path instead realizes the zero-mean law `{-1: 1/4, 0: 1/2, +1: 1/4}`. Thus the symmetric-law forensic comparison is relevant to the specification's analysis, but only the L1 repetition-tail value is computed by the registered witness; the other forensic numbers previously quoted here are not certified by that script.
+
+Because `sampler.c` draws the secret polynomials from a merged zero-sum pool, the one-sided mean induces the coherent prefix-sum shift
+
+$$\Delta_i(\mathbf{s},\mathbf{s}') = \sum_{l=0}^{k-1}\bigl(S_i(s'^{(l)})-S_i(s^{(l)})\bigr).$$
+
+Regression on unmodified Reference C gives slope approximately `+1.00` at L1/L2 and approximately `0.00` at the L3 `t = 4` control. This confirms the source-level mechanism, not a joint failure probability.
+
+**Confirmed Lore-256 correctness counterexample.** Algorithm 17 samples `m <- {0,1}^lambda` (`kem-19-spec.md:588–595`). In Reference L2, `crypto_kem_enc` fills 32 message bytes with `randombytes` and calls `crypto_kem_enc_derand` (`kem.c:161–165`); the deterministic function hashes that message and derives the remaining coins before `indcpa_enc` (`kem.c:116–126`). Consequently, for any fixed valid key, one failing 256-bit message has probability mass at least `2^-256` under honest encapsulation. The registered witness produces an actual `ss_enc != ss_dec` mismatch for such a fixed valid L2 key and message in both SHAKE and SM3 Reference builds. Since `2^-256 > 2^-259.28`, this single counterexample refutes Theorem 4.2's stated `2^-259.28` completeness bound for that key; no sampled-rate estimate is needed.
+
+**Evidence limits and non-promoted models.** The witness first selects an extreme key using secret keygen material and then executes encapsulation only when a separate tail score passes `sc >= 11.5` (`reproduce_t2_onesided_dfr.sh:493–538`). Its `tested_enc` denominator is therefore a screened subset, not the candidate-seed budget. The earlier `7 / 10^6` and `31 / 10^6` per-key rates and all claims based on them are withdrawn. The L2 numerical model uses 24 random strata, restricted midpoint differences, and no Monte-Carlo error bound; the L1 model holds `Delta` constant within four-coordinate blocks and does not implement the previously claimed 405 intra-block patterns or covariance correction. Conditional coordinate independence also does not capture shared-public-`A` and rounding-noise correlations. The printed `2^-64.x` and `2^-33.x` values are accordingly exploratory model outputs, not exact or confirmed joint DFRs.
+
+For L1, the active CRT decoder is `poly.c:486–537`, not `:663–696`. With four repetitions, `dist_to_0 + dist_to_1 = 1028`: an `m = 0` bit fails when `dist_to_0 >= 515`, while an `m = 1` bit fails when `dist_to_1 >= 514`. Averaging those two thresholds leaves the script's exploratory 50/50 calculation unchanged, but the earlier message-specific labels were reversed.
+
+Finally, Theorem 4.3 is the PKE IND-CPA statement. The KEM FO statement is Theorem 4.4 (`kem-19-spec.md:715–730`), whose failure term is `Adv^DFR_Lore.PKE(B2)` for an adversary finding a decryption-failing ciphertext. The witness supplies neither that `B2` construction nor a chosen-ciphertext advantage, so the former `q_D delta` / `sqrt(delta)` substitution and categorical `2^80`-query FO conclusion are removed. `High / Proof gap / Design` records the serious correctness-analysis failure while keeping the confirmed L2 counterexample distinct from the unproved L1, joint-DFR, and FO consequences; no Critical primary break is claimed.
+
+Fix: Use an unbiased zero-mean tie rule or widen the affected parameters to the `t = 4` construction, regenerate KATs, and re-derive completeness using the active decoders and joint coefficient correlations. Construct and cost the Theorem 4.4 `B2` failure-finding adversary before making an IND-CCA claim.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_t2_onesided_dfr.sh
+NGCC_LONG=1 sh kem-19/reproduce_t2_onesided_dfr.sh
+```
+
+The witness audits the shared source across all 24 trees, checks the L1/L2 versus L3 regression, and finds screened, fixed-valid-key L2 counterexamples in unmodified Reference SHAKE and SM3 builds, printing the first counterexample's test seeds. `NGCC_LONG=1` increases the screening budget; it does not turn that screening into a rate measurement. The script also prints explicitly labeled exploratory conditional-independence models. It does not certify joint DFRs, Lore-128 failures, public failure-finding cost, or Theorem 4.4 impact.

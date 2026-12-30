@@ -8,24 +8,24 @@ Archive: [Thunder.zip](https://www.niccs.org.cn/niccs/Proposal/Cryptographic%20H
 Severity: Medium
 Status: Confirmed
 Layer: Side-channel
-Affected: Reference Thunder-XOF-256, -384 and -512, x86 and ARM trees, when built with Clang, or with GCC without optimization; GCC at `-O2` is not affected
-Discovery: Trivial
-Exploitation: Running time depends on the Hamming weight of the secret output, measured locally; an observer of branch directions sees each output bit; no output recovery demonstrated
-Credit: aimir (GitHub @aimir); timing measurement by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Affected: Reference Thunder-XOF-256, -384 and -512, x86 and ARM trees, when built with Clang (`-O0` to `-O3`, `-Os`), or with GCC at `-O0`, `-O1` or `-O3` (and GCC 13 at `-Os`); GCC 15 at `-O2` and `-Os` (and GCC 13 at `-O2`) is not affected
+Discovery: Moderate
+Exploitation: Under the project's potentially-secret hash input/internal-state model and a local observer, running time depends on aggregate copied-output Hamming weight; Callgrind shows an affine relation on six measured messages at GCC `-O0` and `-O3` (with separately audited compiler cases); branch directions can reveal output bits in that local model. The registered test uses one 1280-bit block and does not establish independent per-block values in multi-block outputs or any output recovery
+Credit: aimir (GitHub @aimir); timing measurement by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; GCC `-O1`/`-O3`/`-Os` optimization-level extension by Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
 Date: 2026-11-16
 Original source: [GitHub issue #40](https://github.com/ngcc-dev/ngcc-harness/issues/40)
-Follow-up source: [Thunder team's 2026-11-24 response](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/7X4B7OYKSJLRGQCNSH6QWJ4PXGAPMKT2/)
+Follow-up source: [Thunder team's 2026-11-24 response](https://list.niccs.org.cn/archives/list/crypthashforum@list.niccs.org.cn/message/7X4B7OYKSJLRGQCNSH6QWJ4PXGAPMKT2/); [GitHub issue #543](https://github.com/ngcc-dev/ngcc-harness/issues/543)
 
 The XOF copies each squeezed block into the output bit by bit with `copy_bits_msb`, which writes each bit with `if (src_bit) dst |= mask; else dst &= ~mask;` (`CryptHash_AlgorithmInstance.c:187`). The control flow therefore follows the value of every output bit, and XOF output is secret whenever it is used as key material.
 
-GCC 15 at `-O2` turns the conditional into `cmov` on x86-64, but keeps the branch at `-O0`. Ubuntu Clang 21.1.8 keeps it at `-O0` and at `-O2`: in the full x86 Thunder-XOF-256 and -512 and ARM Thunder-XOF-384 translation units compiled for x86-64 it leaves a `bt` on the output bit followed by `jae` inside the inlined copy loop, and the same helper compiled for AArch64 has a `tbz` on that bit. The issue reports the branch for Apple Clang 17 on ARM64 at `-O2` and `-Os` for all three sets, and on x86-64 for Thunder-XOF-256. All twelve archived copies of the helper, including the self-assessment trees, have the same source line. With the message marked as undefined under Valgrind's memcheck, this is the only secret-dependent branch reported in any tree; the fixed-output reference and optimized builds are clean with both compilers.
+GCC 15.2.0 turns the conditional into `cmovne` on x86-64 at `-O2` and `-Os`, but keeps (or re-introduces) the secret-dependent conditional branch at `-O0`, `-O1` and `-O3` (`bt` / `je` or `jae` across all six reference XOF translation units in `Thunder-X86` and `Thunder-ARM`); GCC 13.4.0 emits `cmovne` only at `-O2` and retains the branch at `-O0`, `-O1`, `-O3` and `-Os`. Ubuntu Clang 21.1.8 keeps the branch across all five optimization levels (`-O0` to `-O3` and `-Os`): in the full x86 Thunder-XOF-256 and -512 and ARM Thunder-XOF-384 translation units compiled for x86-64 it leaves a `bt` on the output bit followed by `jae` inside the inlined copy loop, and the same helper compiled for AArch64 has a `tbz` on that bit. Issue #40 reports the branch for Apple Clang 17 on ARM64 at `-O2` and `-Os` for all three sets, and on x86-64 for Thunder-XOF-256. All twelve archived copies of the helper, including the self-assessment trees, have the same source line. With the message marked as undefined under Valgrind's memcheck, this is the only secret-dependent branch reported in any tree; all 60 fixed-output reference, optimized and additional translation units omit `copy_bits_msb` and are clean with both compilers.
 
 The channel is measurable. On reference Thunder-XOF-256 with one 1280-bit output block:
 
-- With GCC `-O0` the two paths differ by two instructions, and the instruction count of a call is exactly a constant minus twice the output's Hamming weight.
-- Over 300,000 random messages, the running time fell by 0.22 cycles per output 1-bit with GCC `-O0` (a correlation 18.5 standard deviations from zero) and by 0.24 cycles with Clang `-O2` (24.8), where the instruction count is constant. GCC `-O2` showed no dependence (0.0).
+- On six measured messages, GCC `-O0` and `-O3` (and the separate Clang 21 `-O3` audit run) show an affine Callgrind instruction-count relation (`constant − 2 × HW` at `-O0`; `constant − 1 × HW` at `-O3`), whereas GCC `-O2` is constant (`50,183`) in that sample. This is a measured six-message relation, not a universal proof for all inputs.
+- Over 300,000 random messages in the initial audit, the nominal correlation statistic `|r|√n` was 18.5 at GCC `-O0`, 24.8 at Clang `-O2`, and 0.0 at GCC `-O2`. In separate 60,000-message GCC 15.2.0 audit runs for `#543`, it was 18.8 at `-O1` and 5.6 at `-O3` (10.6 over 150,000 messages in a separate audit run), against 0.2 at `-O2`. The corresponding slopes were 0.22, 0.24, 0.18, and 0.05 cycles per output 1-bit as printed in the audit notes. These are nominal `|r|√n` values, not validated significance levels.
 
-The timing figures vary with the host and the code layout. They expose the Hamming weight of each output block, not individual bits; an observer of branch directions would see the bits themselves. No output was recovered.
+The timing figures vary with the host and code layout. Under the local potentially-secret-input precondition, the registered test establishes only aggregate copied-output Hamming weight for one 1280-bit block, not independent per-block values in multi-block outputs. An observer of branch directions could see the bits themselves in that model. No output was recovered.
 
 Constant-time fix (easy): insert the bit arithmetically, for example `dst[i] = (dst[i] & ~mask) | (mask & -src_bit)`, or copy whole bytes when the offset is byte-aligned. The repair is local; the rating is Medium because the channel is measured.
 
@@ -39,7 +39,7 @@ The [Thunder team's 2026-11-24 response](https://list.niccs.org.cn/archives/list
 sh hash-33/reproduce_xof_output_timing.sh
 ```
 
-The witness requires the taint result and the exact instruction-count relation, and prints the timing regression for each build as information. It needs Valgrind. The issue's attachment gives the Apple Clang matrix and a branch-free patch.
+The registered witness covers one x86 XOF-256 translation unit, local GCC `-O0` through `-O3`, optional Clang `-O2`, six Callgrind messages, and informational 60,000-message timing runs. Exit 0 does not verify the all-TU/compiler matrices, GCC 13 `-Os`, Clang `-O3`, or all 60 fixed-output TUs. The quoted numerical timing figures above come from separate audit runs; this script's own informational 60,000-message measurements are host/run dependent and are not expected to reproduce them exactly. The affine check is on six measured messages, not a universal proof. Issue #40's attachment gives the Apple Clang matrix and a branch-free patch.
 
 ## hash-33-2: Fixed-output wrappers ignore the requested digest length
 

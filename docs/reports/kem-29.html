@@ -149,6 +149,75 @@ witnesses and their controls. See <code>tools/README.md</code>.</p>
 <pre><code class="language-sh">sh kem-29/reproduce_explicit_reject_return.sh
 </code></pre>
 <p>The script checks the cited source lines and specification passages, builds all six Reference and Optimized trees at shipped strict C99 flags (<code>-O2 -std=c99 -Wall -Wextra -Wpedantic -Werror</code>), and verifies <code>rc = 0</code> (<code>ss_dec == ss_enc</code>) on valid ciphertexts versus <code>rc = -1</code> with deterministic, distinct rejection secrets matching bit-for-bit between Reference and Optimized on tampered header, payload and tail ciphertexts. It takes about 4 seconds.</p>
+<h2 class="issue-heading" id="kem-29-6-theorems-53-and-54-carry-proven-labels-but-appendix-b-omits-valid-qromdecisional-reductions-and-game-2s-uniform-replacement-is-statistically-unjustified">kem-29-6: Theorems 5.3 and 5.4 carry `[Proven]` labels, but Appendix B omits valid QROM/decisional reductions and Game 2&#x27;s uniform replacement is statistically unjustified</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>Polar-KEM specification §5.3–5.4 (Theorems 5.3 and 5.4, PDF pp. 19–20 / printed pp. 17–18) and Appendix B.1–B.2 (PDF pp. 31–32 / printed pp. 29–30), all three parameter sets</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None beyond the already-filed concrete attacks in <code>kem-29-1</code> (implementation public-key recovery) and <code>kem-29-4</code> (specified Algorithm 7 IND-CCA2 safe-alias break); this ID records proof defects and demonstrates no additional attack</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-30</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/546">GitHub issue #546</a></p>
+<p>The TeX defines the confidence-tag macros at <code>polarkem-spec.tex:85–88</code> and uses <code>[Proven]</code> only for Theorem 5.3 (<code>:849</code>) and Theorem 5.4 (<code>:872</code>), with three <code>[Heuristic]</code> uses in the body. Appendix B.1/B.2 is at <code>:1510–1568</code> and claims to provide the full proofs.</p>
+<ol>
+<li><strong>Theorem 5.4 / Appendix B.2 (<code>:872–878,1542–1568</code>) lacks a derived QROM reduction.</strong> The theorem states</li>
+</ol>
+<p>$$\mathsf{Adv}^{\mathrm{IND\text{-}CCA2}}_{\mathrm{Polar\text{-}KEM}}(\mathcal{A}) \le \mathsf{Adv}^{\mathrm{polar\text{-}LIP}}(\mathcal{B}_1) + q_D \cdot \delta + q_H \cdot \mathrm{negl}(\lambda).$$</p>
+<p><code>q_H</code> occurs only at <code>:873,875</code>, and <code>\mathcal{B}_2</code> is orphaned at <code>:873</code>. Appendix B.2's concluding bound at <code>:1565</code> drops the explicit RO/QROM term. For polynomial <code>q_H</code>, absorbing <code>q_H · negl(lambda)</code> into <code>negl(lambda)</code> is not independently fatal; the orphaned adversary and uncited Saito/Jiang references are writeup defects, not standalone attacks. The substantive gap is that no valid QROM FO reduction is derived. The simulator maintains and searches a classical random-oracle query list (<code>:1550–1552</code>), which does not simulate superposition queries. In the classical ROM, the precise related defect is that an adversary can construct and submit a valid norm-only ciphertext without a prior oracle query: Algorithm 6 derives coins through KDF at <code>:735–739</code>, while Algorithm 7 checks only the decoded message, embedding, and error norm at <code>:750–756</code>, not that coin derivation. This is the already-filed <code>kem-29-4</code> safe-alias issue, not a new attack claimed here.</p>
+<ol start="2">
+<li>
+<p><strong>Theorem 5.3 / Appendix B.1 (<code>:849–856,1510–1540</code>) has decision, smoothing, and extraction gaps.</strong>
+   - Definition 5.1 defines search-only <code>polar-LIP</code>, with output <code>(O',U)</code> (<code>:823–830</code>), but Game 1 uses it for public-key indistinguishability at <code>:1520–1522</code> without a decisional assumption or search-to-decision reduction.
+   - Game 2 replaces <code>c = v + e</code> by uniform <code>Z_q^N</code> at <code>:1525–1527</code> solely because the error has sufficient entropy. A Shannon-entropy deficit alone would not prove a statistical-distance bound. A valid <strong>support-size</strong> argument does show that the replacement is statistically unjustified under the specification's message model. With <code>M = sum_{l=0}^{L-1} K_l</code>, <code>K_l = floor(N/2^l)</code>, at most <code>2^M</code> messages and <code>3^N</code> ternary error vectors give <code>|Supp(c)| &lt;= 2^M 3^N</code>. For uniform <code>U</code> on <code>Z_q^N</code>, <code>TV(P,U) &gt;= 1 - |Supp(P)|/q^N</code>. Table 1 gives <code>L = 5,5,6</code> (<code>:481–484</code>), and the Construction-D rule gives <code>K_l</code> (<code>:1486–1489</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameters</th>
+<th style="text-align: right;"><code>M</code></th>
+<th style="text-align: right;"><code>N log2 q</code></th>
+<th style="text-align: right;">Support-deficit lower bound</th>
+<th style="text-align: right;">Resulting TV lower bound</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PolarKEM-128 (<code>N=512</code>, <code>q=12289</code>)</td>
+<td style="text-align: right;">992</td>
+<td style="text-align: right;">6,955.560910</td>
+<td style="text-align: right;">5,152.060110 bits</td>
+<td style="text-align: right;"><code>&gt;= 1 - 2^-5152.060110</code></td>
+</tr>
+<tr>
+<td>PolarKEM-256 (<code>N=1024</code>, <code>q=12289</code>)</td>
+<td style="text-align: right;">1,984</td>
+<td style="text-align: right;">13,911.121820</td>
+<td style="text-align: right;">10,304.120220 bits</td>
+<td style="text-align: right;"><code>&gt;= 1 - 2^-10304.120220</code></td>
+</tr>
+<tr>
+<td>PolarKEM-512 (<code>N=2048</code>, <code>q=18433</code>)</td>
+<td style="text-align: right;">4,032</td>
+<td style="text-align: right;">29,020.166698</td>
+<td style="text-align: right;">21,742.163497 bits</td>
+<td style="text-align: right;"><code>&gt;= 1 - 2^-21742.163497</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>These are support bounds, not Shannon-entropy inferences. They do not provide an efficient IND-CPA attack, but they contradict an unqualified negligible statistical-distance assertion.
+   - Game 3 invokes strong extraction at <code>:1530–1532</code>, while <code>Extract(m) = SHA3-256(m || "PolarKEM-v1")</code> is deterministic and unseeded (<code>:697–701</code>), unlike the independent-seed strong extractor in Definition 2.17.</p>
+</li>
+</ol>
+<p><code>Medium / Proof gap / Design</code> remains appropriate for these candidate-specific proof failures; no new attack or Critical consequence follows from this ID.</p>
+<p>Fix: Remove the <code>[Proven]</code> labels or supply an explicit decisional hardness/smoothing assumption, a complete FO-with-implicit-rejection QROM reduction with query accounting, and a correctly modeled seeded extractor or random-oracle argument. Correct the Algorithm 6/7 coin-derivation check separately under <code>kem-29-4</code>.</p>
+<h3 id="reproducing_5">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 -B kem-29/reproduce_qrom_proof_gaps.py
+</code></pre>
+<p>The standalone script audits the archived TeX (with Markdown fallback), verifies the confidence tags, orphaned <code>q_H</code>/<code>B_2</code>, classical query-list text, uncited references, search-only <code>polar-LIP</code>, and unseeded extraction, and computes the exact support-size/TV bounds above. It prints a proof-gap result, not an attack witness.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

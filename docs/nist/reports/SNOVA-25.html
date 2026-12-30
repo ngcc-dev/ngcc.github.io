@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-25</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-25</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Optimized/generic x1/x4/x8 and AVX2/GFNI x1/x4/x8 SHAKE helpers, nine tuples; latent direct calls (shipped: 16 B)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Latent internal-helper misuse; no shipped-caller impact demonstrated</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent verification and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-25</code><br><small>source: <code>nist/SNOVA/reproduce_snova_25.py</code> · SHA-256 <code class="digest">28f0403f<wbr>82e16e76<wbr>bf878934<wbr>bdccac38<wbr>508ec27f<wbr>ff0fd8b5<wbr>69f2cb30<wbr>1eb93124</code></small><br><small>73-dir pins and balanced caller audit; representative native/simulated x8 and AVX2 tests with exact/padded labels, C-output corruption control, 56-length x1/x4 tail canaries, and seed/incremental-only repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-25-informational-vectorized-shake-public-key-expanders-misplace-padding-and-counter-bytes-for-non-multiple-of-8-seed-lengths-and-duplicate-a-byte-on-exact-remainder-incremental-calls">SNOVA-25 — Informational: Vectorized SHAKE public-key expanders misplace padding and counter bytes for non-multiple-of-8 seed lengths and duplicate a byte on exact-remainder incremental calls</h1>
+<p>Bhabani Sankar Das (<code>@007bsd</code>,
+<a href="https://github.com/ngcc-dev/ngcc-harness/issues/537"><code>ngcc-dev/ngcc-harness#537</code></a>
+and upstream
+<a href="https://github.com/PQCLAB-SNOVA/SNOVA/issues/21"><code>PQCLAB-SNOVA/SNOVA#21</code></a>)
+reported two latent defects in SNOVA's vectorized SHAKE128 public-key expanders:
+both vectorized codebases (<code>Optimized_Implementation</code> / <code>generic</code> and
+<code>Additional_Implementations/{AVX2,GFNI}</code>) index their word-interleaved
+multi-lane Keccak states using formulas that place the SHAKE domain byte and
+64-bit block counter at the specified offsets only when the seed length is a
+multiple of 8 bytes (<code>20</code> of <code>153</code> valid lengths <code>0 .. 152</code>), and the
+incremental <code>snova_pk_expander()</code> routine in <code>symmetric.c</code> fails to clear
+<code>bytes_left</code> when a call consumes the exact buffered remainder, re-emitting
+stale bytes on the next call.</p>
+<h2 id="defect">Defect</h2>
+<p>SNOVA specification §1.8.1 Eq. (1.4) and Algorithm 5 (pp. 17–18) define the
+parallelizable SHAKE128 public-key XOF for a seed <code>s</code> and output byte index <code>n</code>
+using the 168-byte SHAKE128 rate and an 8-byte little-endian block counter
+<code>b = floor(n / 168)</code>:</p>
+<pre><code class="language-text">XOF_P(s, n) = SHAKE128(s || le64(floor(n / 168)))[n mod 168]
+</code></pre>
+<p>The reference seed checks do not restrict the length to multiples of 8:
+<code>Reference_Implementation/SNOVA_I_K/symmetric_ref.c:77</code>
+and
+<code>src/third_party/shake_xkcp/snova_shake_ref.c:19</code>
+assert only <code>input_bytes &lt;= 152</code> (so <code>s || le64(b)</code> plus <code>0x1F ... 0x80</code> fits in
+one 168-byte block), while the internal
+<code>snova_shake.h:15-20</code>
+header documents <code>input_bytes</code> simply as <em>"The number of seed bytes"</em>. These are
+internal implementation helpers: no submitted documentation establishes them as
+supported public APIs, and exported symbols alone do not create such a contract.</p>
+<h3 id="1-non-multiple-of-8-lane-offset-miscalculation-p-in-4-8-and-forced-p-1-in-snova_shake_optc">1. Non-multiple-of-8 lane offset miscalculation (<code>P in {4, 8}</code>, and forced <code>P = 1</code> in <code>snova_shake_opt.c</code>)</h3>
+<p>Both vectorized expanders interleave <code>PARALLELISM</code> (<code>P</code> in <code>{1, 4, 8}</code>)
+25-word Keccak states word-by-word (<code>uint64_t[25 * P]</code>), so logical byte <code>b</code>
+(<code>0 &lt;= b &lt; 200</code>) of lane <code>idx</code> (<code>0 &lt;= idx &lt; P</code>) resides at byte offset
+<code>((b / 8) * P + idx) * 8 + (b % 8)</code>. Writing <code>input_bytes = 8 * q + r</code> with
+<code>0 &lt;= r &lt; 8</code>:</p>
+<p><strong>Optimized and generic trees</strong></p>
+<p><code>Optimized_Implementation/SNOVA_I_K/symmetric.c:169,199-207</code>,
+byte-identical across all 18 <code>Optimized_Implementation</code> directories and
+<code>Additional_Implementations/generic/symmetric.c</code>,
+active in the 9 SHAKE sets where <code>AESCTR</code> is undefined:</p>
+<pre><code class="language-c">prepared_state8[idx * 8 + (input_bytes + 8) * PARALLELISM] ^= 0x1F;
+...
+#if PARALLELISM == 1
+    ... /* byte-by-byte XOR at input_bytes + iend: exact for all lengths */
+#else
+    buffer[instance-&gt;input_bytes * PARALLELISM / 8 + idx] ^= instance-&gt;block;
+#endif
+</code></pre>
+<p>For <code>P &gt; 1</code>, the domain byte lands at intra-block offset <code>8 * idx + P * r</code>
+instead of <code>8 * idx + r</code> (agreeing only when <code>r == 0</code>), and the 64-bit word
+XOR writes an aligned word at <code>(input_bytes * P) / 8 + idx</code> instead of
+straddling words <code>q</code> and <code>q + 1</code> of lane <code>idx</code>. Consequently, <code>snova_pk_expand</code>
+produces architecture-dependent outputs (<code>-march=x86-64</code> <code>x1</code> vs. AVX2 <code>x4</code>
+vs. AVX-512 <code>x8</code>) for every <code>input_bytes</code> not divisible by 8.</p>
+<p><strong>AVX2 and GFNI trees</strong></p>
+<p><code>src/third_party/shake_xkcp/snova_shake_opt.c:58,68,134,153,184</code>,
+byte-identical across all 36 <code>Additional_Implementations/{AVX2,GFNI}</code>
+directories: both one-shot <code>snova_shake_squeeze</code> (<code>:58,:68</code>, called from
+<code>snova_shake_opt</code> <code>:184</code>) and streaming <code>snova_shake_stream_init</code> /
+<code>snova_shake_stream_next</code> (<code>:134,:153</code>) use the same pad formula
+<code>idx * 8 + (sponge-&gt;byteIOIndex + 8) * PARALLELISM</code> and word-aligned counter
+XOR <code>states64[byteIOIndex * PARALLELISM / 8 + idx] ^= block;</code>. Because there
+is no <code>PARALLELISM == 1</code> byte loop, even a forced <code>-DPARALLELISM=1</code> build of
+<code>snova_shake_opt.c</code> truncates <code>byteIOIndex / 8</code> and XORs the counter over the
+last <code>r</code> seed bytes whenever <code>r != 0</code>.</p>
+<h3 id="2-exact-remainder-duplicate-byte-bug-in-incremental-snova_pk_expander">2. Exact-remainder duplicate-byte bug in incremental <code>snova_pk_expander()</code></h3>
+<p>In
+<code>Optimized_Implementation/SNOVA_I_K/symmetric.c:179-193</code>
+(and <code>generic/symmetric.c:179-193</code>), buffered bytes left over from the previous
+<code>168 * PARALLELISM</code>-byte permutation batch are drained with a strict <code>&gt;</code> test:</p>
+<pre><code class="language-c">if (instance-&gt;bytes_left &gt; 0) {
+    uint8_t *state8 = (uint8_t*)instance-&gt;states;
+    state8 += instance-&gt;rate * PARALLELISM - instance-&gt;bytes_left;
+
+    if (instance-&gt;bytes_left &gt; (int64_t)num_bytes) {
+        memcpy(data, state8, num_bytes);
+        instance-&gt;bytes_left -= num_bytes;
+        instance-&gt;index += num_bytes;
+        return;
+    }
+
+    memcpy(data8, state8, instance-&gt;bytes_left);
+    instance-&gt;index += instance-&gt;bytes_left;
+    data8 += instance-&gt;bytes_left;
+}
+</code></pre>
+<p>When a call requests <code>num_bytes == instance-&gt;bytes_left</code> (<code>&gt; 0</code>), execution
+falls through lines 190–192 without resetting <code>instance-&gt;bytes_left = 0</code>,
+reaches <code>instance-&gt;index == instance-&gt;last_idx</code>, and skips the <code>while</code> loop at
+line 196. On the following call to <code>snova_pk_expander</code> — regardless of seed
+length or <code>PARALLELISM</code> (<code>1</code>, <code>4</code>, or <code>8</code>) — <code>instance-&gt;bytes_left</code> is still
+positive, so the tail of <code>instance-&gt;states</code> is emitted a second time (and under
+repeated 1-byte calls, the final byte of the first batch at index
+<code>168 * PARALLELISM - 1</code> repeats indefinitely from byte <code>168 * PARALLELISM</code>
+onward).</p>
+<h3 id="3-one-shot-xkcp-output-tail-contract-is-not-enforced">3. One-shot XKCP output-tail contract is not enforced</h3>
+<p>The XKCP reference helper asserts <code>output_bytes % 8 == 0</code>, but the optimized
+one-shot helper has no equivalent check. Its squeeze loop writes only complete
+<code>uint64_t</code> words while advancing <code>index</code> by all requested bytes. In direct
+one-shot calls with unaligned output lengths, the final partial word therefore
+remains untouched. This is a separate output-alignment limitation, not something
+the local seed/incremental repair below claims to fix. Shipped callers use padded
+one-shot buffers or full-batch streaming reads, and no stale-tail security impact
+is established.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>SNOVA/reproduce_snova_25.py</code> pins all 73 C implementation directories (<code>9</code>
+SHAKE and <code>9</code> <code>#define AESCTR</code> directories in both <code>Optimized_Implementation</code>
+and <code>Reference_Implementation</code>, <code>1</code> <code>Additional_Implementations/generic</code>
+directory, and <code>36</code> <code>Additional_Implementations/{AVX2,GFNI}</code> directories),
+uses balanced full-file call parsing (rejecting unparsed calls) to check that
+every audited in-tree XOF caller passes <code>16</code> bytes
+(<code>SEED_LENGTH_PUBLIC = 16</code> in
+<code>snova_opt_16.c:357</code>,
+<code>snova_opt_16_5.c:357</code>, <code>generic/snova_opt_16_2.c:458</code>,
+<code>generic/snova_opt_q_{r,s}.c:336</code>, and <code>snova_ref.c:431</code>; literal <code>16</code> in
+<code>snova_rect.h:573-575</code>
+and
+<code>pgen.h:77</code>)
+with zero external incremental <code>snova_pk_expander</code> calls. Differential runtime
+tests use <code>SNOVA_I_K</code> Reference, Optimized, and AVX2 representatives plus forced
+lane-count builds; the other directories are hash/source-pinned, not an
+all-parameter runtime matrix. A deliberate corruption of captured C output is
+correctly detected by the comparator. Tests use a Python <code>hashlib.shake_128</code>
+Eq. (1.4) oracle:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Implementation &amp; build</th>
+<th><code>input_bytes in 0..152</code> (<code>1,400</code> B output)</th>
+<th><code>inlen = 16</code>, output requests <code>0..4,032</code></th>
+<th>Incremental <code>snova_pk_expander</code> (<code>inlen = 16</code>: <code>1,349</code> x <code>1</code> B / half-batch <code>2 x (84*P) + 168*P</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Reference</code> <code>symmetric_ref.c</code></td>
+<td><code>0 / 153</code> mismatches</td>
+<td><code>0 / 4,033</code> exact-length mismatches</td>
+<td>N/A (stateless single-shot)</td>
+</tr>
+<tr>
+<td><code>Optimized</code> <code>symmetric.c</code> <code>x1</code> (<code>-mno-avx2</code>)</td>
+<td><code>0 / 153</code> mismatches</td>
+<td><code>0 / 4,033</code> exact-length mismatches (canary clean)</td>
+<td>Fails at byte <strong><code>168</code></strong> (<code>1 * 168</code>; 1-byte tail <code>4e4e4e4e4e4e</code> vs. <code>b9da51e40556</code>)</td>
+</tr>
+<tr>
+<td><code>Optimized</code> <code>symmetric.c</code> <code>x4</code> (<code>-mavx2</code>)</td>
+<td><strong><code>133 / 153</code> mismatches</strong> (all <code>r in {1..7}</code>; <code>0 / 20</code> for <code>r = 0</code>)</td>
+<td><code>0 / 4,033</code> exact-length mismatches (canary clean)</td>
+<td>Fails at byte <strong><code>672</code></strong> (<code>4 * 168</code>; 1-byte tail <code>babababababa</code> vs. <code>b9da51e40556</code>)</td>
+</tr>
+<tr>
+<td><code>Optimized</code> <code>symmetric.c</code> <code>x8</code> (<code>SIMULATE_AVX512</code> &amp; native <code>-mavx512f</code>)</td>
+<td><strong><code>133 / 153</code> mismatches</strong> (all <code>r in {1..7}</code>; <code>0 / 20</code> for <code>r = 0</code>; both tested, seed sweeps identical)</td>
+<td><code>0 / 4,033</code> exact-length mismatches (canary clean)</td>
+<td>Fails at byte <strong><code>1,344</code></strong> (<code>8 * 168</code>; 1-byte tail <code>b9b9b9b9b9b9</code> vs. <code>b9da51e40556</code>)</td>
+</tr>
+<tr>
+<td>AVX2 <code>snova_shake_ref.c</code> (GFNI source-pinned)</td>
+<td><code>0 / 153</code> mismatches</td>
+<td><code>0 / 4,033</code> <strong>padded-output</strong> calls</td>
+<td>N/A</td>
+</tr>
+<tr>
+<td>AVX2 <code>snova_shake_opt.c</code> <code>x4</code> one-shot (GFNI source-pinned)</td>
+<td><strong><code>133 / 153</code> mismatches</strong> (all <code>r in {1..7}</code>; <code>0 / 20</code> for <code>r = 0</code>)</td>
+<td><code>0 / 4,033</code> <strong>padded-output</strong> calls; not exact-length tests</td>
+<td>N/A</td>
+</tr>
+<tr>
+<td>AVX2 <code>snova_shake_stream_*</code> <code>x4</code></td>
+<td><strong><code>133 / 153</code> mismatches</strong>; one-shot == stream for the seed sweep</td>
+<td><code>0 / 4,033</code> exact-length, truncating full-batch reads</td>
+<td>Full <code>4 * 168</code> B batches; <code>0</code> mismatches at <code>16</code> B seed</td>
+</tr>
+<tr>
+<td>AVX2 <code>snova_shake_opt.c</code> (forced <code>-DPARALLELISM=1</code>)</td>
+<td><strong><code>133 / 153</code> mismatches</strong> (<code>byteIOIndex / 8</code> truncation)</td>
+<td><code>0 / 4,033</code> <strong>padded-output</strong> calls</td>
+<td>N/A</td>
+</tr>
+<tr>
+<td>AVX2 one-shot <code>x4</code> and forced <code>x1</code>, output lengths <code>0..64</code></td>
+<td>N/A</td>
+<td><strong>56/56</strong> non-multiple-of-8 tails untouched; <code>0</code> complete-word prefix mismatches and <code>0</code> guard failures</td>
+<td>N/A</td>
+</tr>
+<tr>
+<td>Repaired controls (<code>symmetric.c</code> <code>x1</code>/<code>x4</code>/sim-<code>x8</code> &amp; XKCP one-shot/stream <code>x4</code>)</td>
+<td><strong><code>0 / 153</code> mismatches</strong></td>
+<td><strong><code>0</code> mismatches</strong>; exact for <code>symmetric.c</code> and stream, padded for one-shot XKCP</td>
+<td><strong><code>0</code> mismatches</strong> (<code>1</code>-byte tail <code>b9da51e40556</code> exact; half-batch exact)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation:</p>
+<ul>
+<li>The balanced caller audit finds 16-byte seeds (<code>16 % 8 == 0</code>) in shipped
+  calls, either one-shot or through the AVX2/GFNI full-batch streaming reader.
+  The 16-byte seed avoids the demonstrated seed-offset defect. Exact-length and
+  padded-output evidence is labelled separately above; this is not a claim that
+  every direct helper call at every output length was tested. No shipped-caller
+  failure or stale-tail security impact is demonstrated.</li>
+<li>Informational is retained because these are internal helpers, not documented
+  supported public APIs. Direct reuse with a non-multiple-of-8 seed can diverge
+  from Eq. (1.4), incremental exact-remainder calls can duplicate bytes, and
+  unaligned one-shot XKCP output can leave a tail untouched. Exported symbols
+  alone do not justify elevating those latent helper defects to Low.</li>
+<li>Runtime coverage is representative (<code>SNOVA_I_K</code> and forced lane counts);
+  broad directory/parameter scope is source-derived from pinned identical
+  files, not an all-parameter runtime certification.</li>
+</ul>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>For the seed/counter defect, either enforce <code>input_bytes &lt;= 152 &amp;&amp;
+input_bytes % 8 == 0</code> explicitly or index the domain byte (<code>b = input_bytes + 8</code>)
+and each counter byte (<code>b = input_bytes + i</code>, <code>0 &lt;= i &lt; 8</code>) via the true
+word-interleaved lane offset <code>((b / 8) * PARALLELISM + idx) * 8 + (b % 8)</code>.
+Change strict <code>&gt;</code> to <code>&gt;=</code> at <code>symmetric.c:183</code> for exact-remainder incremental
+calls. Those seed/incremental repairs are verified across <code>x1</code>, <code>x4</code>, simulated
+<code>x8</code>, and one-shot/streaming XKCP <code>x4</code> controls.</p>
+<p>Separately, enforce <code>output_bytes % 8 == 0</code> in one-shot XKCP to match the
+reference helper's contract, or implement a byte-wise output tail. The local
+repaired controls do <strong>not</strong> claim to repair that output tail; the canary witness
+only documents the original behavior.</p>
+<p>Upstream issue
+<a href="https://github.com/PQCLAB-SNOVA/SNOVA/issues/21"><code>PQCLAB-SNOVA/SNOVA#21</code></a>
+tracked the surviving single-shot <code>src/symmetric.c</code> assumption on upstream
+<code>main</code> (which had already removed the incremental <code>snova_pk_expander</code> API and
+does not carry the Round 3 <code>shake_xkcp</code> tree), and the SNOVA team opened pull
+request
+<a href="https://github.com/PQCLAB-SNOVA/SNOVA/pull/22"><code>PQCLAB-SNOVA/SNOVA#22</code></a>
+(<em>"symmetric: assert the seed length the SHAKE pk expander assumes"</em>). That
+upstream change has not been evaluated as a revised submission, and the pinned
+Round 3 classification is unchanged.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_25.py
+</code></pre>
+<p>Requires Python 3 and GCC on an x86-64 AVX2 host. Native AVX-512 is tested
+alongside <code>SIMULATE_AVX512</code> when available; otherwise the result is visibly
+<code>PASS_WITH_SKIP</code> and x8 evidence is simulated only. Runs in about 15–20 s inside
+a temporary directory and modifies no submitted file.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-25
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

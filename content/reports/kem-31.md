@@ -367,3 +367,33 @@ sh kem-31/reproduce_dec_nongmp_branches.sh
 ```
 
 The standalone witness executes a faster representative subset than the separate full-matrix audit runs above: it verifies byte-identity of the shared non-GMP files (and `PIKE_PROFILE`-only differences in `theta_isogenies.c`) across all six Reference and Optimized `NGCC-1/2/3` trees, checks Optimized `fp_inv` zero-checks at all three levels versus Reference branchless `modinv`, disassembles Optimized `fp_inv` (`NGCC-1/2/3`) and `NGCC-1` `fp_sqrt` under `$CC -O3` (default `gcc`) and optional Clang `-O3` (when available), and runs Valgrind Memcheck on `NGCC-1` `decrypt()` built with `$CC -O2` (Reference `-O2`, plus Optimized `-O2 -mbmi2 -madx` when the CPU supports BMI2/ADX) against `0/0` untainted controls. The shipped CMake `-O3 -funroll-loops` and Clang `-O3` Valgrind runs above were established in separate full-matrix audit runs rather than re-executed by this script. It needs `gcc` (or `$CC`), `objdump`, GMP, and `valgrind` (with `<valgrind/memcheck.h>`), and takes about 16 seconds.
+
+## kem-31-14: Decapsulation reaches unconditional success after `Isogeny22Chain` failure, exposing tested assertion-build reaction behavior and uninitialized stack state under `-DNDEBUG`
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: QIMEN-PIKE Reference and Optimized source for NGCC-1/2/3 (`pike_compressed.c:837,968,1029` and `theta_isogenies.c:1393–1396,1641–1642` Reference / `:1405–1408,1655–1656` Optimized); runtime confirmation is limited to Reference NGCC-1 with GCC assertion-enabled `-O2` and direct `-O3 -funroll-loops -DNDEBUG` builds. Optimized and NGCC-2/3 runtime behavior was not tested
+Discovery: Non-trivial
+Exploitation: In the tested assertion-enabled Reference NGCC-1 build, chosen ciphertexts produce `SIGABRT` versus `rc = -1` before FO re-encryption, giving a local reaction oracle. No secret-ratio recovery, isogeny recovery, full-key recovery, or below-target attack is established. In the tested direct `-DNDEBUG` Reference build, the selected invalid probes returned `-1`, but failure can leave `hd_isog.last_step` unwritten and subsequent behavior is undefined and compiler/platform-dependent; no universal Release-build return or oracle-closure claim is made
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-30
+Original source: [GitHub issue #541](https://github.com/ngcc-dev/ngcc-harness/issues/541)
+
+Algorithm 15 wraps decryption in `try/catch`. The effective implementation defect is in the chain/decrypt path, not the outer wrapper: `KEM_AlgorithmInstance.c:227–235` already checks `1 != decrypt(...) || m_len != PIKE_SS_BYTES` and takes the fallback path, while `theta_chain_comput_strategy` returns `void` (`src/hd/ref/include/hd.h:283–290`). `decrypt()` declares stack-uninitialized `theta_chain_t hd_isog` (`pike_compressed.c:837`), calls the void chain function at `:968`, and returns `1` unconditionally at `:1029`. Thus a chain failure is not propagated to the wrapper's existing check.
+
+In assertion-enabled builds, `assert(is_split)` (`theta_isogenies.c:1641–1642` Reference / `:1655–1656` Optimized) can abort before that check. The registered witness builds only Reference NGCC-1 and confirms honest `rc = 0`, a payload bit-flip `rc = -1`, `SIGABRT` on a selected non-splitting input, and one split versus one abort among two mod-4 Kani probes. These tests confirm reaction behavior in that build. They do not decode the secret key, compare against ground-truth `alpha`/`beta`, recover a ratio, reconstruct an isogeny, or implement the previously claimed 283-query recovery; all ratio/`phi`/prime-`D`/DLP and below-target recovery claims are withdrawn.
+
+With `-DNDEBUG`, the assertion is compiled out. If `splitting_comput` fails, its conditional write (`theta_isogenies.c:1393–1396` Reference / `:1405–1408` Optimized) can leave `hd_isog.last_step` unwritten, so later decryption/re-encryption operates on undefined stack state. The tested direct Reference NGCC-1 `-O3 -funroll-loops -DNDEBUG` build returned `-1` on the selected probes, but that is not guaranteed for Optimized, NGCC-2/3, other compilers, or platforms. When Valgrind is available, the witness checks an honest control and requires an `uninitialised` diagnostic on the non-splitting input; it does not establish the exact `last_step` origin or propagation into FO `encrypt()`, and it prints that limitation explicitly.
+
+`Medium / Confirmed / Implementation` is limited to the source defect and tested reaction/undefined-behavior scope: a stable reaction oracle without completed recovery, plus failure to propagate an error safely. No High or Critical recovery claim remains.
+
+Fix: Return a failure status from the splitting/chain path and propagate it through `decrypt()` so the wrapper's existing fallback handles it; do not evaluate `last_step` after failure. Zero-initializing `hd_isog` is useful defense in depth but is not a substitute for error propagation. No additional wrapper-propagation change is required.
+
+### Reproducing
+
+```sh
+sh kem-31/reproduce_split_assert_ratio_oracle.sh
+```
+
+The witness audits Reference/Optimized source and both Release README instructions, then builds only Reference NGCC-1 with assertion-enabled `-O2` and direct `-O3 -funroll-loops -DNDEBUG` flags. It checks the honest control, selected abort/return probes, and two mod-4 reaction probes. Valgrind is optional; its output is reported only as an `uninitialised` diagnostic, not proof of exact origin or FO propagation. The script makes no ratio-recovery, full-key-recovery, Optimized-runtime, NGCC-2/3-runtime, or universal Release-behavior claim.

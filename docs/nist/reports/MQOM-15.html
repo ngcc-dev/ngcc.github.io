@@ -42,35 +42,35 @@ Leaving <code>presig_id</code> unmasked in untrusted memory exposes it <strong>b
 message to be signed under that pre-signature is chosen, enabling an offline
 birthday forgery from a <strong>single</strong> honest <code>FinalizeSign</code> call (with zero
 pre-signature reuse):</p>
-<ol>
-<li><strong>Offline birthday search:</strong> reading only the <code>2 lambda</code>-bit <code>presig_id</code>
-   from untrusted storage, the attacker evaluates candidate messages <code>M</code>:
-   - <code>msg_hash = Hash_3(M)</code> (<code>1</code> hash call),
-   - <code>sig_id = Hash_4(presig_id, msg_hash)</code> (<code>1</code> hash call),
-   - <code>(i^*, nonce) = SampleChallenge(sig_id)</code> (<code>1</code> <code>XOF_5</code> call, expected
-     <code>2^w / s</code> AES grinding calls, and expected <code>1 / s</code> <code>XOF_6</code> calls, where
-     <code>s = 1</code> in CT and <code>s = p_adm</code> is the admissible-opening share in OT).</li>
-</ol>
+<p><strong>1. Offline birthday search:</strong> reading only the <code>2 lambda</code>-bit <code>presig_id</code>
+from untrusted storage, the attacker evaluates candidate messages <code>M</code>:</p>
+<ul>
+<li><code>msg_hash = Hash_3(M)</code> (<code>1</code> hash call),</li>
+<li><code>sig_id = Hash_4(presig_id, msg_hash)</code> (<code>1</code> hash call),</li>
+<li><code>(i^*, nonce) = SampleChallenge(sig_id)</code> (<code>1</code> <code>XOF_5</code> call, expected
+  <code>2^w / s</code> AES grinding calls, and expected <code>1 / s</code> <code>XOF_6</code> calls, where
+  <code>s = 1</code> in CT and <code>s = p_adm</code> is the admissible-opening share in OT).</li>
+</ul>
 <p>The attacker repeats until finding two distinct messages <code>M_1 != M_2</code> that
-   map to the <strong>identical</strong> hidden-leaf index vector <code>i^*</code> in <code>[N]^tau</code> (their
-   digests <code>sig_id_1 != sig_id_2</code> and grinding counters <code>nonce_1 != nonce_2</code>
-   need not match). Standard cycle-finding or parallel collision search
-   (distinguished points) performs this search with negligible memory.
-2. <strong>Single honest finalization:</strong> the attacker requests <strong>one</strong> honest
-   <code>FinalizeSign(sk, presig, M_1)</code> call on that pre-signature (which consumes
-   and wipes <code>presig</code>), receiving
-   <code>sig_1 = (sig_id_1, salt, nonce_1, opening_{i^*})</code>.
-3. <strong>Forgery on <code>M_2</code>:</strong> the attacker outputs
-   <code>sig_2 = (sig_id_2, salt, nonce_2, opening_{i^*})</code>, replacing only the
-   <code>2 lambda</code>-bit <code>sig_id</code> and 4-byte <code>nonce</code>. In every MQOM verifier
-   (<code>Verify_default</code>, <code>sign.c:219-355</code>,
-   <code>Verify_memopt</code>, <code>StreamedVerify</code>, and <code>Reference_Implementation_Python</code>),
-   <code>DeriveChallenge(sig_id_2, nonce_2)</code> validates the grinding check and
-   outputs the exact same <code>i^*</code>; <code>BLC_Eval</code>, <code>RecomputePAlpha</code>, <code>Hash_1</code>, and
-   <code>Hash_2</code> depend solely on <code>(pk, salt, i^*, opening_{i^*})</code> and therefore
-   reconstruct the identical <code>(com_1, com_2, presig_id)</code>; and
-   <code>Hash_4(presig_id, Hash_3(M_2))</code> equals <code>sig_id_2</code>, so verification succeeds
-   on the never-signed message <code>M_2</code>.</p>
+map to the <strong>identical</strong> hidden-leaf index vector <code>i^*</code> in <code>[N]^tau</code> (their
+digests <code>sig_id_1 != sig_id_2</code> and grinding counters <code>nonce_1 != nonce_2</code>
+need not match). Standard cycle-finding or parallel collision search
+(distinguished points) performs this search with negligible memory.</p>
+<p><strong>2. Single honest finalization:</strong> the attacker requests <strong>one</strong> honest
+<code>FinalizeSign(sk, presig, M_1)</code> call on that pre-signature (which consumes
+and wipes <code>presig</code>), receiving
+<code>sig_1 = (sig_id_1, salt, nonce_1, opening_{i^*})</code>.</p>
+<p><strong>3. Forgery on <code>M_2</code>:</strong> the attacker outputs
+<code>sig_2 = (sig_id_2, salt, nonce_2, opening_{i^*})</code>, replacing only the
+<code>2 lambda</code>-bit <code>sig_id</code> and 4-byte <code>nonce</code>. In every MQOM verifier
+(<code>Verify_default</code>, <code>sign.c:219-355</code>,
+<code>Verify_memopt</code>, <code>StreamedVerify</code>, and <code>Reference_Implementation_Python</code>),
+<code>DeriveChallenge(sig_id_2, nonce_2)</code> validates the grinding check and
+outputs the exact same <code>i^*</code>; <code>BLC_Eval</code>, <code>RecomputePAlpha</code>, <code>Hash_1</code>, and
+<code>Hash_2</code> depend solely on <code>(pk, salt, i^*, opening_{i^*})</code> and therefore
+reconstruct the identical <code>(com_1, com_2, presig_id)</code>; and
+<code>Hash_4(presig_id, Hash_3(M_2))</code> equals <code>sig_id_2</code>, so verification succeeds
+on the never-signed message <code>M_2</code>.</p>
 <p><strong>Scope qualification (shipped implementation is safe):</strong> Algorithm 44
 (physical p.68 / printed p.64) masks the full serialized payload
 <code>data = Serialize(presig_id, salt, alpha_1, ckey)</code> with
@@ -452,11 +452,14 @@ reuse whenever an attacker reads stored pre-signatures from untrusted memory
 before choosing the message to finalize. The rating is <code>Medium</code> rather than
 <code>Critical</code> or <code>High</code> because Algorithm 44 and all 36 shipped C directories mask
 <code>presig_id</code> by default and are unaffected, and no full-scale <code>2^74</code>–<code>2^152</code>
-search was executed (parallel to <a href="SDitH-2.html">SDitH-2</a>, which is rated
-<code>Medium</code> for a specification-only forgery defect leaving shipped C code intact,
-and below <a href="SNOVA-1.html">SNOVA-1</a>'s <code>High</code> rating for full-scale key
-recovery against shipped alternative code). A <code>Low</code> rating would understate a
-broken explicit security claim in the specification.</p>
+search was executed (and below <a href="SNOVA-1.html">SNOVA-1</a>'s <code>High</code> rating
+for full-scale key recovery against shipped alternative code). Unlike
+<a href="SDitH-2.html">SDitH-2</a>, whose numbered finding is Low for the pinned
+interoperability mismatch, whose external vectors target a verifier-only
+omission variant, and whose omitted-both interoperability hypothesis is separate
+analysis, MQOM-15 concerns an explicit specification claim that
+mseed-only masking "is sufficient." A <code>Low</code> rating would understate that
+broken explicit security claim.</p>
 <h2 id="remediation">Remediation</h2>
 <p>Revise specification §4.3 (physical p.67 / printed p.63) to remove the claim
 that masking <code>mseed</code> alone suffices when linkability is not a concern, and

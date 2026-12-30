@@ -358,6 +358,36 @@ NGCC_LONG=1 sh kem-38/reproduce_dec_reject_sk_leak.sh
 <pre><code class="language-sh">sh kem-38/reproduce_gf_inv_table_leak.sh
 </code></pre>
 <p>Rather than re-running the entire multi-compiler audit matrix above, the faster standalone witness script checks all six trees (<code>src/</code>/<code>include/</code> Ref/Opt identity at each level, the 2 unique <code>gf_math.c</code> hashes across 6 trees, and the cited lines), confirms <code>nm -S</code> sizes of <code>gf_inv_table</code> (<code>866 / 1,714 / 3,418</code> B; <code>&gt;= 14 / 27 / 54</code> cache lines) and <code>objdump</code> output under GCC <code>-O3 -funroll-all-loops</code> (<code>movzwl</code> lookup, zero-skip branch, and <code>0</code> <code>% UVW_Q</code> hardware divides vs divides at non-shipped GCC <code>-Os</code>) across all three levels, and runs Valgrind Memcheck on GCC <code>-O2</code> isolated <code>gf_inv</code>/<code>gf_vec_mat_mul</code> (all three levels), optional Clang <code>-O3</code> isolated UVW-KEM-128, and GCC <code>-O2</code> full UVW-KEM-128 honest (<code>rc = 0</code>) <code>kem_dec</code> (verifying all three <code>gf_inv</code> call sites and <code>gf_vec_mat_mul</code>) against <code>0</code>-error untainted controls.</p>
+<h2 class="issue-heading" id="kem-38-14-missing-row_max_x-clamp-in-uvw-kem-256-rs-list-decoding-writes-out-of-bounds-and-crashes-in-the-tested-reference-shipped-flag-build">kem-38-14: Missing `row_max_x` clamp in UVW-KEM-256 RS list decoding writes out of bounds and crashes in the tested Reference shipped-flag build</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr>
+<tr><th>Scope</th><td>implementation</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr>
+<tr><th>Affected</th><td>UVW-KEM-256 Reference and Optimized source (<code>src/list_decoding.c:356–369</code>, byte-identical between the two trees); runtime confirmation is limited to Reference UVW-KEM-256 with GCC shipped <code>-O3 -flto -funroll-all-loops</code> flags and <code>-O2 -fsanitize=bounds</code>, plus the documented Reference sibling/patched controls. Optimized runtime behavior and exact compiler-specific crash trajectories were not established by the registered witness. UVW-KEM-128 and UVW-KEM-512 include the clamp in source</td></tr>
+<tr><th>Discovery</th><td>Trivial</td></tr>
+<tr><th>Exploitation</th><td>A public 2,199-byte all-zero ciphertext triggers out-of-bounds access and <code>SIGSEGV</code> in the tested Reference UVW-KEM-256 shipped-flag decapsulator. The demonstrated impact is ciphertext-triggered denial of service; no secret recovery or impact beyond process termination is established</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-30</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/530">GitHub issue #530</a></p>
+<p>In UVW-KEM-256, <code>POLY_X_SIZE = 3300</code> and <code>POLY_Y_SIZE = RS_L + 1 = 7</code> (<code>src/list_decoding.c:8–26</code>). The relevant type is <code>inter_poly_t</code>, with <code>coeffs[7][3300]</code> and <code>row_max_x[7]</code>, inside <code>uvw_rs_list_decode</code>. At <code>:356–369</code>, UVW-KEM-256 omits the <code>POLY_X_SIZE - 1</code> upper clamp and trailing-zero degree shrink present in UVW-KEM-128 (<code>:395–413</code>) and UVW-KEM-512 (<code>:397–415</code>). The clear loop is at <code>:356–357</code>; the second loop reads <code>G_min_copy</code> at <code>:360</code> and updates at <code>:366</code>.</p>
+<p>The decoder is not reached before secret-key use. <code>uvw_pke_dec</code> first expands the private key (Reference <code>KEM_AlgorithmInstance.c:1129–1143</code>), constructs the secret-dependent matrix (<code>:1172–1183</code>), and unmasks <code>c1</code> using <code>D_perm</code>/<code>D_coeffs</code> (<code>:1195–1200</code>). It then forms <code>y_diff = c11 - c12</code> (<code>:1208–1210</code>) and calls <code>uvw_rs_list_decode</code> (<code>:1217</code>). For a valid key, an all-zero <code>c1</code> still produces zero <code>y_diff</code> after unmasking, but the report's former <code>y_received</code>/before-secret-use explanation was incorrect.</p>
+<p>The registered witness confirms the source defect and the following limited runtime scope:</p>
+<ul>
+<li>Reference UVW-KEM-256 with <code>-O2 -fsanitize=bounds</code> reports <code>index 3300 out of bounds</code> at <code>list_decoding.c:357</code>.</li>
+<li>The same Reference tree with the shipped GCC <code>-O3 -flto -funroll-all-loops</code> flags crashes with <code>SIGSEGV</code> on <code>0x00^2199</code>; Reference flags are at <code>UVW-KEM-256/CMakeLists.txt:10</code>, while Optimized flags, including <code>-march=native</code>, are at <code>Optimized_Implementation/UVW-KEM-256/CMakeLists.txt:8</code>.</li>
+<li>The patched UVW-KEM-256 control returns <code>rc = -1</code>, and the unmodified Reference UVW-KEM-128 control returns <code>rc = -1</code> on the correct 1,032-byte all-zero ciphertext. <code>NGCC_LONG=1</code> adds the Reference UVW-KEM-512 control on the correct 4,820-byte input. The API lengths are 1,032, 2,199, and 4,820 bytes for 128/256/512, not the previously printed 1,107 and 4,391.</li>
+</ul>
+<p>The 26,400-byte <code>COMB_TABLE</code> pointer allocation and 8-byte out-of-bounds read are x86-64-specific. Exact <code>row_max_x</code> trajectories, guard elision, a particular aliasing write, deterministic Optimized behavior, and an AddressSanitizer mechanism are not asserted without separate evidence; the registered sanitizer check is a bounds sanitizer, not that ASan mechanism proof. Plain <code>-O2</code> behavior is compiler-dependent and is not generalized here.</p>
+<p><code>Low / Confirmed / Implementation</code> is limited to the shared source defect and tested Reference denial of service. No High consequence beyond termination has been demonstrated.</p>
+<p>Fix: Clamp <code>new_max</code> to <code>POLY_X_SIZE - 1</code> and shrink trailing zero coefficients at the end of the shift branch in both UVW-KEM-256 source trees, matching the sibling implementations, then rerun Reference and Optimized controls.</p>
+<h3 id="reproducing_13">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">sh kem-38/reproduce_rs_row_max_oob_crash.sh
+NGCC_LONG=1 sh kem-38/reproduce_rs_row_max_oob_crash.sh
+</code></pre>
+<p>The witness checks Reference/Optimized source identity and the missing clamp, builds Reference UVW-KEM-256 at the shipped flags and with <code>-O2 -fsanitize=bounds</code>, and checks patched and Reference sibling controls using the correct API lengths. <code>NGCC_LONG=1</code> adds the Reference UVW-KEM-512 control. It does not execute Optimized targets, instrument exact row-max trajectories, or prove the previously claimed ASan/compiler mechanism.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

@@ -16,46 +16,162 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>FAEST-5</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, AVX2, and AArch64 OS-randomness builds across all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Environment-fault witness: with getrandom failing, key generation returns success and the secret key is the caller's buffer contents</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-11-15">2026-11-15</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-5</code><br><small>source: <code>nist/FAEST/reproduce_faest_5.py</code> · SHA-256 <code class="digest">b45708bb<wbr>e457e0a3<wbr>32f622f6<wbr>3cfb4ec8<wbr>5ee5f746<wbr>423cd586<wbr>dc5328fb<wbr>aeced928</code></small><br><small>clean-checkout builds run with an LD_PRELOAD getrandom that fails with EAGAIN, and without it as control</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Linux getrandom OS backends linked by api_test/consumers: Reference/AVX2/AArch64, all 12 sets</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Ignored EAGAIN yields caller-buffer keys; zeroed Reference faest_128{s,f} give fixed keys</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; Bhabani Sankar Das (@007bsd), with AI assistance (Reference per-run unwritten ranges, declassification-call, and faest_128s fixed-key validation analysis)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py FAEST-5</code><br><small>source: <code>nist/FAEST/reproduce_faest_5.py</code> · SHA-256 <code class="digest">6138bb18<wbr>50e5fe28<wbr>9b636cd8<wbr>83a7c5b4<wbr>258edc7f<wbr>170cfa25<wbr>324c8d0e<wbr>0720975f</code></small><br><small>36-dir Linux getrandom/api_test linkage pins plus custom same-backend Reference/AVX2 harnesses; per-run pk/sk masks and sm intersection, TIMECOP call sequence, faest_128s-only runtime validation, fixed-layout cross-set witnesses, persistent-fault BSS-only roundtrip, healthy four-run-intersection controls, and explicit optional AVX2 SKIP</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/FAEST_round3.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="faest-5-low-a-getrandom-failure-is-ignored-so-key-generation-returns-a-predictable-key">FAEST-5 — Low: A getrandom failure is ignored, so key generation returns a predictable key</h1>
 <h2 id="defect">Defect</h2>
-<p><code>rand_bytes</code> calls <code>getrandom(..., GRND_NONBLOCK)</code> and returns −1 when it
-fails (<code>randomness.c:38-44</code>;
-the AVX2 <code>randomness_os.c</code> is the same). Every caller ignores the result: key
-generation and signing in
-<code>faest_128f.c:40,44,112,123</code>
-and the AVX2 <code>api.hpp:32,34,46,59</code>. With <code>GRND_NONBLOCK</code>, <code>getrandom</code> fails
-with <code>EAGAIN</code> before the kernel entropy pool is initialised, for example early
-in boot.</p>
+<p>On the Linux <code>getrandom</code> path, the submitted <code>api_test</code> Makefiles link
+<code>randomness.c</code> / <code>randomness_os.c</code> (the static library itself excludes them), and
+custom consumers can link the same backend. There <code>rand_bytes</code> calls
+<code>getrandom(dst, len, GRND_NONBLOCK)</code> and returns <code>-1</code> on error or a short read.
+On <code>EAGAIN</code>, no bytes are written; a short positive read may already have
+written a prefix before the wrapper returns <code>-1</code>
+(<code>randomness.c:38-44</code>
+across all 12 <code>Reference_Implementation</code> sets;
+<code>randomness_os.c:31-37</code>
+across all 24 <code>Additional_Implementations/{avx2,aarch64}</code> directories). With
+<code>GRND_NONBLOCK</code>, <code>getrandom</code> fails with <code>EAGAIN</code> before the kernel entropy pool
+is initialized, for example early in boot. Every caller discards the return
+value: key generation and signing in all 12 Reference <code>&lt;set&gt;.c</code> files
+(<code>faest_128s.c:40,44,112,123</code>,
+<code>faest_128f.c:40,44,112,123</code>)
+and in all 24 AVX2/AArch64 directories
+(<code>api.hpp:32,34,46,59</code>).
+This finding does not demonstrate the OQS, arc4random, SecRandom, <code>/dev/urandom</code>,
+BCrypt, KAT/<code>randombytes</code>, or other randomness backends.</p>
+<p>Tracing <code>faest_&lt;set&gt;_keygen</code> in <code>Reference_Implementation</code>
+(<code>faest_128s.c:33-53</code>,
+forwarded directly by
+<code>crypto_sign.c:19-21</code>):</p>
+<ol>
+<li><strong>Key-domain rejection loop and <code>(SK_KEY(sk)[0] &amp; 3) != 3</code> exit (<code>:38-43</code>):</strong>
+   on the demonstrated <code>EAGAIN</code> path, <code>rand_bytes(SK_KEY(sk), lambda / 8)</code>
+   returns <code>-1</code> without modifying <code>SK_KEY(sk)</code>, and
+   <code>done = (ptr_get_bit(SK_KEY(sk), 0) &amp; ptr_get_bit(SK_KEY(sk), 1)) == 0</code>
+   tests the two low bits of <code>SK_KEY(sk)[0]</code> (<code>sk[16]</code> on <code>faest_128s</code> and the
+   other 16-byte-input sets; <code>sk[24]</code> / <code>sk[32]</code> on EM-192/256). Whenever
+   <code>(SK_KEY(sk)[0] &amp; 3) != 3</code> (<code>3/4</code> of byte values, including <code>0x00</code>), the loop
+   exits on iteration 1; when <code>(SK_KEY(sk)[0] &amp; 3) == 3</code>, key generation loops
+   without end.</li>
+<li><strong>Byte-exact unwritten ranges (<code>:44-48</code>):</strong> on the same <code>EAGAIN</code> path,
+   <code>rand_bytes(SK_INPUT(sk), ...)</code> also fails without writing, leaving <strong>all</strong> secret-key bytes (<code>sk[0..32)</code> on
+   <code>faest_128s</code>) equal to the caller's buffer. <code>faest_&lt;set&gt;_owf</code> then writes
+   <code>PK_OUTPUT(pk)</code> (<code>pk[16..32)</code> on <code>faest_128s</code>) from those unwritten inputs,
+   and <code>memcpy(PK_INPUT(pk), SK_INPUT(sk), 16)</code> at <code>:48</code> copies the never-filled
+   <code>SK_INPUT(sk)</code> half into <code>PK_INPUT(pk)</code> (<code>pk[0..16)</code>). By contrast, AVX2 and
+   AArch64 <code>api.hpp:29</code>
+   call <code>memset(sk, 0, sk_offset)</code> first, zeroing the OWF-input half while
+   still leaving the secret OWF-key half <code>sk[sk_offset..)</code> untouched.</li>
+<li><strong>Unconditional declassification call sites and fixed-key validation:</strong>
+   <code>faest_declassify</code> appears unconditionally on <code>&amp;done</code> (<code>:42</code>), <code>SK_INPUT(sk)</code>
+   (<code>:46</code>), and <code>pk</code> (<code>:51</code>) before <code>return 0</code> (<code>:52</code>). Source maps
+   <code>TIMECOP</code>/<code>SUPERCOP</code> to <code>crypto_declassify</code> and <code>WITH_VALGRIND</code> to
+   <code>VALGRIND_MAKE_MEM_DEFINED</code>
+   (<code>macros.h:260-267</code>);
+   the runtime hook proves only the TIMECOP call sequence and SK_INPUT/pk pointer
+   identities, not taint/public semantics or Valgrind behavior. Because
+   <code>PK_OUTPUT(pk)</code> is computed consistently from the caller-buffer inputs, the
+   faulted key pair is internally consistent. Runtime <code>validate_keypair</code>
+   evidence is specific to <code>faest_128s</code> below; no equivalent <code>faest_128f</code>
+   validation call is claimed. On zeroed Reference <code>faest_128{s,f}</code> buffers the
+   fixed layout is <code>sk = 0^32</code>,
+   <code>pk = 0^16 || 66e94bd4ef8a2c3b884cfa59ca342b2e</code> (<code>AES-128_0(0)</code>). Only the
+   detailed <code>faest_128s</code> BSS witness also completes sign/open while <code>getrandom</code>
+   keeps failing during signing; this is not a post-keygen self-test with healthy
+   signing randomness.</li>
+</ol>
 <h2 id="evidence">Evidence</h2>
-<p>The reproducer builds reference faest_128f and faest_em_256s and AVX2
-faest_128f with their operating-system randomness files, and runs them with a
-preloaded <code>getrandom</code> that fails with <code>EAGAIN</code>.</p>
+<p><code>FAEST/reproduce_faest_5.py</code> pins the randomness/key-generation sources and
+submitted <code>api_test</code> backend linkage across all 36 directories. It compiles
+<strong>custom API harnesses</strong> linking that same OS backend for Reference <code>faest_128s</code>,
+<code>faest_128f</code>, and <code>faest_em_256s</code> and optional AVX2 <code>faest_128f</code>; it does not run
+the submitted <code>api_test</code> Makefile target. Builds stay in a temporary directory,
+and each binary runs under an <code>LD_PRELOAD</code> <code>getrandom</code> shim failing with <code>EAGAIN</code>
+alongside healthy controls:</p>
 <ul>
-<li><code>rand_bytes</code> returns −1, and <code>crypto_sign_keypair</code> still returns 0.</li>
-<li>The secret OWF key is whatever the caller's buffer held, for a zero and a
-  non-zero prefill. With a zeroed buffer, the faest_128f public key is the
-  AES-128 encryption of the zero block under the zero key.</li>
-<li>The reference tree leaves the whole secret key as the caller's buffer; the
-  AVX2 tree first zeroes the public OWF-input half.</li>
-<li>Control: without the failing <code>getrandom</code>, two runs give different, fresh
-  keys and the signatures verify.</li>
-<li>Recorded, not required: under the fault, two signatures of one message were
-  identical (the signing randomness <code>rho</code> is an uninitialised stack array),
-  and a prefill with both low key bits set made key generation loop without
-  end.</li>
+<li><strong>Byte-exact unwritten ranges (<code>Reference_Implementation/faest_128s</code>):</strong>
+  across four runs prefilling <code>pk</code> (<code>32</code> B), <code>sk</code> (<code>32</code> B), and <code>sm</code> (<code>4,166</code> B
+  for a <code>100</code>-byte message) with pairwise-disjoint position-dependent patterns
+  <code>pat(0..3, i)</code> (<code>(pat(p, 16) &amp; 3) == 0</code>, reducing random <code>4,166</code>-byte <code>sm</code>
+  coincidence odds below <code>10^-6</code>), <code>crypto_sign_keypair</code> and <code>crypto_sign</code>
+  return <code>0</code>; in every per-run mask and their four-run intersection, <code>pk[0..16)</code> (<code>16</code> of <code>32</code> B, copied
+  verbatim from unwritten <code>SK_INPUT(sk)</code> at <code>faest_128s.c:48</code>, also confirmed
+  with distinct <code>pk</code> vs <code>sk</code> canaries) and <code>sk[0..32)</code> (all <code>32</code> of <code>32</code> B)
+  retain the prefill patterns, whereas <code>pk[16..32)</code> is overwritten with
+  <code>AES-128_{sk[16..32)}(sk[0..16))</code>. For <code>sm</code>, the four-run intersection has
+  <code>0</code> commonly unwritten bytes (isolated per-run pattern coincidences are
+  expected and reported); <code>crypto_sign_open</code> returns <code>0</code> and recovers the
+  <code>100</code>-byte message.</li>
+<li><strong>Fixed zero-buffer keys, validation, and declassification-call sequence
+  (<code>Reference_Implementation/faest_128s</code>):</strong> on untouched static BSS, <code>calloc</code>,
+  and fresh anonymous <code>mmap</code> buffers, <code>crypto_sign_keypair</code> deterministically
+  returns <code>0</code> with <code>sk = 0^32</code> and
+  <code>pk = 0^16 || 66e94bd4ef8a2c3b884cfa59ca342b2e</code> (<code>AES-128_0(0)</code>), and
+  <code>faest_128s_validate_keypair</code> returns <code>0</code> for all three. Only BSS also gets a
+  <code>crypto_sign</code>/<code>crypto_sign_open</code> roundtrip, with <code>getrandom</code> still failing
+  during signing; calloc/mmap do not get that roundtrip. Compiling unmodified
+  <code>faest_128s.c</code> with <code>-DTIMECOP</code> confirms three <code>crypto_declassify</code> calls with
+  lengths <code>1/16/32</code> and the expected SK_INPUT/pk pointers after <code>rand_bytes</code>
+  returns <code>-1</code>. The <code>&amp;done</code> association is source-pinned; no taint/public
+  semantics or separate <code>WITH_VALGRIND</code> mechanism is runtime-tested.</li>
+<li><strong>Caller-buffer residue and <code>(sk[16] &amp; 3) != 3</code> key-loop boundary
+  (<code>Reference_Implementation/faest_128s</code>):</strong> uninitialized stack buffers across
+  four seeded prior stack frames produce four distinct non-zero key pairs that
+  complete sign/open under the same persistent RNG failure, and testing all four
+  2-bit residues <code>sk[16] &amp; 3 in {0, 1, 2, 3}</code> confirms immediate <code>0</code> return and
+  persistent-fault sign/open round-trips for <code>{0, 1, 2}</code> versus non-termination
+  (<code>SIGALRM</code> in
+  <code>faest_128s.c:38-43</code>) for <code>3</code>.</li>
+<li><strong>Cross-set and AVX2 witnesses (<code>Reference faest_128f</code>, <code>faest_em_256s</code>, and
+  <code>AVX2 faest_128f</code>):</strong> <code>rand_bytes</code> returns <code>-1</code> and <code>crypto_sign_keypair</code>
+  returns <code>0</code> with the caller's buffer as the secret OWF key (<code>0^16 ||
+  66e94bd4ef8a2c3b884cfa59ca342b2e</code> on zeroed <code>faest_128f</code> in both trees).
+  AVX2's zeroing of the OWF-input/public-input ranges on nonzero prefills is
+  source-derived from <code>api.hpp</code>, not a per-byte runtime assertion. Repeated
+  signatures under the persistent fault (where signing randomness also fails)
+  are recorded as measurements, not as healthy-randomness self-tests.</li>
+<li><strong>Healthy-provider controls:</strong> without <code>LD_PRELOAD</code>, the same binaries leave
+  <code>0</code> commonly surviving prefill bytes in the four-run intersections for <code>pk</code>,
+  <code>sk</code>, and <code>sm</code> (isolated per-run <code>sm</code> coincidences are reported separately),
+  generate fresh distinct non-zero keys across static and heap runs, terminate
+  cleanly even
+  when <code>sk</code> is prefilled with <code>(sk[16] &amp; 3) == 3</code>, and pass <code>crypto_sign_open</code>.</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Confirmed / Implementation: an ignored randomness failure with a
-demonstrated consequence through the submitted API in the default build. The
-trigger is an operating-system condition, not attacker input. The AArch64 tree
-(identical <code>randomness_os.c</code> and <code>api.hpp</code>) and the other parameter sets across
-all twelve directories were not run; KAT builds use a deterministic
-<code>randombytes</code> and do not take this path.</p>
-<p>Propagate the <code>rand_bytes</code> result and fail key generation and signing, or use
-a blocking <code>getrandom</code> call.</p>
+<p>Low / Confirmed / Implementation: an ignored Linux <code>getrandom</code> failure through
+the submitted <code>crypto_sign_keypair</code> API when the submitted <code>api_test</code> linkage or
+another consumer links this OS backend. It yields caller memory as the secret
+key and, on zeroed Reference <code>faest_128{s,f}</code> buffers, a fixed publicly
+recognizable key layout. Runtime validation is demonstrated only for
+<code>faest_128s</code>; <code>faest_128f</code> has fixed-layout/witness evidence without an
+equivalent validation call. The detailed BSS sign/open witness keeps signing
+randomness failed and is not represented as a healthy-randomness self-test. The trigger is an operating-system condition (<code>EAGAIN</code> under
+<code>GRND_NONBLOCK</code>), not attacker input. Runtime tests use custom same-backend
+harnesses for Reference <code>faest_128s</code>, <code>faest_128f</code>, and <code>faest_em_256s</code> and
+optional AVX2 <code>faest_128f</code>; AArch64 and the remaining sets are source-pinned.
+Other OS/KAT randomness backends are outside this finding's demonstrated scope.</p>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<ul>
+<li><strong>Upstream <code>faest-ref</code>:</strong> Sebastian Ramacher's commit
+  <a href="https://github.com/faest-sign/faest-ref/commit/8b72df799c8a08ce6388dc289185d9bb07e8ed4a"><code>8b72df799c8a08ce6388dc289185d9bb07e8ed4a</code></a>
+  (2026-12-10, <em>"Check errors from rand_bytes"</em>) checks and propagates
+  <code>rand_bytes</code> return values before declassifying or writing the output key pair
+  (not evaluated here; the pinned Round 3 submission package remains affected).</li>
+<li><strong>Complete local remediation:</strong> check and propagate <code>rand_bytes</code> failures on
+  all key-generation and signing draws in both <code>Reference_Implementation</code>
+  (<code>faest_&lt;set&gt;.c:40,44,112,123</code>) and
+  <code>Additional_Implementations/{avx2,aarch64}</code> (<code>api.hpp:32,34,46,59</code>),
+  returning <code>-1</code> without running <code>faest_declassify</code> or exposing unwritten
+  buffers (or use blocking <code>getrandom</code> once the entropy pool is initialized
+  while still checking return values).</li>
+</ul>
 <h2 id="reproduction">Reproduction</h2>
+<p>Requires Linux with <code>getrandom()</code> and <code>LD_PRELOAD</code>, <code>gcc</code>, and OpenSSL
+<code>libcrypto</code> development headers. It builds custom same-backend API harnesses,
+not the submitted <code>api_test</code> target. Optional AVX2 runtime evidence additionally
+requires <code>g++</code> (<code>-std=c++23</code>) and Haswell/AES-NI CPU flags; absence is reported
+as <code>PASS_WITH_SKIP</code>, not an unqualified PASS. Builds stay in a temporary
+directory and leave <code>submission/</code> untouched.</p>
 <pre><code class="language-sh">python3 FAEST/reproduce_faest_5.py
 </code></pre>
 <h2 id="harness-reproduction">Harness reproduction</h2>

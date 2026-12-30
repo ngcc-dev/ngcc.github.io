@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MAYO-13</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-13</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All five C trees with generic ref/opt arithmetic across MAYO-1/2/3/5; default AVX2/GFNI/NEON vector builds excluded</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>In-process dead-stack disclosure witness: blind O recovery and fresh-message forgery through compact crypto_sign (rank-dependent minima: 1 MAYO-1 or 3 MAYO-2 signatures)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent verification, blind dead-stack oil-matrix recovery and fresh-forgery witnesses, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-13</code><br><small>source: <code>nist/MAYO/reproduce_mayo_13.py</code> · SHA-256 <code class="digest">e57e9a8d<wbr>fed3c390<wbr>69d0138e<wbr>bd917723<wbr>4557710b<wbr>c3a71927<wbr>17ec2418<wbr>febdc41a</code></small><br><small>All-five-tree generic ref/opt source pins; custom GCC -O3 Reference/Optimized MAYO-1/2 compact-crypto_sign blind recovery with rank-dependent probabilities, repaired-output comparison, AVX2/wipe controls, and no universal ESK or black-box claim</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mayo-13-low-generic-signing-backend-leaves-vinegar-determining-p1t-vt-and-p1-p1t-vt-products-unwiped-on-the-stack">MAYO-13 — Low: Generic signing backend leaves vinegar-determining P1^T V^T and (P1 + P1^T) V^T products unwiped on the stack</h1>
+<p>Bhabani Sankar Das (<code>@007bsd</code>) reported that the generic C arithmetic backend
+leaves its temporary stack arrays <code>Pv</code> and <code>Pt</code> unwiped after signing in
+<code>compute_M_and_VPV_implicit</code> (compact-key signing) and <code>compute_M_and_VPV</code>
+(expanded-key signing), and noted the post-submission upstream repair in
+<a href="https://github.com/PQCMayo/MAYO-C/commit/ddd28a41fdf3a203eb317b5f3889f5f5b4d3dd67"><code>PQCMayo/MAYO-C</code> commit <code>ddd28a41fd</code></a>.
+Independent verification against the pinned On-Ramp Round 3 MAYO package pins
+the relevant sources across all five submitted C trees and confirms the defect
+whenever generic <code>ref</code>/<code>opt</code> arithmetic is selected: this is the default in
+<code>Reference_Implementation</code> and <code>Optimized_Implementation</code>, and a supported
+alternative in the additional AVX2/GFNI/NEON trees. Their default vector
+backends use a separate wiped path. The witness reproduces dead-stack residue
+on <code>MAYO_1</code> and <code>MAYO_2</code> where the compiler stack layout retains the arrays,
+and demonstrates <strong>end-to-end blind dead-stack secret oil-matrix <code>O</code> recovery
+and fresh-message forgery through compact <code>crypto_sign</code></strong>, with <code>sk</code> wiped
+before recovery, from full-rank-dependent minima of <strong>1 signature</strong> on <code>MAYO_1</code>
+and <strong>3 signatures</strong> on <code>MAYO_2</code> in both Reference and Optimized builds. This
+is a fresh-message forgery under an additional in-process stack-disclosure
+model, not a black-box EUF-CMA break. Expanded-key residue is layout-dependent:
+Reference <code>MAYO_2</code> overwrites the targeted ESK array, so no ESK recovery is
+claimed for that configuration.</p>
+<h2 id="defect">Defect</h2>
+<p>In <code>src/CMakeLists.txt</code>
+(byte-identical across all five submitted C trees: <code>Reference_Implementation</code>,
+<code>Optimized_Implementation</code>, and <code>Additional_Implementations/{AVX2,GFNI,NEON}</code>),
+both <code>MAYO_BUILD_TYPE=ref</code> (the default in
+<code>Reference_Implementation/.cmake/target.cmake:29</code>, with
+<code>ENABLE_PARAMS_DYNAMIC=ON</code>) and <code>MAYO_BUILD_TYPE=opt</code> (the default in
+<code>Optimized_Implementation/.cmake/target.cmake:29</code>, with fixed <code>MAYO_VARIANT</code>)
+select <code>src/generic</code> and take the non-<code>MAYO_HAVE_MULTAB_SIGN</code> branch of
+<code>m_calculate_M_and_VPV</code>. The additional AVX2/GFNI/NEON trees also accept
+<code>MAYO_BUILD_TYPE=ref</code> or <code>opt</code> and then take this same generic path; their
+default <code>avx2</code>/<code>gfni</code>/<code>neon</code> selections do not. The generic branch is in
+<code>src/arithmetic.h</code>,
+called on every signing attempt from <code>sign_signature_internal</code>
+(<code>src/mayo.c:505</code>):</p>
+<p><strong>Compact-key signing (<code>use_l == 0</code>: <code>crypto_sign</code>, <code>crypto_sign_signature</code>,
+<code>mayo_sign</code>, and <code>mayo_sign_signature</code>):</strong>
+<code>m_calculate_M_and_VPV</code> calls <code>compute_M_and_VPV_implicit</code> in
+<code>src/generic/generic_arithmetic.h</code>,
+which allocates two large local <code>m</code>-vector arrays on the stack, builds
+<code>P1 * V^T</code> and <code>P1^T * V^T</code> in a single pass over upper-triangular <code>P1</code>,
+folds public <code>lambda</code> into column <code>0</code> of <code>Pv</code>, XORs <code>Pv ^= Pt</code> to form
+<code>(P1 + P1^T) * V^T</code>, and returns without clearing either buffer:</p>
+<pre><code class="language-c">uint64_t Pv[V_MAX * K_MAX * M_VEC_LIMBS_MAX] = {0}; // P1 * V^t
+uint64_t Pt[V_MAX * K_MAX * M_VEC_LIMBS_MAX] = {0}; // P1^t * V^t
+...
+for (int i = 0; i &lt; param_v * param_k * m_vec_limbs; i++) {
+    Pv[i] ^= Pt[i];
+}
+
+Wt_times_O(p, Pv, O, M);                                                     // M = V * (P1 + P1^t) * O
+mul_add_mat_x_m_mat(m_vec_limbs, Vdec, P2, M, param_k, param_v, param_o);    // M += V * P2
+</code></pre>
+<p>Each buffer occupies <code>32,000</code> B on fixed <code>MAYO_1</code>, <code>11,680</code> B on fixed
+<code>MAYO_2</code>, and <code>122,688</code> B under <code>ENABLE_PARAMS_DYNAMIC</code>.</p>
+<p><strong>Expanded-key signing (<code>use_l == 1</code>: <code>mayo_sign_esk</code> and
+<code>mayo_sign_signature_esk</code>):</strong>
+<code>m_calculate_M_and_VPV</code> calls <code>compute_M_and_VPV</code> in
+<code>src/generic/generic_arithmetic.h:251-265</code>,
+which allocates <code>uint64_t Pv[V_MAX * K_MAX * M_VEC_LIMBS_MAX] = {0};</code>
+(<code>line 262</code>), populates <code>Pv = P1 * V^T</code>, and returns without clearing <code>Pv</code>.</p>
+<p><code>src/generic/generic_arithmetic.h</code> contains zero <code>mayo_secure_clear</code> calls. By
+contrast, the surrounding code explicitly intends post-signing stack zeroization:
+<code>sign_signature_internal</code>
+(<code>src/mayo.c:549-554</code>)
+wipes <code>V</code>, <code>Vdec</code>, <code>A</code>, <code>r</code>, <code>tmp</code>, and <code>Mtmp</code> (while also omitting <code>y</code> at line
+<code>417</code>, <code>x</code> at line <code>421</code>, and <code>compute_rhs</code>'s <code>temp</code> at line <code>62</code>),
+<code>mayo_sign_signature</code> (<code>src/mayo.c:578</code>) wipes its temporary <code>sk_t sk</code> in a
+shallower caller frame that never reaches <code>sign_signature_internal</code>'s deeper
+stack region, and all three <code>MAYO_HAVE_MULTAB_SIGN</code> vector backends (<code>AVX2</code>,
+<code>GFNI</code>, and <code>NEON</code>) compute the same intermediate product in <code>VKtmp</code> and wipe
+<code>VKtmp</code>, <code>O_multabs</code>, and <code>V_multabs</code> at
+<code>src/arithmetic.h:309-311</code>.</p>
+<h3 id="blind-oil-matrix-recovery-from-dead-stack-residue">Blind oil-matrix recovery from dead-stack residue</h3>
+<p>Because <code>P1</code> is publicly expanded via <code>AES-128-CTR(seed_pk)</code> from <code>cpk[0..16)</code>
+and <code>lambda</code> is publicly derived from <code>SHAKE256(M_digest || salt)</code> and
+<code>AES-128-ECB</code> (<code>src/mayo.c:267-299</code>), every <code>m</code>-vector stored in <code>Pv</code> and <code>Pt</code>
+on the final (successful) signing attempt is a <strong>known public <code>GF(16)</code> linear
+map</strong> applied to the secret vinegar column <code>v_j in GF(16)^v</code> (<code>v = n - o</code>):</p>
+<ul>
+<li>In <code>Pv</code> (<code>compute_M_and_VPV_implicit</code>), entry <code>(r, j)</code> (<code>0 &lt;= r &lt; v</code>,
+  <code>0 &lt;= j &lt; k</code>) holds
+  <code>Pv[r, j] = sum_{c != r} (P1[min(r, c), max(r, c)]) * v_j[c]</code> (XORed with
+  public <code>lambda[r]</code> when <code>j = 0</code>). Because <code>P1 + P1^T</code> is symmetric with zero
+  diagonal, <strong>every</strong> row <code>r</code> mixes <code>v - 1</code> of the <code>v</code> coordinates of <code>v_j</code> into
+  <code>m</code> equations over <code>GF(16)</code>. Stacking <strong>any two</strong> surviving rows <code>(r_1, r_2)</code>
+  gives <code>2m</code> linear equations in <code>v</code> unknowns (<code>160</code> equations in <code>80</code> unknowns
+  with <code>80</code> <code>GF(16)</code> = <code>320</code>-bit parity checks on <code>MAYO_1</code>; <code>128</code> equations in
+  <code>73</code> unknowns with <code>55</code> <code>GF(16)</code> = <code>220</code>-bit parity checks on <code>MAYO_2</code>).</li>
+<li>In <code>Pt</code> (<code>compute_M_and_VPV_implicit</code>), entry <code>(c, j)</code> holds
+  <code>Pt[c, j] = sum_{r &lt;= c} P1[r, c] * v_j[r]</code>, so trailing rows <code>(v - 2, v - 1)</code>
+  likewise give <code>2m</code> equations in all <code>v</code> unknowns. (On the expanded-key path,
+  <code>Pv = P1 * V^T</code> is upper-triangular in <code>v_j</code>, so surviving rows
+  <code>[r_0 .. v - 2]</code> directly determine the trailing <code>v - r_0</code> coordinates of each
+  <code>v_j</code> and the corresponding trailing <code>v - r_0</code> rows of <code>O</code>.)</li>
+</ul>
+<p>An observer who obtains a post-return snapshot of the dead stack alongside the
+public tuple <code>(cpk, M, sig)</code>—with <strong>no knowledge of compiler stack offsets or
+<code>seed_sk</code></strong>—precomputes the row-reduced left inverse and <code>2m - v</code> parity-check
+rows of the public <code>2m x v</code> two-row matrix, scans 8-byte-aligned dead-stack
+offsets at row stride <code>k * (m / 2)</code> bytes (<code>400</code> B on <code>MAYO_1</code>, <code>160</code> B on
+<code>MAYO_2</code>), and recovers all <code>k</code> vinegar vectors <code>v_0, ..., v_{k-1}</code> once the
+<code>320</code>-bit (<code>MAYO_1</code>) or <code>220</code>-bit (<code>MAYO_2</code>) parity filter matches. By
+<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> Algorithm 7 (physical page 15, line 49), each
+signature block satisfies <code>s_j = (v_j + O x_j) || x_j</code>, so subtracting recovered
+<code>v_j</code> from <code>s_j[0..v)</code> yields <code>O x_j</code> at the known public oil vector
+<code>x_j = s_j[v..n) in GF(16)^o</code>:</p>
+<ul>
+<li>On <strong><code>MAYO_1</code></strong> (<code>n = 88, m = 80, o = 8, v = 80, k = 10</code>), <strong>1 signature</strong>
+  can yield <code>k = 10 &gt; o = 8</code> linear columns, recovering <code>100%</code> of the <code>80 x 8</code>
+  secret oil matrix <code>O</code> (<code>640</code> <code>GF(16)</code> nibbles = <code>320</code> B) whenever the public
+  <code>8 x 10</code> matrix <code>X = [x_0 | ... | x_9]</code> has full row rank <code>8</code>. Under an
+  independent-uniform public-<code>x</code> model, that rank probability is approximately
+  <code>99.974%</code>; more signatures are needed if the matrix is rank-deficient.</li>
+<li>On <strong><code>MAYO_2</code></strong> (<code>n = 86, m = 64, o = 13, v = 73, k = 5</code>), <strong>3 signatures</strong>
+  can yield <code>3 * 5 = 15 &gt; o = 13</code> columns, recovering <code>100%</code> of the <code>73 x 13</code>
+  secret oil matrix <code>O</code> (<code>949</code> <code>GF(16)</code> nibbles) when the public <code>13 x 15</code>
+  matrix has full row rank <code>13</code> (approximately <code>99.974%</code> under the same model).</li>
+<li>On <strong><code>MAYO_3</code></strong> (<code>o = 10, k = 11</code>) and <strong><code>MAYO_5</code></strong> (<code>o = 12, k = 12</code>), one
+  signature can suffice only when the public oil-vector matrix has full row
+  rank; the corresponding independent-uniform probabilities are approximately
+  <code>99.583%</code> and <code>93.359%</code>. Additional signatures are required otherwise. These
+  are source-derived rank conditions, not executed <code>MAYO_3</code>/<code>MAYO_5</code> recovery
+  witnesses.</li>
+</ul>
+<p>Combining recovered <code>O</code> with public <code>(P1, P2) = Expand(seed_pk)</code> materializes
+<code>L = (P1 + P1^T) O + P2</code> and forms a complete functional signing key <code>esk</code>
+capable of forging valid signatures on arbitrary messages without <code>seed_sk</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p><span class="citation-path"><code>reproduce_mayo_13.py</code></span> pins <code>MAYO-spec.pdf</code> (SHA-256 and
+<code>pdftotext</code> anchors on physical pages 15 and 21), pins
+<code>src/generic/generic_arithmetic.h</code>, <code>src/arithmetic.h</code>, <code>src/mayo.c</code>,
+<code>src/CMakeLists.txt</code>, and <code>.cmake/target.cmake</code> across all five submitted C
+trees, and compiles nine test binaries in a temporary directory with shipped
+optimization flags (<code>-O3 -funroll-loops -fvisibility=hidden
+-fno-strict-aliasing</code>), not the default CMake <code>-march=native</code> flags. Each
+signing call runs on a dedicated 4 MiB <code>pthread</code> stack prefilled with <code>0xA5</code>.
+For the recovery step, <code>sk</code>, <code>esk</code>, and the saved seed are wiped with
+<code>mayo_secure_clear</code>, and the recovery routine receives only public values and
+dead-stack snapshots. Ground-truth <code>O</code> and vinegar buffers remain live in the
+same process solely for post-hoc scoring; therefore this is not a
+separate-process attacker demonstration.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Build configuration (<code>x86-64</code> GCC <code>-O3</code>)</th>
+<th style="text-align: right;">Compact <code>Pt</code> (<code>min/col</code>)</th>
+<th style="text-align: right;">Compact <code>Pv</code> cols <code>1..k-1</code> (<code>min/col</code>)</th>
+<th style="text-align: right;">Compact <code>Pv</code> col <code>0</code> (<code>^ lambda</code>)</th>
+<th style="text-align: right;">ESK <code>P1 * V^T</code> (full rows)</th>
+<th style="text-align: right;">Blind <code>O</code> recovery (<code>crypto_sign</code>)</th>
+<th style="text-align: right;">Fresh forgery (<code>crypto_sign_open</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Reference</code> <code>MAYO_1</code> (1 sig)</td>
+<td style="text-align: right;"><code>224 / 800</code> (<code>22/80</code>)</td>
+<td style="text-align: right;"><code>705 / 720</code> (<code>78/80</code>)</td>
+<td style="text-align: right;"><code>78 / 80</code></td>
+<td style="text-align: right;"><code>223 / 799</code> (<code>21</code>)</td>
+<td style="text-align: right;"><code>640 / 640</code> nibbles (<code>100%</code>)</td>
+<td style="text-align: right;"><code>0</code> (PASS)</td>
+</tr>
+<tr>
+<td><code>Optimized</code> <code>MAYO_1</code> (1 sig)</td>
+<td style="text-align: right;"><code>640 / 800</code> (<code>64/80</code>)</td>
+<td style="text-align: right;"><code>710 / 720</code> (<code>78/80</code>)</td>
+<td style="text-align: right;"><code>78 / 80</code></td>
+<td style="text-align: right;"><code>639 / 799</code> (<code>63</code>)</td>
+<td style="text-align: right;"><code>640 / 640</code> nibbles (<code>100%</code>)</td>
+<td style="text-align: right;"><code>0</code> (PASS)</td>
+</tr>
+<tr>
+<td><code>Reference</code> <code>MAYO_2</code> (3 sigs)</td>
+<td style="text-align: right;"><code>0 / 364</code> (<code>0/73</code>)</td>
+<td style="text-align: right;"><code>276 / 292</code> (<code>69/73</code>)</td>
+<td style="text-align: right;"><code>68 / 73</code></td>
+<td style="text-align: right;"><code>0 / 365</code> (<code>0</code>)</td>
+<td style="text-align: right;"><code>949 / 949</code> nibbles (<code>100%</code>)</td>
+<td style="text-align: right;"><code>0</code> (PASS)</td>
+</tr>
+<tr>
+<td><code>Optimized</code> <code>MAYO_2</code> (3 sigs)</td>
+<td style="text-align: right;"><code>205 / 364</code> (<code>41/73</code>)</td>
+<td style="text-align: right;"><code>288 / 292</code> (<code>72/73</code>)</td>
+<td style="text-align: right;"><code>72 / 73</code></td>
+<td style="text-align: right;"><code>205 / 365</code> (<code>41</code>)</td>
+<td style="text-align: right;"><code>949 / 949</code> nibbles (<code>100%</code>)</td>
+<td style="text-align: right;"><code>0</code> (PASS)</td>
+</tr>
+<tr>
+<td><code>AVX2</code> vector control <code>MAYO_1</code> (when host AVX2 is available)</td>
+<td style="text-align: right;"><code>0 / 800</code> (<code>0/80</code>)</td>
+<td style="text-align: right;"><code>0 / 720</code> (<code>0/80</code>)</td>
+<td style="text-align: right;"><code>0 / 80</code></td>
+<td style="text-align: right;"><code>0 / 799</code> (<code>0</code>)</td>
+<td style="text-align: right;"><code>0</code> targeted generic-residue matches</td>
+<td style="text-align: right;">n/a</td>
+</tr>
+<tr>
+<td>Repaired <code>mayo_secure_clear</code> (<code>REF</code> &amp; <code>OPT</code>, <code>MAYO_1</code> &amp; <code>MAYO_2</code>, 4 builds)</td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code></td>
+<td style="text-align: right;"><code>0</code> (<code>0</code>)</td>
+<td style="text-align: right;"><code>0</code> (<code>0</code> hits)</td>
+<td style="text-align: right;">n/a</td>
+</tr>
+</tbody>
+</table></div>
+<p>(On <code>Reference</code> <code>MAYO_2</code>, <code>ENABLE_PARAMS_DYNAMIC</code> sizes <code>Pt</code> and ESK <code>Pv</code> to
+<code>122,688</code> B while <code>MAYO_2</code> populates only the leading <code>11,680</code> B, which
+subsequent <code>compute_A</code> / <code>EF</code> frames overwrite; compact-key <code>Pv</code> sits <code>122,688</code> B
+deeper in the frame and retains <code>69 / 73</code> full rows.) Across every build, <code>1,000</code>
+pseudo-random <code>m/2</code>-byte control vectors match <code>0 / 1,000</code>, the <code>0xA5</code>
+prefill-only stack produces <code>0</code> blind-scanner hits, and all four repaired builds
+produce a SHAKE256 digest identical to their unmodified counterparts over the
+public key, every compact-key signature, and the ESK signature (including
+lengths). The AVX2 row means zero matches for the targeted generic-residue
+witnesses, not a universal clean-stack proof; it is SKIP when AVX2 is unavailable.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under the classification policy. Unwiped
+post-return stack residue of vinegar-determining <code>m</code>-vectors requires a separate
+in-process memory-disclosure primitive or uninitialized stack read in the
+signer's address space, matching the <code>Low</code> memory-residue precedent of
+<a href="UOV-8.html">UOV-8</a>, <a href="FAEST-8.html">FAEST-8</a>,
+<a href="FAEST-10.html">FAEST-10</a>, <a href="MQOM-19.html">MQOM-19</a>,
+<a href="QR-UOV-5.html">QR-UOV-5</a>, <a href="SDitH-10.html">SDitH-10</a>, and
+<a href="SNOVA-16.html">SNOVA-16</a> (and contrasting with <a href="MAYO-4.html">MAYO-4</a>,
+which reaches the same algebraic vinegar-to-oil reduction under a simulated
+fault model).</p>
+<p>All five C trees are source-pinned across all four parameter sets, but runtime
+dead-stack census, blind compact-<code>crypto_sign</code> <code>O</code> recovery, and fresh-forgery
+execution were run only on Reference/Optimized <code>MAYO_1</code> and <code>MAYO_2</code> under
+x86-64 host GCC <code>-O3</code> with custom flags. <code>MAYO_3</code>/<code>MAYO_5</code> recovery and all
+additional-tree generic <code>ref</code>/<code>opt</code> builds are source-derived, not executed.
+Default <code>AVX2</code> was tested only when host AVX2 was available; <code>GFNI</code> and <code>NEON</code>
+default vector backends share the <code>VKtmp</code>-clearing
+<code>MAYO_HAVE_MULTAB_SIGN</code> path in <code>src/arithmetic.h:309-311</code> by source inspection.
+The same-process ground-truth scoring buffers and layout-dependent ESK residue
+limits are stated above; no separate-process or universal ESK recovery claim is
+made.</p>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>Upstream <a href="https://github.com/PQCMayo/MAYO-C/commit/ddd28a41fdf3a203eb317b5f3889f5f5b4d3dd67"><code>PQCMayo/MAYO-C</code> commit <code>ddd28a41fd</code></a>
+adds <code>mayo_secure_clear</code> calls at four sites:</p>
+<ol>
+<li><code>src/generic/generic_arithmetic.h</code> (<code>compute_M_and_VPV</code>):
+    <code>mayo_secure_clear(Pv, sizeof(Pv));</code> before returning.</li>
+<li><code>src/generic/generic_arithmetic.h</code> (<code>compute_M_and_VPV_implicit</code>):
+    <code>mayo_secure_clear(Pv, sizeof(Pv));</code> and
+    <code>mayo_secure_clear(Pt, sizeof(Pt));</code> before returning.</li>
+<li><code>src/mayo.c</code> (<code>compute_rhs</code> and <code>sign_signature_internal</code>):
+    <code>mayo_secure_clear(temp, sizeof(temp));</code> at the end of <code>compute_rhs</code>, and
+    <code>mayo_secure_clear(y, sizeof(y));</code> plus <code>mayo_secure_clear(x, sizeof(x));</code>
+    at <code>err:</code> in <code>sign_signature_internal</code>.</li>
+</ol>
+<p>Applying these <code>mayo_secure_clear</code> calls to a temporary copy of the pinned
+On-Ramp Round 3 sources in <code>reproduce_mayo_13.py</code> reduced all measured <code>Pt</code>,
+<code>Pv</code>, and ESK <code>P1 * V^T</code> dead-stack counts and blind recovery hits to <code>0</code> across
+<code>Reference_Implementation</code> and <code>Optimized_Implementation</code> (<code>MAYO_1</code> and
+<code>MAYO_2</code>) while preserving the public key, every compact-key signature, and the
+ESK signature byte-for-byte; this local wipe control does not evaluate the
+revised upstream repository as a whole.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MAYO/reproduce_mayo_13.py
+</code></pre>
+<p>Requires Python 3, <code>gcc</code> with POSIX <code>pthread_attr_setstack</code> support, and
+<code>pdftotext</code> (exits <code>77</code> SKIP if any prerequisite is unavailable; exercises
+AES-NI in <code>Optimized_Implementation</code> and the <code>AVX2</code> clean-backend control
+automatically when supported by the host CPU). Builds strictly in a temporary
+directory and modifies no submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MAYO-13
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

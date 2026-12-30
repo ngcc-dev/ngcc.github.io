@@ -275,6 +275,27 @@ NGCC_LONG=1 sh hash-19/reproduce_xof_int_overflow.sh
 <pre><code class="language-sh">python3 -B hash-19/reproduce_sbox_parallel_spec.py
 </code></pre>
 <p>The witness evaluates the printed parallel equations of §§2.4.1, 6.2.2, and 7.1.1 under LSB-first, MSB-first, and all six uniform bit permutations (<code>0/6</code> bijective, image size <code>6/8</code>), verifies the sequential LSB-first control against Table 2 (<code>8/8</code>) and the sequential MSB-first mismatch, computes the exact LSB-first GF(2) ANF, and checks all 12 submitted C trees (under 1 second).</p>
+<h2 class="issue-heading" id="hash-19-12-greedy-active-s-box-trails-and-an-estimated-300400-range-are-used-as-lower-bounds-for-full-round-security-assurance-without-a-valid-lower-bound-argument">hash-19-12: Greedy active-S-box trails and an estimated 300–400 range are used as lower bounds for full-round security assurance without a valid lower-bound argument</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>MoFang specification §6.2.3 (<code>hash-19-spec.md:776–782</code>), the 16-round margin discussion at <code>:786</code>, and the full-round quantum-collision assurance at <code>:800</code></td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None demonstrated. The 9-round 574-active-S-box constructive trail and the estimated 300–400 range do not certify a lower bound on the optimal trail. No sparser trail, distinguisher, or below-generic attack is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-30</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/544">GitHub issue #544</a></p>
+<p>Section 6.2.3 says MILP became impractical beyond three rounds and that greedy search does not guarantee optimality, but then calls its results <code>meaningful lower bounds</code>, gives a 574-active-S-box 9-round constructive trail, and estimates an optimal-path lower bound of approximately 300–400. A constructive trail proves <code>minimum &lt;= A</code>, not <code>minimum &gt;= A</code>, and the 300–400 estimate is not accompanied by a certified lower-bound argument. The later statement that no full-round differential trial beats any of the three generic quantum collision attacks (<code>:800</code>) therefore lacks the claimed supporting bound.</p>
+<p><code>Medium / Proof gap / Design</code> records the unsupported candidate-specific safety argument, not a demonstrated attack. No High or Critical rating is supported without a sparser trail, distinguisher, or concrete below-target attack.</p>
+<p>Fix: Label the constructive trail and 300–400 range as heuristic upper-bound/search evidence only, and withdraw or independently certify the full-round security assurance and any associated probability claim.</p>
+<h3 id="reproducing_11">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 -B hash-19/reproduce_active_sbox_proof_gap.py
+</code></pre>
+<p>The source-audit witness locates the MILP limitation, greedy disclaimer, 574-trail and 300–400 estimates, <code>meaningful lower bounds</code> wording, and subsequent full-round assurance. It prints <code>PROOF-GAP</code>; it does not claim to exhibit a sparser trail or an attack.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

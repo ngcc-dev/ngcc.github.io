@@ -160,3 +160,48 @@ sh kem-29/reproduce_explicit_reject_return.sh
 ```
 
 The script checks the cited source lines and specification passages, builds all six Reference and Optimized trees at shipped strict C99 flags (`-O2 -std=c99 -Wall -Wextra -Wpedantic -Werror`), and verifies `rc = 0` (`ss_dec == ss_enc`) on valid ciphertexts versus `rc = -1` with deterministic, distinct rejection secrets matching bit-for-bit between Reference and Optimized on tampered header, payload and tail ciphertexts. It takes about 4 seconds.
+
+## kem-29-6: Theorems 5.3 and 5.4 carry `[Proven]` labels, but Appendix B omits valid QROM/decisional reductions and Game 2's uniform replacement is statistically unjustified
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: Polar-KEM specification §5.3–5.4 (Theorems 5.3 and 5.4, PDF pp. 19–20 / printed pp. 17–18) and Appendix B.1–B.2 (PDF pp. 31–32 / printed pp. 29–30), all three parameter sets
+Discovery: Moderate
+Exploitation: None beyond the already-filed concrete attacks in `kem-29-1` (implementation public-key recovery) and `kem-29-4` (specified Algorithm 7 IND-CCA2 safe-alias break); this ID records proof defects and demonstrates no additional attack
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-30
+Original source: [GitHub issue #546](https://github.com/ngcc-dev/ngcc-harness/issues/546)
+
+The TeX defines the confidence-tag macros at `polarkem-spec.tex:85–88` and uses `[Proven]` only for Theorem 5.3 (`:849`) and Theorem 5.4 (`:872`), with three `[Heuristic]` uses in the body. Appendix B.1/B.2 is at `:1510–1568` and claims to provide the full proofs.
+
+1. **Theorem 5.4 / Appendix B.2 (`:872–878,1542–1568`) lacks a derived QROM reduction.** The theorem states
+
+   $$\mathsf{Adv}^{\mathrm{IND\text{-}CCA2}}_{\mathrm{Polar\text{-}KEM}}(\mathcal{A}) \le \mathsf{Adv}^{\mathrm{polar\text{-}LIP}}(\mathcal{B}_1) + q_D \cdot \delta + q_H \cdot \mathrm{negl}(\lambda).$$
+
+   `q_H` occurs only at `:873,875`, and `\mathcal{B}_2` is orphaned at `:873`. Appendix B.2's concluding bound at `:1565` drops the explicit RO/QROM term. For polynomial `q_H`, absorbing `q_H · negl(lambda)` into `negl(lambda)` is not independently fatal; the orphaned adversary and uncited Saito/Jiang references are writeup defects, not standalone attacks. The substantive gap is that no valid QROM FO reduction is derived. The simulator maintains and searches a classical random-oracle query list (`:1550–1552`), which does not simulate superposition queries. In the classical ROM, the precise related defect is that an adversary can construct and submit a valid norm-only ciphertext without a prior oracle query: Algorithm 6 derives coins through KDF at `:735–739`, while Algorithm 7 checks only the decoded message, embedding, and error norm at `:750–756`, not that coin derivation. This is the already-filed `kem-29-4` safe-alias issue, not a new attack claimed here.
+
+2. **Theorem 5.3 / Appendix B.1 (`:849–856,1510–1540`) has decision, smoothing, and extraction gaps.**
+   - Definition 5.1 defines search-only `polar-LIP`, with output `(O',U)` (`:823–830`), but Game 1 uses it for public-key indistinguishability at `:1520–1522` without a decisional assumption or search-to-decision reduction.
+   - Game 2 replaces `c = v + e` by uniform `Z_q^N` at `:1525–1527` solely because the error has sufficient entropy. A Shannon-entropy deficit alone would not prove a statistical-distance bound. A valid **support-size** argument does show that the replacement is statistically unjustified under the specification's message model. With `M = sum_{l=0}^{L-1} K_l`, `K_l = floor(N/2^l)`, at most `2^M` messages and `3^N` ternary error vectors give `|Supp(c)| <= 2^M 3^N`. For uniform `U` on `Z_q^N`, `TV(P,U) >= 1 - |Supp(P)|/q^N`. Table 1 gives `L = 5,5,6` (`:481–484`), and the Construction-D rule gives `K_l` (`:1486–1489`):
+
+     | Parameters | `M` | `N log2 q` | Support-deficit lower bound | Resulting TV lower bound |
+     |---|---:|---:|---:|---:|
+     | PolarKEM-128 (`N=512`, `q=12289`) | 992 | 6,955.560910 | 5,152.060110 bits | `>= 1 - 2^-5152.060110` |
+     | PolarKEM-256 (`N=1024`, `q=12289`) | 1,984 | 13,911.121820 | 10,304.120220 bits | `>= 1 - 2^-10304.120220` |
+     | PolarKEM-512 (`N=2048`, `q=18433`) | 4,032 | 29,020.166698 | 21,742.163497 bits | `>= 1 - 2^-21742.163497` |
+
+     These are support bounds, not Shannon-entropy inferences. They do not provide an efficient IND-CPA attack, but they contradict an unqualified negligible statistical-distance assertion.
+   - Game 3 invokes strong extraction at `:1530–1532`, while `Extract(m) = SHA3-256(m || "PolarKEM-v1")` is deterministic and unseeded (`:697–701`), unlike the independent-seed strong extractor in Definition 2.17.
+
+`Medium / Proof gap / Design` remains appropriate for these candidate-specific proof failures; no new attack or Critical consequence follows from this ID.
+
+Fix: Remove the `[Proven]` labels or supply an explicit decisional hardness/smoothing assumption, a complete FO-with-implicit-rejection QROM reduction with query accounting, and a correctly modeled seeded extractor or random-oracle argument. Correct the Algorithm 6/7 coin-derivation check separately under `kem-29-4`.
+
+### Reproducing
+
+```sh
+python3 -B kem-29/reproduce_qrom_proof_gaps.py
+```
+
+The standalone script audits the archived TeX (with Markdown fallback), verifies the confidence tags, orphaned `q_H`/`B_2`, classical query-list text, uncited references, search-only `polar-LIP`, and unseeded extraction, and computes the exact support-size/TV bounds above. It prints a proof-gap result, not an attack witness.

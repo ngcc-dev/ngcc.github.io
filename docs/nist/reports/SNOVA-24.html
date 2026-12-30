@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SNOVA-24</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SNOVA-24</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>AVX2/GFNI expanded-key APIs: SKX_SLIM=1 (nine SHAKE/AES tuples); SIGN_STREAM=1 (q=16 x86_avx2 SHAKE/AES only)</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>Fail-closed OOM hazard in non-default slim-key or streaming-sign builds: void key expansion zeroes the cached key on malloc failure so later sign calls fail (-1) after 254 retries</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent verification and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SNOVA-24</code><br><small>source: <code>nist/SNOVA/reproduce_snova_24.py</code> · SHA-256 <code class="digest">2c17daa7<wbr>b552ba0d<wbr>485b6dcb<wbr>e63f66dc<wbr>f6c26b64<wbr>4e7935d8<wbr>1f3549d2<wbr>48b353f0</code></small><br><small>36-dir AVX2/GFNI pins; wrapped-malloc default/recovery/int-return controls, AVX2 independent healthy first/second vectors, and AVX2/GFNI complete exact sign1/sign2/crypto_sign 1..254 sequences; mode-aware SKIP output; normal and PYTHONOPTIMIZE=1 runs pass</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SNOVA_Round3.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="snova-24-informational-avx2-and-gfni-void-expanded-key-api-silently-zeroes-the-expanded-key-on-allocation-failure-in-non-default-slim-key-or-streaming-sign-builds">SNOVA-24 — Informational: AVX2 and GFNI void expanded-key API silently zeroes the expanded key on allocation failure in non-default slim-key or streaming-sign builds</h1>
+<p>Bhabani Sankar Das (<code>@007bsd</code>,
+<a href="https://github.com/ngcc-dev/ngcc-harness/issues/536"><code>ngcc-dev/ngcc-harness#536</code></a>)
+reported that across all 36 <code>Additional_Implementations/AVX2</code> and <code>GFNI</code>
+directories of the On-Ramp Round 3 SNOVA submission, the expanded-secret-key
+API <code>snova_sk_expand_skx</code> is declared <code>void</code> and silently overwrites the
+destination <code>skx</code> buffer with zeros when its temporary <code>P_stream</code> heap
+allocation fails under non-default <code>SKX_SLIM=1</code> (accepted by the shipped
+AVX2/GFNI directories covering nine tuples in SHAKE and AES variants) or
+<code>SIGN_STREAM=1</code> (restricted to <code>q = 16</code> <code>ARCH=x86_avx2</code> SHAKE/AES builds),
+causing every
+subsequent signing call with that cached key to execute all <code>254</code> vinegar
+attempts before failing closed with <code>-1</code>. The expansion call itself is silent;
+the demonstrated NIST signing consequence is fail-closed.</p>
+<h2 id="defect">Defect</h2>
+<p>SNOVA specification §1.6 (p. 13) notes that an implementation may provide a
+function to pre-expand and cache the secret key across multiple signatures. All
+36 <code>Additional_Implementations/{AVX2,GFNI}/SNOVA_*</code> directories export that
+caching API in
+<code>src/snova.h:32</code>,
+<code>src/snova_core/snova_rect_api.h:52-54</code>,
+and the WebAssembly wrapper
+<code>src/wasmapi.c:35-37</code>
+with a <code>void</code> return type (<code>void snova_sk_expand_skx(uint8_t *skx, const uint8_t *sk)</code>
+and <code>EM_PORT_API(void) expandSkx(uint8_t *skx, const uint8_t *sk)</code>), in contrast
+to <code>int snova_pk_expand(uint8_t *pkx, const uint8_t *pk)</code> (<code>snova.h:41</code>).</p>
+<p>In the default build (<code>SKX_SLIM=0</code>, <code>SIGN_STREAM=0</code>), <code>rct_sk_expand</code> expands
+the public matrix directly into <code>skx-&gt;P_matrix</code> without heap allocation.
+However, when compiled with either non-default Makefile option
+<code>SKX_SLIM=1</code>
+(<code>makefile:163-165</code>,
+accepted by the shipped nine-tuple SHAKE/AES directories) or <code>SIGN_STREAM=1</code>
+(<code>makefile:98-100</code>,
+restricted to <code>q = 16</code> sets by
+<code>src/snova_core/snova_rect.h:231-241</code>
+and, for AES, to <code>ARCH=x86_avx2</code> with <code>aes128_ctr_zero_at</code>),
+<code>src/snova_core/snova_rect_sign.h:87-100</code>
+allocates a temporary workspace <code>P_stream</code> of <code>NUM_GEN_PUB_GF</code> bytes (<code>81,200</code> B
+on <code>SNOVA_I_K</code>, <code>312,000</code> B on <code>SNOVA_V_S</code>) and silently zeroes <code>skx</code> on
+<code>malloc</code> failure:</p>
+<pre><code class="language-c">static void rct_sk_expand(const uint8_t *sk, rct_skx_t *skx) {
+    ...
+    expand_T12(skx-&gt;T12, seed + SEED_LENGTH_PUBLIC);
+#if RCT_SIGN_STREAM || RCT_SKX_SLIM
+    gf_t *P_stream = (gf_t *)malloc((size_t)NUM_GEN_PUB_GF * sizeof(gf_t));
+    if (!P_stream) { memset(skx, 0, sizeof(*skx)); return; }
+</code></pre>
+<p>The shipped <code>ARCH=x86_avx2</code> SHAKE and AES configurations are both in scope;
+<code>portable_opt</code> and <code>ref</code> streaming substitutions fail (SHAKE at link and AES at
+the explicit preprocessor guard). The runtime OOM witnesses below use the
+shipped SHAKE configurations; AES streaming is source/build-scope evidence here.</p>
+<p>Because <code>snova_sk_expand_skx</code> returns <code>void</code>, the caller receives no failure
+indication and retains an all-zero <code>rct_skx_t</code> object (<code>F21 = F12 = Am = Bm =
+Q1 = Q2 = abq = 0</code>). On every subsequent call to <code>snova_sign_digest_skx</code> (or
+<code>signWithSkx</code> in WebAssembly), <code>rct_sign_expanded</code> constructs an identically
+zero <code>o*l*r x o*l*r</code> linearized oil matrix <code>gauss</code> on every retry
+<code>num_sign = 1 .. 254</code>, finds it singular (<code>flag_redo = 1</code>), and exits only at
+iteration 255
+(<code>snova_rect_sign.h:294</code>)
+with <code>-1</code> and an all-zero signature — turning one transient allocation failure
+at key-expansion time into a persistent <code>254</code>-attempt signing failure for the
+lifetime of the cached <code>skx</code>. One-shot <code>crypto_sign</code> reaches the same path via
+<code>rct_sign</code>
+(<code>snova_rect_sign.h:523-534</code>),
+likewise wasting all <code>254</code> retries before returning <code>-1</code> (with <code>*smlen = 0</code> in
+<code>api.h:35-38</code>). By contrast, the sibling <code>P11</code> allocation inside
+<code>rct_sign_expanded</code>
+(<code>snova_rect_sign.h:174-175</code>)
+checks <code>if (!P11)</code> and returns <code>-1</code> immediately before entering the retry loop.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>SNOVA/reproduce_snova_24.py</code> pins <code>snova_rect_sign.h</code>, <code>snova_rect_api.h</code>,
+<code>src/snova.h</code>, <code>src/wasmapi.c</code>, <code>snova_rect.h</code>, and <code>makefile</code> across all 36
+<code>Additional_Implementations/{AVX2,GFNI}</code> directories, then compiles unmodified
+and repaired builds of <code>AVX2/SNOVA_I_K</code>, <code>AVX2/SNOVA_V_S</code>, and (on GFNI-capable
+hosts) <code>GFNI/SNOVA_I_K</code> in a temporary directory linked with
+<code>-Wl,--wrap=malloc -Wl,--wrap=shake_absorb</code> to count exact heap requests and
+per-attempt <code>num_sign</code> absorptions (<code>snova_rect_sign.h:304</code>). These are runtime
+spot checks, not an all-36 execution matrix. Every failing call must emit the
+complete <code>1..254</code> sequence; healthy first and second vectors have independent
+retry baselines. Non-AVX2 hosts do not substitute an invalid portable streaming
+build: streaming and unavailable GFNI checks are visible SKIPs:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Target &amp; build mode</th>
+<th style="text-align: right;"><code>snova_skx_bytes()</code></th>
+<th style="text-align: right;"><code>P_stream</code> <code>malloc</code></th>
+<th>Healthy expand + sign</th>
+<th>Injected <code>P_stream</code> <code>malloc</code> failure (<code>snova_sk_expand_skx</code> + 2x <code>snova_sign_digest_skx</code>, and <code>crypto_sign</code>)</th>
+<th>Re-expansion recovery</th>
+<th>Repaired <code>int</code> API control</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SNOVA_I_K</code> <code>DEFAULT</code></td>
+<td style="text-align: right;"><code>130,080</code> B</td>
+<td style="text-align: right;"><code>0</code> calls</td>
+<td><code>rc=0</code>, <code>1</code> attempt, verify <code>0</code></td>
+<td>Immune: <code>0</code> <code>malloc</code> calls, <code>skx</code> non-zero, <code>rc=0</code> (<code>1</code> attempt), <code>crypto_sign</code> <code>rc=0</code> (<code>smlen=536</code>, <code>open=0</code>)</td>
+<td><code>rc=0</code>, verify <code>0</code></td>
+<td>N/A (<code>0</code> <code>malloc</code>)</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_K</code> <code>SKX_SLIM=1</code></td>
+<td style="text-align: right;"><code>116,192</code> B</td>
+<td style="text-align: right;"><code>81,200</code> B</td>
+<td><code>rc=0</code>, <code>1</code> attempt, verify <code>0</code></td>
+<td>Silent <code>void</code> return, <code>skx</code> all-zero; sign #1 &amp; #2 <code>rc=-1</code> (<code>254</code> retries each, <code>num_sign=1..254</code>, sig all-zero); <code>crypto_sign</code> <code>rc=-1</code> (<code>254</code> retries, <code>smlen=0</code>)</td>
+<td>Restores <code>rc=0</code>, matching healthy sig</td>
+<td><code>exp_rc=-1</code>, <code>0</code> retries; <code>crypto_sign</code> <code>rc=-1</code>, <code>0</code> retries</td>
+</tr>
+<tr>
+<td><code>SNOVA_I_K</code> <code>SIGN_STREAM=1</code></td>
+<td style="text-align: right;"><code>48,880</code> B</td>
+<td style="text-align: right;"><code>81,200</code> B</td>
+<td><code>rc=0</code>, <code>1</code> attempt, verify <code>0</code></td>
+<td>Silent <code>void</code> return, <code>skx</code> all-zero; sign #1 &amp; #2 <code>rc=-1</code> (<code>254</code> retries each, sig all-zero); <code>crypto_sign</code> <code>rc=-1</code> (<code>254</code> retries, <code>smlen=0</code>); sibling <code>P11</code> (<code>67,312</code> B) fails at <code>0</code> retries</td>
+<td>Restores <code>rc=0</code>, matching healthy sig</td>
+<td><code>exp_rc=-1</code>, <code>0</code> retries; <code>crypto_sign</code> <code>rc=-1</code>, <code>0</code> retries</td>
+</tr>
+<tr>
+<td><code>SNOVA_V_S</code> <code>DEFAULT</code></td>
+<td style="text-align: right;"><code>423,760</code> B</td>
+<td style="text-align: right;"><code>0</code> calls</td>
+<td><code>rc=0</code>, <code>1</code> attempt, verify <code>0</code></td>
+<td>Immune: <code>0</code> <code>malloc</code> calls, <code>skx</code> non-zero, <code>rc=0</code> (<code>1</code>–<code>2</code> attempts), <code>crypto_sign</code> <code>rc=0</code> (<code>smlen=599</code>, <code>open=0</code>)</td>
+<td><code>rc=0</code>, verify <code>0</code></td>
+<td>N/A (<code>0</code> <code>malloc</code>)</td>
+</tr>
+<tr>
+<td><code>SNOVA_V_S</code> <code>SKX_SLIM=1</code></td>
+<td style="text-align: right;"><code>351,792</code> B</td>
+<td style="text-align: right;"><code>312,000</code> B</td>
+<td><code>rc=0</code>, <code>1</code> attempt, verify <code>0</code></td>
+<td>Silent <code>void</code> return, <code>skx</code> all-zero; sign #1 &amp; #2 <code>rc=-1</code> (<code>254</code> retries each, sig all-zero); <code>crypto_sign</code> <code>rc=-1</code> (<code>254</code> retries, <code>smlen=0</code>)</td>
+<td>Restores <code>rc=0</code>, matching healthy sig</td>
+<td><code>exp_rc=-1</code>, <code>0</code> retries; <code>crypto_sign</code> <code>rc=-1</code>, <code>0</code> retries</td>
+</tr>
+<tr>
+<td><code>SNOVA_V_S</code> <code>SIGN_STREAM=1</code></td>
+<td style="text-align: right;"><code>111,760</code> B</td>
+<td style="text-align: right;"><code>312,000</code> B</td>
+<td><code>rc=0</code>, <code>1</code> attempt, verify <code>0</code></td>
+<td>Silent <code>void</code> return, <code>skx</code> all-zero; sign #1 &amp; #2 <code>rc=-1</code> (<code>254</code> retries each, sig all-zero); <code>crypto_sign</code> <code>rc=-1</code> (<code>254</code> retries, <code>smlen=0</code>); sibling <code>P11</code> (<code>240,032</code> B) fails at <code>0</code> retries</td>
+<td>Restores <code>rc=0</code>, matching healthy sig</td>
+<td><code>exp_rc=-1</code>, <code>0</code> retries; <code>crypto_sign</code> <code>rc=-1</code>, <code>0</code> retries</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Implementation:</p>
+<ul>
+<li>The failure is <strong>fail-closed</strong> with respect to key confidentiality and
+  unforgeability: no secret key material is exposed, no malformed or
+  fixed-randomness signature is emitted, and both <code>snova_sign_digest_skx</code> and
+  <code>crypto_sign</code> return <code>-1</code>.</li>
+<li>Triggering the path requires compiling <code>Additional_Implementations/AVX2</code> or
+  <code>GFNI</code> with a non-default build knob (<code>SKX_SLIM=1</code> or <code>SIGN_STREAM=1</code>) and
+  experiencing an out-of-memory failure on a fixed, non-attacker-controlled
+  allocation (<code>NUM_GEN_PUB_GF</code> bytes). Default <code>AVX2</code>/<code>GFNI</code> builds perform zero
+  heap allocations on this path. Exact retry sequences and allocation sizes are
+  reported only for the executed spot checks; universal latency or all-parameter
+  runtime claims are not made. <code>Reference_Implementation</code>,
+  <code>Optimized_Implementation</code> (whose <code>-DUSE_OPENSSL</code> allocation crashes are
+  tracked separately in <a href="SNOVA-10.html">SNOVA-10</a>), and
+  <code>Additional_Implementations/generic</code> are unaffected. See also
+  <a href="SNOVA-19.html">SNOVA-19</a> for unchecked <code>randombytes</code> return values in the NIST
+  API wrappers.</li>
+</ul>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>Prefer an additive checked API such as <code>int snova_sk_expand_skx_checked(...)</code>,
+returning <code>-1</code> immediately when <code>P_stream</code> allocation fails, while retaining the
+existing <code>void</code> entry point for ABI compatibility. Internal <code>rct_sign</code> must check
+the status before entering <code>rct_sign_expanded</code>; a WebAssembly checked export can
+be added without changing the existing export. Changing the existing <code>void</code>
+API to <code>int</code> is a downstream compatibility decision, not a silent local fix.</p>
+<p>The reproducer's temporary <code>int</code>-returning control demonstrates the required
+status propagation with <code>0</code> wasted signing attempts; it is a local analogue, not
+an evaluation of an upstream revision. No unverified claim about upstream
+<code>main</code> or commit <code>bad3360841</code> is used for this finding.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SNOVA/reproduce_snova_24.py
+</code></pre>
+<p>Requires Python 3, GNU <code>make</code>, and GCC with <code>-Wl,--wrap</code> support. <code>SIGN_STREAM=1</code>
+runtime tests require x86-64 AVX2; GFNI is optional. Unavailable optional tests
+produce <code>PASS_WITH_SKIP</code>, not an unqualified PASS. Runs in under 10 s on the
+review host inside a temporary directory and modifies no submitted file.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SNOVA-24
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: MAYO-14</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-14</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All five C implementations across MAYO-1/2/3/5: public mayo_verify, mayo_verify_epk, and mayo_open_epk contracts</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>A caller using the documented == 1 rejection test accepts bit-flipped and truncated invalid inputs (actual return -1); shipped mayo_open and NIST crypto_sign_open reject them</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd), with AI assistance; independent verification, public-caller fail-open witness, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-14</code><br><small>source: <code>nist/MAYO/reproduce_mayo_14.py</code> · SHA-256 <code class="digest">b68057a2<wbr>8375ac3c<wbr>3ccc53cc<wbr>83bfa83e<wbr>fab9069e<wbr>b2f583b9<wbr>39170057<wbr>193b9815</code></small><br><small>5-tree header/source/spec pins plus Reference dynamic ref MAYO-1/2/3/5 runtime: actual -1 vs documented 1, literal documented callers accept invalid inputs, and shipped mayo_open/NIST wrappers reject</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="mayo-14-low-public-verifier-contracts-document-failure-as-1-but-all-three-apis-return-1-causing-documented-callers-to-accept-invalid-signatures">MAYO-14 — Low: Public verifier contracts document failure as <code>1</code>, but all three APIs return <code>-1</code>, causing documented callers to accept invalid signatures</h1>
+<p>Bhabani Sankar Das (<code>@007bsd</code>,
+<a href="https://github.com/ngcc-dev/ngcc-harness/issues/535"><code>ngcc-dev/ngcc-harness#535</code></a>)
+reported a return-value documentation mismatch in MAYO's public verification
+APIs. Independent verification against the pinned On-Ramp Round 3 package
+confirms the mismatch in all five C trees and demonstrates the security-relevant
+consequence: an external caller that implements the documented <code>rc == 1</code>
+rejection test accepts invalid signatures because the implementation returns
+<code>MAYO_ERR = -1</code>. This was initially bundled as an Informational documentation
+item in <a href="MAYO-9.html">MAYO-9</a>; the demonstrated public-API fail-open consequence
+is classified separately here.</p>
+<h2 id="defect">Defect</h2>
+<p>Across all five byte-identical C trees, the Doxygen contracts in
+<code>include/mayo.h</code>
+state that verification returns <code>1</code> on failure:</p>
+<ul>
+<li><code>mayo_verify</code> (<code>include/mayo.h:232,240</code>): <em>"If the signature verification
+  succeeded, returns 0, otherwise 1"</em> and <code>@return int 0 if verification
+  succeeded, 1 otherwise.</code> Lines 236–237 also mislabel the input message and
+  length as <code>@param[out]</code>.</li>
+<li><code>mayo_verify_epk</code> (<code>include/mayo.h:259</code>) and <code>mayo_open_epk</code>
+  (<code>include/mayo.h:278</code>): <code>@return int 0 if verification succeeded, 1 otherwise.</code></li>
+</ul>
+<p>However, <code>include/mayo.h:65-66</code>
+defines <code>MAYO_OK = 0</code> and <code>MAYO_ERR = -1</code>, and every failure path in
+<code>src/mayo.c</code>
+returns <code>MAYO_ERR</code>, matching <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> Algorithm 8
+(physical page 16: <code>0</code> valid, negative invalid):</p>
+<ul>
+<li><code>mayo_verify_epk</code> returns <code>-1</code> for a bad signature at <code>src/mayo.c:792</code>;</li>
+<li><code>mayo_open_epk</code> returns <code>-1</code> for short input at line 800 and otherwise
+  passes through <code>mayo_verify_epk</code> at lines 802–808;</li>
+<li><code>mayo_verify</code> returns <code>-1</code> if <code>mayo_expand_pk</code> fails at lines 816–818 and
+  otherwise passes through <code>mayo_verify_epk</code> at line 821.</li>
+</ul>
+<p>No path in these three functions returns <code>1</code>. Thus the literal documented
+pattern:</p>
+<pre><code class="language-c">if (mayo_verify(p, m, mlen, sig, pk) == 1) {
+    reject();
+} else {
+    accept();
+}
+</code></pre>
+<p>takes <code>accept()</code> for an invalid signature whose actual return value is <code>-1</code>.
+The same error exists for the other two documented interfaces.</p>
+<h2 id="evidence">Evidence</h2>
+<p><span class="citation-path"><code>reproduce_mayo_14.py</code></span> pins <code>MAYO-spec.pdf</code>, the
+Algorithm 8 return-value text, and <code>include/mayo.h</code> plus <code>src/mayo.c</code> across all
+five submitted C trees. It compiles unmodified Reference_Implementation with
+<code>ENABLE_PARAMS_DYNAMIC</code> and executes all four main parameter sets:</p>
+<ul>
+<li>valid signatures return <code>0</code> from <code>mayo_verify</code>, <code>mayo_verify_epk</code>,
+  <code>mayo_open_epk</code>, and <code>mayo_open</code>, with exact message recovery;</li>
+<li>bit-flipped signatures return <code>-1</code> from all four functions, and truncated
+  <code>mayo_open_epk</code> input returns <code>-1</code>;</li>
+<li>the driver's literal documented <code>== 1</code> rejection logic accepts every one of
+  those invalid inputs;</li>
+<li>the shipped compact-key <code>mayo_open</code> wrapper rejects the bit-flipped signature,
+  providing an in-tree negative control.</li>
+</ul>
+<p>The runtime witness is limited to Reference dynamic <code>ref</code> builds on the host.
+Other trees are source-pinned, not executed. The <code>mayo_verify</code> expansion-failure
+branch is source-derived only; the script does not fault-inject
+<code>mayo_expand_pk</code>. No downstream integration was surveyed.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Low / Confirmed / Implementation under the methodology's live fail-open API
+rule: the erroneous supported-header contract causes an external verification
+caller to accept invalid signatures, and that consequence is executed against
+unmodified submitted code. The shipped <code>mayo_open</code> implementation checks
+<code>result == MAYO_OK</code> and propagates <code>-1</code>, so the NIST <code>crypto_sign_open</code> path is
+not affected by this documentation error. No signature forgery, key recovery,
+or memory-safety consequence was demonstrated; the impact is on callers that
+follow the incorrect public contract.</p>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>Upstream <a href="https://github.com/PQCMayo/MAYO-C/commit/ddd28a41fdf3a203eb317b5f3889f5f5b4d3dd67"><code>PQCMayo/MAYO-C</code> commit
+<code>ddd28a41fdf3a203eb317b5f3889f5f5b4d3dd67</code></a>
+also changes these docstrings to <code>MAYO_OK if verification succeeded, MAYO_ERR
+otherwise</code>. That commit contains broader implementation changes; only its
+header diff was inspected, and the revised repository was not evaluated as a
+submission.</p>
+<h2 id="remediation">Remediation</h2>
+<p>Update <code>include/mayo.h:232,236-237,240,259,278</code> to document <code>MAYO_OK</code> (<code>0</code>) on
+success and <code>MAYO_ERR</code> (<code>-1</code>) on failure, and mark <code>m</code> and <code>mlen</code> as
+<code>@param[in]</code>. Changing the implementation to return <code>1</code> instead would contradict
+Algorithm 8 and the existing <code>MAYO_ERR</code> convention, so the documentation is the
+appropriate local repair.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 MAYO/reproduce_mayo_14.py
+</code></pre>
+<p>Requires Python 3, GCC, and <code>pdftotext</code>; exits <code>77</code> SKIP if a prerequisite is
+unavailable. Builds strictly in a temporary directory and modifies no submitted
+files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py MAYO-14
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

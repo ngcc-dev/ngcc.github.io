@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>MAYO-9</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>All five C implementations and Sage implementation across MAYO-1/2/3/5, plus specification Chapter 3 and Table 2.2</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: direct-call 1-byte sample_solution OOB (masked in mayo.c), NEON prototype UB, fail-closed OOM, spec/Sage mismatches, and dynamic-build failure</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; Freeman Slaughter, with AI assistance (addendum: ENABLE_PARAMS_DYNAMIC vector-backend compile break)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-9</code><br><small>source: <code>nist/MAYO/reproduce_mayo_9.py</code> · SHA-256 <code class="digest">1508a4c8<wbr>32185ed6<wbr>43a85695<wbr>c101def4<wbr>cd619ebb<wbr>4baf2c7f<wbr>ee53bccb<wbr>37024701</code></small><br><small>5-tree C/Sage/spec pins plus ASan sample_solution OOB, NEON prototype conflict, --wrap=malloc OOM and -Werror=vla, Table 2.2/Sage AST, and ENABLE_PARAMS_DYNAMIC syntax checks</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Item-scoped: exact-ko callers (5 C trees); AESNEON; OOM/VLA builds; 3 Table-2.2 tuples + Sage; dynamic AVX2/GFNI/NEON</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Direct internal-call/build/documentation defects; no submitted NIST API exploit demonstrated</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; Freeman Slaughter, with AI assistance (addendum: ENABLE_PARAMS_DYNAMIC vector-backend compile break)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-30">2026-12-30</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py MAYO-9</code><br><small>source: <code>nist/MAYO/reproduce_mayo_9.py</code> · SHA-256 <code class="digest">450653f1<wbr>a747530f<wbr>29848b51<wbr>f93198b6<wbr>2b899731<wbr>da842e2c<wbr>0df9d0db<wbr>43831f51</code></small><br><small>18-file 5-tree C/Sage/spec pins; ASan direct solver OOB with real src/mayo_1/api.c crypto_* controls; NEON C99 prototype, OOM/VLA, Table 2.2/Sage AST, and dynamic-vector syntax checks; NEON/GFNI execution SKIPs explicit</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/MAYO.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="mayo-9-informational-internal-sample_solution-1-byte-over-access-neon-aes-ctr-prototype-mismatch-3-no-malloc-contradiction-table-22-mayosage-discrepancies-and-enable_params_dynamic-vector-backend-compile-break">MAYO-9 — Informational: Internal <code>sample_solution</code> 1-byte over-access, NEON AES-CTR prototype mismatch, §3 no-malloc contradiction, Table 2.2 / <code>mayo.sage</code> discrepancies, and <code>ENABLE_PARAMS_DYNAMIC</code> vector-backend compile break</h1>
 <p>Independent source, specification, and runtime audit of the pinned On-Ramp
@@ -26,14 +26,17 @@ trees (<code>Reference_Implementation</code>, <code>Optimized_Implementation</co
 <code>Additional_Implementations/{AVX2,GFNI,NEON}</code>), the submitted Sage textbook
 implementation (<code>Additional_Implementations/sage/mayo.sage</code>), and
 <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a>. Extended on 2026-12-30 with Item 5 covering the
-<code>ENABLE_PARAMS_DYNAMIC=ON</code> vector-backend compile break (while the
-<code>TARGET_BIG_ENDIAN</code> <code>const sk_t *esk</code> in-place mutation defect is tracked
-separately in <a href="MAYO-12.html">MAYO-12</a>). None of the five items is exploitable
-through the submitted NIST Signature API (<code>crypto_sign_keypair</code>, <code>crypto_sign</code>,
-<code>crypto_sign_open</code>), and all five are independently reproduced and PASS-gated by
-<span class="citation-path"><code>reproduce_mayo_9.py</code></span>.</p>
+<code>ENABLE_PARAMS_DYNAMIC=ON</code> vector-backend compile break. The public verifier
+return-contract fail-open consequence initially bundled here is tracked
+separately as Low in <a href="MAYO-14.html">MAYO-14</a>; the <code>TARGET_BIG_ENDIAN</code> <code>const
+sk_t *esk</code> mutation and generic signing dead-stack residue are tracked in
+<a href="MAYO-12.html">MAYO-12</a> and <a href="MAYO-13.html">MAYO-13</a>. No exploit through the submitted
+NIST Signature API was demonstrated for these five items.
+<span class="citation-path"><code>reproduce_mayo_9.py</code></span> source-pins and checks all five,
+with runtime coverage and optional-backend SKIPs itemized below.</p>
 <h2 id="defects">Defects</h2>
 <h3 id="1-internal-sample_solution-1-byte-over-access-beyond-its-ko-byte-contract">1. Internal <code>sample_solution</code> 1-byte over-access beyond its <code>ko</code>-byte contract</h3>
+<p><strong>Scope:</strong> exact-<code>ko</code> internal callers in all five C trees; shipped oversized callers are excluded.</p>
 <p>The internal <code>sample_solution</code> contract in
 <code>src/arithmetic.c</code>
 (byte-identical across all five C trees) states <code>// - r and x are k*o bytes
@@ -71,6 +74,7 @@ allocates oversized stack buffers <code>unsigned char x[K_MAX * N_MAX];</code> a
 NIST API. Any caller following <code>src/arithmetic.c:38</code>'s documented <code>k * o</code>-byte
 contract triggers deterministic 1-byte buffer overflows on both <code>r</code> and <code>x</code>.</p>
 <h3 id="2-aes_128_ctr_neon-3-vs-4-argument-c99-ub-prototype-mismatch">2. <code>AES_128_CTR_NEON</code> 3-vs-4-argument C99 UB prototype mismatch</h3>
+<p><strong>Scope:</strong> <code>ENABLE_AESNEON</code> builds in all five C trees.</p>
 <p>Across all five byte-identical C trees, <code>AES_128_CTR_NEON</code> is declared and
 called with four parameters but defined with three:</p>
 <ul>
@@ -88,11 +92,12 @@ called with four parameters but defined with three:</p>
 </ul>
 <p>Because <code>aes_neon.c</code> does not include its own header, CMake builds that enable
 <code>ENABLE_AESNEON</code> (enabled automatically for <code>AppleClang</code> in
-<code>.cmake/target.cmake:47-51</code>) compile both translation units separately without
+<code>.cmake/target.cmake:46-53</code>) compile both translation units separately without
 diagnosing the incompatible declarations, invoking C99 §6.2.7/§6.5.2.2
 undefined behavior at call time (and failing hard under LTO, CFI, or when
 <code>aes_ctr.h</code> is included in <code>aes_neon.c</code>).</p>
 <h3 id="3-contradiction-of-3s-no-dynamic-memory-allocation-or-vlas-claim">3. Contradiction of §3's "no dynamic memory allocation or VLAs" claim</h3>
+<p><strong>Scope:</strong> backend-specific allocation/OOM paths in the five C trees and <code>ENABLE_PARAMS_DYNAMIC</code> test VLAs.</p>
 <p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> Chapter 3 (physical page 21, displayed page 20)
 states for implementations 1–5: <em>"For portability purposes, the code package
 does not make use of dynamic memory allocation or variable length arrays."</em> In
@@ -121,6 +126,7 @@ all five byte-identical C trees:</p>
     <code>calloc</code> (<code>lines 100-103</code>).</li>
 </ul>
 <h3 id="4-table-22-esk-size-1-kib-undercounts-and-mayosage-api-discrepancies">4. Table 2.2 <code>esk size</code> 1-KiB undercounts and <code>mayo.sage</code> API discrepancies</h3>
+<p><strong>Scope:</strong> Table 2.2 tuples <code>(98,64,16,4)</code>, <code>(151,134,17,8)</code>, <code>(192,132,27,5)</code> and the submitted Sage <code>mayo.sage</code>.</p>
 <ul>
 <li><strong>Table 2.2 <code>esk size</code> omission of <code>sk_seed_bytes</code>:</strong>
     <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/mayo_specification.pdf">MAYO-spec.pdf</a> §2.1.1 (physical page 8, displayed page 7) and
@@ -148,8 +154,8 @@ all five byte-identical C trees:</p>
   format. Because <code>Mayo.verify</code>
   asserts <code>assert len(sig) == self.sig_bytes</code> at line <code>434</code>, calling
   <code>verify(sign(msg, esk), msg, epk)</code> directly raises <code>AssertionError</code> for
-  every non-empty <code>msg</code> (forcing <code>test_mayo.sage:65-69</code> to slice
-  <code>sm[:sig_bytes]</code>).</li>
+  every non-empty <code>msg</code> (forcing <code>test_mayo.sage:62-71</code> to slice
+  <code>sm[:sig_bytes]</code> at line 65).</li>
 <li><code>Mayo.verify</code>
   returns <code>y == t</code> (<code>line 498</code>)—Python <code>bool</code> (<code>True == 1</code> valid,
   <code>False == 0</code> invalid)—which is inverted from both specification Algorithm 8
@@ -159,7 +165,8 @@ all five byte-identical C trees:</p>
 </li>
 </ul>
 <h3 id="5-enable_params_dynamicon-compile-break-on-avx2-gfni-and-neon">5. <code>ENABLE_PARAMS_DYNAMIC=ON</code> compile break on <code>avx2</code>, <code>gfni</code>, and <code>neon</code></h3>
-<p>Across all five submitted C trees (reported by Freeman Slaughter and
+<p><strong>Scope:</strong> <code>ENABLE_PARAMS_DYNAMIC=ON</code> on AVX2/GFNI/NEON only; ref/opt controls pass.</p>
+<p>The defect is present in source shipped in all five submitted C trees (reported by Freeman Slaughter and
 independently verified here),
 <code>README.md</code>
 documents <code>-DENABLE_PARAMS_DYNAMIC=ON</code> (<em>"Builds the library as a single library
@@ -193,11 +200,10 @@ matches no parameter set.</p>
 <h2 id="evidence">Evidence</h2>
 <p>Running <span class="citation-path"><code>reproduce_mayo_9.py</code></span> pins <code>MAYO-spec.pdf</code>
 (SHA-256 and <code>pdftotext</code> anchors on physical pages 8, 13, 15, 16, 20, and 21),
-pins 17 files across all five submitted C trees (15 byte-identical C/header
-files—including <code>include/mayo.h</code> alongside the 14 defect source/header files
-above—plus all 5 per-tree <code>README.md</code> and <code>.cmake/target.cmake</code> files) and
-<code>mayo.sage</code>, and PASS-gates all five items strictly inside a temporary
-directory:</p>
+pins 18 distinct relative files across all five submitted C trees (16
+byte-identical C/header files, including <code>src/mayo.c</code> and <code>src/mayo_1/api.{c,h}</code>,
+plus per-tree <code>README.md</code> and <code>.cmake/target.cmake</code>) and <code>mayo.sage</code>, and checks
+all five items strictly inside a temporary directory:</p>
 <ol>
 <li><strong>Live GCC AddressSanitizer (<code>-fsanitize=address</code>) on <code>MAYO_1</code> (<code>generic</code>
     and <code>AVX2</code>):</strong><ul>
@@ -209,9 +215,12 @@ directory:</p>
   heap <code>x</code>: deterministic <code>AddressSanitizer: heap-buffer-overflow</code> (<code>READ of
   size 1</code> from <code>x[col] ^= u</code>) at <code>src/arithmetic.c:109</code> (<code>generic</code>) and at
   <code>src/AVX2/echelon_form.h:459</code> via <code>src/arithmetic.c:95</code> (<code>AVX2</code>).</li>
-<li>NIST API control (<code>mayo_keypair</code>, <code>mayo_sign</code>, <code>mayo_open</code> in the exact
-  same ASan binaries): exits <code>0</code> with <code>0</code> sanitizer errors and exact message
+<li>Real NIST-wrapper control (submitted <code>src/mayo_1/api.c</code>, calling
+  <code>crypto_sign_keypair</code>, <code>crypto_sign</code>, and <code>crypto_sign_open</code> in the same
+  ASan binaries): exits <code>0</code> with <code>0</code> sanitizer errors and exact message
   recovery on both <code>generic</code> and <code>AVX2</code>.</li>
+<li>ASan proves the cited <code>READ of size 1</code>; the accompanying <code>x[ko]</code> write is
+  source-derived because the invalid read is detected first.</li>
 </ul>
 </li>
 <li><strong>Live GCC C99 prototype-conflict check (<code>AES_128_CTR_NEON</code>):</strong><ul>
@@ -261,8 +270,8 @@ directory:</p>
 </ol>
 <h2 id="classification-and-limits">Classification and limits</h2>
 <p>Informational / Confirmed / Implementation under the classification policy.
-All five items have zero exploitability through the submitted NIST Signature
-API: <code>src/mayo.c</code> oversizes <code>r</code> and <code>x</code> so <code>sample_solution</code>'s 1-byte
+No exploit through the submitted NIST Signature API was demonstrated for these
+five items: <code>src/mayo.c</code> oversizes <code>r</code> and <code>x</code> so <code>sample_solution</code>'s 1-byte
 over-access cannot trigger via <code>crypto_sign</code>; <code>AES_128_CTR_NEON</code> is C99 UB
 where ABI reasoning indicates the ignored 4th argument (<code>size_t inputByteLen</code>,
 unused in <code>aes_neon.c</code>) is passed in register <code>x3</code> under AAPCS64 (first four
@@ -272,9 +281,13 @@ on x86-64); fixed-size <code>malloc</code> failure fails closed (<code>exit(111)
 <code>SIGSEGV</code>) with no memory disclosure, key recovery, or forgery; the Table 2.2
 and <code>mayo.sage</code> discrepancies are documentation and textbook-script interface
 mismatches with no impact on the four main submitted parameter sets or C KATs;
-and <code>ENABLE_PARAMS_DYNAMIC=ON</code> is off by default on <code>avx2</code>/<code>gfni</code>/<code>neon</code> in
+<code>ENABLE_PARAMS_DYNAMIC=ON</code> is off by default on <code>avx2</code>/<code>gfni</code>/<code>neon</code> in
 <code>.cmake/target.cmake:63-73</code> and fails cleanly at compile time when explicitly
-requested.</p>
+requested. The separate public verifier return-contract consequence is classified
+in <a href="MAYO-14.html">MAYO-14</a>. Runtime coverage is generic/AVX2 for Item 1 and
+REF/OPT-AESNI for Item 3; NEON/AArch64 execution and GFNI execution are not
+tested, so the reproducer reports <code>PASS_WITH_SKIP</code> with those limits rather than
+an unqualified PASS. Other trees and parameter sets are source-pinned.</p>
 <h2 id="remediation">Remediation</h2>
 <ol>
 <li>In <code>sample_solution</code>, compute <code>A * r</code> over <code>k * o</code> columns instead of
@@ -301,8 +314,9 @@ requested.</p>
 <p>Requires Python 3, GCC with AddressSanitizer, linker <code>--wrap</code> support, and
 <code>pdftotext</code> (exits <code>77</code> SKIP if any required tool is unavailable; exercises
 AVX2 ASan and AES-NI <code>--wrap=malloc</code> sub-checks automatically when host CPU
-features are available). Builds strictly in a temporary directory and modifies
-no submitted files.</p>
+features are available). Unavailable optional backends and non-executed
+NEON/GFNI evidence are listed as <code>PASS_WITH_SKIP</code>. Builds stay in a temporary
+directory and modify no submitted files.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py MAYO-9

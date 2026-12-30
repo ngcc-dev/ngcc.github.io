@@ -316,3 +316,29 @@ python3 -B hash-19/reproduce_sbox_parallel_spec.py
 ```
 
 The witness evaluates the printed parallel equations of §§2.4.1, 6.2.2, and 7.1.1 under LSB-first, MSB-first, and all six uniform bit permutations (`0/6` bijective, image size `6/8`), verifies the sequential LSB-first control against Table 2 (`8/8`) and the sequential MSB-first mismatch, computes the exact LSB-first GF(2) ANF, and checks all 12 submitted C trees (under 1 second).
+
+## hash-19-12: Greedy active-S-box trails and an estimated 300–400 range are used as lower bounds for full-round security assurance without a valid lower-bound argument
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: MoFang specification §6.2.3 (`hash-19-spec.md:776–782`), the 16-round margin discussion at `:786`, and the full-round quantum-collision assurance at `:800`
+Discovery: Moderate
+Exploitation: None demonstrated. The 9-round 574-active-S-box constructive trail and the estimated 300–400 range do not certify a lower bound on the optimal trail. No sparser trail, distinguisher, or below-generic attack is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-30
+Original source: [GitHub issue #544](https://github.com/ngcc-dev/ngcc-harness/issues/544)
+
+Section 6.2.3 says MILP became impractical beyond three rounds and that greedy search does not guarantee optimality, but then calls its results `meaningful lower bounds`, gives a 574-active-S-box 9-round constructive trail, and estimates an optimal-path lower bound of approximately 300–400. A constructive trail proves `minimum <= A`, not `minimum >= A`, and the 300–400 estimate is not accompanied by a certified lower-bound argument. The later statement that no full-round differential trial beats any of the three generic quantum collision attacks (`:800`) therefore lacks the claimed supporting bound.
+
+`Medium / Proof gap / Design` records the unsupported candidate-specific safety argument, not a demonstrated attack. No High or Critical rating is supported without a sparser trail, distinguisher, or concrete below-target attack.
+
+Fix: Label the constructive trail and 300–400 range as heuristic upper-bound/search evidence only, and withdraw or independently certify the full-round security assurance and any associated probability claim.
+
+### Reproducing
+
+```sh
+python3 -B hash-19/reproduce_active_sbox_proof_gap.py
+```
+
+The source-audit witness locates the MILP limitation, greedy disclaimer, 574-trail and 300–400 estimates, `meaningful lower bounds` wording, and subsequent full-round assurance. It prints `PROOF-GAP`; it does not claim to exhibit a sparser trail or an attack.

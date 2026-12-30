@@ -297,3 +297,33 @@ python3 kex-02/reproduce_natural_failures.py
 ```
 
 The first script checks the cited calls in the five C128 trees and the C256 and C512 controls, rebuilds every encryption of 800 reference C128 sessions under both hypotheses, and runs the Fig. 1 interoperability test, in about 4 seconds. The second evaluates the failure model for both e1 widths in about 7 seconds.
+
+## kex-02-10: Independent-coefficient float64 models do not reproduce Table 1's six `BW_32` `δ_AFS` figures; a joint Theorem 7.2 certificate remains open
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: AFS-KEX specification Table 1 and Theorem 7.2 for `C256`, `C384`, `C512`, `C256-s`, `C384-s`, and `C512-s`; this is a numerical model comparison and proof-coverage gap, not a confirmed joint-bound, runtime-decoder, or QROM-margin finding
+Discovery: Moderate
+Exploitation: No attack, runtime decoding failure, or security-margin shortfall is demonstrated. The script's independent-coefficient float64 model produces `delta_AFS` estimates approximately 27–63 bits above Table 1's printed figures, but coefficient dependence and floating-point/truncation error prevent those outputs from certifying Theorem 7.2's joint probability
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-30
+Original source: [GitHub issue #540](https://github.com/ngcc-dev/ngcc-harness/issues/540)
+
+Theorem 7.2 defines a **joint** probability over strided blocks (`kex-02-spec.md:1803–1809`). The registered script instead derives one coefficient law and repeatedly convolves that law as though block coefficients were independent (`reproduce_composite_dfr_table1.py:129–181`). Ring convolution does not establish that premise: dependence can increase joint-tail mass, so the calculation is not a conservative upper bound. Its `float64` arithmetic and probability truncation also lack directed rounding and discarded-mass accounting. Accordingly, all intervals and gap figures printed by the script are model outputs, not certified lower/upper brackets.
+
+For reference, Table 1 prints `delta_AFS = 2^-122.24`, `2^-166.17`, `2^-124.13`, `2^-158.22`, `2^-223.72`, and `2^-168.48` for C256, C384, C512, C256-s, C384-s, and C512-s, respectively (`kex-02-spec.md:603–610`). The independent-coefficient model prints larger estimates for all six rows, with gaps of roughly 27–63 bits depending on the row and endpoint. This justifies investigating a possible Table-1/transcription or proof-model inconsistency; it does not establish that Theorem 7.2 itself gives those values, that all eight standard-key entries match, or that any QROM target fails.
+
+The script executes no decoder or protocol run. Its separate 146,880-face Voronoi calculation is another nearest-point/iid model and covers only C256 and C512. C384 and the strengthened rows are not implemented (`kex-02/pseudocode.md:37–39`); shipped code uses contiguous 32-coefficient blocks rather than Theorem 7.2's strided blocks; and the existing source review does not validate the recursive decoder as a correct BW decoder (`kex-02/pseudocode.md:292–294`). The earlier claims of actual runtime safety below `2^-138` and confirmed C256-s/C384-s QROM shortfalls are therefore withdrawn, and the Batch-2 cross-reference additions to `kex-02-1` and `kex-02-6` have been removed.
+
+`Medium / Proof gap / Design` records the unvalidated concrete application of Theorem 7.2 behind Table 1's six `BW_32` `δ_AFS` figures: the registered independent-coefficient models differ by approximately 27.5–63.1 bits, and no joint certificate, attack, or cryptanalytic cost reduction has been established. `Lead` is therefore inapplicable; `Confirmed` would also overstate the evidence. The generic QROM loss alone is not this finding.
+
+Fix: Derive the joint block distribution or prove the required independence, use exact rational or directed-rounding arithmetic with explicit discarded-mass bounds, and validate the decoder and block layout before substituting any value into Theorems 9.3/10.6. Restate Table 1 only after that certificate exists.
+
+### Reproducing
+
+```sh
+python3 -B kex-02/reproduce_composite_dfr_table1.py
+```
+
+The standalone script checks the submitted source/parameters and prints explicitly labeled independent-coefficient float64 model intervals, forensic comparisons, and limited Voronoi model outputs. It does not execute a decoder, certify Theorem 7.2's joint probability, establish runtime safety, or confirm QROM margin shortfalls.

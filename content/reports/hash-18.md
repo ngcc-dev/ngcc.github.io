@@ -243,3 +243,29 @@ sh hash-18/reproduce_sec55_domain_constant.sh
 ```
 
 The witness checks the Reference C, Optimized C++, and Additional Verilog sources for Algorithm 2's bit-`r` placement, compiles unmodified Reference C, unmodified Optimized C++, and a single-line `state[255] ^= 0x01` §5.5 variant for MEGASCON-768 and MEGASCON-1024, and verifies Reference/Optimized agreement alongside the `94/96`- and `128/128`-byte divergence on `"abc"` (about 4 seconds).
+
+## hash-18-9: Greedy active-S-box trails are treated as lower bounds and used for full-round security assurance without a valid lower-bound argument
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: MEGASCON specification §5.2.1 (`hash-18-spec.md:383–387`), the full-round quantum-collision assurance at `:409`, and the `rigorous security margin` claim at `:436`
+Discovery: Moderate
+Exploitation: None demonstrated. The 10-round 997-active-S-box constructive trail and the failure to find a sparser 11-round trail in a non-exhaustive greedy search do not certify a global lower bound. No sparser trail, distinguisher, or below-generic attack is shown
+Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assistance
+Date: 2026-12-30
+Original source: [GitHub issue #544](https://github.com/ngcc-dev/ngcc-harness/issues/544)
+
+Section 5.2.1 first acknowledges that tight bounds were not derived even for three rounds and that the greedy approach does not guarantee optimality, but then calls its outputs `meaningful lower bounds`. A valid constructive trail with `A` active S-boxes proves `minimum <= A`, not `minimum >= A`; failure to find a sparser trail in a non-exhaustive search proves no global lower bound. The disclaimer does not cure the later unqualified assurances: §5.3 says no full-round differential trial beats any of the three generic quantum collision attacks (`:409`), and §6 calls the active-S-box margin `rigorous` and says it ensures security (`:436`).
+
+`Medium / Proof gap / Design` records the unsupported candidate-specific safety argument. The issue is not merely terminology: the later full-round security conclusion relies on the invalid lower-bound interpretation. No High or Critical rating is supported without a sparser trail, distinguisher, or concrete below-target attack.
+
+Fix: Describe the greedy outputs only as constructive upper bounds and heuristic search evidence, withdraw the full-round assurance until a certified lower bound and valid probability analysis exist, or supply that certified analysis.
+
+### Reproducing
+
+```sh
+python3 -B hash-18/reproduce_active_sbox_proof_gap.py
+```
+
+The source-audit witness locates the greedy-search disclaimer, constructive counts, `meaningful lower bounds` wording, and subsequent full-round/`rigorous` assurances. It prints `PROOF-GAP`; it does not claim to exhibit a sparser trail or an attack.

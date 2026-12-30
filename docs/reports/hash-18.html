@@ -213,6 +213,27 @@ NGCC_LONG=1 sh hash-18/reproduce_xof_int_overflow.sh
 <pre><code class="language-sh">sh hash-18/reproduce_sec55_domain_constant.sh
 </code></pre>
 <p>The witness checks the Reference C, Optimized C++, and Additional Verilog sources for Algorithm 2's bit-<code>r</code> placement, compiles unmodified Reference C, unmodified Optimized C++, and a single-line <code>state[255] ^= 0x01</code> §5.5 variant for MEGASCON-768 and MEGASCON-1024, and verifies Reference/Optimized agreement alongside the <code>94/96</code>- and <code>128/128</code>-byte divergence on <code>"abc"</code> (about 4 seconds).</p>
+<h2 class="issue-heading" id="hash-18-9-greedy-active-s-box-trails-are-treated-as-lower-bounds-and-used-for-full-round-security-assurance-without-a-valid-lower-bound-argument">hash-18-9: Greedy active-S-box trails are treated as lower bounds and used for full-round security assurance without a valid lower-bound argument</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-medium">Medium</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>MEGASCON specification §5.2.1 (<code>hash-18-spec.md:383–387</code>), the full-round quantum-collision assurance at <code>:409</code>, and the <code>rigorous security margin</code> claim at <code>:436</code></td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>None demonstrated. The 10-round 997-active-S-box constructive trail and the failure to find a sparser 11-round trail in a non-exhaustive greedy search do not certify a global lower bound. No sparser trail, distinguisher, or below-generic attack is shown</td></tr>
+<tr><th>Credit</th><td>Bhabani Sankar Das (<a href="https://github.com/007bsd">@007bsd</a>), with AI assistance</td></tr>
+<tr><th>Date</th><td>2026-12-30</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/544">GitHub issue #544</a></p>
+<p>Section 5.2.1 first acknowledges that tight bounds were not derived even for three rounds and that the greedy approach does not guarantee optimality, but then calls its outputs <code>meaningful lower bounds</code>. A valid constructive trail with <code>A</code> active S-boxes proves <code>minimum &lt;= A</code>, not <code>minimum &gt;= A</code>; failure to find a sparser trail in a non-exhaustive search proves no global lower bound. The disclaimer does not cure the later unqualified assurances: §5.3 says no full-round differential trial beats any of the three generic quantum collision attacks (<code>:409</code>), and §6 calls the active-S-box margin <code>rigorous</code> and says it ensures security (<code>:436</code>).</p>
+<p><code>Medium / Proof gap / Design</code> records the unsupported candidate-specific safety argument. The issue is not merely terminology: the later full-round security conclusion relies on the invalid lower-bound interpretation. No High or Critical rating is supported without a sparser trail, distinguisher, or concrete below-target attack.</p>
+<p>Fix: Describe the greedy outputs only as constructive upper bounds and heuristic search evidence, withdraw the full-round assurance until a certified lower bound and valid probability analysis exist, or supply that certified analysis.</p>
+<h3 id="reproducing_8">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 -B hash-18/reproduce_active_sbox_proof_gap.py
+</code></pre>
+<p>The source-audit witness locates the greedy-search disclaimer, constructive counts, <code>meaningful lower bounds</code> wording, and subsequent full-round/<code>rigorous</code> assurances. It prints <code>PROOF-GAP</code>; it does not claim to exhibit a sparser trail or an attack.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
