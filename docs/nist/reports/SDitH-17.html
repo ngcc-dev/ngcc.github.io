@@ -32,19 +32,19 @@ files across all 24 directories, and byte-identical AVX2 files across all 12
 <a href="https://github.com/sdith/sdith/pull/10">PR #10</a>; Freeman Slaughter
 independently reported all three sites including Site 2 (bundled XKCP Keccak):</p>
 <ol>
-<li>
-<p><strong>Odd-<code>tau</code> <code>verif_delta0</code> misalignment (<code>src/sdith_signature.c:528-529, 585-586</code> -&gt; <code>src/ggm.c:124</code>, first-party):</strong>
+<li><strong>Odd-<code>tau</code> <code>verif_delta0</code> misalignment (<code>src/sdith_signature.c:528-529, 585-586</code> -&gt; <code>src/ggm.c:124</code>, first-party):</strong>
    In <code>sdith_verify_tmp_bytes</code> and <code>sdith_verify</code>
    (<code>src/sdith_signature.c:528-529</code>
    and
    <code>src/sdith_signature.c:585-586</code>),
    <code>verif_hidden_leaves_idx</code> (<code>4 * tau</code> bytes, aligned to 4 after 32-byte-aligned
    <code>verif_hash_piop</code> of size <code>32 / 48 / 64</code> bytes) immediately precedes
-   unaligned <code>verif_delta0</code>:
-   <code>c
-   TMP_SPACE_MAP_ALIGNED(uint32_t*, verif_hidden_leaves_idx, 4, par.tau * sizeof(uint32_t));
-   TMP_SPACE_MAP(uint8_t*, verif_delta0, par.delta0_capacity);</code>
-   For all <strong>8 of 12</strong> odd-<code>tau</code> parameter sets (<code>cat1_short</code>, <code>cat3_short</code>,
+   unaligned <code>verif_delta0</code>:</li>
+</ol>
+<pre><code class="language-c">TMP_SPACE_MAP_ALIGNED(uint32_t*, verif_hidden_leaves_idx, 4, par.tau * sizeof(uint32_t));
+TMP_SPACE_MAP(uint8_t*, verif_delta0, par.delta0_capacity);
+</code></pre>
+<p>For all <strong>8 of 12</strong> odd-<code>tau</code> parameter sets (<code>cat1_short</code>, <code>cat3_short</code>,
    <code>cat5_short</code>, <code>cat3_fast</code>, <code>cat1_short_cipherpow</code>, <code>cat3_short_cipherpow</code>,
    <code>cat5_short_cipherpow</code>, and <code>cat1_fast_cipherpow</code>; the 4 even-<code>tau</code> sets
    <code>cat1_fast</code>, <code>cat5_fast</code>, <code>cat3_fast_cipherpow</code>, and <code>cat5_fast_cipherpow</code>
@@ -58,7 +58,7 @@ independently reported all three sites including Site 2 (bundled XKCP Keccak):</
    (<code>extract_kappabit_uint_inline</code>) in both Reference and Optimized builds.
    (By contrast, <code>sdith_sign</code> places <code>delta0</code> after 32-byte-aligned
    <code>cchk_res_v</code> and places <code>hidden_leaves_idx</code> afterward.)</p>
-</li>
+<ol start="2">
 <li>
 <p><strong>Split BAVC commitment absorption in Keccak (<code>src/vole_expansion.c:434, 493, 512</code> [and prover <code>:176, 220, 238</code>] -&gt; <code>lib/sha3/opt64/KeccakP-1600-opt64.c:150, 156, 160, 535</code> and <code>lib/sha3/avx2/KeccakP-1600-times4-SIMD256.c:117</code>, upstream XKCP):</strong>
    In BAVC leaf hashing and final commitment hashing

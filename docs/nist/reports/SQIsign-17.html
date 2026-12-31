@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-17</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>NDEBUG/Release signing and ball sampler, all levels and trees</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>None on honest runs: lattice.c omits BoundIterationRBE and 4 signing statuses use assert only; under Reference p324_3 fault injection Sites 1, 3, and 4 fail closed (-1) while Site 2 times out (&gt;=20x baseline)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance (NDEBUG assert-only status census, unbounded ball-sampler divergence, and Release failure-injection analysis); independent reproduction and runtime witnesses by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-17</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_17.py</code> · SHA-256 <code class="digest">64a08c61<wbr>1b948351<wbr>17a9aff0<wbr>1ac7b31d<wbr>761575b8<wbr>6a5ed934<wbr>fedcd971<wbr>c709d75f</code></small><br><small>5-file 3-tree source/spec checks and 3-level NDEBUG census; Reference p324_3 reduced-radius and four-site failure-injection suites with repaired controls; retained results predate new elapsed/per-baseline instrumentation (syntax-checked only)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>NDEBUG/Release signing and ball sampler, all levels and trees</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>None on honest runs: lattice.c omits BoundIterationRBE and 4 signing statuses use assert only; under Reference p324_3 fault injection Sites 1, 3, and 4 fail closed (-1) while Site 2 times out (&gt;=20x baseline)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance (NDEBUG assert-only status census, unbounded ball-sampler divergence, and Release failure-injection analysis); independent reproduction and runtime witnesses by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-17</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_17.py</code> · SHA-256 <code class="digest">64a08c61<wbr>1b948351<wbr>17a9aff0<wbr>1ac7b31d<wbr>761575b8<wbr>6a5ed934<wbr>fedcd971<wbr>c709d75f</code></small><br><small>5-file 3-tree source/spec checks and 3-level NDEBUG census; Reference p324_3 reduced-radius and four-site failure-injection suites with verified healthy baselines, &gt;=20x elapsed-time timeout gates, and repaired controls; Broadwell/ARM64 source-pinned only</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sqisign-17-informational-unbounded-ball-sampling-loop-and-four-assert-only-signing-status-checks-time-out-or-read-uninitialized-bases-on-release-helper-failure">SQIsign-17 — Informational: Unbounded ball-sampling loop and four assert-only signing status checks time out or read uninitialized bases on Release helper failure</h1>
 <p>Freeman Slaughter originally reported the four <code>assert</code>-only signing helper
@@ -74,7 +74,7 @@ box has no odd-norm point.</p>
 <td>2</td>
 <td>Equivalent-ideal selection (<code>protocol.c:32</code>, <code>quat_ideal_small_equivalent_coprime</code>)</td>
 <td><code>resp</code>, <code>assert(resp)</code></td>
-<td>Leaves <code>sk_chall_ideal</code> as the unreduced <code>~298</code>-bit <code>Intersect</code> ideal, inflating <code>prod</code> (<code>protocol.c:40</code>) to <code>~466–470</code> bits and trapping the unbounded <code>quat_lattice_sample_from_ball</code> loop (<code>protocol.c:49</code>): <code>crypto_sign</code> had not returned at a <code>2</code> s <code>SIGALRM</code> timeout, about <code>33x</code> the timed <code>60</code> ms healthy signing baseline</td>
+<td>Leaves <code>sk_chall_ideal</code> as the unreduced <code>~298</code>-bit <code>Intersect</code> ideal, inflating <code>prod</code> (<code>protocol.c:40</code>) to <code>~466–470</code> bits and trapping the unbounded <code>quat_lattice_sample_from_ball</code> loop (<code>protocol.c:49</code>): <code>crypto_sign</code> had not returned at a <code>2</code> s <code>SIGALRM</code> timeout (<code>2.00</code> s elapsed), about <code>33x</code> the timed <code>60.4</code> ms healthy signing baseline</td>
 </tr>
 <tr>
 <td>3</td>
@@ -114,9 +114,10 @@ executed):</p>
   <code>m_1</code> (<code>160</code> bits) strictly below its second vector (<code>162</code> bits), calling
   unmodified <code>quat_lattice_sample_from_ball</code> at <code>radius = m_1</code> produces a
   non-trivial bounding parallelogram and had not returned at a <code>2</code> s <code>SIGALRM</code>
-  timeout, whereas the same call at normal <code>radius = 2^195 - 1</code> returns <code>1</code> in
-  about <code>4.2</code> ms (slowest of three timed calls; the timeout is about <code>480x</code>
-  this baseline). A temporary-copy repair enforcing <code>BoundIterationRBE = 1490</code>
+  timeout (<code>2.00</code> s elapsed), whereas the same call at normal
+  <code>radius = 2^195 - 1</code> returns <code>1</code> in <code>4.2</code> ms (slowest of three timed calls,
+  <code>4.1–4.2</code> ms; the timeout is about <code>477x</code> this baseline). A temporary-copy
+  repair enforcing <code>BoundIterationRBE = 1490</code>
   cleanly returns <code>0</code>. The construction selects a lattice whose shortest
   reduced vector has norm <code>m_1</code> with <code>m_1 == 0 (mod 4)</code> and <code>m_1 &lt; m_2</code> for
   the second reduced vector. That is consistent with no odd-norm point lying
@@ -128,9 +129,10 @@ executed):</p>
   under <code>-O2 -DNDEBUG</code> confirms that Sites 1, 3, and 4 return <code>-1</code> (with Site 3
   flipping <code>random_aux_norm</code> to <code>-2^196</code>, <code>197</code> bits, <code>&lt; 0</code>) while Site 2
   leaves <code>sk_chall_ideal</code> at <code>298</code> bits (<code>prod</code> at <code>466</code> bits) and times out
-  inside <code>quat_lattice_sample_from_ball</code> (<code>2</code> s <code>SIGALRM</code>, set to at least
-  <code>20x</code> the slowest of three timed healthy Release signing calls, about
-  <code>60</code> ms each). A temporary-copy repair
+  inside <code>quat_lattice_sample_from_ball</code> (<code>2</code> s <code>SIGALRM</code>, <code>2.00</code> s elapsed,
+  set to at least <code>20x</code> the slowest of three timed healthy Release signing
+  calls at <code>60.1–60.4</code> ms each, with every baseline signature verified outside
+  the timed region). A temporary-copy repair
   adding <code>BoundIterationRBE = 1490</code> and explicit failure checks at all four
   sites makes Sites 1–4 all return <code>-1</code> immediately while healthy signing and
   verification succeed.</li>
@@ -143,10 +145,9 @@ two timeout outcomes are observed kills at <code>&gt;= 20x</code> a measured hea
 proofs of non-termination. Under honest random-oracle and
 PRNG operation, the four helpers fail only with heuristically negligible
 probability (<code>&lt;= 2^-128</code> under Section 9.3–9.5 heuristics) and no uninjected
-failing call or invalid accepted signature was produced. Counter-review added
-per-baseline signature verification and actual elapsed-time gates to the script;
-those instrumentation changes were syntax-checked but not rerun, and the retained
-numerical results predate them.</p>
+failing call or invalid accepted signature was produced. Every timed healthy
+baseline signature is verified outside the timed region, and both timeout
+checks enforce actual elapsed time <code>&gt;= 20x</code> the measured baseline.</p>
 <p>Enforce <code>BoundIterationRBE</code> (<code>1490</code>, <code>2235</code>, <code>2979</code>) inside
 <code>quat_lattice_sample_from_ball</code>, change <code>quat_response_element</code> to return an
 <code>int</code> status, and check <code>ret</code>, <code>resp</code>, <code>ok</code>, and <code>qlapoty</code> with explicit

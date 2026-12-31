@@ -16,9 +16,9 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-19</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr><tr><th>Status</th><td><span class="issue-status status-probable">Probable</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference/Optimized ILP32 bundled-Keccak builds, all 12 main/alternative sets (target support unconfirmed)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Initial custom wasm32 runs reported one-signature 512 MiB suffix forgery on main cat1_fast/cat3_fast; supported-target status and independent cat3 runtime remain unconfirmed</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (root cause, initial custom-runtime wasm32 execution, and remediation analysis); Freeman Slaughter, with AI assistance (independent discovery and x32 code-generation analysis)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-19</code><br><small>source: <code>nist/SDitH/reproduce_sdith_19.py</code> · SHA-256 <code class="digest">0ac0e70b<wbr>18b2103f<wbr>225112ca<wbr>67d43883<wbr>2b523075<wbr>752bd16a<wbr>d9f33f23<wbr>939d4ff4</code></small><br><small>228 source digests and wasm32/x32 codegen checks; initial custom-runtime cat1_fast/cat3_fast main-set witness reported but not independently rerun; current independent-cat3/allocator-checked script syntax-checked only; target support unconfirmed</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr><tr><th>Status</th><td><span class="issue-status status-probable">Probable</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized ILP32 bundled-Keccak builds with int128 enabled, all 12 sets (target support unconfirmed)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Independent wasm32 (cat1_fast, cat3_fast) and Spike RV32 -fforce-enable-int128 + Zicclsm (cat1_fast) runs accept 512 MiB-aliased messages; standard i386/Cortex-M4/default-RV32 fail on __uint128_t</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (root cause, independent wasm32 and RV32 Spike verification, and remediation analysis); Freeman Slaughter, with AI assistance (independent discovery and x32 code-generation analysis)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-19</code><br><small>source: <code>nist/SDitH/reproduce_sdith_19.py</code> · SHA-256 <code class="digest">2d0475a2<wbr>15ab2b77<wbr>c21f8ea1<wbr>500fd4d3<wbr>e7cf4c4f<wbr>a9ad4ba6<wbr>35ddfa96<wbr>71a3cb0b</code></small><br><small>504 source digests; i386/Cortex-M4/default-RV32 __uint128_t compile-rejection and wasm32/RV32-force-int128/x32 codegen checks; independent wasm32 cat1_fast/cat3_fast and Spike RV32 rv32imafd_zicclsm cat1_fast witnesses (strict rv32imafd traps on SDitH-17) with LP64 and repaired controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sdith-19-high-32-bit-shake-bitlength-wraps-at-512-mib-recommended-set-critical-impact-awaits-target-validation">SDitH-19 — High: 32-bit SHAKE BitLength wraps at 512 MiB; recommended-set Critical impact awaits target validation</h1>
+<h1 id="sdith-19-high-32-bit-shake-bitlength-wraps-at-512-mib-on-non-default-ilp32int128-builds-target-support-unconfirmed">SDitH-19 — High: 32-bit SHAKE BitLength wraps at 512 MiB on non-default ILP32+int128 builds; target support unconfirmed</h1>
 <h2 id="defect">Defect</h2>
 <p>Across all 24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code>
 directories, SDitH wraps its bundled eXtended Keccak Code Package (XKCP)
@@ -70,8 +70,8 @@ to <code>BitLength</code>, wrapping every <code>2^29 = 536,870,912</code> bytes 
 <code>databitlen / 8 = message_bytes mod 2^29</code> to <code>KeccakWidth1600_SpongeAbsorb</code>:</p>
 <ul>
 <li>Given a single valid signature <code>sig</code> on any message <code>M</code> of length
-  <code>0 &lt;= L &lt; 2^29</code>, an attacker without the secret key appends any chosen
-  <code>2^29</code>-byte suffix <code>X</code> to form <code>M' = M || X</code> of length <code>L + 2^29</code>.</li>
+  <code>0 &lt;= L &lt; 2^29</code>, appending any <code>2^29</code>-byte suffix <code>X</code> forms <code>M' = M || X</code> of
+  length <code>L + 2^29</code> without access to the secret key.</li>
 <li>Because <code>((L + 2^29) &lt;&lt; 3) mod 2^32 == L &lt;&lt; 3</code>, <code>Keccak_HashUpdate</code> absorbs
   only the initial <code>L</code> bytes (<code>M</code>) and ignores all <code>2^29</code> bytes of <code>X</code>, so
   <code>verif_hash_piop</code> equals <code>sign.hash_piop</code> and <code>sdith_verify</code> returns <code>1</code>.</li>
@@ -79,115 +79,144 @@ to <code>BitLength</code>, wrapping every <code>2^29 = 536,870,912</code> bytes 
   (<code>generator/sign.c:54-63</code>),
   <code>*mlen = smlen - CRYPTO_BYTES = L + 2^29</code> is strictly below <code>2^32</code>, so
   <code>memcpy(m, sm, *mlen)</code> at line <code>60</code> experiences no 32-bit <code>size_t</code> truncation:
-  <code>crypto_sign_open</code> copies all <code>L + 2^29</code> forged bytes of <code>M || X</code> into the
-  caller's output buffer <code>m</code>, sets <code>*mlen = L + 2^29</code>, receives <code>res == 1</code> from
+  <code>crypto_sign_open</code> copies all <code>L + 2^29</code> bytes of <code>M || X</code> into the caller's
+  output buffer <code>m</code>, sets <code>*mlen = L + 2^29</code>, receives <code>res == 1</code> from
   <code>sdith_verify</code> at line <code>61</code>, and returns <code>0</code>.</li>
 </ul>
-<h3 id="target-boundary-and-supported-target-limitation">Target boundary and supported-target limitation</h3>
-<p>Legacy 32-bit register targets such as <code>i386</code> and 32-bit ARM (<code>-m32</code>) fail at
-compile time before reaching <code>xof_seed_shake*</code> because SDitH uses GCC/Clang
-<code>__uint128_t</code> unconditionally in
+<h3 id="32-bit-target-boundary-and-supported-target-limitation">32-bit target boundary and supported-target limitation</h3>
+<p>Standard 32-bit targets under default compiler flags — including <code>i386</code>
+(<code>-m32</code>), 32-bit ARMv7-M Cortex-M4 (<code>--target=armv7m-none-eabi -mcpu=cortex-m4</code>),
+and default 32-bit RISC-V <code>RV32</code> (<code>--target=riscv32-unknown-elf -march=rv32imafd -mabi=ilp32d</code>)
+— <strong>fail at compile time</strong> before reaching <code>xof_seed_shake*</code> because SDitH uses
+GCC/Clang <code>__uint128_t</code> unconditionally in
 <code>lib/aes/aes128_ctrle.h:68</code>,
 <code>src/sdith_prng_private.h:13</code>,
 and
-<code>src/vole_private.h:50,61,65</code>.
-WebAssembly <code>wasm32</code> and Linux x86-64 <code>x32</code> can instead combine 32-bit <code>size_t</code>
-with 16-byte <code>__uint128_t</code> storage. That storage size does <strong>not</strong> imply native
-128-bit instructions: the initial <code>wasm32</code> harness supplied custom compiler
-helpers and a freestanding runtime. The <code>x32</code> check is assembly generation only,
-not a linked or executed Optimized build. AArch64 ILP32 and MIPS <code>n32</code> were not
-built or run.</p>
-<p>The NIST call and the submission README do not name <code>wasm32</code>, <code>x32</code>, AArch64
-ILP32, or MIPS <code>n32</code> as supported SDitH targets. NIST's message-size requirement
-therefore establishes the relevance of the wrap <strong>if</strong> such an ILP32 target is
-supported; it does not itself establish that target-support premise. This is the
-material gap behind the interim <strong>High / Probable</strong> classification.</p>
+<code>src/vole_private.h:50,61,65</code>.</p>
+<p>Reaching the 32-bit <code>BitLength</code> truncation therefore requires an ILP32 target
+configuration that provides 16-byte <code>__uint128_t</code> storage alongside 4-byte
+<code>size_t</code>:</p>
+<ul>
+<li><strong>WebAssembly <code>wasm32</code>:</strong> provides 4-byte <code>size_t</code> and 16-byte <code>__uint128_t</code>
+  storage by default (<code>i32.wrap_i64</code> followed by <code>i32.shl</code> by <code>3</code>), lowering
+  128-bit shifts via compiler-rt helpers (<code>__ashlti3</code>, <code>__lshrti3</code>).</li>
+<li><strong>32-bit RISC-V <code>RV32</code> with Clang <code>-fforce-enable-int128</code>:</strong> rejects default
+  compilation on <code>__uint128_t</code>, and even when compiled with non-default
+  <code>-fforce-enable-int128</code> (<code>slli a2, a2, 3; tail Keccak_HashUpdate</code>, discarding
+  the upper 32-bit argument register <code>a3</code>), traps on strict-alignment
+  <code>rv32imafd</code> hardware/simulators (<code>mcause = 4</code>, <code>Load address misaligned</code> at
+  byte residue <code>7 mod 8</code> inside <code>KeccakP-1600-opt64.c</code>, cross-confirming
+  <a href="SDitH-17.html">SDitH-17</a> Site 2). Execution completes only when both non-default
+  <code>-fforce-enable-int128</code> and RISC-V <code>Zicclsm</code> hardware misaligned-access
+  support (<code>rv32imafd_zicclsm</code>) are enabled.</li>
+<li><strong>Linux x86-64 <code>x32</code> (<code>--target=x86_64-linux-gnux32</code>):</strong> combines 32-bit
+  <code>size_t</code> (<code>shll $3, %edx</code> / <code>leal (,%rdx,8), %edx</code>) with native 64-bit x86-64
+  registers (<code>__uint128_t</code> enabled by default); verified here at assembly
+  generation only, without a linked <code>x32</code> sysroot or execution. AArch64 ILP32
+  and MIPS <code>n32</code> were not built or run.</li>
+</ul>
+<p>Neither the NIST call (which names x64 and ARM Cortex-M4 reference platforms)
+nor SDitH's <code>README.txt</code>, <code>CMakeLists.txt</code>, or specification names <code>wasm32</code>,
+<code>RV32 -fforce-enable-int128</code>, <code>x32</code>, AArch64 ILP32, or MIPS <code>n32</code> as supported
+submission targets. That unsupported-target boundary — unlike
+<a href="FAEST-9.html">FAEST-9</a>, whose portable C builds cleanly on standard
+ILP32 targets without <code>__uint128_t</code> — is the material gap behind the
+<strong>High / Probable</strong> rating.</p>
 <p>For scale, NIST's minimum acceptability rules require support for messages up to
 <code>2^63</code> bits (<code>2^60</code> bytes; Call for Proposals §3, pp. 12–13). The <code>2^29</code>-byte
 (512 MiB = <code>2^32</code>-bit) wrap sits <code>2^31</code> times below that bound. Standard 64-bit
 LP64 builds (<code>sizeof(size_t) == 8</code>) wrap <code>BitLength</code> only at <code>2^61</code> bytes
 (<code>2^64</code> bits), above NIST's <code>2^60</code>-byte limit (though LP64 builds remain subject
 to the ~4 GiB bundled-XKCP <code>CVE-2022-37454</code> sponge bug in
-<a href="SDitH-18.html">SDitH-18</a>). Compare the sibling bundled-XKCP 32-bit <code>BitLength</code>
-finding in <a href="FAEST-9.html">FAEST-9</a>, whose target scope is separately
-assessed there.</p>
+<a href="SDitH-18.html">SDitH-18</a>).</p>
 <h2 id="evidence">Evidence</h2>
-<p><code>reproduce_sdith_19.py</code> directly checks <strong>228</strong> pinned SHA-256 file digests across
-all 24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories,
-all eight <code>&lt;&lt; 3</code> shift sites, the signing/verification call path, <code>wasm32</code>
-assembly, and optional <code>i386</code> rejection and Optimized <code>x32</code> assembly. These
-source and code-generation checks establish the narrowing mechanism.</p>
-<p>The initial custom-runtime harness reported the following end-to-end results.
-They are labeled <strong>Probable</strong>, not independently confirmed: the memory-heavy
-witness was not rerun during counter-review and no standalone JSON result
-artifact was retained for independent inspection. “Unmodified” applies to the
-submitted core C files and <code>generator/sign.c</code>, not to the complete execution
-environment. The harness supplied custom freestanding headers, deterministic
-<code>randombytes</code>, bump-allocator <code>malloc</code>/<code>calloc</code>/<code>free</code>, memory/string/math shims,
-compiler helpers, and the Node.js host. In particular, <code>sizeof(__uint128_t) ==
-16</code> checks storage size only.</p>
+<p><code>reproduce_sdith_19.py</code> verifies <strong>504</strong> pinned SHA-256 file digests across all
+24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories
+(including all 26 compiled <code>Reference_Implementation</code> core C files across all 12
+parameter sets, <code>generator/sign.c</code>, <code>generator/api.h</code>, and Optimized
+<code>src/vole_parameters_avx2.c</code>), all eight <code>&lt;&lt; 3</code> shift sites, the
+signing/verification message path, multi-target 32-bit compiler behavior, and
+independent end-to-end runtime witnesses.</p>
+<p>In both <code>wasm32</code> (Node.js) and bare-metal <code>RV32</code> (<code>spike</code>), the submitted core C
+files and <code>generator/sign.c</code> are compiled <strong>unmodified</strong>, while the test harness
+supplies custom freestanding C headers, deterministic <code>randombytes</code>,
+overflow- and bounds-checked bump allocators (<code>heap_overflow == 0</code> and
+<code>heap_high_water &lt;= heap_limit</code> gated on every run), memory/string/math shims,
+and compiler-rt shift/conversion helpers (<code>sizeof(__uint128_t) == 16</code> reflects
+16-byte storage, not native 128-bit instructions):</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th>Initial custom-runtime target</th>
-<th>Reported result</th>
+<th>Target and configuration</th>
+<th>Executed / verified result</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>wasm32</code> Reference <code>cat1_fast</code> (SHAKE128, recommended main hash-grinding set)</td>
-<td>Honest <code>M = "SDitH"</code> verified; appending <code>2^29</code> bytes to <code>(M \|\| sig)</code> was reported accepted by both <code>sdith_verify</code> and <code>crypto_sign_open</code>; +1-byte and <code>2^29 - 1</code>-byte suffix controls were rejected; same-length suffix substitution was reported accepted</td>
+<td>Standard 32-bit <code>i386</code>, ARMv7-M Cortex-M4 (<code>armv7m-none-eabi</code>), and default <code>RV32</code> (<code>riscv32-unknown-elf</code>)</td>
+<td>Compile-time failure on unguarded <code>__uint128_t</code> verified across all three targets</td>
 </tr>
 <tr>
-<td><code>wasm32</code> Reference <code>cat3_fast</code> (SHAKE256, recommended main hash-grinding set)</td>
-<td>Honest verification and the appended-suffix forgery were reported accepted; negative controls were reported rejected</td>
+<td>Optimized <code>x32</code> (<code>x86_64-linux-gnux32</code>)</td>
+<td>Assembly generation verified (<code>32</code>-bit shift into <code>%edx</code> before <code>Keccak_HashUpdate</code>); not linked or executed</td>
 </tr>
 <tr>
-<td>Native LP64 Reference <code>cat1_fast</code> control</td>
-<td>The same appended-suffix and same-length substitutions were reported rejected</td>
+<td><code>wasm32</code> Reference <code>cat1_fast</code> (SHAKE128, Table 4 main hash-grinding set, independent core build)</td>
+<td>Honest <code>M = "SDitH"</code> (<code>5</code> B) signs and verifies (<code>0</code> / <code>1</code>); appending <code>2^29</code> B (<code>536,870,917</code> B total) is accepted by <code>sdith_verify</code> (<code>1</code>) and <code>crypto_sign_open</code> (<code>0</code>, recovering all <code>536,870,917</code> B); <code>+1</code> B and <code>+(2^29 - 1)</code> B suffixes are rejected; same-length <code>536,870,917</code> B <code>0xA5^(2^29) -&gt; 0x5A^(2^29)</code> substitution is accepted (<code>1</code> / <code>0</code>), proving hashing <code>message_bytes</code> alone is insufficient</td>
 </tr>
 <tr>
-<td>Temporary chunked-update repaired <code>wasm32</code> controls</td>
-<td>Honest messages were reported accepted and the forgery/substitution cases rejected</td>
+<td><code>wasm32</code> Reference <code>cat3_fast</code> (SHAKE256, Table 4 main hash-grinding set, independent core build)</td>
+<td>Honest verification (<code>0</code> / <code>1</code>) and the <code>5 + 2^29</code>-byte appended-suffix verification (<code>sdith_verify == 1</code>, <code>crypto_sign_open == 0</code>, <code>opened_mlen == 536,870,917</code>) pass; <code>+1</code> B and <code>+(2^29 - 1)</code> B negative controls are rejected</td>
+</tr>
+<tr>
+<td>Bare-metal <code>RV32</code> (<code>-fforce-enable-int128</code>) in <code>spike</code>: strict <code>rv32imafd</code> vs. <code>rv32imafd_zicclsm</code>, Reference <code>cat1_fast</code></td>
+<td>Assembly confirms <code>slli a2, a2, 3; tail Keccak_HashUpdate</code>; strict-alignment <code>rv32imafd</code> traps with <code>mcause = 4</code> at residue <code>7 mod 8</code> (<a href="SDitH-17.html">SDitH-17</a> Site 2); <code>rv32imafd_zicclsm</code> signs and verifies honest <code>M</code> (<code>0</code>) and accepts the <code>5 + 2^29</code>-byte suffix in both <code>sdith_verify</code> (<code>1</code>) and <code>crypto_sign_open</code> (<code>0</code>, <code>opened_mlen == 536,870,917</code>) while rejecting <code>+1</code> B (<code>0</code> / <code>1</code>)</td>
+</tr>
+<tr>
+<td>Native 64-bit LP64 Reference <code>cat1_fast</code> control</td>
+<td>Honest <code>5</code> B and <code>5 + 2^29</code> B messages verify; both the appended <code>2^29</code> B suffix and same-length <code>2^29</code> B substitution are rejected (<code>sdith_verify == 0</code>, <code>crypto_sign_open == 1</code>)</td>
+</tr>
+<tr>
+<td>Repaired chunked-update <code>wasm32</code> (<code>cat1_fast</code>, <code>cat3_fast</code>) and <code>RV32</code> <code>rv32imafd_zicclsm</code> (<code>cat1_fast</code>) controls</td>
+<td><code>wasm32</code> honest messages verify (<code>0</code> / <code>1</code>) while all <code>5 + 2^29</code> B appended-suffix and same-length substitution cases are rejected (<code>0</code> / <code>1</code>); <code>RV32</code> repaired build verifies honest sign/open, <code>+1</code> B rejection, and <code>&gt; SIZE_MAX</code> wrapper-length rejection (<code>-1</code>)</td>
 </tr>
 </tbody>
 </table></div>
-<p>The initial <code>cat3_fast</code> run reused <code>cat1_fast</code> core objects after comparing 27
-core files byte-for-byte and used the <code>cat3_fast</code> generator/API files. The script
-now builds the <code>cat3_fast</code> core independently and adds allocator overflow,
-bounds, and high-water checks; <strong>that packaging correction has not been rerun</strong>.
-No alternative cipher-grinding set, linked Optimized <code>x32</code> binary, AArch64 ILP32
-target, or MIPS <code>n32</code> target was executed.</p>
 <h2 id="classification-and-limits">Classification and limits</h2>
 <p><strong>High / Probable / Implementation</strong> under the classification policy:</p>
 <ul>
-<li><strong>Mechanism versus deployment:</strong> the modulo-<code>2^29</code>-byte aliasing mechanism is
-  source-confirmed. The initial custom-runtime witness supplies strong support
-  for a one-signature forgery path, but supported-target inclusion and an
-  independently packaged <code>cat3_fast</code> runtime witness remain unchecked. That is a
-  well-supported path with a material gap (High / Probable), not an unqualified
-  confirmed break of every submitted build.</li>
-<li><strong>Recommended versus alternative sets:</strong> specification Table 4 identifies the
-  hash-grinding sets, including <code>cat1_fast</code> and <code>cat3_fast</code>, as <strong>main
-  instances</strong>; Table 5 identifies the cipher-grinding sets as <strong>alternative
-  instances</strong>. Only the two main sets were reported in the initial runtime
-  witness. If a supported recommended-main-set target and independent runtime
-  witness are validated, the rating can be upgraded to Critical for that scope.
-  A demonstrated break confined to alternative sets would remain High.</li>
-<li><strong>Remaining coverage:</strong> the other sets are source-pinned, not runtime-confirmed.
-  Optimized <code>x32</code> evidence is code generation only. Standard LP64 builds do not
-  wrap at 512 MiB. The separate bundled-XKCP issue remains SDitH-18.</li>
+<li><strong>Executed mechanism versus target support:</strong> the modulo-<code>2^29</code>-byte length
+  aliasing and its one-signature <code>512 MiB</code> message-extension and same-length
+  substitution consequences are independently executed and confirmed in custom
+  freestanding <code>wasm32</code> (<code>cat1_fast</code> and independent <code>cat3_fast</code>) and <code>RV32</code>
+  (<code>-fforce-enable-int128</code> + <code>Zicclsm</code>, <code>cat1_fast</code>) environments. However,
+  standard 32-bit <code>i386</code>, ARMv7-M Cortex-M4, and default <code>RV32</code> builds reject
+  SDitH at compile time on <code>__uint128_t</code>, and neither NIST nor the submission
+  establishes <code>wasm32</code>, <code>RV32 -fforce-enable-int128</code>, or <code>x32</code> as supported
+  targets. That unsupported-target gap keeps the finding <strong>High / Probable</strong>
+  rather than <code>Critical / Confirmed</code>.</li>
+<li><strong>Main versus alternative parameter sets:</strong> specification §4.3 designates the
+  six hash-grinding parameter sets in Table 4 (including <code>cat1_fast</code> and
+  <code>cat3_fast</code>) as <strong>main instances</strong> and the six cipher-grinding sets in Table 5
+  (<code>*_cipherpow</code>) as <strong>alternative instances</strong>. Runtime witnesses cover the two
+  recommended main sets <code>cat1_fast</code> and <code>cat3_fast</code>; the remaining four main
+  sets and six alternative sets share byte-identical <code>src/sdith_prng.c</code>,
+  <code>lib/sha3/KeccakHash.h</code>, <code>src/sdith_signature.c</code>, and <code>generator/sign.c</code>
+  sources (pinned across all 24 directories) without separate runtime execution.</li>
+<li><strong>Other ABIs:</strong> Optimized <code>x32</code> is assembly-verified only; AArch64 ILP32 and
+  MIPS <code>n32</code> were not tested. Standard 64-bit LP64 builds do not wrap at 512 MiB
+  (see <a href="SDitH-18.html">SDitH-18</a> for the separate ~4 GiB bundled-XKCP bug).</li>
 </ul>
 <h2 id="remediation">Remediation</h2>
 <p><strong>Why hashing a fixed-width <code>message_bytes</code> length field alone is insufficient:</strong>
 merely absorbing <code>uint64_t message_bytes</code> into <code>Hash_piop</code> does <strong>not</strong> prevent
-EUF-CMA forgery on <code>&gt;= 512 MiB</code> messages. Whenever an honest signer on a 32-bit
-<code>size_t</code> target signs a message <code>M || X_1</code> of length <code>L + 2^29</code>
+message substitution on <code>&gt;= 512 MiB</code> inputs. Whenever an honest signer on a
+32-bit <code>size_t</code> target signs a message <code>M || X_1</code> of length <code>L + 2^29</code>
 (<code>0 &lt;= L &lt; 2^29</code>), <code>BitLength</code> truncation causes <code>Keccak_HashUpdate</code> to ignore
-<code>X_1</code> completely; an attacker can replace <code>X_1</code> with any <code>2^29</code>-byte <code>X_2 != X_1</code>
-of <strong>identical</strong> <code>message_bytes = L + 2^29</code> and pass any length-prefixed or
-length-suffixed transcript check whenever the truncated hash input collides;
-the initial custom-runtime harness reported this same-length substitution case.</p>
+<code>X_1</code> completely; replacing <code>X_1</code> with any <code>2^29</code>-byte <code>X_2 != X_1</code> keeps
+<code>message_bytes = L + 2^29</code> identical and still collides under any length-prefixed
+or length-suffixed transcript hash, as confirmed by the <code>cat1_fast</code> same-length
+substitution test.</p>
 <p>A complete fix requires all three local changes:</p>
 <ol>
 <li><strong>Chunk <code>Keccak_HashUpdate</code> and <code>Keccak_HashSqueeze</code> calls in <code>src/sdith_prng.c</code>:</strong>
@@ -223,12 +252,11 @@ the initial custom-runtime harness reported this same-length substitution case.<
 </code></pre>
 <p>Requires Python 3 on a 64-bit host, <code>clang</code> with <code>--target=wasm32</code> support,
 <code>wasm-ld</code>, Node.js (<code>node</code>) able to allocate a 1.25 GiB <code>WebAssembly.Memory</code>,
-and a host 64-bit C compiler (<code>gcc</code> or <code>cc</code>) for the LP64 control; exits <code>77</code>
-(<code>SKIP</code>) if any prerequisite is unavailable. All compilation and temporary
-repairs run in a temporary directory and leave <code>submission/</code> untouched. The
-custom runtime is test scaffolding, not evidence that NIST or the submitters
-support <code>wasm32</code> or <code>x32</code>; a PASS from this script does not by itself change
-the report's Probable status.</p>
+and a host 64-bit C compiler (<code>gcc</code> or <code>cc</code>) for the LP64 control (exits <code>77</code> /
+<code>SKIP</code> if unavailable); additionally runs the <code>i386</code>, ARMv7-M Cortex-M4, and
+<code>RV32</code> compiler checks plus bare-metal <code>RV32</code> <code>spike</code> execution (<code>ld.lld</code> +
+<code>spike</code>) whenever those tools are present on <code>PATH</code>. All builds and temporary
+repairs run in a temporary directory and leave <code>submission/</code> untouched.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py SDitH-19

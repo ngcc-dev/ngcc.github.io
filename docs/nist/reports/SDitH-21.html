@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-21</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-21</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized signing APIs across all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Six tested malformed/seeded-PRNG secret-key classes and aliased sdith_sign buffers return success with unverifiable signatures; forced PoW failure aborts; honest-key EUF-CMA intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; independent Reference/Optimized verification, aliasing and PoW-abort controls, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-21</code><br><small>source: <code>nist/SDitH/reproduce_sdith_21.py</code> · SHA-256 <code class="digest">5f810397<wbr>fb89e5e3<wbr>58d5fe2b<wbr>ab468b14<wbr>41ac1bda<wbr>fb949730<wbr>fb1e53d3<wbr>803cfac1</code></small><br><small>120 source digests; Reference cat1_fast/cat3_fast/cat5_fast and AVX2 Optimized cat1_fast six tested malformed/seeded-PRNG key classes fail-open, direct sdith_sign aliasing, forced-PoW/PARANOIA_CHECK SIGABRT, and repaired validation controls; other sets source-pinned</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-21-low-unvalidated-secret-keys-buffer-aliasing-and-pow-exhaustion-abort-in-sdith_sign-and-crypto_sign">SDitH-21 — Low: Unvalidated secret keys, buffer aliasing, and PoW-exhaustion abort in sdith_sign and crypto_sign</h1>
+<h2 id="defect">Defect</h2>
+<p>Across all 24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code>
+directories, SDitH's signing APIs omit secret-key domain validation, buffer
+non-overlap checks, and recoverable error propagation:</p>
+<ol>
+<li><strong>Zero secret-key validation in <code>sdith_sign</code> and unconditional <code>return 0</code> in
+   <code>crypto_sign</code>:</strong>
+   <code>src/sdith_signature.h:102-107</code>
+   declares <code>sdith_sign</code> with a <code>void</code> return type, and
+   <code>generator/sign.c:35-51</code>
+   invokes <code>sdith_sign</code> and unconditionally returns <code>0</code>:</li>
+</ol>
+<pre><code class="language-c">int crypto_sign(unsigned char* sm, unsigned long long* smlen, const unsigned char* m, unsigned long long mlen,
+                const unsigned char* sk) {
+  ...
+  *smlen = CRYPTO_BYTES + mlen;
+  memcpy(sm, m, mlen);
+  sdith_sign(&amp;SIGNATURE_PARAMS, sm + mlen, m, mlen, sk, entropy, tmp_space);
+  ...
+  return 0;
+}
+</code></pre>
+<p>Inside <code>src/sdith_signature.c:298-478</code>,
+   <code>map_secret_key</code> slices the caller's <code>skey</code> buffer into
+   <code>(pkey_seed, pkey_y, skey_encoded_solution)</code> without checking that:
+   - the <code>rsd_w * mux_depth</code> mux digit fields in <code>skey_encoded_solution</code> are
+     canonical at-most-one-hot bitfields decoding to chunk coordinates
+     <code>si &lt; rsd_n / rsd_w</code>,
+   - trailing padding bits in <code>pkey_y</code> and <code>skey_encoded_solution</code> are zero, or
+   - the encoded witness <code>e</code> satisfies the RSD syndrome equation <code>H * e == y</code>
+     for <code>(pkey_seed, pkey_y)</code>.</p>
+<p>In normal and Release builds (<code>PARANOIA_CHECK</code> undefined; even when
+   <code>PARANOIA_CHECK</code> is manually defined at lines <code>453-460</code>, it calls <code>CREQUIRE</code>
+   -&gt; <code>abort()</code> instead of returning an error code), whenever an unvalidated
+   <code>skey</code> fails the PIOP mux-unitarity or RSD syndrome constraints under the
+   sampled batching challenge, <code>res_f[0..lambda_bytes)</code> retains a nonzero
+   constant term. <code>prover_cst_vole_check_zero_gate_ct_ref</code> masks that nonzero
+   constant term into <code>cz_pub_full[0..lambda_bytes)</code>, which line <code>468</code> omits
+   from the wire (<code>memcpy(sign.circuit_cz_pub, cz_pub_full + par.lambda_bytes, ...)</code>),
+   while <code>Hash_piop</code> at line <code>475</code> absorbs all of <code>cz_pub_full</code>. During
+   verification
+   (<code>src/sdith_signature.c:775-792</code>),
+   <code>sdith_verify</code> reconstructs the constant term of <code>cz_pub_full</code> as zero, so
+   <code>verif_hash_piop != sign.hash_piop</code>. Across the six malformed-key classes
+   tested here (<code>all_zero</code>, <code>all_ff</code>, seeded SplitMix64 pseudorandom bytes,
+   <code>pkey_seed ^ 1</code>, <code>pkey_y ^ 1</code>, and <code>skey_encoded_solution ^ 1</code>), <code>crypto_sign</code>
+   returned <code>0</code> (<code>*smlen = CRYPTO_BYTES + mlen</code>) with a signature rejected by
+   both <code>sdith_verify</code> (<code>0</code>) and <code>crypto_sign_open</code> (<code>+1</code>). (Other untested key
+   mutations — for instance flipping unused trailing padding bits — were not
+   swept and could behave differently.)</p>
+<ol start="2">
+<li>
+<p><strong>Direct library-level <code>sdith_sign</code> <code>signature</code> / <code>message</code> buffer aliasing:</strong>
+   <code>sdith_sign</code> places no <code>restrict</code> qualifier or overlap guard on <code>signature</code>
+   and <code>message</code>. Before <code>message</code> is hashed into <code>Hash_piop</code> at
+   <code>src/sdith_signature.c:476</code>,
+   <code>sdith_sign</code> writes <code>sign.global_salt</code> (<code>line 349</code>), <code>sign.corr_u</code>
+   (<code>line 366</code>), <code>sign.cchk_u</code> (<code>line 387</code>), <code>sign.circuit_in_pub</code> (<code>line 412</code>),
+   and <code>sign.circuit_cz_pub</code> (<code>line 468</code>) into <code>signature</code>. When a direct
+   library caller aliases <code>signature</code> and <code>message</code> (for example, in-place
+   detached signing into a shared workspace), <code>sdith_sign</code> overwrites <code>message</code>
+   with intermediate signature bytes before <code>Hash_piop</code> absorbs <code>message</code>, and
+   then overwrites trailing signature fields (<code>hash_piop</code>, <code>proofow_ctr_reveal</code>,
+   <code>ggm_sibling_path</code>, <code>ggm_hidden_leaf_cmt</code>), silently completing and emitting
+   a signature that fails <code>sdith_verify</code> against both the original message and
+   the final buffer contents. (This direct <code>sdith_sign</code> detached-API aliasing is
+   distinct from the attached <code>crypto_sign</code> / <code>crypto_sign_open</code> <code>sm</code>-vs.-<code>m</code>
+   wrapper overlap in <a href="SDitH-7.html">SDitH-7</a>.)</p>
+</li>
+<li>
+<p><strong>Process termination via <code>abort()</code> on PoW exhaustion
+   (<code>src/sdith_signature.c:491</code>):</strong>
+   Inside the <code>while (1)</code> proof-of-work loop, if <code>proofow_grind_w</code> returns <code>0</code>
+   after exhausting the <code>2^32</code> counter range, <code>sdith_sign</code> executes
+   <code>if (!r) abort(); // SIGNATURE FAILED: impossible to do the proofow // TODO return code?</code>,
+   killing the host process with <code>SIGABRT</code> instead of returning a negative error
+   code per <code>NIST-API-notes.pdf</code> (p. 1). Under the 12 fixed official
+   <code>SIGNATURE_PARAMS</code>, counter exhaustion has negligible honest probability,
+   whereas an unsatisfiable custom <code>signature_parameters</code> struct (if passed by a
+   direct library caller) would spin across all <code>2^32</code> counters before hitting
+   this <code>abort()</code> (that multi-ten-minute custom-parameter spin is source-derived
+   and was not executed as a long wait).</p>
+</li>
+</ol>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_21.py</code> verifies <strong>120</strong> pinned SHA-256 file digests across all
+24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories
+(<code>src/sdith_signature.h</code>, <code>src/sdith_signature.c</code>, <code>src/rsd.c</code>,
+<code>generator/sign.c</code>, and <code>generator/api.h</code>), checks every line anchor above, and
+executes clean-checkout C tests in a temporary directory:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Test suite</th>
+<th>Target libraries executed</th>
+<th>Observed result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Honest keypair baseline (<code>crypto_sign</code> / <code>crypto_sign_open</code> / <code>sdith_verify</code>)</td>
+<td>Reference <code>cat1_fast</code>, <code>cat3_fast</code>, <code>cat5_fast</code>, and AVX2 Optimized <code>cat1_fast</code></td>
+<td><code>crypto_sign == 0</code>, <code>crypto_sign_open == 0</code>, <code>sdith_verify == 1</code> across all tested libraries</td>
+</tr>
+<tr>
+<td>Six malformed secret-key classes (<code>all_zero</code>, <code>all_ff</code>, <code>seeded_prng</code>, <code>pkey_seed ^ 1</code>, <code>pkey_y ^ 1</code>, <code>skey_encoded_solution ^ 1</code>)</td>
+<td>Reference <code>cat1_fast</code>, <code>cat3_fast</code>, <code>cat5_fast</code>, and AVX2 Optimized <code>cat1_fast</code></td>
+<td><code>6 / 6</code> tested classes per library return <code>crypto_sign == 0</code> with <code>*smlen == mlen + CRYPTO_BYTES</code>, while <code>sdith_verify == 0</code> and <code>crypto_sign_open == 1</code> (both against the original <code>pk</code> and against the <code>pk</code> prefix embedded in the malformed <code>sk</code>)</td>
+</tr>
+<tr>
+<td>Direct <code>sdith_sign</code> <code>signature == message</code> aliasing (<code>64</code>-byte message)</td>
+<td>Reference <code>cat1_fast</code></td>
+<td><code>buf[0..63]</code> is overwritten before <code>Hash_piop</code>; <code>sdith_verify</code> returns <code>0</code> against both the original <code>64</code>-byte message and the mutated buffer, whereas disjoint <code>sdith_sign</code> with identical <code>(sk, entropy, msg)</code> returns <code>sdith_verify == 1</code></td>
+</tr>
+<tr>
+<td>Forced PoW-grind <code>0</code> return (<code>sdith_signature.c:491</code>) and <code>-DPARANOIA_CHECK</code> malformed-key call</td>
+<td>Reference <code>cat1_fast</code> (forked child processes)</td>
+<td>Both terminate the caller process with raw <code>SIGABRT</code> instead of returning an error status</td>
+</tr>
+<tr>
+<td>Repaired signing control (pre-sign witness/syndrome + overlap validation and <code>int</code> status propagation)</td>
+<td>Temporary copy of Reference <code>cat1_fast</code></td>
+<td>Honest keypairs sign and open (<code>0</code> / <code>0</code>); all <code>6 / 6</code> tested malformed/seeded-PRNG secret-key classes, aliased <code>sdith_sign</code>, and forced PoW-grind failure return <code>-1</code> cleanly without <code>SIGABRT</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Other parameter sets share byte-identical <code>src/sdith_signature.h</code>,
+<code>src/sdith_signature.c</code>, <code>src/rsd.c</code>, and <code>generator/sign.c</code> sources (pinned
+across all 24 directories) and were not separately compiled. On non-AVX2 hosts,
+<code>reproduce_sdith_21.py</code> runs all three Reference categories and records
+<code>optimized_avx2_tested = false</code>.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p><strong>Low / Confirmed / Implementation</strong>, parallel in class to
+<a href="FAEST-7.html">FAEST-7</a> and <a href="SQIsign-27.html">SQIsign-27</a>:</p>
+<ul>
+<li>Through the submitted NIST <code>crypto_sign</code> API and exported <code>sdith_sign</code> entry
+  point, the six tested malformed/seeded-PRNG secret-key classes and aliased
+  direct buffers silently return success (<code>0</code>) with unverifiable signatures
+  across the four executed libraries (without claiming exhaustive coverage of
+  every possible key mutation), while PoW failure aborts the caller process
+  (<code>SIGABRT</code>).</li>
+<li><strong>Honest-key EUF-CMA is unaffected:</strong> keys produced by <code>crypto_sign_keypair</code>
+  satisfy all RSD encoding and syndrome invariants, <code>sk</code> is caller-supplied
+  private input outside the EUF-CMA signing-oracle model, and no forgery on an
+  honest public key or exposure of an honest secret key occurs.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<ol>
+<li><strong>Validate <code>skey</code> and buffer non-overlap before signing, and return an <code>int</code>
+   status from <code>sdith_sign</code>:</strong>
+   - Reject overlapping <code>[signature, signature + sig_bytes)</code> and
+     <code>[message, message + message_bytes)</code> ranges when <code>message_bytes &gt; 0</code> (and
+     annotate <code>signature</code> and <code>message</code> with <code>restrict</code> in <code>sdith_signature.h</code>).
+   - Verify zero trailing padding bits in <code>pkey_y</code> (beyond <code>rsd_codim</code>) and
+     <code>skey_encoded_solution</code> (beyond <code>rsd_w * mux_inputs</code>), verify that each
+     <code>(arj - 1)</code>-bit mux field has Hamming weight at most <code>1</code> and decodes to a
+     chunk coordinate <code>si &lt; rsd_n / rsd_w</code>, and verify <code>H * e == y</code> against
+     <code>(pkey_seed, pkey_y)</code> using <code>vole_params.matrix_prg</code> (plus <code>res_f</code> zero
+     constant term as defence in depth).
+   - Replace <code>if (!r) abort();</code> at <code>sdith_signature.c:491</code> with clean scratch
+     zeroization and <code>return -1;</code>.</li>
+<li><strong>Propagate <code>sdith_sign</code> errors in <code>generator/sign.c</code>:</strong> always zeroize and
+   free <code>tmp_space</code> and <code>entropy</code>, and on non-zero status zero <code>sm</code>, set
+   <code>*smlen = 0</code>, and <code>return -1;</code>. (Also ensure <code>crypto_sign_open</code> returns <code>-1</code>
+   rather than <code>+1</code> on verification failure; see <a href="SDitH-7.html">SDitH-7</a>.)</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_21.py
+</code></pre>
+<p>Requires Python 3 on a POSIX host with <code>fork()</code> and a C compiler (<code>gcc</code> or
+<code>cc</code>); exits <code>77</code> (<code>SKIP</code>) if unavailable. Automatically includes the AVX2
+<code>Optimized_Implementation/cat1_fast</code> suite when the host x86-64 CPU supports
+AVX2, AES-NI, PCLMULQDQ, and SSE2. All builds run in a temporary directory and
+leave <code>submission/</code> untouched.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-21
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

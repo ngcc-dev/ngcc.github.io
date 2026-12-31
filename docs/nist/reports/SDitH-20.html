@@ -16,19 +16,21 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-20</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-probable">Probable</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference/Optimized internal helpers, all 12 sets; 64-bit big-endian PoW builds (target support unconfirmed)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Items 2–4 are direct-helper/synthetic witnesses with no honest-API exploit; Item 1 is endianness simulation only, with supported big-endian API impact unconfirmed</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; independent verification, AVX2 4-way dispatch correction, and clean-checkout little-endian simulation/direct-helper reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-20</code><br><small>source: <code>nist/SDitH/reproduce_sdith_20.py</code> · SHA-256 <code class="digest">aa531ccb<wbr>63c4ae59<wbr>ccd42852<wbr>25277e6f<wbr>4fcf11db<wbr>d92f3828<wbr>76f39433<wbr>9193497b</code></small><br><small>288 source digests; little-endian-host big-endian layout simulation, direct-helper carry/alignment witnesses, 1152 macro/model arena combinations plus 96 live cat1_fast canaries; no big-endian hardware or audit-I10 API test</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized internal helpers and host-endian PoW counter paths, all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Items 2–4 are direct-helper/synthetic/model witnesses with no honest-API failure; Item 1 is a confirmed host-endian assumption in an explicitly little-endian C package (simulated)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; independent verification, primary little-endian target verification, AVX2 4-way dispatch correction, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-20</code><br><small>source: <code>nist/SDitH/reproduce_sdith_20.py</code> · SHA-256 <code class="digest">cb7d3dff<wbr>476f6d53<wbr>7277a6c1<wbr>63ac6aff<wbr>4c1fa07a<wbr>ff27f849<wbr>12719e46<wbr>5928da38</code></small><br><small>372 source digests including primary little-endian CMake/source anchors; byte-layout simulation, direct-helper carry/alignment witnesses, 1152 macro/model arena combinations plus 96 live cat1_fast canaries</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sdith-20-informational-confirmed-latent-helper-hygiene-and-probable-64-bit-big-endian-pow-portability-defect">SDitH-20 — Informational: Confirmed latent helper hygiene and probable 64-bit big-endian PoW portability defect</h1>
+<h1 id="sdith-20-informational-host-endian-64-bit-pow-counter-accesses-and-three-latent-internal-helper-defects">SDitH-20 — Informational: Host-endian 64-bit PoW counter accesses and three latent internal-helper defects</h1>
 <h2 id="findings">Findings</h2>
-<p>This report consolidates four portability, internal-helper, and defensive-coding
+<p>This report consolidates four internal-helper, portability, and defensive-coding
 observations across the On-Ramp Round 3 SDitH C implementations. Items 2–4 are
-confirmed latent direct-helper or model behaviors; Item 1 is a probable
-big-endian portability defect supported by simulation, not big-endian hardware
-or an end-to-end submitted-API run. None yields a forgery, key-recovery attack,
-or demonstrated NIST <code>crypto_sign</code> / <code>crypto_sign_open</code> failure on the tested
-64-bit little-endian builds. Audit-I10 API claims are recorded separately below
-as open leads and are not included in this rating.</p>
-<h3 id="1-probable-host-endian-4-byte-ctr-absorptionserialization-defect-on-64-bit-big-endian-builds-simulation-only">1. Probable host-endian 4-byte <code>&amp;ctr</code> absorption/serialization defect on 64-bit big-endian builds (simulation only)</h3>
+confirmed latent direct-helper or arena-accounting behaviors; Item 1 is a
+confirmed unswapped host-endian <code>uint64_t</code> counter assumption inside an
+explicitly little-endian C codebase (demonstrated via byte-layout simulation).
+None yields a signature forgery, key-recovery path, or NIST <code>crypto_sign</code> /
+<code>crypto_sign_open</code> failure on the submission's supported 64-bit little-endian
+builds. Public <code>sdith_sign</code> / <code>crypto_sign</code> secret-key validation, buffer
+aliasing, and PoW-exhaustion <code>abort()</code> behaviors are tracked separately in
+<a href="SDitH-21.html">SDitH-21</a>.</p>
+<h3 id="1-host-endian-4-byte-ctr-absorptionserialization-of-uint64_t-in-an-explicitly-little-endian-c-codebase-simulated">1. Host-endian 4-byte <code>&amp;ctr</code> absorption/serialization of <code>uint64_t</code> in an explicitly little-endian C codebase (simulated)</h3>
 <p>SDitH represents its 32-bit proof-of-work counter in memory as a <code>uint64_t</code>
 (<code>ctr</code>, <code>pow_ctr</code>, <code>proof_of_work_counter</code>), but absorbs and serializes it by
 passing the raw pointer <code>&amp;ctr</code> with byte length <code>4</code>
@@ -60,25 +62,40 @@ passing the raw pointer <code>&amp;ctr</code> with byte length <code>4</code>
   <code>memcpy(&amp;proof_of_work_counter, sign.proofow_ctr_reveal, PROOFOW_CTR_REVEALED_BYTES);</code>
   into <code>uint64_t proof_of_work_counter = 0;</code>.</li>
 </ul>
-<p>If a 64-bit big-endian platform (<code>s390x</code>, <code>ppc64</code>, <code>sparc64</code>, big-endian
-AArch64/MIPS64) is a supported target and this code is built unmodified, every
+<p>Primary submitted build and source files establish that the C package is
+deliberately little-endian by design rather than claiming big-endian support:</p>
+<ul>
+<li>Across all 12 <code>Reference_Implementation</code> directories,
+  <code>lib/aes/CMakeLists.txt:2-9</code>
+  explicitly excludes the big-endian reference file <code>aes_ansi_ref.c</code>
+  (<code># aes_ansi_ref.c is the original big-endian public reference implementation; it is kept for documentation and is deliberately not compiled</code>)
+  and compiles <code>lib/aes/aes_ansi_littleendian_ref.c</code>
+  (unswapped 32-bit <code>GETU32</code>/<code>PUTU32</code>), while <code>Optimized_Implementation</code> targets
+  little-endian x86-64.</li>
+<li><code>src/gf192.c:27</code>
+  (<code>little-endian v64[3]</code>),
+  <code>src/vole_private.h:59-74</code>,
+  <code>src/sdith_prng_private.h:11</code>
+  (<code>aes128 little endian counter</code>), and
+  <code>src/rsd.c:47</code>
+  (<code>read as little-endian uint32s</code>) likewise assume little-endian host word
+  order throughout.</li>
+</ul>
+<p>If the code were ported to a 64-bit big-endian platform (<code>s390x</code>, <code>ppc64</code>,
+<code>sparc64</code>, big-endian AArch64/MIPS64) without fixing <code>&amp;ctr</code>, every
 <code>uint64_t ctr &lt; 2^32</code> has big-endian memory layout
-<code>[00, 00, 00, 00, b3, b2, b1, b0]</code>. Reading 4 bytes at <code>&amp;ctr</code> therefore reads
-the constant upper 32 bits <code>00 00 00 00</code> on every iteration <code>0 &lt;= ctr &lt; 2^32</code>
-(making SHAKE-PoW grinding completely independent of <code>ctr</code>, so any transcript
-where <code>ctr = 0</code> fails the PoW or <code>topen</code> check exhausts all <code>2^32</code> iterations
-and hits <code>abort()</code> at <code>sdith_signature.c:491</code>, while cipher-PoW signing writes
-<code>00 00 00 00</code> onto the wire in place of any nonzero winning counter). Conversely,
+<code>[00, 00, 00, 00, b3, b2, b1, b0]</code>. Reading 4 bytes at <code>&amp;ctr</code> reads the constant
+upper 32 bits <code>00 00 00 00</code> on every iteration <code>0 &lt;= ctr &lt; 2^32</code> (making
+SHAKE-PoW grinding independent of <code>ctr</code>, while cipher-PoW signing writes
+<code>00 00 00 00</code> onto the wire in place of any nonzero winning counter), and
 <code>memcpy(&amp;proof_of_work_counter, sign.proofow_ctr_reveal, 4)</code> in <code>sdith_verify</code>
 loads the 4 wire bytes into bits <code>32..63</code> of <code>proof_of_work_counter</code>, corrupting
 <code>s-&gt;p[0].v64[0] = (s-&gt;p[0].v64[0] &amp; MASK_ELL_HI) | ctr</code> in cipher-PoW
-verification whenever <code>ctr != 0</code>.</p>
-<p>Only byte-layout and little-endian-host simulations were executed. No
-big-endian hardware, cross-linked big-endian submitted library, or end-to-end
-big-endian <code>crypto_sign</code>/<code>crypto_sign_open</code> run established target support or
-the full API consequence. In particular, the <code>2^32</code>-iteration exhaustion and
-<code>abort()</code> outcome above is source-derived, not an observed 76-minute or other
-timed run. This is why Item 1 is Probable rather than Confirmed.</p>
+verification whenever <code>ctr != 0</code>. Because big-endian platforms are unsupported
+by the submitted C package's own <code>lib/aes/CMakeLists.txt</code> and field/PRNG layers,
+this is a confirmed source-level host-endian portability hazard verified by
+source census and little-endian-host byte-layout simulation (no big-endian
+hardware run was performed).</p>
 <h3 id="2-latent-reference-vs-avx2-cipher-grinder-s-p0v640-carry-mutation-at-ctr-232-1">2. Latent Reference vs. AVX2 cipher-grinder <code>s-&gt;p[0].v64[0]</code> carry mutation at <code>ctr = 2^32 - 1</code></h3>
 <p>In <code>Reference_Implementation</code> (and non-AVX2 fallback paths), all three
 cipher-PoW grinders <code>proofow_grind_w_cipher_cat{1,5,3}_ref</code>
@@ -181,8 +198,10 @@ instance, Category I <code>sdith_verify</code>'s two-variable 32-byte prologue d
 <code>96</code> B vs. <code>95</code> B consumed at <code>base ≡ 1 (mod 32)</code>). The <code>12 * 3 * 32 = 1,152</code>
 combinations are a macro/model sweep, not 1,152 runtime executions; only 96
 live <code>cat1_fast</code> canary runs supplement it.</p>
-<p>Three minor defensive source observations were verified alongside the arena
-audit:</p>
+<p>Two minor defensive source observations were verified alongside the arena
+audit (public <code>void sdith_sign</code> / <code>crypto_sign</code> secret-key validation, buffer
+aliasing, and PoW-exhaustion <code>abort()</code> behaviors are split out and rated Low in
+<a href="SDitH-21.html">SDitH-21</a>):</p>
 <ul>
 <li><strong>Post-store <code>isibling</code> check
   (<code>src/vole_expansion.c:371,377,379</code>):</strong>
@@ -205,38 +224,14 @@ audit:</p>
   <code>xof_finalize_and_output_shake256</code> (<code>sdith_prng.c:204-213</code>) have identical
   rate-agnostic implementations (<code>Keccak_HashFinal</code> + <code>Keccak_HashSqueeze</code> read
   <code>rate</code> from <code>inst</code>).</li>
-<li><strong><code>void sdith_sign</code> API contract
-  (<code>src/sdith_signature.h:102</code>,
-  <code>src/sdith_signature.c:298,491</code>):</strong>
-  <code>sdith_sign</code> returns <code>void</code>, terminates the caller via <code>abort()</code> on PoW
-  exhaustion (<code>// TODO return code?</code>), and does not validate that a caller-passed
-  <code>skey</code> encodes a valid RSD witness for <code>(pkey_seed, pkey_y)</code> unless compiled
-  with <code>PARANOIA_CHECK</code>.</li>
 </ul>
-<h3 id="open-audit-i10-api-leads-not-established-or-refuted-by-this-report">Open audit-I10 API leads — not established or refuted by this report</h3>
-<p>The external review also raised API behaviors that the present reproducer does
-<strong>not</strong> test: a uniformly random secret key reportedly returned cleanly and
-emitted a signature that failed verification without a diagnostic; forced
-grinding failure reportedly aborted the process; a permanently rejecting
-opening estimate reportedly spun for roughly 76 minutes before aborting; and
-library-level aliasing of message and signature buffers reportedly produced a
-non-verifying signature without a documented precondition.</p>
-<p>These are <strong>open leads</strong>, not confirmed findings and not refuted claims. No
-random-secret-key fail-open witness, supported-platform 76-minute timeout, or
-buffer-aliasing test was executed for SDitH-20. The aliasing lead is distinct
-from the submitted-wrapper overlap in <a href="SDitH-7.html">SDitH-7</a>. If random-key
-fail-open behavior is reproduced through the submitted API, it should be split
-into a separate Low API/key-validation report parallel to FAEST-7 and
-SQIsign-27; abort/timeout claims likewise need reachability, attacker-model,
-and baseline-scaled timeout evidence. A post-sign verification self-check would
-not prevent a crash or timeout before signing returns.</p>
 <h2 id="evidence">Evidence</h2>
-<p><code>reproduce_sdith_20.py</code> verifies <strong>288</strong> pinned SHA-256 file digests across all
+<p><code>reproduce_sdith_20.py</code> verifies <strong>372</strong> pinned SHA-256 file digests across all
 24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories, checks
-every line anchor for Items 1–4, and executes clean-checkout C witnesses in a
-temporary directory. Item 1 is an endianness <strong>simulation on a little-endian
-host</strong>, not big-endian hardware or a submitted-API execution. Item 4 combines a
-macro/model sweep with 96 live <code>cat1_fast</code> canary runs:</p>
+every line anchor for Items 1–4 and the primary little-endian build/source files,
+and executes clean-checkout C witnesses in a temporary directory. Item 1 is an
+endianness <strong>simulation on a little-endian host</strong>, not big-endian hardware. Item
+4 combines a macro/model sweep with 96 live <code>cat1_fast</code> canary runs:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -248,8 +243,8 @@ macro/model sweep with 96 live <code>cat1_fast</code> canary runs:</p>
 <tbody>
 <tr>
 <td><strong>1. 64-bit big-endian <code>&amp;ctr</code></strong></td>
-<td><code>cat1_fast</code> SHAKE-PoW 4,096-counter big-endian <code>uint64_t</code> grind + <code>cat1_fast_cipherpow</code> big-endian verify (<code>wire_ctrc_le = 875</code>) + explicit LE repair</td>
-<td><code>0 / 4,096</code> distinct XOF outputs during BE64 grind (<code>0</code> hits when <code>ctr = 0</code> fails); BE64 cipher-PoW verify rejects valid LE signature (<code>0</code> vs. LE <code>1</code>); explicit 4-byte LE encoding matches <code>100%</code></td>
+<td>Primary <code>lib/aes/CMakeLists.txt</code> + source pins + <code>cat1_fast</code> SHAKE-PoW 4,096-counter big-endian <code>uint64_t</code> grind + <code>cat1_fast_cipherpow</code> big-endian verify (<code>wire_ctrc_le = 875</code>) + explicit LE repair</td>
+<td><code>lib/aes/CMakeLists.txt</code> omits <code>aes_ansi_ref.c</code> and compiles <code>aes_ansi_littleendian_ref.c</code>; <code>0 / 4,096</code> distinct XOF outputs during BE64 grind; BE64 cipher-PoW verify rejects valid LE signature (<code>0</code> vs. LE <code>1</code>); explicit 4-byte LE encoding matches <code>100%</code></td>
 </tr>
 <tr>
 <td><strong>2. Cipher-PoW <code>ctr = 2^32 - 1</code> carry</strong></td>
@@ -269,22 +264,20 @@ macro/model sweep with 96 live <code>cat1_fast</code> canary runs:</p>
 </tbody>
 </table></div>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p><strong>Informational / Probable / Implementation</strong> for this consolidated report:</p>
+<p><strong>Informational / Confirmed / Implementation</strong> for this consolidated report:</p>
 <ul>
-<li>Items 2–4 are <strong>Confirmed only as latent direct-helper, synthetic, or
-  macro/model behaviors</strong>. Their tested little-endian honest-API controls do not
-  establish an attack, and the 1,152 arena combinations are not all runtime
-  executions.</li>
-<li>Item 1 is <strong>Probable</strong>: the byte-layout mechanism and simulation strongly
-  support a big-endian defect, but supported-target inclusion and the submitted
-  API consequence remain unchecked. No big-endian hardware run or full
-  <code>2^32</code>-iteration abort/timeout was performed.</li>
-<li>Informational severity records the absence of an established candidate-specific
-  consequence on a supported pinned build. If a supported build and submitted-API
-  failure are established, the affected item must be split and rated Low or above
-  under the live-defect rule; it must not remain buried in this hygiene report.</li>
-<li>The audit-I10 random-key, abort/timeout, and aliasing claims are open leads and
-  are excluded from both the Confirmed evidence and the severity rationale.</li>
+<li>Items 2–4 are <strong>Confirmed latent direct-helper, synthetic, or macro/model
+  behaviors</strong> with no honest-API failure on the shipped configurations (<code>1,152</code>
+  arena macro/model combinations plus <code>96</code> live <code>cat1_fast</code> canary runs).</li>
+<li>Item 1 is <strong>Confirmed at source and byte-layout simulation level</strong>: primary
+  submitted files (<code>lib/aes/CMakeLists.txt</code>, <code>gf192.c</code>, <code>vole_private.h</code>,
+  <code>sdith_prng_private.h</code>, <code>rsd.c</code>) establish that the submitted C package is
+  deliberately little-endian and does not support big-endian targets, so the
+  4-byte <code>&amp;ctr</code> accesses on <code>uint64_t</code> are an additional host-endian portability
+  hazard rather than a defect on a supported target.</li>
+<li>Public <code>sdith_sign</code> and <code>crypto_sign</code> secret-key validation, buffer aliasing,
+  and PoW-exhaustion <code>abort()</code> behaviors are separately reproduced and rated
+  <code>Low / Confirmed / Implementation</code> in <a href="SDitH-21.html">SDitH-21</a>.</li>
 </ul>
 <p>On non-AVX2 hosts, <code>reproduce_sdith_20.py</code> executes all 24-directory source
 checks, Item 1 simulation, Item 2 (Reference vs. fresh/repaired Reference), Item
@@ -307,13 +300,10 @@ recording <code>avx_tested = 0</code> for the AVX2-specific subchecks.</p>
 <li><strong>Item 4:</strong> track <code>max_alignment</code> separately from <code>local_size</code> in
   <code>tmp_bytes_comp_t</code> (<code>local_size = align_up(local_size, var_align) + var_bytes</code>,
   returning <code>max_size + (max_alignment - 1)</code>), validate <code>isibling &lt; target_topen + 1</code>
-  before storing into <code>sibling_nodes_idx</code>, call <code>xof_finalize_and_output_shake256</code>
-  at <code>sdith_prng.c:699,722</code>, and add an <code>int</code> status return to <code>sdith_sign</code>.</li>
-<li><strong>Open I10 leads:</strong> first reproduce any random-secret-key fail-open, abort,
-  baseline-scaled timeout, or buffer-aliasing behavior through the submitted
-  API. Then split the confirmed consequence into its own appropriately rated
-  report; do not use a post-sign self-check as a remedy for pre-return crashes
-  or timeouts.</li>
+  before storing into <code>sibling_nodes_idx</code>, and call
+  <code>xof_finalize_and_output_shake256</code> at <code>sdith_prng.c:699,722</code> (see
+  <a href="SDitH-21.html">SDitH-21</a> for <code>sdith_sign</code> return-status and key-validation
+  remediation).</li>
 </ul>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SDitH/reproduce_sdith_20.py
@@ -322,9 +312,7 @@ recording <code>avx_tested = 0</code> for the AVX2-specific subchecks.</p>
 compiler (<code>gcc</code> or <code>cc</code>); exits <code>77</code> (<code>SKIP</code>) if unavailable. AVX2 comparison
 witnesses in Items 2 and 3 run automatically when the host x86-64 CPU supports
 AVX2, AES-NI, PCLMULQDQ, and SSE2. All builds run in a temporary directory and
-leave <code>submission/</code> untouched. The script does not execute big-endian hardware
-or test the open audit-I10 random-key/aliasing claims; its PASS status covers
-only the scripted source, simulation, and direct-helper checks.</p>
+leave <code>submission/</code> untouched.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py SDitH-20
