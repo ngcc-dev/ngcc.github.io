@@ -16,14 +16,15 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-6</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification cipher-grinding pseudocode and prose across the six cipher-grinding parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Bidirectional interoperability failure between literal-specification and submitted C builds across all six cipherpow sets; grinding stays &gt;= 2^lambda cipher calls with no forgery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-6</code><br><small>source: <code>nist/SDitH/reproduce_sdith_6.py</code> · SHA-256 <code class="digest">9cb78926<wbr>0a1f763c<wbr>ef169fa9<wbr>fea1b215<wbr>13f8ec76<wbr>30cdcd82<wbr>43af5cf5<wbr>a169510c</code></small><br><small>spec/24-directory source checks, 12-set grinding accounting, and Reference builds testing all 9 prefix-5/6 omission cases and Cat III <code>Enc*</code> vs 256-bit witnesses with controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>Specification cipher-grinding pseudocode (six cipherpow sets) and evaluation-challenge counter encoding (all 12 sets)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Bidirectional literal-spec vs C interoperability failures run on cat1/3/5_fast_cipherpow and both Cat III cipherpow sets (source-pinned on all six); no forgery</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; Freeman Slaughter, with AI assistance (MapToBits(ctr) and evaluation-challenge counter-encoding gap)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-23">2026-12-23</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-6</code><br><small>source: <code>nist/SDitH/reproduce_sdith_6.py</code> · SHA-256 <code class="digest">f43c5558<wbr>2ed19ba5<wbr>437f1d47<wbr>9b4f98d8<wbr>bd150ad8<wbr>20fbd415<wbr>c46e0c81<wbr>569f5412</code></small><br><small>source/spec pins across all six cipherpow sets; live prefix tests on cat1/3/5_fast_cipherpow and live Category III Enc* tests on cat3_fast/cat3_short_cipherpow; cat1_short/cat5_short prefix cases source-pinned only</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sdith-6-low-cipher-grinding-pseudocode-omits-prefixes-5-and-6-uses-enc-on-category-iii-and-contradicts-its-remark-and-the-code">SDitH-6 — Low: Cipher-grinding pseudocode omits prefixes 5 and 6, uses Enc* on Category III, and contradicts its remark and the code</h1>
+<h1 id="sdith-6-low-cipher-grinding-pseudocode-omits-prefixes-5-and-6-uses-enc-on-category-iii-leaves-maptobitsctr-undefined-and-contradicts-its-remark-and-the-code">SDitH-6 — Low: Cipher-grinding pseudocode omits prefixes 5 and 6, uses Enc* on Category III, leaves MapToBits(ctr) undefined, and contradicts its remark and the code</h1>
 <h2 id="divergences">Divergences</h2>
-<p>In the cipher-based variant of <code>ExpandEvaluationChallenge</code> (§3.2.2, printed
-p.19 / physical p.21; remark on printed p.20 / physical p.22), the v3.0
-specification departs from the submitted C implementation across all six
-<code>cipherpow</code> parameter sets in four distinct ways:</p>
+<p>In <code>ExpandEvaluationChallenge</code> (§3.2.2, printed p.19 / physical p.21; remark on
+printed p.20 / physical p.22), the v3.0 specification departs from the submitted
+C implementation in the <code>cipherpow</code> parameter sets (source/specification facts
+pinned across all six; item 3 is Category III only) and leaves 32-bit counter
+serialization undefined across all 12 parameter sets, in five distinct ways:</p>
 <ol>
 <li><strong>Line 1 counter-dependence versus physical p.22 remark (forgery work
    preserved).</strong> Line 1 prints <code>xof &lt;- XOF.Init(h_piop, ctr)</code> and line 2 reads
@@ -46,7 +47,7 @@ specification departs from the submitted C implementation across all six
    <code>GetByte()</code> is defined (and <code>4 * lambda</code> bits, not bytes, are meant at
    Categories I and V), and line 10 calls one-index <code>Extract_{w_pow - 1}</code>
    although only two-index <code>Extract_{m -&gt; n}</code> is defined.</li>
-<li><strong>Undocumented domain prefixes <code>5</code> and <code>6</code> across all six <code>cipherpow</code> sets.</strong>
+<li><strong>Undocumented domain prefixes <code>5</code> and <code>6</code> in all six <code>cipherpow</code> sets (source).</strong>
    §3.2.2 writes <code>XOF.Init(h_piop, ctr)</code> at line 1 and
    <code>XOF.Init(h_piop, ctr, c0, c1)</code> at line 11 with no prefix bytes, and §3.2.3
    (printed p.21 / physical p.23) defines only four one-byte prefixes
@@ -61,7 +62,9 @@ specification departs from the submitted C implementation across all six
    builds across <code>cat1_fast_cipherpow</code>, <code>cat3_fast_cipherpow</code>, and
    <code>cat5_fast_cipherpow</code>, omitting both prefixes, omitting only prefix <code>5</code>, or
    omitting only prefix <code>6</code> yields <code>orig-&gt;orig = 8/8</code>, <code>orig-&gt;spec = 0/8</code>,
-   <code>spec-&gt;orig = 0/8</code>, and <code>spec-&gt;spec = 8/8</code> across all 9 combinations.</li>
+   <code>spec-&gt;orig = 0/8</code>, and <code>spec-&gt;spec = 8/8</code> across all 9 combinations. The
+   three <code>*_short_cipherpow</code> sets share the byte-identical prefix code (pinned
+   by hash) but were not executed for this item.</li>
 <li><strong>Category III full 256-bit Rijndael versus §3.2.1 <code>Enc*</code>.</strong> Lines 8–9 call
    <code>Enc*(key = k0', ptx = p0')</code> and <code>Enc*(key = k1', ptx = p1')</code>, where §3.2.1
    (printed p.15 / physical p.17) explicitly defines
@@ -91,32 +94,57 @@ specification departs from the submitted C implementation across all six
    <code>v_pow != 0</code> (as implemented by <code>((c0 ^ c1) &amp; mask_w) == 0</code> in
    <code>proofow_grind_w_cipher_cat*_ref</code> and <code>!= 0</code> early return in
    <code>proofow_verify_w_cipher_cat*_ref</code>).</li>
+<li><strong>Undefined <code>MapToBits(ctr)</code> and unstated 4-byte little-endian counter
+   encoding across <code>ExpandEvaluationChallenge</code> and <code>pdecom</code>.</strong> Cipher-based
+   <code>ExpandEvaluationChallenge</code> line 5 (printed p.19 / physical p.21) writes
+   <code>ctr_bytes &lt;- MapToBits(ctr)</code> before lines 6–7 form
+   <code>ctr_bytes || Extract_{32-&gt;lambda-1}(p_b) || 1</code>, yet <code>MapToBits</code> appears
+   nowhere else in the 52-page specification and is never defined (in contrast
+   to <code>LittleEndian_lambda(i)</code> in Algorithm 6 on printed p.17 / physical p.19).
+   Likewise, neither hash-based <code>XOF.Init(h_piop, ctr)</code> (line 1), cipher-based
+   <code>XOF.Init(h_piop, ctr, c0, c1)</code> (line 11), nor <code>pdecom = (ctr, pi_BAVC)</code>
+   serialization (Algorithms 11–12, printed pp.29–30 / physical pp.31–32; §4.2,
+   printed p.40 / physical p.42) states the 4-byte little-endian encoding of the
+   32-bit counter <code>ctr</code> used on little-endian hosts by <code>sdith_prng.c</code> and
+   <code>sdith_signature.c:498,631</code>
+   (see <a href="SDitH-20.html">SDitH-20</a> for the resulting host-endian <code>uint64_t ctr</code>
+   <code>memcpy</code>/XOF bug on 64-bit big-endian targets).</li>
 </ol>
 <h2 id="evidence">Evidence</h2>
 <p>The reproducer pins <code>SDitH-spec.pdf</code>, all 24 copies of <code>sdith_prng.c</code>,
 <code>sdith_prng_private.h</code>, <code>sdith_signature.c</code>, <code>sdith_signature_parameters.c</code>,
 and <code>vole_parameters.c</code>, and all 12 Optimized copies of <code>sdith_prng_avx2.c</code>;
 verifies every specification quote on its cited physical PDF page with
-<code>pdftotext</code>; checks the Category I/III/V reference and AVX2 code facts and
-grinding accounting against specification Tables 4 and 5; and compiles
+<code>pdftotext</code> (including the single undefined <code>MapToBits(ctr)</code> occurrence on
+physical p.21 and the absence of any <code>LittleEndian</code> rule for <code>ctr</code>); checks the
+Category I/III/V reference and AVX2 code facts, 4-byte counter serialization
+anchors, and grinding accounting against specification Tables 4 and 5; and compiles
 unmodified reference C builds plus isolated spec-literal builds in a temporary
-directory to PASS-gate all 9 prefix-omission combinations and both Category III
-<code>Enc*</code> interoperability witnesses. Control: for the six hash-grinding sets, the
+directory to PASS-gate all 9 prefix-omission combinations (3 omission variants
+on each of <code>cat1_fast_cipherpow</code>, <code>cat3_fast_cipherpow</code>, and
+<code>cat5_fast_cipherpow</code>) and the Category III <code>Enc*</code> interoperability witnesses
+on <code>cat3_fast_cipherpow</code> and <code>cat3_short_cipherpow</code>. The remaining
+<code>cat1_short_cipherpow</code> and <code>cat5_short_cipherpow</code> sets are covered by the
+source hash pins and code-fact checks only, not by runtime execution. Control: for the six hash-grinding sets, the
 pseudocode and code agree on using no prefix byte, including the counter in the
 XOF input, and requiring <code>2^lambda</code> XOF calls (the separate challenge
 bit-packing divergence in <code>ExpandEvaluationChallenge</code> is tracked in
 <a href="SDitH-5.html">SDitH-5</a> item 4).</p>
 <h2 id="classification-and-limits">Classification and limits</h2>
 <p>Low / Confirmed / Design (upgraded from Informational on 2026-12-23):
-specification/code divergences with empirically demonstrated bidirectional
-interoperability failures across all six <code>cipherpow</code> parameter sets (prefixes
-<code>5</code> and <code>6</code> across Categories I, III, and V, plus <code>Enc*</code> versus full 256-bit
-Rijndael on Category III). No forgery or key-recovery consequence is shown: an
+specification/code divergences whose source and specification facts are pinned
+across all six <code>cipherpow</code> parameter sets, with bidirectional interoperability
+failures executed at runtime for prefixes <code>5</code> and <code>6</code> on <code>cat1_fast_cipherpow</code>,
+<code>cat3_fast_cipherpow</code>, and <code>cat5_fast_cipherpow</code>, and for <code>Enc*</code> versus full
+256-bit Rijndael on <code>cat3_fast_cipherpow</code> and <code>cat3_short_cipherpow</code>
+(<code>cat1_short_cipherpow</code> and <code>cat5_short_cipherpow</code> share byte-identical code
+but were not executed), alongside the undefined <code>MapToBits(ctr)</code> and <code>ctr</code>
+byte-order omission. No forgery or key-recovery consequence is shown: an
 earlier version of this report compared <code>2^(lambda - 1)</code> XOF calls with
 <code>2^lambda</code> cipher calls and called the difference one bit, whereas in like
 units both readings require at least <code>2^lambda</code> cipher calls. SDitH has no
 formal EUF-CMA proof yet (physical p.46), and gate costs are not compared.
-<a href="SDitH-5.html">SDitH-5</a> records seventeen further specification/code differences.</p>
+<a href="SDitH-5.html">SDitH-5</a> records nineteen further specification/code differences.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SDitH/reproduce_sdith_6.py
 </code></pre>

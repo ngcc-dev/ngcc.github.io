@@ -397,3 +397,31 @@ sh kem-31/reproduce_split_assert_ratio_oracle.sh
 ```
 
 The witness audits Reference/Optimized source and both Release README instructions, then builds only Reference NGCC-1 with assertion-enabled `-O2` and direct `-O3 -funroll-loops -DNDEBUG` flags. It checks the honest control, selected abort/return probes, and two mod-4 reaction probes. Valgrind is optional; its output is reported only as an `uninitialised` diagnostic, not proof of exact origin or FO propagation. The script makes no ratio-recovery, full-key-recovery, Optimized-runtime, NGCC-2/3-runtime, or universal Release-behavior claim.
+
+## kem-31-15: Decapsulation returns -1 (`NGCC_KEM_DECAPS_FAIL`) instead of 0 on both implicit-rejection paths
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: QIMEN-PIKE NGCC-1, NGCC-2 and NGCC-3, Reference (`Implementations/Implementations`) and Optimized (`Implementations/Optimized_Implementation`) implementations (byte-identical `src/ngcc/common/KEM_AlgorithmInstance.c`)
+Discovery: Trivial
+Exploitation: Ciphertext-validity oracle via the public `kem_dec()` return value (`-1` on implicit rejection versus `0` on valid ciphertexts); no standalone IND-CCA break demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #552](https://github.com/ngcc-dev/ngcc-harness/issues/552)
+
+QIMEN-PIKE specifies Fujisaki–Okamoto implicit rejection in `Decaps`: when either decryption fails (`catch`) or re-encryption comparison `ct = ct'` fails (`else`), Algorithm 15 (`kem-31-spec.pdf` §3.3.2, physical p. 39 / printed p. 36; Chapter 9, pp. 70–71) outputs the deterministic pseudorandom fallback shared secret $K \leftarrow \mathsf{KDF}(z \Vert \mathsf{H}_{\mathsf{ct}}(\mathsf{ct}))$ without returning an explicit failure symbol.
+
+Source audit across all six Reference and Optimized builds (`NGCC-1`, `NGCC-2`, `NGCC-3`) shows that `kem_dec()` in the byte-identical shared wrapper `src/ngcc/common/KEM_AlgorithmInstance.c` (`#define NGCC_KEM_DECAPS_FAIL -1` at `:27`) derives the 32-, 48-, or 64-byte fallback shared secret from `dummy_m` into `ss` (`derive_ss_from_m_and_ct(ss, dummy_m, &ct_obj)`) and writes `*ss_len_bytes = PIKE_SS_BYTES`, but then returns `NGCC_KEM_DECAPS_FAIL` (`-1`) instead of `NGCC_KEM_SUCCESS` (`0`) on both implicit-rejection paths: `:227–235` (`1 != decrypt(m, &m_len, &ct_obj, &sk_obj) || m_len != PIKE_SS_BYTES`, return at `:234`) and `:260–265` (`!is_valid` after `compare_ct_for_kdf()`, return at `:265`). As in `kem-29-5` (and `kem-03-7`, `kem-16-4`, `kem-26-11`), returning `-1` exposes a direct API-level ciphertext-validity bit to any caller or protocol wrapper that branches on or logs nonzero `kem_dec()` return codes, converting implicit rejection into explicit rejection (indistinguishable from `-1` length/parameter errors and without distinguishing internal `decrypt()` failure from FO re-encryption mismatch).
+
+In live `NGCC-1` runs across both Reference (`-O2`) and Optimized (`-O3 -DNDEBUG -mbmi2 -madx`), honest `kem_dec(sk, ct)` returned `0` with `*ss_len_bytes = 32` and `ss == ss_enc`, whereas both a 1-bit payload mutation (`ct[601] ^= 0x01`, reaching `:265` via real `decrypt()`) and a forced `decrypt() != 1` return (`:234` via `--wrap=decrypt`) wrote the identical 32-byte deterministic non-zero fallback `ss` (`1df3fd7f...`) and set `*ss_len_bytes = 32` yet returned `-1`. A patched control replacing `:234` and `:265` with `return NGCC_KEM_SUCCESS;` returned `0` on both paths with byte-identical fallback `ss`. These runtime results are limited to NGCC-1 Reference and Optimized builds; NGCC-2 and NGCC-3 are covered by the shared-source audit, not by an all-six runtime campaign.
+
+Fix: Return `NGCC_KEM_SUCCESS` (`0`) after populating `ss` from `dummy_m` and setting `*ss_len_bytes = PIKE_SS_BYTES` at `src/ngcc/common/KEM_AlgorithmInstance.c:234` and `:265` in both Reference and Optimized trees, reserving nonzero error returns for invalid pointers, malformed lengths, or internal hash/allocation errors.
+
+### Reproducing
+
+```sh
+sh kem-31/reproduce_kem_dec_implicit_reject_rc.sh
+```
+
+The witness verifies byte-identity and lines `:27, :234, :265` of `KEM_AlgorithmInstance.c` across Reference and Optimized (and `kem-31-spec.md` when present), compiles Reference `NGCC-1` (`-O2`), Optimized `NGCC-1` (`-O3 -DNDEBUG -mbmi2 -madx` when BMI2/ADX are available), and a patched Reference control in a temporary directory, and verifies `rc = 0` on honest `ct` versus `rc = -1` with matching 32-byte deterministic fallback `ss` across both `:265` and `:234` (`rc = 0` in the patched control) in about 2.5 seconds.

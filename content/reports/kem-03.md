@@ -181,3 +181,88 @@ sh kem-03/reproduce_rejection_status.sh
 ```
 
 The script checks the cited lines in all four trees, builds the four sets with the submitted flags (`-std=c99 -O2`) and decapsulates an honest ciphertext, a second honest ciphertext and the first with one bit flipped at three positions. It takes about 8 seconds.
+
+## kem-03-8: Clang compiles masked FO selector loong_ct_select into secret-dependent pointer selection and single-source loads
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: BAG-Loong-128, -256, -384 and -512; all four Reference_Implementation trees (byte-identical src/ct_util.c and src/loong_kem.c; Optimized_Implementation and Additional_Implementation are empty) when compiled with Clang (-O2, -O3, -Os); GCC 15.2 (-O2, -O3) preserves unconditional dual loads
+Discovery: Moderate
+Exploitation: Secret-dependent memory-access addresses (64 B from stack g and 0 B from sk_view.xi on valid ciphertexts vs 0 B from g and 64 B from sk_view.xi on rejected ciphertexts) leaking the FO ciphertext-validity bit across distinct cache lines and pages; unmodified loong_kem.c:244–246 already leaks validity via its -1 return code (kem-03-7), and this address leak persists once kem-03-7 is fixed
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #559](https://github.com/ngcc-dev/ngcc-harness/issues/559)
+
+Across all four submitted reference trees (`Reference_Implementation/Loong-Block-ms-{128,256,384,512}`; `Optimized_Implementation` and `Additional_Implementation` are empty), `src/ct_util.c` and `src/loong_kem.c` are byte-identical. During decapsulation (`loong_kem_decapsulate`, `src/loong_kem.c:237–243`), after comparing `ct_prime` against `ct_view.core` via `loong_ct_equal` (`src/ct_util.c:3–18`, a full-length OR-accumulator loop), lines 239–240 invoke `loong_ct_select(selected_secret, g, sk_view.xi, LOONG_KEM_G_SECRET_BYTES, (unsigned char)valid)` (`64` bytes) to select between the stack-allocated re-encryption secret `g` and the long-term implicit-rejection secret `sk_view.xi` inside the caller's `sk` buffer before `loong_hash_kdf` (`:241–243`). `loong_ct_select` (`src/ct_util.c:20–34`) constructs `m = (unsigned char)(0U - (unsigned int)(mask != 0))` (`:25`) and blends `out[i] = (if_one[i] & m) | (if_zero[i] & ~m)` (`:31–33`).
+
+When compiled with Clang 21.1.8 at the shipped `-O2` level, `-O3`, or `-Os`, LLVM recognizes that `m` is loop-invariant (`0x00` or `0xFF`) over non-`volatile` loads and rewrites the masked byte loop into `test` + `cmove`/`cmovne` pointer selection (`8` pointer-select `cmov` → `movups` single-source load pairs in standalone `loong_ct_select` at `-O2`/`-O3`, and `cmove %rdx,%rsi; mov (%rsi,%rcx,1),%al` at `-Os`), dereferencing **only** the selected buffer. Under Valgrind 3.26.0 Lackey byte-load tracing, `loong_ct_select` reads `64` B from `g` and `0` B from `sk_view.xi` when `valid = 1` versus `0` B from `g` and `64` B from `sk_view.xi` when `valid = 0`; under Valgrind Memcheck (`--track-origins=yes`) tainting only the `mask` argument via `-Wl,--wrap=loong_ct_select` during `kem_dec`, Clang `-O2` and `-O3` report `4 errors from 2 contexts` (`Use of uninitialised value`) against `0` on untainted controls. GCC 15.2 `-O2` and `-O3`, as well as Clang `-O2` with a 1-line value barrier (`__asm__ __volatile__("" : "+r"(m));`), load both `g` and `sk_view.xi` unconditionally (`64` B / `64` B) with `0` pointer-selected loads and `0` Valgrind errors.
+
+In unmodified code, `loong_kem.c:244–246` immediately leaks `!valid` publicly by returning `LOONG_ERR_CRYPTO_REJECT` (`-1`, `kem-03-7`), whereas `kem-03-8` remains as a cache-line / page-address leak of `valid` once `kem-03-7` is repaired.
+
+Fix: Place an optimization barrier on the mask byte `m` in `loong_ct_select` (for example `__asm__ __volatile__("" : "+r"(m));` under GCC/Clang, or `volatile` dual-source word loads) so both buffers are always read before masking, alongside removing the explicit `-1` rejection status of `kem-03-7`.
+
+### Reproducing
+
+```sh
+sh kem-03/reproduce_clang_ct_select_cmov.sh
+```
+
+The standalone witness verifies byte-identity of `src/ct_util.c` and `src/loong_kem.c` across all four reference trees, checks `objdump -d` disassembly across all four sets under GCC `-O2`/`-O3` and Clang `-O2`/`-O3`/`-Os` plus a barrier-patched Clang `-O2` control, and runs Valgrind Memcheck (`--track-origins=yes`) and Lackey byte-load verification on `Loong-Block-ms-128` in a temporary directory. It runs in about 4 seconds.
+
+## kem-03-9: loong_pke_encrypt_derandomized overwrites LOONG_ERR_ALLOC before checking twelve calloc pointers, making kem_enc fail open on OOM
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: BAG-Loong-128, -256, -384 and -512; all four Reference_Implementation trees (byte-identical src/loong_pke.c and src/loong_kem.c)
+Discovery: Moderate
+Exploitation: On any of twelve candidate-owned fixed-size calloc failures inside loong_pke_encrypt_derandomized, kem_enc returns 0 with an all-zero PKE ciphertext core (ct = 0^{LOONG_PKE_CT_BYTES} || salt) and a shared secret blinded by fresh random m, while unfaulted kem_dec rejects ct (-1, ss_dec != ss_enc on 12/12 sites); no secret key or session key is recoverable from public data
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #568](https://github.com/ngcc-dev/ngcc-harness/issues/568)
+
+In `loong_pke_encrypt_derandomized` (`src/loong_pke.c:834–866`, byte-identical across all four `Reference_Implementation/Loong-Block-ms-{128,256,384,512}` trees), `int status = LOONG_ERR_ALLOC;` (`:834`) is immediately overwritten by `status = loong_public_key_parse(&pk_view, pk, pk_len_bytes);` (`:845`, returning `LOONG_SUCCESS = 0` on any valid public key) before allocating and checking the 12 candidate-owned `rbc_elt` buffers (`g`, `h`, `s`, `m`, `support_re`, `support_r2`, `r2`, `r1`, `e`, `c1`, `c2`, `mg` at `:850–865`). (Neither `loong_pke_keygen` at `:739` nor `loong_pke_decrypt` at `:989` overwrites `status` prior to its allocation check.)
+
+Whenever any of those 12 `calloc` calls fails (`i = 0..11`, call indices `3..14` in `kem_enc`), `goto cleanup;` (`:865`) returns `status = 0` (`LOONG_SUCCESS`) without writing `ct_core`, which `loong_kem_encapsulate` zero-allocated at `src/loong_kem.c:130`. Consequently, `loong_kem_encapsulate` → `kem_enc` (`src/loong_kem.c:148–160`, `src/KEM_AlgorithmInstance.c:81`) returns `0` with an all-zero core ciphertext `ct = 0^{LOONG_PKE_CT_BYTES} || salt` (`3,055` / `8,384` / `15,096` / `21,644` zero bytes) and `ss = KDF(g, 0^{LOONG_PKE_CT_BYTES})`, where `g = G(ID(pk), m, salt)` still hashes fresh random `m` (`:135–143`). Unfaulted `kem_dec` fails FO re-encryption and rejects `ct` (`rc = -1` per `kem-03-7`, outputting the fallback rejection key `ss_dec != ss_enc` on `12/12` sites). In `kem_dec` on an honest nonzero ciphertext, a failed `calloc` during FO re-encryption likewise leaves `ct_prime = 0 != ct_core` and returns `-1`. Because `ss` remains blinded by fresh secret `m` and no long-term key is exposed (contrasting with `kem-04-7`), severity is Low under the allocation-failure policy.
+
+Fix: Set `status = LOONG_ERR_ALLOC;` explicitly inside the 12-pointer allocation-failure branch at `src/loong_pke.c:862–866` before `goto cleanup;`.
+
+### Reproducing
+
+```sh
+sh kem-03/reproduce_enc_calloc_fail_open.sh
+```
+
+The standalone witness checks byte-identity of `src/loong_pke.c` and `src/loong_kem.c` across all four trees, builds unmodified `Loong-Block-ms-128` plus a 1-line patched copy in a temporary directory with `-Wl,--wrap=calloc`, and verifies all 12 `calloc` sites against unfaulted and patched controls (< 2 seconds).
+
+## kem-03-10: Lemmas 3.1 and 3.2 state passive IND-CPA bounds without decapsulation queries or DFR, Section 3.2 inverts the classical-to-quantum implication, and Lemma 3.2 is vacuous at BAG-Loong-128's 80-bit quantum target
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: BAG-Loong specification (kem-03-spec.pdf §2.2 printed p. 9 / PDF p. 10 and §§3.1–3.2 printed pp. 13–14 / PDF pp. 14–15); all four parameter sets (IND-CCA2 omission and inverted QROM implication), with numerical Lemma 3.2 vacuity on BAG-Loong-128 at Q = 2^80
+Discovery: Moderate
+Exploitation: Proof gap only; no new cryptanalytic attack demonstrated beyond kem-03-2, kem-03-3, kem-03-4, and kem-03-6
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #576](https://github.com/ngcc-dev/ngcc-harness/issues/576)
+
+Sections 3.1 and 3.2 of `kem-03-spec.pdf` (printed pp. 13–14 / PDF pp. 14–15) claim `IND-CCA2` security for `BAG-Loong.KEM` in the ROM and QROM via the salted Fujisaki–Okamoto transform `SFO[PKE, G, H, len_salt]` (`[11]`), but contain four specification proof defects:
+
+1. **Passive `IND-CPA` bounds in place of `IND-CCA2` (Lemmas 3.1 and 3.2, PDF p. 15):** Both Lemma 3.1 (ROM) and Lemma 3.2 (QROM) copy passive `IND_{n_c,n_u}-CPA` KEM bounds (`Adv_{KEM}^{IND-CPA}(B) <= n_u n_c(n_c-1)/(|M| 2^{len_salt}) + 2 t (q_H + q_G)/|M| + 2 Adv_{PKE}^{IND-CPA}(A)` in ROM; `4 sqrt(d Adv_{PKE}^{IND-CPA}) + n_u n_c(n_c-1)/(|M| 2^{len_salt}) + 4 sqrt(d t (q_H + q_G)/|M|)` in QROM), completely omitting decapsulation-oracle queries `q_D`, decapsulation simulation, and the decryption-failure rate `delta(n_u)` (mentioned only in the correctness hypothesis), while mismatching Algorithm 2's non-standard rejection key `K(ξ, ct')` (`kem-03-2`), yet immediately concluding *"Apparently, by the above lemma, BAG-Loong.KEM ... is an IND-CCA2 secure key encapsulation mechanism."* Lemma 3.2 also copy-pastes *"in the random oracle model"* and leaves `eCO.Ext` undefined.
+2. **Inverted classical-to-quantum implication (§3.2, PDF p. 15):** Section 3.2 opens with *"Since classical computers are special cases of quantum computers, the classical security reduction for IND-CPA security of BAG-Loong still holds in the quantum model, and thus no additional reduction proof is provided in this section."* Because classical adversaries are a subset of quantum adversaries, quantum security implies classical security, not the converse; a classical reduction does not establish post-quantum PKE security or handle quantum adversaries.
+3. **Vacuous Lemma 3.2 QROM bound on `BAG-Loong-128` at `Q = 2^80`:** Section 2.2 (PDF p. 9) claims `(128, 256, 384, 512)`-bit classical and `(80, 128, 192, 256)`-bit quantum security (`LOONG_QUANTUM_SECURITY_BITS = 80` at 128), with plaintext bit lengths `k·m = 141, 268, 415, 582` (`src/loong_parameters.h` and Table 1, PDF p. 8). At NGCC's 80-bit quantum query budget (`t = 1, q_G = 0, d = q_H = Q = 2^80`), Lemma 3.2's additive term `4 sqrt(d t (q_H + q_G) / |M|)` on `BAG-Loong-128` (`|M| = 2^141`) evaluates to **`2^{+11.5} ≈ 2,896.3 > 1`**, becoming vacuous (`>= 1`) above `Q = 2^{68.5}` (`2^{68.0}` for `q_H = q_G = Q`). On `BAG-Loong-256/384/512`, that term at `d = q_H = 2^{128, 192, 256}` is non-vacuous (`2^-4.0`, `2^-13.5`, `2^-33.0`, or `2^-68.0` / `2^-109.5` / `2^-161.0` at depth `d = 1`), though `IND-CCA2` decapsulation simulation is omitted at all four tiers.
+4. **Zero denominator in §2.2 DFR formula (printed p. 9 / PDF p. 10):** The augmented Gabidulin DFR product prints denominator `(q^j - q^j)` (`= 0` for every term with `i >= 1`, a misprint for `q^i - q^j`).
+
+Rated `High / Proof gap / Design` under `security/REPORT_CLASSIFICATION.md:109–114,178–194`: the candidate-specific Lemma 3.2 bound becomes vacuous at `Q = 2^80`, below the evaluation ceiling, even though no concrete attack follows. The `IND-CCA2` and QROM reduction proofs are independently incomplete across every parameter set.
+
+Fix: Replace Lemmas 3.1 and 3.2 with explicit `IND-CCA2` FO/SFO reductions in the ROM and QROM that bind the received ciphertext (`kem-03-2`) and include `q_D` and `delta(n_u)`, provide a post-quantum reduction in §3.2 instead of the inverted implication, enlarge `|M|` (or tighten the QROM reduction) so `BAG-Loong-128` remains `< 1` at `Q = 2^80`, and correct `(q^j - q^j)` in §2.2.
+
+### Reproducing
+
+```sh
+python3 kem-03/reproduce_lemma31_32_cca_qrom_gap.py
+```
+
+The standalone script checks all four `loong_parameters.h` headers (and verifies the PDF/Markdown anchors when present), evaluates Lemma 3.2's QROM bound and vacuity thresholds across all four sets, and checks the classical-vs-quantum implication counterexample (< 1 second).

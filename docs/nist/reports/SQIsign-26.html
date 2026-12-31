@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SQIsign-26</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-26</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>p324_3, p500_27, and p664_17 signing under repeated 48-byte RNG output</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Public offline detection of repeated signing randomness via identical reconstructed A(E_com); no key recovery or forgery shown</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; all-level public commitment-collision witness, hedged control, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-26</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_26.py</code> · SHA-256 <code class="digest">102da4b6<wbr>150c6597<wbr>82e9735a<wbr>0ed7ecf9<wbr>9544f9fb<wbr>8e7c2e53<wbr>d33f602b<wbr>c7a99f84</code></small><br><small>spec Alg. 3.23/Lemma text context and 15-file 3-tree pins; retained Reference all-level public A(E_com) collision witnesses with fresh-seed/hedged controls; no public-only OneEnd extractor; new same-message controls syntax-checked only</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sqisign-26-informational-unhedged-48-byte-signing-seed-makes-cross-message-seed-reuse-publicly-detectable">SQIsign-26 — Informational: Unhedged 48-byte signing seed makes cross-message seed reuse publicly detectable</h1>
+<h2 id="summary">Summary</h2>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Algorithm 3.23</a> (<code>SQIsign.Sign</code>, physical page 24) and its
+submitted C implementation <code>protocols_sign</code> in
+<code>sign.c:195-266</code>
+(byte-identical across <code>Reference_Implementation</code>,
+<code>Additional_Implementations/broadwell</code>, and
+<code>Additional_Implementations/arm64</code> for <code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code>) draw
+a single 48-byte root <code>seed</code> from <code>randombytes</code> and derive the signing streams
+<code>"def"</code>, <code>"com"</code>, and <code>"res"</code> as <code>SHAKE256(seed || domain)</code> without mixing the
+secret key <code>sk</code> or the message <code>msg</code>. Because the commitment ideal <code>I_com</code> and
+commitment curve <code>E_com</code> are computed from <code>"com"</code> and <code>"def"</code> before <code>sk</code> is
+read or <code>msg</code> is hashed, signing two distinct messages under a repeated 48-byte
+RNG output reuses the same commitment curve <code>E_com</code>.</p>
+<p>Consequence demonstrated here: during ordinary verification (<code>protocols_verify</code>
+in
+<code>verify.c:169-216</code>),
+anyone holding the public key <code>pk</code> and two valid signatures <code>sig_1 != sig_2</code>
+reconstructs byte-identical normalized Montgomery coefficients <code>A(E_com)</code> from
+<code>(pk, sig_1)</code> and <code>(pk, sig_2)</code> alone, without knowing the signed messages. The
+repeat is therefore publicly detectable offline at all three levels.</p>
+<p>The specification's <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Lemma 8.1.2</a> (physical page 105) states
+2-special soundness of the underlying identification protocol for the <code>OneEnd</code>
+relation: two accepting transcripts with the same commitment and distinct
+challenges determine a non-scalar endomorphism of <code>E_pk</code>. Such a transcript
+pair is exactly what a repeated seed produces. We cite this only as the
+specification's stated property. <strong>No public-only extractor was executed for
+this report</strong>, and we make no claim about the cost or consequences of turning
+such a pair into an endomorphism or into endomorphism-ring recovery; that
+remains an open lead.</p>
+<h2 id="mechanism">Mechanism</h2>
+<p>In <code>prng.c:32-48</code>
+and <code>prng.c:58-77</code>
+(with constants in
+<code>prng.h:20-29</code>),
+<code>prng_seed</code> draws <code>PRNG_SEED_BYTES = 48</code> bytes into thread-local <code>prng_root</code>,
+and <code>prng_domain_seed</code> absorbs only <code>prng_root.seed</code> and a 3-byte ASCII tag:</p>
+<pre><code class="language-c">shake256_inc_init(&amp;ctx-&gt;ctx);
+shake256_inc_absorb(&amp;ctx-&gt;ctx, prng_root.seed, PRNG_SEED_BYTES);
+shake256_inc_absorb(&amp;ctx-&gt;ctx, (const unsigned char *)domain, PRNG_DOMAIN_SEP_BYTES);
+shake256_inc_finalize(&amp;ctx-&gt;ctx);
+</code></pre>
+<p>In <code>sign.c:195-260</code>,
+<code>protocols_sign</code> follows lines 1–9 of Algorithm 3.23:</p>
+<pre><code class="language-c">if (prng_seed() != 0)
+    return 0;
+...
+prng_domain_ctx_t prng_commit_domain;
+prng_domain_seed(&amp;prng_commit_domain, DS_COMMITMENT_DOMAIN);
+
+// computing the commitment
+ret = commit(&amp;Ecom_Eaux.E1, &amp;Ecom_Eaux.B1, &amp;ideal_commit, &amp;prng_commit_domain);
+prng_domain_clear(&amp;prng_commit_domain);
+assert(ret);
+
+hash_to_challenge(&amp;sig-&gt;chall_coeff, pk, &amp;Ecom_Eaux.E1, m, l);
+</code></pre>
+<p>Neither <code>sk</code> nor <code>(m, l)</code> enters <code>prng_root.seed</code>, <code>prng_commit_domain</code>
+(<code>"com"</code>), or <code>PRNG_default_domain</code> (<code>"def"</code>). If an external RNG output
+repeats across two calls on distinct messages <code>m_1 != m_2</code> (for example after a
+VM snapshot restore, a process fork with user-space DRBG state, or an entropy
+source stall), both calls sample the same <code>I_com</code> and <code>E_com</code>, while
+<code>hash_to_challenge</code>
+(<code>common.c:15-45</code>)
+absorbs <code>"SQI" || pk || A(E_com) || m_i</code> and produces distinct challenges
+<code>chl_1 != chl_2</code> except with probability about <code>2^-lambda</code>.</p>
+<h2 id="evidence">Evidence</h2>
+<p>The standalone script pins <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">SQIsign-spec.pdf</a> (checking
+<code>pdftotext</code> anchors for Algorithm 3.23 on physical page 24 and Lemma 8.1.2 on
+physical page 105) and five shared files (<code>prng.c</code>, <code>prng.h</code>, <code>sign.c</code>,
+<code>verify.c</code>, and <code>common.c</code>) across all three submitted trees (15 digests), then
+builds unmodified Reference <code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code> shared libraries
+and a hedged <code>p324_3</code> control in a temporary directory:</p>
+<ol>
+<li><strong>Public offline commitment-collision detection (Reference <code>p324_3</code>,
+   <code>p500_27</code>, <code>p664_17</code>):</strong> at every level, controlled deterministic DRBG seed
+   replay through <code>nist_sig_seed</code> (not an observed external <code>randombytes</code>
+   malfunction) signs two distinct messages under one repeated 48-byte seed,
+   producing two distinct valid signatures
+   (<code>crypto_sign_open == 0</code>, <code>sig_1 != sig_2</code>, <code>chl_1 != chl_2</code>) whose
+   public-only verification transcripts reconstruct byte-identical <code>A(E_com)</code>
+   (<code>82</code>, <code>128</code>, and <code>168</code> bytes), each consistent with
+   <code>SHAKE256("SQI" || pk || A(E_com) || m_i)[:CHALLENGE_BYTES] == chl_i</code>.
+   Fresh-seed controls produce distinct <code>A(E_com)</code> at all three levels. The
+   script now also makes the same-message fresh-seed comparison explicit and
+   adds an unhedged same-seed/same-message deterministic control.</li>
+<li><strong>Hedged control (temporary source patch, Reference <code>p324_3</code> only):</strong>
+   pre-hashing <code>SHAKE256("SQI-hedge" || seed || sk || m)</code> into the 48-byte
+   root seed before deriving <code>"def"</code>, <code>"com"</code>, and <code>"res"</code> produces signatures
+   accepted by the unmodified verifier whose reconstructed <code>A(E_com)</code> values
+   differ on <code>m_1 != m_2</code> even when the external 48-byte RNG output repeats,
+   and signing is deterministic for a fixed <code>(seed, sk, m)</code>.</li>
+</ol>
+<p>Only Reference libraries are executed; <code>broadwell</code> and <code>arm64</code> share the five
+pinned files byte-for-byte. The additional same-message controls and renamed
+specification-text check were added during counter-review and were syntax-checked
+but not rerun; the retained runtime evidence predates those packaging changes.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p>Informational / Confirmed / Design: the precondition requires an exact repeat
+of the external 48-byte signing RNG output across two distinct messages, which
+lies outside the standard EUF-CMA game where the signer's internal randomness
+is fresh on each query. NIST's call for proposals (§4.B.4, physical page 18)
+lists resistance to RNG malfunction and nonce reuse as a desirable property
+rather than a requirement, and SQIsign makes no hedged-signing or
+nonce-reuse-resistance claim. Consistent with <code>MQOM-2</code>, <code>QR-UOV-3</code>, and
+<code>SDitH-3</code>, this design property is rated Informational.</p>
+<ul>
+<li>Confirmed: the unhedged seed derivation (specification and pinned source)
+  and live public detection of controlled DRBG seed replay at all three Reference
+  levels. This is not evidence that an external RNG actually failed.</li>
+<li>Not shown: any extraction of an endomorphism from <code>(pk, sig_1, sig_2)</code>, any
+  endomorphism-ring or key recovery, or any forgery. Lemma 8.1.2 indicates that
+  a repeated-seed transcript pair is the kind of input special soundness
+  applies to, so the leak may be more than detection; quantifying it requires a
+  separate, independently reviewed public-only extractor.</li>
+</ul>
+<p><strong>Remediation (Local):</strong> hedge the per-signature root seed inside
+<code>SQIsign.Sign</code> / <code>protocols_sign</code> by deriving it as <code>SHAKE256</code> over a dedicated
+domain separator, the serialized secret key <code>sk</code>, the fresh 48-byte
+<code>randombytes</code> output (or empty randomness for an explicitly deterministic
+mode), and the message <code>m</code>, before initializing <code>"def"</code>, <code>"com"</code>, and <code>"res"</code>.
+Key sizes, signature sizes, and <code>SQIsign.Verify</code> are unchanged, but the change
+alters deterministic signing outputs: it needs a distinct domain-separation
+label, a specification version bump for Algorithm 3.23, and regenerated KAT
+files. The reproducer's hedged build is a control for this design, not a
+reviewed drop-in patch.</p>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_26.py
+</code></pre>
+<p>The script needs a C compiler, <code>make</code>, and <code>pdftotext</code>, builds only in a
+temporary directory, and modifies no submitted files.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SQIsign-26
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

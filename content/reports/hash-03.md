@@ -61,3 +61,35 @@ sh hash-03/reproduce_length_wrap.sh
 ```
 
 The witness builds the four trees and the six `Others/` trees with AddressSanitizer (AVX2 where needed), and requires the copy past a small block at both ends of the range, no 1-byte block one length below it, and a clean 32,768-bit control with one digest per width. It takes about 7 seconds.
+
+## hash-03-3: The 24-bit S-box differential probability is at least 19/4,096 (2^-7.7521), so Equation (9) overstates the 28-round bound by 252 bits
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: C Hash specification (`hash-03-spec.pdf`, physical pp. 18, 19, 21 and §3.3.1–3.3.2 Equation (9), p. 26); all ten C-Hash-512 and C-Hash-1024 source trees (4 main Reference and Optimized trees plus 6 `Others/` trees) implement the same 24-bit S-box
+Discovery: Trivial
+Exploitation: None; Equation (9)'s 28-round single-characteristic upper bound rises by 252 bits from 2^-2205.504 (2^-2205) to at least 2^-1953.52, which remains well below 2^-1536, with no collision or distinguisher shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #548](https://github.com/ngcc-dev/ngcc-harness/issues/548)
+
+The C Hash specification repeatedly states that the 24-bit SPS column S-box $S_{24} = S_4^{\otimes 6} \circ (\oplus\,\texttt{0xC908B2}) \circ M_{6\times 6} \circ S_4^{\otimes 6}$ (Table 2.2 and Equations (3)–(4), physical pp. 10–14) has maximum differential probability $p_{\max} = 2^{-8.75}$ (physical pp. 18, 19, and §3.3.1, p. 26; printed to three decimals as $2^{-8.752}$ on p. 21), and concludes in §3.3.2 Equation (9) (p. 26) that over 28 rounds ($\ge 9 \times 28 = 252$ active 24-bit S-boxes) any single differential characteristic is bounded by $P_{\max}^{(28)} \le (2^{-8.75})^{252} = 2^{-2205}$ ($2^{-2205.504}$ on p. 21). All ten submitted source trees — the four main `Reference_Implementation` and `Optimized_Implementation` `CHash_{512,1024}/CryptHash_AlgorithmInstance.c` files (`SBOX`/`COL_CONST` and `SBOX_TABLE`/`COL_CONST_NIB`) and all six `Others/` `C-HASH-{512,1024}/c-hash.c` trees (`SBOX`/`SB` and `SC`) — implement this exact $S_{24}$ bijection.
+
+For each of three representative peak transitions, exhaustive evaluation over all $2^{24} = 16,777,216$ ordered inputs shows that $S_{24}$ attains differential probability
+
+$$\mathrm{DP}_{S_{24}}(\Delta x, \Delta z) = \frac{77,824}{2^{24}} = \frac{19}{4,096} \approx 2^{-7.7521},$$
+
+exactly twice the claimed value. The transitions are `(1 -> 3)` (`0x001000 -> 0x505005`), `(2 -> 2)` (`0x000011 -> 0x000505`), and `(3 -> 1)` (`0x500500 -> 0x004004`), representing the three minimum-weight classes. The registered witness tests these three transitions only: it does not perform an exhaustive minimum-weight sweep or establish a global maximum. Accordingly, $19/4,096$ is a confirmed lower bound on $\mathrm{DP}_{\max}(S_{24})$, not an exact maximum.
+
+Dividing the `38,912` unordered input pairs $\{X, X \oplus \Delta x\}$ by $2^{24}$ ordered inputs instead of $2^{23}$ pairs yields $38,912 / 2^{24} = 19/8,192 \approx 2^{-8.7521}$, reproducing p. 21's `2^-8.752` and `252 × 8.752 = 2205.504` to all printed digits and pinpointing the missing factor of $2$. Compounded across 252 active S-boxes in Equation (9), the single-characteristic upper bound is overstated by `252` bits (`(19/4,096)^252 ≈ 2^-1953.52` versus `2^-2205.50` / `2^-2205`). Because $2^{-1953.52}$ remains far below the 1,536-bit permutation width ($2^{-1536}$) and the 512/1,024-bit hash security targets (and clean controls confirm $S_4$'s differential/linear tables and $S_{24}$'s linear correlation $c = 225/16,384 \approx 2^{-6.19}$ match the specification), no collision or permutation distinguisher follows.
+
+Fix: Reassess $p_{\max} = 2^{-8.75}$ ($2^{-8.752}$) on pp. 18, 19, 21 and §3.3.1–3.3.2 Equation (9) using at least the confirmed ordered-input lower bound $19/4,096 \approx 2^{-7.7521}$, and update Equation (9) to at least $2^{-1953.52}$. Establishing the true maximum requires a complete transition sweep, which this witness does not perform.
+
+### Reproducing
+
+```sh
+sh hash-03/reproduce_sbox24_ddt_max_bound.sh
+```
+
+The witness audits `SBOX` and `COL_CONST` across all ten C source trees (and `hash-03-spec.md` when present), compiles a C checker in a temporary directory to verify $S_{24}$ bijectivity and the exact `77,824 / 2^24 = 19 / 4,096` ordered hit count across all three peak transitions (`0x001000 -> 0x505005`, `0x000011 -> 0x000505`, `0x500500 -> 0x004004`), checks the `252`-bit Equation (9) difference, and verifies clean $S_4$ and $S_{24}$ linear controls in under a second.

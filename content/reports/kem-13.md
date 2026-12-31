@@ -222,3 +222,40 @@ sh kem-13/reproduce_dkem512_acc_wrap.sh
 ```
 
 The script checks the cited lines, builds `Reference_Implementation/DKEM-256` (negative control), `Reference_Implementation/DKEM-512`, and `Optimized_Implementation/DKEM-512` (official `-DDKE_NTT512_PACKED` flags) in a temporary directory, verifies the `(7633, 3834)` and `(8149, 3834)` wrap witnesses against `(1, 1)` and DKEM-256 controls, confirms `269/269` uninjected natural single-slot wrap CPA failures across 10 real keys (flipping `102–134` of `512` bits), checks operand ranges across 200 honest round trips, and confirms `512/512` silent CCA failures across all 256 odd slots and both wrap signs at every call site (`50/50` single-occurrence in reference) versus `0/50` clean.
+
+## kem-13-8: DKEM-512 decapsulation wraps permit single-slot octuple recovery on one tested key; multi-slot attack cost remains unvalidated
+
+Severity: Medium
+Status: Lead
+Layer: Implementation
+Affected: DKEM-512 scalar Reference and x86-64 AVX2 Optimized implementations (shared with kem-13-7; Additional AArch64 NEON and ARMv7E-M Cortex-M4 use 32-bit accumulation and are not affected)
+Discovery: Non-trivial
+Exploitation: On one selected Reference key and odd slot, the witness executes a natural accumulator wrap and blinded four-observation rho = 0.12 recovery with one signed survivor and one completed deduplicated sign-blind union survivor; the rho = 0.025 control retains at least 214 candidates after 10 observations. No multi-slot key recovery, below-target attack, or aggregate online/offline query total is demonstrated
+Credit: Freeman Slaughter <fslaughter@usf.edu>; sign-blind oracle, decoy-wrap, and offline grinding audit by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-31
+Original source: Direct email (maintainer-approved exception 2026-12-31): Freeman Slaughter; cover 2026-12-31; individual report 2026-12-30
+
+Reported directly to the evaluation team by Freeman Slaughter (cover dated 2026-12-31; individual report dated 2026-12-30), building on the `DKEM-512` 16-bit signed accumulation overflow in `kem-13-7`. In `DKEM-512` (`q = 7681`, `k = 4`, `n = 512`, `CBD(3)` secret distribution; `polyvec.c:91–99` calling `DKE_poly_add` in `poly.c:33–38` / `avx2/poly_avx2.c:105` before a single `DKE_poly_reduce` at `dkecpa.c:200`), each odd NTT index `2m + 1` (`0 ≤ m < 256`) of `sA · pB` sums eight signed Montgomery products
+
+```text
+S_m = sum_{j=0..3} [ mont(s_hat_{A,j}[2m] * p_hat_{B,j}[2m+1]) + mont(s_hat_{A,j}[2m+1] * p_hat_{B,j}[2m]) ]
+```
+
+where the octuple `(s_hat_{A,0..3}[2m], s_hat_{A,0..3}[2m+1]) ∈ [0, 7680]^8` consists of eight static secret NTT coefficients and the eight `p_hat_B` operands in `[-3840, 3840]` are attacker-selected in this witness. Single-term outputs span `[-4284, 4284]`, attained at `(7633, 3834)`. A floating eight-fold discrete-convolution estimate gives an unground wrap probability of `2^-73.73` per odd slot and `2^-65.73` per `basemul_acc` call; this is a numerical distribution estimate, not an exact integer certificate over the full `7681^16` secret/operand sample space. The witness separately executes a natural wrap in the unmodified Reference accumulator. The end-to-end implicit-rejection mismatch caused by such wraps is established in `kem-13-7`, not re-claimed as a new public-oracle recovery here.
+
+Offline band grinding restricts all eight `p_hat_B` coordinates of one target slot-pair `m` to `B(ρ) = {b ∈ [-3840, 3840] : |b| ≥ ceil(3840(1 - ρ))}`. The repaired witness uses exact `unsigned __int128` slack-space dynamic-programming counts (sufficient for `|B|^8 ≤ 7681^8 < 2^104`), converting to floating point only for probability evaluation and conditional sampling. Its strictly blinded arc-consistency + branch-and-bound solver never reads the secret octuple until post-hoc scoring. On the single selected Reference key 0, slot `m = 127` (32/256 wrappable slot-pairs on that key):
+
+- At **`ρ = 0.025`** (`|B| = 194`, estimated conditional wrap rate `2^-48.40`), 10 observations leave **`≥214` surviving octuples**; this is a solver-cap lower bound, not an exact plateau cardinality.
+- At **`ρ = 0.12`** (`|B| = 922`, estimated conditional wrap rate `2^-50.08`), four observations leave **one signed survivor**, containing the post-hoc truth. Enumerating all `2^4` sign vectors gives raw sign-vector sum **1** and deduplicated candidate union **1**, with no solver-cap or union-cap overflow. Thus this particular tested case also has one completed sign-blind survivor; the witness does not generalize that uniqueness to other keys, slots, or observation counts.
+
+This finding is **Medium / Lead / Implementation**, not a demonstrated below-target key recovery. The tested key and slot were selected post hoc; band-selected ciphertext preparation cost was not measured; background wraps from unpinned slots and public sign-blind FO disambiguation were not tested in a multi-slot campaign; and no aggregate online/offline query total or lattice-estimate transfer is claimed. The earlier multi-key `W = 10..11`, Core-SVP, and `2^88..2^104` offline figures are therefore not supported by this registered witness and are withdrawn from the finding. A full-scale reaction/recovery path remains a Lead requiring those experiments.
+
+Fix: Same as `kem-13-7` — Barrett-reduce after each `DKE_poly_add` in `DKE_polyvec_basemul_acc_montgomery`, or accumulate in `int32_t` before reducing once (matching the AArch64 NEON backend), in both `Reference_Implementation/DKEM-512` and `Optimized_Implementation/DKEM-512`.
+
+### Reproducing
+
+```sh
+sh kem-13/reproduce_dkem512_octuple_pinning_lead.sh
+```
+
+The standalone witness checks Reference and Optimized sources, compiles unmodified Reference `DKEM-512`, verifies the genuine key's NTT-to-`CBD(3)` inversion and a natural odd-slot accumulator wrap, prints the floating discrete-convolution wrap estimate, and runs the exact-integer-DP/blinded solver on one selected key and slot. It reports narrow-band `≥214` survivors and the wide-band signed result plus raw-versus-deduplicated sign-blind union with completeness flags. It performs no multi-slot campaign, Core-SVP calculation, or aggregate offline-cost estimate.

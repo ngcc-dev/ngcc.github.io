@@ -150,3 +150,35 @@ sh hash-21/reproduce_feedback_second_preimage.sh
 ```
 
 The script checks the cited lines in all six trees. It builds a driver around each unmodified source in a temporary directory, and searches 100 random 64-byte targets and five random 512-byte targets per instance, verifying every replacement with `CryptHash`. In the controls, a one-bit change elsewhere changes the digest, and random replacement words never collide. It takes 20–40 seconds; `NGCC_LONG=1` runs 1,000 and 20 targets.
+
+## hash-21-7: Section 5.4 applies fixed-arity QROM lifting directly to multi-block H_n[F] without single-step localization and treats F-dependent C_M as fixed in Theorem 7
+
+Severity: Medium
+Status: Proof gap
+Layer: Design
+Affected: Neulaser specification (hash-21-spec.pdf §5.4 Lemma 1, Theorems 5–7, and Table 3, pp. 19–22) across Neulaser-512, Neulaser-768, and Neulaser-1024
+Discovery: Moderate
+Exploitation: Proof gap in the idealized-component QROM security proofs; no below-generic quantum attack is shown from these reductions, while Neulaser is already broken classically by hash-21-1, hash-21-2, hash-21-4, and hash-21-6
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #574](https://github.com/ngcc-dev/ngcc-harness/issues/574)
+
+In `hash-21-spec.pdf` §5.4 (`Quantum Security`, pp. 19–22), Lemma 1 (p. 20) states Yamakawa–Zhandry QROM lifting (`Γ_ρ(q) = (2q + 1)^{2ρ}`) for a fixed search relation `R` whose winning predicate is determined by a constant `ρ` input–output pairs of the single-step random function `F : {0, 1}^{v+k} → {0, 1}^{v+n}`. Theorems 5 (collision, pp. 20–21), 6 (preimage, p. 21), and 7 (second preimage, pp. 21–22) misapply Lemma 1 in three ways:
+
+1. **Direct `ρ = 2` / `ρ = 1` lifting on variable-length multi-block `H_n[F]` without single-step localization:** Theorem 5 sets `ρ = 2` (*"any classical collision verifier for two candidate messages uses two classical evaluations to check the final equality"*) and Theorem 6 sets `ρ = 1` directly on `Adv_{H_n}^{coll}` and `Adv_{H_n}^{pre}`. Evaluating `H_n^F(M)` and `H_n^F(M')` on `ℓ`- and `ℓ'`-block messages actually requires `ℓ + ℓ'` (`>> 2`) queries to `F` (lifting the full `2ℓ`-call relation directly makes `Γ_{2ℓ}(q) · 2^-512` cross `1` at `q ≈ 2^63` already for `ℓ = 2` and at `q = 1` for `ℓ >= 129`), rather than first localizing a multi-block collision or preimage to single-step compression relations on `F` (`R_final`, `R_chain`, `R_root`) and charging `+ ℓ + ℓ'` (or `+ ℓ`) classical extraction/verification queries inside `Γ_ρ(·)`.
+2. **Lifting an adaptive multi-query indifferentiability game with `N`-independent `ε_ind` (Theorem 5, pp. 20–21):** Theorem 5 lifts `Adv_{H_n}^{coll}(B_coll) <= ε_ind + 2^-n` (from §5.3.1 Theorem 2, an adaptive multi-query game against `(H_n[F], F)`) and asserts `ε_ind = O(2^-v)` as a constant, ignoring Theorem 1's (p. 14) quadratic dependence `N(N + 1) / 2^{v+1}` on the total number of `F`-evaluations `N` across the verified messages (and standard quantum indifferentiability's `O(N^3 / 2^v)` scaling).
+3. **`F`-dependent target chaining set `C_M` and omitted query/constant factors in Theorem 7 (pp. 21–22):** Lemma 1 requires the lifted relation `R` to be fixed independently of the random oracle `F`, yet Theorem 7 treats `CONNECT` to `M`'s intermediate chaining set `C_M = {V̄_0, …, V̄_{α-1}}` — which depends on `α = ℓ` evaluations of `F` along `Pad(M)` — as a fixed `ρ = 1` relation while omitting both `+ α` and `+ ℓ'` in the query count and misquoting §5.3.3 Theorem 4's transcript bound `2 q̄ / 2^n + 2 α q̄ / 2^v` (pp. 18–19, which yields `<= 2 / 2^n` rather than `1 / 2^n` at `q̄ = 1` even for `α = 1`, though a fresh single query to a conditioned uniform random function has hit probability `2^-n + α 2^-v`).
+
+No below-generic quantum attack is shown, and for bounded message lengths `ℓ, α ≪ 2^{n/4}` a repaired reduction that first conditions on `M`'s `α`-block path and localizes to single-step `F`-relations preserves the asymptotic `O((q + ℓ + ℓ')^4 (2^-n + 2^-v))` and `O((q + α + ℓ')^2 (2^-n + α 2^-v))` scales of Table 3 across `Neulaser-512/768/1024`.
+
+Rated `Medium / Proof gap / Design`: direct `ℓ = ℓ' = 2` lifting has `ρ = 4` and an approximate `q ~ 2^63` crossing, versus Table 3's 128-bit quantum collision scale for Neulaser-512. `High` is not established because single-step localization can preserve Table 3's scales and no below-generic attack is demonstrated.
+
+Fix: Prove an explicit multi-block-to-single-step localization lemma from `H_n[F]` to `F`-relations (`R_final`, `R_chain`, `R_root`) before invoking Lemma 1, condition explicitly on `M`'s `α` `F`-queries prior to lifting `CONNECT`/`BAD` in Theorem 7, and include `+ ℓ + ℓ'`, `+ ℓ`, and `+ α + ℓ'` in the lifted query counts.
+
+### Reproducing
+
+```sh
+python3 hash-21/reproduce_sec54_qrom_lifting_gap.py
+```
+
+The standalone script binds `p->n`, `p->k`, `p->v`, and `p->mu` inside each digest-specific block of all six Reference and Optimized `CryptHash_AlgorithmInstance.c` files (correctly `(960,576,3)`, `(1216,832,4)`, and `(1472,1088,5)`), checks PDF/Markdown anchors when present, demonstrates multi-block `Γ_{2ℓ}` blowup (`q ≈ 2^63` at `ℓ = 2`, `q = 1` at `ℓ >= 129`), `N(N + 1) / 2^{v+1}` growth in `ε_ind`, and `C_M`'s `F`-dependence plus a per-variant `n/v` Theorem 4 versus Theorem 7 factor-of-2 check against the single-block (`ℓ = 1`) clean control (< 1 second).

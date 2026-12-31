@@ -311,3 +311,32 @@ sh sign-24/reproduce_zero_gamma_recovery.sh --natural
 ```
 
 The default run checks all six `sig_core.c` trees, runs `-Wl,--wrap=pseudoXOF` forced-zero witness recovery, unwrapped fresh-message forgery, and negative controls (untouched nonzero-γ signatures and one-block-altered forgery) across all six unmodified reference and optimized trees, and measures natural zero-γ hits directly from unmodified `auxfunc.c:pseudoXOF` across all three `*:intercheck` labels. Passing `--natural` adds the 100% unmodified, zero-wrapper natural `Optimized_Implementation/Sigurd-128` recovery and fresh-message forgery.
+
+## sign-24-11: Lemma 4.2 and Theorem 8.2 leave zero proximity-gap slack at Sigurd-512 and omit Lemma 2.13's finite-field DEEP error at ιτ = λ
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: Sigurd specification (sign-24-spec.pdf Lemma 2.13 printed p. 13 / PDF p. 14, §3.1.3 printed p. 14 / PDF p. 15, Lemma 4.2 printed p. 20 / PDF p. 21, Table 2 printed p. 29 / PDF p. 30, Theorem 8.2 printed pp. 43–45 / PDF pp. 44–46, Appendix A.1 printed pp. 49–50 / PDF pp. 50–51); Sigurd-512 and Sigurd-256 across all six Reference and Optimized trees (Sigurd-128 has +32.0 bits of query slack and ιτ = 160)
+Discovery: Moderate
+Exploitation: Proof gap in the vector-commitment knowledge-soundness bound; no new concrete forgery below target demonstrated beyond sign-24-1, sign-24-2, sign-24-8, sign-24-9, and sign-24-10
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #567](https://github.com/ngcc-dev/ngcc-harness/issues/567)
+
+In `sign-24-spec.pdf` §3.1.3 (printed p. 14 / PDF p. 15), Lemma 4.2 (printed p. 20 / PDF p. 21), Theorem 8.2 (printed pp. 43–45 / PDF pp. 44–46), and Appendix A.1 (printed pp. 49–50 / PDF pp. 50–51), the vector-commitment knowledge-soundness error subtracted in the concrete EUF-CMA bound is `ε_VC + negl(λ)` with `ε_VC = (1 - δ_VC)^{Q_VC}`, strict Reed–Solomon proximity slack `ε_RS ∈ (0, 1 - sqrt(ρ))`, and `δ_VC ∈ [0, 1 - sqrt(ρ) - ε_RS]`. Because `1 - δ_VC >= sqrt(ρ) + ε_RS > sqrt(ρ)`, the verified proximity arithmetic breaks the `2^-λ` soundness claim at the default Sigurd-512 point and at the stated concrete Sigurd-256 slacks; the separately unquantified DEEP/CA errors prevent repairing this simply by taking `ε_RS → 0^+`:
+
+1. **Zero proximity-gap query slack on `Sigurd-512` (and `0.5`-bit margin on `Sigurd-256`):** Across all six Reference and Optimized `sig_core.h` trees, `Sigurd-512` (`λ = 512`) defaults to `ρ = 1/16, Q_VC = 256` (`N_VC = 19,824`), and **both** Reference and Optimized `sig_core.h:27–41,59–65` also provide the optional `SIG512_RS_RATE_FACTOR == 4` branch with `ρ = 1/4, Q_VC = 512` (`N_VC = 5,980`). At both points `(sqrt(ρ))^{Q_VC} = 2^-512` has **zero slack**, so `(sqrt(ρ) + ε_RS)^{Q_VC} > 2^-512` **strictly for every `ε_RS > 0`**. At concrete Johnson-bound slacks `ε_RS = 1/(2 sqrt(N_VC))` and `1/(2 sqrt(ρ N_VC))`, `ε_VC` degrades to `2^-506.79` and `2^-491.59` on default `Sigurd-512` (and `2^-502.51` and `2^-493.14` on the `ρ = 1/4` branch, `9.5`–`20.4` bits short). At `Sigurd-256` (`ρ = 1/8, Q_VC = 171, N_VC = 5,208`), `(sqrt(ρ))^{171} = 2^-256.50` leaves `0.50` bits of slack and exceeds `2^-256` whenever `ε_RS > 7.1729 × 10^-4` (`2^-251.71` at `1/(2 sqrt(N_VC))` and `2^-243.19` at `1/(2 sqrt(ρ N_VC))`).
+2. **Unquantified Lemma 2.11 / Lemma 2.13 errors prevent taking `ε_RS → 0^+` without further proof:** Appendix A.1 hides the finite-field correlated-agreement and DEEP-uniqueness errors inside `negl(λ)`. Table 2 sets `ιτ = λ` on Sigurd-256 and Sigurd-512, while Sigurd-128 uses `ιτ = 160 > 128`. Lemma 2.13 requires a fixed word/value and two sufficiently close bounded-degree polynomials. The bare ratio `(m_VC - 1)/(|F| - N_VC)` is only a root-count bound for a fixed polynomial pair, **not** a lower bound on the lemma's uniqueness-failure event; no construction establishing the required close pair is supplied here. Accordingly, this report withdraws the earlier numerical DEEP “floor” and does not claim one. The zero proximity slack above independently supports `High / Proof gap / Design`. (Appendix A.1 p. 51 also defines `Bad_RS` on `(ũ, ṽ)` prior to `Δ` while applying `(1 - δ)^{Q_VC}` to `w̃ = Δ ũ + ṽ` without explicitly invoking Lemma 2.11; compare `sign-24-8`, `sign-24-9`, and `sign-24-10`.)
+
+Rated `High / Proof gap / Design` under `security/REPORT_CLASSIFICATION.md:109–114,178–194` because default Sigurd-512 has `(1/4 + ε_RS)^{256} > (1/4)^{256} = 2^-512` for every `ε_RS > 0`, so the candidate-specific soundness bound has zero slack at its claimed level. No concrete forgery follows.
+
+Fix: Enlarge the extension field `F_{2^{ιτ}}` on `Sigurd-256` and `Sigurd-512` so `ιτ - λ` comfortably absorbs the concrete Lemma 2.11 / Lemma 2.13 correlated-agreement and DEEP list-uniqueness denominator (`poly(N_VC) / ε_RS^c`), fix an explicit `ε_RS > 0` in Table 2, and increase `Q_VC` (`opennum`, together with `EXTRA_RANDOM_TAIL = Q_VC + 1` per `sign-24-9`) so `(sqrt(ρ) + ε_RS)^{Q_VC}` plus the concrete DEEP/CA error lies strictly below `2^-λ`.
+
+### Reproducing
+
+```sh
+python3 sign-24/reproduce_lemma42_deep_soundness_gap.py
+```
+
+The standalone high-precision `Decimal` script parses all six Reference and Optimized `sig_core.h` files (and checks PDF/Markdown anchors when present), verifies zero query slack in the default **and optional rate-1/4** Sigurd-512 branches in both families, and evaluates concrete Johnson-bound slacks against the Sigurd-128 positive-slack control. It prints DEEP/CA errors as unquantified and does not infer a numerical floor from a bare root-count ratio (< 1 second).

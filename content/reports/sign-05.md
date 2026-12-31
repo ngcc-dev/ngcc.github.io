@@ -512,3 +512,37 @@ sh sign-05/reproduce_h1_batch_scratch_race.sh
 ```
 
 The standalone script audits all 28 trees (10 active, 1 `#ifdef SM3_ACCE`-guarded, 17 absent), runs direct `bavc_commit` concurrency and controls at shipped `-O3 -DNDEBUG` without sanitizer, runs public-API isolation on reference `ublockith_d3_256f` with a full TLS control, and confirms the `-DNDEBUG`-stripped `assert(h1_rc == 0)` `pseudohash` OOM behavior.
+
+## sign-05-18: Shipped -DNDEBUG builds strip assert(mu) and assert(bavc->h), making sig_sign omit hash inputs on malloc OOM and return 0 with an unverified signature
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 14 SM4th, uBlockith and Vistrutith parameter sets, reference and optimized implementations (28/28 shipped Makefiles define -DNDEBUG)
+Discovery: Moderate
+Exploitation: Under single-site candidate-owned malloc OOM on mu (32–128 B) or bavc->h (32–80 B), sig_sign silently skips writing and absorbing that digest and returns 0 with a corrupted signature; representative Reference/Optimized sm4th_d3_128f_loose runs rejected the signed message, a second message, and the empty message (-1), with no secret-key leakage or forgery demonstrated, while failing bavc->com, bavc->sd, or bavc.sd under -DNDEBUG dereferences NULL and crashes with SIGSEGV
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #571](https://github.com/ngcc-dev/ngcc-harness/issues/571)
+
+All `28 / 28` shipped `Makefile`s across `Reference_Implementation` (`14`) and `Optimized_Implementation` (`14`) set `NDEBUG ?= 1` and append `-DNDEBUG` to `CFLAGS` (building without `-DNDEBUG` fails to compile in `vole.c`). Consequently, every shipped build compiles out `assert(mu);` after `uint8_t* mu = malloc(params->lambda_bytes * 2);` in signing and verification (`sig_impl.c:347–348,553–554` in SM4th, plus the corresponding functions in `utils_ublock/sig_impl_ublock.c` and `utils_vistrutah/sig_impl_vistrutith.c`), as well as `assert(bavc->h && bavc->com && bavc->sd);` in `bavc.c` (`:302–306` in `sm4th_d3_128f_loose`, and `bavc_commit_em` / `bavc_reconstruct` across the remaining trees).
+
+In `random_oracle.c` (`28 / 28` trees), `new_hash_update` (`:116–122`) and `new_hash_squeeze` (`:168–171`) guard `NULL` pointers with silent early returns (`if (!input || ...) return;` and `if (!dst || !len) return;`). When `malloc` returns `NULL` for `mu` (`32`, `64`, or `128` B) or `bavc->h` (`32`–`80` B) during `sig_sign`:
+
+- On `mu` OOM, `H2_0_final` → `new_hash_squeeze` skips writing `mu`, `hash_r_iv` (`H3`) and `hash_challenge_1` (`H2_1`) absorb `0` bytes for `mu` via `new_hash_update`, `free(NULL)` is a C-standard no-op, and `sig_sign` returns `0` (success) with a message-independent corrupted signature (two distinct messages signed under the same DRNG seed produce `100%` byte-identical signatures). Unfaulted `sig_verify` always allocates and absorbs a `2 * lambda_bytes`-byte `mu` (never `0` bytes, unlike `sign-05-8` where `realloc` dropped the message before `H2_0_final`); in the representative runtime checks, it rejected (`-1`) the faulted signature for the signed message, a second message, and the empty message `""`.
+- On `bavc->h` OOM, `H1_final` skips writing `bavc->h`, `H2_1` absorbs `0` bytes in place of `bavc->h`, `free(NULL)` is a no-op, and `sig_sign` likewise returned `0` with a corrupted signature rejected (`-1`) by unfaulted `sig_verify` in the representative signed-message and empty-message checks.
+- By contrast, when `malloc` fails for `bavc->com` or `bavc->sd` in `bavc_commit` (or `bavc.sd` in `sig_verify`), the stripped `assert` leads immediately to a `NULL`-pointer dereference (`SIGSEGV`).
+
+Dynamic fault injection was limited to Reference and Optimized `sm4th_d3_128f_loose`; the other 26 trees are source-audited only. Message independence was observed for two messages under the same DRNG seed in that representative build, not proven for every parameter set and message.
+
+In those representative runs, no faulted signature verified in the tested checks and no secret-key recovery or forgery was demonstrated (`Q1 = No` for the tested fault model, distinct from `sign-05-8` and `sign-05-12` and matching `sign-05-17`), supporting Low without an all-tree runtime claim.
+
+Fix: Replace every `assert()` on heap allocations in `sig_impl*.c`, `bavc.c`, and `vole.c` across all 28 trees with explicit runtime `if (!ptr)` checks that free partial allocations and return a non-zero error code (or stack-allocate small fixed-size digests such as `mu` and `bavc->h`), and make `random_oracle.c` propagate errors rather than silently ignoring `NULL` buffers.
+
+### Reproducing
+
+```sh
+sh sign-05/reproduce_ndebug_malloc_oom_sign.sh
+```
+
+The standalone witness audits all `28 / 28` Reference and Optimized trees, compiles unmodified Reference and Optimized `sm4th_d3_128f_loose` in a temporary directory with shipped `-DNDEBUG` and `-Wl,--wrap=malloc`, and verifies `mu` and `bavc->h` silent-`0` invalid-signature emission (plus `bavc->com` `NULL`-dereference `SIGSEGV`) against unfaulted controls (< 3 seconds).

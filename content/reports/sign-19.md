@@ -350,3 +350,38 @@ NGCC_LONG=1 python3 sign-19/reproduce_tfors_itsr.py
 ```
 
 The script checks Algorithms 18 and 19, the 2^64 count, and the bound and parameters of the SM3 and SHAKE verifiers, then computes the Algorithm 19 costs in a few seconds. `NGCC_LONG=1` draws earlier signatures from the forced-pruning signer and keeps only covered targets that pass the bound (about five minutes). It needs NumPy.
+
+## sign-19-14: Section 7's printed 2^h leaf-union bound is vacuous for all ten parameter sets; query accounting and the QROM reduction remain incomplete
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: Phoenix specification §7 (EU-CMA security analysis, physical pp. 37–38 / printed pp. 35–36), all ten parameter sets (`128s/f`, `192s/f`, `256s/f`, `384s/f`, `512s/f`, SHAKE and SM3 profiles across all 40 Reference and AVX2 trees)
+Discovery: Moderate
+Exploitation: None beyond sign-19-13; at q_s = 2^64 and before the outer (q_h + 1) multiplier, all ten printed 2^h bounds miss their classical targets by 59.35–71.78 bits, and the complete printed bound reaches 1 at approximately q_h = 2^56.22 on Phoenix-128s and 2^60.87 on Phoenix-128f; no forgery is demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #554](https://github.com/ngcc-dev/ngcc-harness/issues/554)
+
+In `sign-19-spec.pdf` §7 (`Security Proof of Phoenix`, physical pp. 37–38 / printed pp. 35–36), the concrete EU-CMA derivation under Theorem 7.1 bounds interleaved target subset resilience (`P_ITSR`) after $q_s$ signing queries by a $2^h$ leaf union and then an outer $(q_h + 1)$ multiplier:
+
+$$P_{\mathrm{ITSR}} \le 2^h \sum_{\delta=1}^{q_s} \left[1 - \left(1 - \frac{k}{k' t}\right)^\delta\right]^k \binom{q_s}{\delta} \left(\frac{1}{2^h}\right)^\delta \left(1 - \frac{1}{2^h}\right)^{q_s - \delta}, \qquad \text{total bound } (q_h + 1) \cdot P_{\mathrm{ITSR}}.$$
+
+**Query-accounting convention.** Every numerical exponent $b$ below means $P_{\mathrm{ITSR}} \approx 2^{-b}$ **before** the outer $(q_h + 1)$ factor. Thus target comparisons at `q_h = 0` have multiplier one; for general $q_h$, the total bound is approximately $(q_h + 1)2^{-b}$ and reaches one at $q_h + 1 \approx 2^b$.
+
+Evaluated across all 40 shipped `params-phoenix-{sm3,shake}-*.h` headers at Phoenix's supported $q_s = 2^{64}$ per-key signature budget (§8, p. 39):
+
+- **Printed §7 bound (`2^h` included), before `(q_h + 1)`:** All `10 / 10` parameter sets miss their `128 / 192 / 256 / 384 / 512`-bit classical security targets by **`59.35` to `71.78` bits** (`56.22` on `128s`, `60.87` on `128f`, `128.38` on `192s`, `125.70` on `192f`, `189.59` on `256s`, `189.70` on `256f`, `324.65` on `384s`, `317.77` on `384f`, `443.29` on `512s`, `445.37` on `512f`). Including the outer multiplier, $(q_h + 1) P_{\mathrm{ITSR}} \ge 1$ therefore occurs at approximately **`q_h = 2^56.22 < 2^64`** on `Phoenix-128s` and **`q_h = 2^60.87 < 2^80`** on `Phoenix-128f`.
+- **Diagnostic with `2^h` removed, still before `(q_h + 1)`:** Section 7's loose un-pruned upper bound falls below target on **`5 / 10`** sets: `128s` (`126.22`), `192s` (`191.38`), `256s` (`255.59`), `256f` (`253.70`), and `512s` (`507.29`). Exact inclusion–exclusion **for the witness's independent-set model** falls below target on **`4 / 10`**: `128s` (`126.85`), `192s` (`191.91`), `256f` (`254.25`), and `512s` (`507.53`); `256s` passes that model at `256.25` even though the loose UB fails. These calculations are not a corrected scheme-wide bound: they do not establish adaptive-leaf security, include forced-pruning acceptance, or supply the missing QROM reduction.
+
+The specification's fresh, uniformly selected target-leaf calculation gives a per-query expectation without an additional $2^h$ factor, suggesting double counting in that restricted model. A finite toy with a fresh uniform target does **not**, however, prove that the $2^h$ factor is spurious under adaptive message/leaf selection; this report therefore does not rely on that stronger claim. The High finding rests on the printed bound's demonstrated vacuity and incomplete query/QROM accounting, not on a claimed forgery. Section 7 also gives only a one-sentence $O(q_h^2 \cdot P_{\mathrm{ITSR}})$ quantum remark rather than a complete QROM EU-CMA proof. See `sign-19-13` separately for Algorithm 19's omitted TFORS length cap versus the submitted C verifiers' `SPX_TFORS_SIG_MAX` enforcement.
+
+Fix: Reanalyze the leaf union and adaptive hash-query accounting, including the outer $(q_h + 1)$ factor explicitly; either justify the $2^h$ multiplier or remove it through a valid reduction rather than the restricted toy model. Incorporate forced-pruning acceptance (`SPX_TFORS_SIG_MAX`, together with the Algorithm 19 repair in `sign-19-13`) into $P_{\mathrm{TFORS}}(\delta)$, re-evaluate all parameters under the resulting valid bound, and supply a complete QROM reduction.
+
+### Reproducing
+
+```sh
+python3 -B sign-19/reproduce_sec7_itsr_leaf_union_gap.py
+```
+
+The pure-stdlib witness audits `(n, h, d, a, k, k')` and `sign.c`'s `SPX_TFORS_SIG_MAX` check across all 40 SM3 and SHAKE Reference/AVX2 trees (and `sign-19-spec.md` when present). It evaluates 220-digit `Decimal` `Binomial(2^64, 2^-h)` printed `2^h * UB`, diagnostic no-`2^h` loose UB, and independent-set-model exact inclusion–exclusion values, explicitly labeling every result as `P_ITSR` bits before `(q_h + 1)` and deriving the 128s/128f unity crossings. It performs no adaptive-leaf or forgery experiment.

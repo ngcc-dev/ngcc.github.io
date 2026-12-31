@@ -133,7 +133,7 @@ measured channel, or material rewrite; no recovery"):</p>
   byte-identical across all 24 <code>Reference_Implementation</code> and
   <code>Optimized_Implementation</code> directories, and <code>Optimized_Implementation</code>
   dispatches to <code>div_rem_u32_ct_ref</code> whenever AVX2, AES-NI, or PCLMULQDQ is
-  absent, under <code>-DUSE_REFERENCE_CODE_ONLY=ON</code>, or on non-x86-64 targets). The
+  absent, under <code>-DONLY_REF_IMPLEMENTATION</code>, or on non-x86-64 targets). The
   AVX2 helper
   <code>div_rem_u32_ct_avx</code> uses <code>cmp</code>/<code>sbbq</code> masks and has no secret branch (source
   check).</li>
@@ -157,8 +157,10 @@ Because <code>sdith_keygen</code> does not call SHAKE, key generation in default
 and executes <code>div_rem_u32_ct_ref</code> (so those systems remain affected by this
 key-generation finding), while subsequent signing and verification fault with
 <code>SIGILL</code> upon entering AVX2 Keccak (unlike x86-64 CPUs with AVX2 lacking
-AES-NI/PCLMULQDQ, or <code>-DUSE_REFERENCE_CODE_ONLY=ON</code> builds, where the entire
-API runs).</p>
+AES-NI/PCLMULQDQ, or explicit <code>-DONLY_REF_IMPLEMENTATION</code> portable builds — note
+that CMake <code>-DUSE_REFERENCE_CODE_ONLY=ON</code> alone omits <code>lib/aes</code> AVX2 sources
+without gating <code>SDITH_SRCS_AVX2</code> or defining <code>ONLY_REF_IMPLEMENTATION</code> in
+<code>Optimized_Implementation</code>, failing to link per <a href="SDitH-13.html">SDitH-13</a>).</p>
 <h2 id="remediation">Remediation</h2>
 <p>Local: replace the conditional branch in <code>div_rem_u32_ct_ref</code>
 (<code>src/ct_utils.c:33-36</code>) with branch-free masking behind a compiler value

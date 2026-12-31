@@ -189,3 +189,36 @@ NGCC_LONG=1 sh kem-07/reproduce_concurrent_modulus.sh
 ```
 
 The script checks the reference count in all six trees and builds BRQC-128 reference and optimized with the Makefile flags and the ICCS DRBG serialised. For `kem_dec` and `kem_enc`, a one-thread control must be correct and exit normally, and four two-thread processes must die or exit. It takes about a minute; `NGCC_LONG=1` uses ten processes and adds `kem_keygen` (about 2 minutes).
+
+## kem-07-8: Clang compiles `rbc_elt_ur_mul` single-bit masking into secret-bit conditional branches across reference BRQC trees
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: BRQC-128, BRQC-256 and BRQC-512 Reference_Implementation builds under Clang 21.1.8 (`-O3` affects all three reference trees; `-O2` affects odd-limb BRQC-128 and BRQC-512 while 4-limb BRQC-256 stays SSE2-masked at `-O2`); GCC 15.2 (`-O2`/`-O3`) and all three Optimized_Implementation PCLMUL trees are unaffected
+Discovery: Moderate
+Exploitation: Local branch traces on individual bits of a secret first operand (`e1`) inside `rbc_elt_ur_mul`; isolated tests cover the affected Reference trees and a wrapper-limited BRQC-128 decapsulation run confirms a secret-tainted `e1` path at Clang `-O2`, but public-first `rbc_qre_mul` calls are not evidence and no keygen/encapsulation, physical timing, or key-recovery claim is made
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #560](https://github.com/ngcc-dev/ngcc-harness/issues/560)
+
+Both `kem-07-spec.pdf` §5 (physical p. 16, `kem-07-spec.md:586`) and §8 (`kem-07-spec.md:1066`) explicitly claim that both the reference and optimized implementations are constant-time and free of secret-dependent conditional branches. In all three reference trees (`Reference_Implementation/BRQC-{128,256,512}/src/rbc-{127,163,229}/rbc_elt.c`: lines `410–439`, `420–449`, and `422–451`), schoolbook binary-field multiplication `rbc_elt_ur_mul(o, e1, e2)` computes `uint64_t multiplier = (e1[offset] >> shift) & 0x1; o[j+offset] ^= multiplier * shifts[shift][j];`.
+
+The secret-`e1` claim is call-site-specific. In the audited BRQC-128 `brqc.c` calls, key generation uses `rbc_qre_mul(s, h, y)`, encapsulation uses `rbc_qre_mul(u, h, r2)` and `rbc_qre_mul(tmp, s, r2)`, and decryption uses `rbc_qre_mul(tmp, u, y)`. The first polynomial (`h`, `s`, or public ciphertext `u`) is public and flows through `rbc_poly_mulmod_sparse` / `rbc_kar_mul` to the `e1` side; these calls therefore do not themselves establish secret-`e1` leakage even when the second operand is secret. Other decoder/inversion call sites require individual attribution, and the registered end-to-end witness does not print source-call-site labels.
+
+Disassembly (`objdump -d`) across all six submitted trees shows:
+- **Clang 21.1.8 `-O3` (all `3 / 3` Reference trees):** hoists `test $0x1,%dl; je` around the inner XOR loop in `BRQC-128`, `BRQC-256`, and `BRQC-512`, branching on every bit of `e1`.
+- **Clang 21.1.8 `-O2` (`2 / 3` Reference trees):** SSE2-vectorizes pairs of 64-bit limbs and lowers the odd scalar tail limb to `bt %r9,%r8; jb` on 3-limb `BRQC-128` (`rbc-127`) and 5-limb `BRQC-512` (`rbc-229`), whereas even 4-limb `BRQC-256` (`rbc-163`, `RBC_163_ELT_SIZE + 1 = 4`) vectorizes both limb pairs branchlessly (`pslld`/`psrad`/`pand`/`pxor`, `0` branches at `-O2`, branching at `-O3`).
+- **GCC 15.2.0 (`-O2` and `-O3`) and all `3 / 3` Optimized trees:** GCC emits branchless `neg; and; xor`, and `Optimized_Implementation/BRQC-{128,256,512}` uses `_mm_clmulepi64_si128` (`vpclmullqlqdq`) with `0` secret-bit branches under both compilers.
+
+Valgrind 3.26 Memcheck confirms `0` errors on untainted controls and isolated secret-`e1` conditional-jump contexts matching the limb-parity split (`BRQC-128`: Clang `-O2`/`-O3` one each; `BRQC-256`: Clang `-O2` = `0`, `-O3` = one; `BRQC-512`: Clang `-O2`/`-O3` one each; GCC `-O2` = `0`). The registered wrapper-limited public BRQC-128 `kem_dec` run at Clang `-O2`, with `sk_seed` tainted, reports `18` `rbc_elt_ur_mul` contexts against `0` under GCC `-O2` and `0` in the mask-barrier-patched Clang control. This establishes a secret-tainted-`e1` path in that tested decapsulation, but does not attribute the contexts to individual source call sites or test key generation, encapsulation, or public `-O3` decapsulation. The earlier `30`-context / `~9.07M`-hit unwrapped-run and `26`-context public-`-O3` figures are withdrawn because they are not produced by the registered witness. Distinct from `kem-07-1`; the local fix and absence of a demonstrated physical attack support Low.
+
+Fix: Replace `multiplier * shifts[shift][j]` in `rbc_elt_ur_mul` (`src/rbc-{127,163,229}/rbc_elt.c`) with `uint64_t mask = -multiplier;` guarded by a compiler optimization barrier before `mask & shifts[shift][j]`.
+
+### Reproducing
+
+```sh
+sh kem-07/reproduce_clang_rbc_ur_mul_branch.sh
+```
+
+The standalone witness checks `rbc_elt_ur_mul` across all three Reference trees and `_mm_clmulepi64_si128` across all three Optimized trees (plus `kem-07-spec.md` when present), verifies `objdump -d` across all six trees (`-O3` `3/3` and `-O2` `2/3` with 4-limb `BRQC-256` clean at `-O2`), and runs isolated secret-`e1` Valgrind tests across BRQC-128/256/512. Public decapsulation Memcheck is limited to a wrapper-limited BRQC-128 Reference run at Clang `-O2` against clean, GCC `-O2`, and patched controls; it does not attribute source call sites or claim all-API/all-tree runtime coverage.

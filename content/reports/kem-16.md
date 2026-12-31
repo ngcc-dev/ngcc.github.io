@@ -187,3 +187,33 @@ sh kem-16/reproduce_opt_parsing_branch_leak.sh
 ```
 
 The standalone shell witness checks `_shared/hare_core/ref/parsing.c`, `common/kem.c`, `ref/compression_kr.c`, and (when present) the CMake build files; disassembles `HARE-128` `hqc_c_kem_to_string` across shipped Optimized GCC `-O3`, Reference GCC `-O2`, GCC `-Os`, x86-64 Clang `-O3`, and a 3-line branchless patched copy; verifies exact standalone Valgrind Memcheck counts (`16,470` / `41,680` / `84,282` / `139,852` vs `0` controls) across all four parameter sets; confirms the exact `-1 Ir/bit` Callgrind slope (`362,843 -> 346,372` vs constant `346,418` patched); and runs end-to-end `HARE-128` Optimized `kem_dec` under Valgrind confirming hits at `parsing.c:32` via `:91` and `:95`. It takes about 5 seconds.
+
+## kem-16-7: Theorem 8's 3-QCSD-to-UQCSD reduction destroys quasi-cyclic structure, multiplies HP instead of HP^-1, and yields a non-integer weight at HARE-512
+
+Severity: Low
+Status: Proof gap
+Layer: Design
+Affected: HARE specification (kem-16-spec.pdf §7.1 Theorem 8 and Proof, pp. 15–16) across HARE-128, HARE-256, HARE-384, and HARE-512
+Discovery: Moderate
+Exploitation: Proof gap in an auxiliary reduction theorem; Theorems 9–10 (§7.3, pp. 16–19) and Table 4 (§7.3.3, p. 20) reduce IND-CPA and IND-CCA2 directly to 2-DQCSD-P and 3-DUQCSD-PT without invoking Theorem 8, and no new cryptanalytic attack follows
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #563](https://github.com/ngcc-dev/ngcc-harness/issues/563)
+
+In `kem-16-spec.pdf` §7.1 (pp. 15–16), Theorem 8 claims that an adversary `A` solving `UQCSD(n, w_0, w_1)` with advantage `ε` yields `A'` solving balanced `3-QCSD(n, (2 w_0 + w_1)/3)` with advantage `ε' = (C(n, w_0)^2 C(n, w_1) / C(3n, 2 w_0 + w_1)) ε` by sampling a uniformly random `3n × 3n` binary permutation matrix `P ∈ F_2^{3n × 3n}`, invoking `A` on `(H P, s)`, and setting `e' ← P e`. The reduction fails at three independent steps:
+
+1. **Destruction of quasi-cyclic systematic structure:** `3-QCSD` and `UQCSD` (Definitions 9, 10, and 13, pp. 15–16) are quasi-cyclic syndrome-decoding problems over systematic double-circulant parity-check matrices `[I_n, 0, rot(h_1); 0, I_n, rot(h_2)]`. Multiplying on the right by a uniformly random `3n × 3n` permutation matrix `P ∈ S_{3n}` destroys both the systematic `[I_{2n} | ·]` prefix and circulant block structure with overwhelming probability (`>= 1 - 3! n^3 / (3n)!`, `1,000/1,000` trials even at `n = 7`), producing a general unstructured `[3n, 2n]` instance outside `A`'s input distribution. Conversely, any permutation preserving triple-circulant block structure (`S_3` block permutations with cyclic shifts in `(Z/nZ)^3`) preserves the unordered triple of block weights `{w_H(e_0), w_H(e_1), w_H(e_2)}` and can never map a balanced `(w, w, w)` witness to `(w_0, w_1, w_0)` when `w_0 != w_1`.
+2. **Inverted matrix multiplication and omitted output unpermutation:** For `H e = s` and `e' = P e`, the preserved syndrome equation is `(H P^-1) e' = H e = s`, whereas Theorem 8 passes `H P` (`(H P)(P e) = H P^2 e != s` whenever `P^2 e != e`, failing on `> 98%` of random trials at `n = 7`) and omits applying `P^-1` (`= P^T`) to `A`'s output to recover `e`.
+3. **Non-integer target weight at `HARE-512` and `Pr(B)` looseness:** Across all 12 shipped `parameters.h` trees, `HARE-512` (`HARE-9`, `n = 173,981`) sets `w_0 = 259, w_1 = 449`, so `(2 w_0 + w_1)/3 = 967/3` is not an integer (`967 ≡ 1 mod 3`); moreover, even for unstructured syndrome decoding, `Pr(B) = C(n, w_0)^2 C(n, w_1) / C(3n, 2 w_0 + w_1)` loses `28.17`, `33.64`, `61.42`, and `61.43` bits across `HARE-128`, `-256`, `-384`, and `-512`.
+
+Rated `Low / Proof gap / Design` because HARE's main `IND-CPA` and `IND-CCA2` reductions (§7.3 Theorems 9–10, pp. 16–19) and concrete ISD security table (§7.3.3 Table 4, p. 20) assume `2-DQCSD-P` and `3-DUQCSD-PT` directly without invoking Theorem 8.
+
+Fix: Remove Theorem 8 or restate it strictly for unstructured syndrome decoding using `(H P^-1, s)` and `e = P^-1 e'` when `3 | (2 w_0 + w_1)`, keeping `3-DUQCSD-PT` as a direct assumption for HARE.
+
+### Reproducing
+
+```sh
+python3 kem-16/reproduce_thm8_3qcsd_reduction_gap.py
+```
+
+The standalone script checks all 12 Reference, Optimized, and Additional `parameters.h` files (and verifies PDF/Markdown anchors when present), confirms `1,000/1,000` QC destruction and `H P` vs `H P^-1` syndrome preservation on a toy `3-QCSD` instance, and verifies `967 mod 3 = 1` at `HARE-512` and the `28.17`–`61.43`-bit `Pr(B)` factors (< 1 second).

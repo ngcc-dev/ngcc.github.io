@@ -331,3 +331,41 @@ sh kex-08/reproduce_ignored_lengths.sh
 ```
 
 The script audits `KEX_AlgorithmInstance.c` (`:59–81`, `:133–161`) across Reference, Optimized, and Additional trees, builds ASan and non-ASan `PROT_NONE` guard-page binaries in a temporary directory across all seven submitted configurations (skipping BMI2/ADX or AVX-512 IFMA binaries only if absent from the host CPU), runs the ASan short-public-key checks on all five C-decoded configs (`1`-byte `pkb` and `4159`-byte `pka` on Ref lv128; `PUBLICKEY_BYTES - 1` `pkb` on Ref lv256/lv512, Opt lv512, Add lv128), ASan `SECRETKEY_BYTES - 1` checks on `ska` across all seven configs (plus `skb` on Ref lv128), non-ASan `PROT_NONE` guard-page `SIGSEGV` checks on `PUBLICKEY_BYTES - 1` across all seven configs (including Optimized `fp255.S`/`fp511.S`, `pka` on Ref/Opt lv128, and Reference `NIIKE-lv128` with shipped CMake `-std=gnu99 -DRADIX_64` flags plus `ska = 195` on that build), and full-length honest guard-page and ASan controls on `NIIKE-lv128` together with untouched `0xDEADBEEF12345678` sentinels on all eight `[out]` length pointers. It needs `gcc` and takes about 25–45 seconds.
+
+## kex-08-12: Algorithms 4 and 5 decrement s_k before clamping, reducing the effective-action upper bound and breaking literal-spec/submitted-C interoperability
+
+Severity: Low
+Status: Confirmed
+Layer: Design
+Affected: kex-08-spec.pdf §4.2–§4.3 (Algorithms 4 and 5, printed pp. 20–21 / physical pp. 23–24) for NGCC-I (NIIKE-lv128, B = 35) and NGCC-II (NIIKE-lv256, B = 70); all seven submitted C configurations evaluate the group action before decrementing, and NGCC-III (NIIKE-lv512) uses non-iterative Algorithms 8–9 and is unaffected
+Discovery: Trivial
+Exploitation: An implementation following literal Algorithms 4 and 5 applies max(sk_k - e_k, 0) instead of sk_k, collapsing all keys in [0, e_k]^n to the fixed zero-action public key niike_PublicKey(0). The sampled private tuple remains prod (B e_k + 1), while the effective-action upper bound becomes prod ((B - 1) e_k + 1) (NGCC-I: 2^256.2758 -> 2^254.2829, -1.9929 bits; NGCC-II §5.5: 2^512.9902 -> 2^511.2913, -1.6989 bits). No strict Eq. (4.1) or applicable-target violation is inferred. Live literal-spec/submitted-C peers derive 0 matching shared secrets whenever any sk_k > 0, versus 100% after moving the decrement
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (first noted qualitatively in kex-08/pseudocode.md, 2026-09-21); independently reported with runtime verification by LK-PQC-Hunter (NGCC PKC Forum sender)
+Date: 2026-12-31
+Original source: [NGCC PKC Forum message MZERHSFOFOPGDWPBKN5AP772OBDJLFVM](https://list.niccs.org.cn/archives/list/pkcforum@list.niccs.org.cn/message/MZERHSFOFOPGDWPBKN5AP772OBDJLFVM/)
+
+In `kex-08-spec.pdf` §4.2–§4.3 (printed pp. 20–21 / physical pp. 23–24), normative `Algorithm 4` (`NIIKE.KeyGen`, lines 5–6) and `Algorithm 5` (`NIIKE.KeyAgr`, lines 4–5) execute `s_k <- s_k - e_k` *before* clamping `s'_k <- max(min(s_k, e_k), 0)` and invoking `GroupActionofNIIKE` inside `for j = 1, ..., B` (alongside §4.2 prose's garbled `s'_k = min(s_k, 0)` clamp and 1-indexed `s_k = sk_k - j · e_k` formula on printed p. 20 / physical p. 23, and `Algorithm 5` line 1's unused copy `E' <- E`). Because `s_k` is already decremented by `e_k` before the first group-action call (`j = 1`), the total exponent applied across all `B` iterations on every prime factor `l_k` is
+
+```text
+sum_{j=1}^B max(min(sk_k - j * e_k, e_k), 0) = max(sk_k - e_k, 0) != sk_k
+```
+
+performing `e_k` fewer steps on every coordinate with `sk_k > 0` and collapsing the entire sub-box `{0, ..., e_k}^n` (`2^50.91` distinct secret keys at `NGCC-I` and `2^84.58` at `NGCC-II` §5.5) onto the fixed zero-action public key `niike_PublicKey(0)` (the unacted base cycle rotated by `B mod r` slots). (`NGCC-III` / `NIIKE-lv512` is specified via separate single-pass `Algorithms 8` and `9` on printed pp. 32–33 / physical pp. 35–36 with `B = 1` and no `s_k <- s_k - e_k` loop, and is unaffected.)
+
+Under literal `Algorithms 4–5`, the **sampled private tuple is unchanged** at `prod_{k=1}^n (B e_k + 1)`, as sized by §4.1 Eq. (4.1). The simple per-coordinate **effective-action upper bound** changes to `prod_{k=1}^n ((B - 1) e_k + 1)`:
+- **`NGCC-I` (`NIIKE-lv128`, `n = 49` primes: `3^4`, `11^2`, and `47` primes of exponent `1`, `B = ITERATIONS = 35`):** `141 · 71 · 36^47 ≈ 2^256.2758` becomes `137 · 69 · 35^47 ≈ 2^254.2829`, a **1.9929-bit reduction**.
+- **`NGCC-II` (`NIIKE-lv256`, `B = ITERATIONS = 70`):** for §5.5's `n = 83` odd primes (`7^3`, `11^2`, and `81` primes of exponent `1`), `211 · 141 · 71^81 ≈ 2^512.9902` becomes `208 · 139 · 70^81 ≈ 2^511.2913`, a **1.6989-bit reduction**; in C's `n = 84` table adding `e_0 = 6`, the corresponding figures are approximately `2^521.71 -> 2^519.99`.
+
+These are upper-bound arithmetic, not an enumeration of distinct public keys or effective actions. Section 9.2 calls the private-to-class map heuristically nearly injective, and Table 9.1 gives approximate public-space targets; therefore the residuals below `2^256` and `2^512` are **not** converted into a strict Eq. (4.1) or applicable-NGCC-target ruling. The confirmed finding is the normative-specification versus submitted-C interoperability defect below.
+
+By contrast, all submitted C implementations — `{Reference,Optimized}_Implementation/protocols/bundleprotocols.c:239–277` (`niike_PublicKey` and `niike_SecretAgreement`, shared across `NIIKE-lv128`, `NIIKE-lv256`, and `NIIKE-lv512`) and `Additional_Implementation/NIIKE-lv128/protocols/v8protocols.c:734–749,1077–1092` (`action[0]` undecremented, `action[i][j] = action[i - 1][j] - TORSION_ODD_POWERS[j]` for `i >= 1`) — evaluate the bundled group action *first* and decrement `s_k` *afterwards*, implementing the intended greedy decomposition `j = 0, ..., B - 1`. Verified in live C against unmodified `NIIKE-lv128`, literal `Algorithm 4` on `sk` produces the exact byte-for-byte `4,160`-byte public key as submitted `niike_PublicKey` on `max(sk_k - e_k, 0)` (collapsing `sk_k = e_k` identically to `niike_PublicKey(0)`), and a spec-literal `Algorithm 4`/`5` peer derives `0` matching shared secrets in either direction against a submitted-C peer whenever any `sk_k > 0`, whereas moving `s_k <- s_k - e_k` after the group action restores `100%` agreement. Because all submitted C trees and KATs implement the intended post-action decrement, this is rated `Low / Confirmed / Design` **solely as a normative-specification versus submitted-C interoperability defect**, not as a proven keyspace-target violation.
+
+Fix: Move `s_k <- s_k - e_k` after `GroupActionofNIIKE` / `GroupActionofNIIKETailPruning` in `Algorithm 4` (after line 8) and `Algorithm 5` (after line 11), remove the unused `E' <- E` in `Algorithm 5` line 1, and change §4.2 prose to `0 ≤ j < B` with `s'_k = max(min(s_k, e_k), 0)`.
+
+### Reproducing
+
+```sh
+sh kex-08/reproduce_alg4_alg5_decrement_clamp.sh
+```
+
+The standalone witness audits `bundleprotocols.c` and `v8protocols.c` across all seven submitted NIIKE configurations and recomputes the sampled-tuple versus effective-action-upper-bound arithmetic (`2^256.2758 -> 2^254.2829` and `2^512.9902 -> 2^511.2913`) without asserting a distinct-public-key count or target violation. It compiles unmodified `NIIKE-lv128` in a temporary directory to verify `sk_k = e_k` collapse to `niike_PublicKey(0)`, exact byte-equality between literal `Algorithm 4` on `sk` and submitted C on `max(sk_k - e_k, 0)`, `0` cross-peer key agreement between literal `Algorithm 4`/`5` and submitted C, and `100%` agreement when decrementing after the clamp/action. It takes about 6 seconds.

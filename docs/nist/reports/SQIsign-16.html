@@ -16,83 +16,147 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-16</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, Broadwell, and ARM64 public-key and signature parsing for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None shown for honest inputs: out-of-range field limbs decode to zero without rejection, aliasing only zero-component curves (~p^(-1/2) honest probability); no accepted honest alias</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent reproduction and runtime witness by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-16</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_16.py</code> · SHA-256 <code class="digest">2ec22c85<wbr>392f79cc<wbr>8905684d<wbr>27eb68d1<wbr>41ee48f0<wbr>5c47ac28<wbr>d2623cb7<wbr>5cf568a1</code></small><br><small>pinned-source check and driver calls to the submitted decoder, parser and challenge hash at three levels, with API controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Public-key and signature parsing, all levels and trees</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Constructed all-zero, all-0xFF, and 66%-99% of random pk blobs decode to E_0, giving constructed-key signing and dual-encoding acceptance on all three Reference levels; honest-key EUF-CMA intact</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance (field-decoder status discard and E_0 public-key concentration analysis); independent reproduction, all-level E_0 constructed-key signing and dual-encoding acceptance witness by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-16</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_16.py</code> · SHA-256 <code class="digest">6d593ef9<wbr>40c40dfc<wbr>be212c5c<wbr>c71f23ac<wbr>76dbd4db<wbr>928242a8<wbr>97f8cef1<wbr>a78b55c8</code></small><br><small>13-file 3-tree source/spec checks; constructed-key signing and canonical/out-of-range dual-encoding acceptance on Reference all three levels with wrong-hint and repaired controls; Broadwell/ARM64 source-pinned only</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sqisign-16-informational-out-of-range-field-encodings-decode-to-zero-and-the-decoder-status-is-discarded">SQIsign-16 — Informational: out-of-range field encodings decode to zero and the decoder status is discarded</h1>
-<p>Freeman Slaughter reported this defect on 9 December 2026 by tracing the
-validity flag from the base-field decoder to the public parser. This project's
-review of 15 November 2026 had recorded the same behaviour as an unnumbered
-observation. The runtime witness was added here.</p>
+<h1 id="sqisign-16-low-out-of-range-field-encodings-decode-to-zero-mapping-malformed-public-keys-onto-e_0-and-accepting-constructed-key-and-multi-encoding-signatures">SQIsign-16 — Low: Out-of-range field encodings decode to zero, mapping malformed public keys onto E_0 and accepting constructed-key and multi-encoding signatures</h1>
+<p>Freeman Slaughter originally reported the discarded field-decoder status on 9
+December 2026 (extending an unnumbered parser observation from 15 November 2026)
+and in a follow-up analysis showed that zeroing out-of-range limbs concentrates
+most random malformed public-key blobs onto the public base curve <code>E_0</code>. The
+all-level constructed-key <code>E_0</code> signing witness, dual-encoding signature-acceptance
+witness, and repaired verifier controls were added here, upgrading this report
+from <code>Informational</code> to <code>Low</code>.</p>
 <h2 id="defect">Defect</h2>
-<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Chapter 6</a> (physical page 98) encodes an Fp element as an
-unsigned integer between 0 and <code>p - 1</code>, and says nothing about larger values.
-The reference decoders handle them as follows:</p>
+<p><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Chapter 6</a> (physical page 98) encodes an <code>Fp</code>
+element as a little-endian unsigned integer in <code>[0, p - 1]</code> of width
+<code>FP_ENCODED_BYTES</code> (<code>41</code>, <code>64</code>, and <code>84</code> bytes at Levels I, III, and V) and
+does not specify out-of-range rejection. Across all three submitted trees
+(<code>Reference_Implementation</code>, <code>broadwell</code>, and <code>arm64</code>), parsing discards the
+base-field canonicality mask:</p>
 <ul>
-<li>The base-field decoder, for example
-  <code>fp_decode</code> (<code>fp_p324_3_64.inc:676</code>),
-  stores zero and returns a failure flag when the value is <code>p</code> or more.</li>
+<li>Both the <code>ref</code> field decoders (such as
+  <code>fp_p324_3_64.inc:676-696</code>)
+  and the <code>sat64</code> decoder used by <code>broadwell</code> and <code>arm64</code>
+  (<code>fp_generic.c:213-233</code>)
+  mask every out-of-range limb (<code>&gt;= p</code>) to <code>0</code> and return <code>0</code> instead of
+  <code>0xFFFFFFFF</code>.</li>
 <li><code>fp2_decode</code> (<code>fp2.c:304</code>)
-  combines the flags of the two components.</li>
-<li><code>fp2_from_bytes</code> (<code>encode_public.c:53</code>)
-  discards the result:</li>
+  (and its <code>sat64</code> counterpart
+  <code>fp2.c:15-24</code>)
+  returns <code>re &amp; im</code>, but
+  <code>fp2_from_bytes</code> (<code>encode_public.c:52</code>)
+  ignores the return value:</li>
 </ul>
 <pre><code class="language-c">fp2_decode(x, enc);
 return enc + FP2_ENCODED_BYTES;
 </code></pre>
-<p>The public-key curve and the auxiliary curve of a signature are both parsed
-through this helper, and the callers in <code>sqisign.c</code> have no status to check.
-The challenge hash is computed over a
-re-encoding of the parsed key (<code>common.c:27</code>),
-not over the received bytes. So two byte strings that parse to the same key
-also hash the same.</p>
-<p>An out-of-range part is read as zero. It is not reduced modulo <code>p</code>. Aliases
-therefore exist only for a coefficient whose real or imaginary part is zero.</p>
+<ul>
+<li>Both <code>public_key_from_bytes</code> and <code>signature_from_bytes</code> call <code>fp2_from_bytes</code>
+  without returning a status, and
+  <code>ec_curve_verify_A</code> (<code>ec.c:175</code>)
+  in <code>protocols_verify</code> rejects only singular Montgomery coefficients
+  <code>A = +/- 2</code>.</li>
+<li>When <strong>both</strong> halves of a public key's <code>A</code>-coefficient are zero or out of
+  range (<code>&gt;= p</code>), the parsed public-key curve is therefore <code>A = 0</code>: the base
+  curve <code>E_0 : y^2 = x^3 + x</code>, whose maximal order <code>O_0</code>, torsion
+  basis, and endomorphism action matrices are public constants compiled into
+  every binary.</li>
+<li>On <code>A = 0</code>,
+  <code>ec_curve_to_basis_2f_from_hint</code> (<code>basis.c:336</code>)
+  short-circuits via <code>if (a_is_zero) { ec_basis_E0_2f(PQ2, curve, f); return 1; }</code>
+  without inspecting <code>hint_pk</code>, while
+  <code>hash_to_challenge</code> (<code>common.c:27</code>)
+  hashes <code>public_key_to_bytes(buf, pk)</code>, canonicalizing both curve coordinates
+  to <code>0x00..00</code> while retaining the raw <code>hint_pk</code> byte.</li>
+</ul>
+<p>Because <code>p / 2^(8 * FP_ENCODED_BYTES)</code> is approximately <code>3/16</code>,
+<code>27/4096</code>, and <code>17/256</code> at the three levels, exact fractions
+<code>(1 - (p - 1) / 2^(8 * FP_ENCODED_BYTES))^2</code> equal to <strong>66.02%</strong>
+(<code>p324_3</code>), <strong>98.69%</strong> (<code>p500_27</code>), and <strong>87.16%</strong> (<code>p664_17</code>) of uniformly
+random <code>PUBLICKEY_BYTES</code>-byte blobs — <strong>as well as an uninitialized all-zero
+buffer <code>0x00..00</code> and an erased-flash all-<code>0xFF</code> buffer <code>0xFF..FF</code></strong> — parse to
+<code>E_0</code>.</p>
+<h2 id="keyless-e_0-signing-and-multi-encoding-signature-acceptance">Keyless <code>E_0</code> signing and multi-encoding signature acceptance</h2>
+<p>For any public key that decodes to <code>E_0</code> with arbitrary hint byte <code>hint</code>, no
+key generation or secret trapdoor is needed to sign:</p>
+<ul>
+<li>The public unit ideal <code>I_sk = O_0 = (1, 0, 0)</code> represents
+  the identity isogeny <code>phi_sk : E_0 -&gt; E_0</code>.</li>
+<li>During signing, the challenge kernel is pulled back against the full
+  <code>E_0[2^f]</code> basis (<code>TORSION_EVEN_POWER</code>), whereas verification calls
+  <code>ec_basis_E0_2f</code> at order <code>2^(lambda + 2)</code> (<code>CHALLENGE_BITS + EC_EXTRA_TORSION</code>),
+  which doubles <code>(P_0, Q_0)</code> down <code>f - lambda - 2</code> times and normalizes the
+  difference point via <code>difference_point</code>'s principal square root <code>fp2_sqrt</code>.
+  That deterministic sign choice matches <code>+[2^(f - lambda - 2)] Q_0</code> on <code>p324_3</code> and
+  <code>-[2^(f - lambda - 2)] Q_0</code> on <code>p500_27</code> and <code>p664_17</code>, giving the public
+  change-of-basis matrix <code>M_sk = diag(1, 1)</code> at Level I and
+  <code>M_sk = diag(1, 2^lambda - 1)</code> at Levels III and V.</li>
+</ul>
+<p>Passing that public <code>secret_key_t</code> into unmodified <code>crypto_sign</code> produces valid
+signatures on arbitrary messages that unmodified <code>crypto_sign_open</code> accepts
+(<code>0</code>) across all three levels under:</p>
+<ol>
+<li>an uninitialized all-zero public-key buffer <code>0x00..00</code> (<code>hint = 0x00</code>),</li>
+<li>an erased-flash all-<code>0xFF</code> public-key buffer <code>0xFF..FF</code> (<code>hint = 0xFF</code>), and</li>
+<li><strong>simultaneous multi-encoding acceptance of one identical signature</strong> under
+   canonical <code>pk_canon = (0, 0) || hint</code>, all-ones <code>pk_ff = 0xFF..FF || hint</code>,
+   and boundary <code>pk_pp = (p, p) || hint</code> for every tested hint
+   (<code>0x00</code>, <code>0x42</code>, <code>0xFF</code>), spanning <code>(2^(8 * FP_ENCODED_BYTES) - p + 1)^2 ~= 2^655.4</code>,
+   <code>2^1024.0</code>, and <code>2^1343.8</code> accepted public-key encodings per hint byte.</li>
+</ol>
+<p>Flipping <code>hint</code> without re-signing (<code>(0, 0) || (hint ^ 1)</code>) is rejected (<code>-1</code>)
+because <code>hash_to_challenge</code> absorbs <code>hint_pk</code>.</p>
 <h2 id="evidence">Evidence</h2>
-<p>The reproducer builds the three reference libraries with a small driver that
-calls the submitted <code>fp2_decode</code>, <code>public_key_from_bytes</code>,
-<code>public_key_to_bytes</code> and <code>hash_to_challenge</code>.</p>
+<p>The reproducer checks physical page 98 of the specification (when <code>pdftotext</code>
+is available) and thirteen pinned source files across all three trees, builds
+unmodified <code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code> reference libraries in a
+temporary directory, and verifies at every level:</p>
 <ul>
-<li>Synthetic key with imaginary part zero: its canonical bytes decode with
-  success and re-encode to themselves. Two other byte strings, with imaginary
-  part <code>p</code> and with all bytes <code>0xFF</code>, make the field decoder report failure,
-  yet parse to the same key, re-encode to the canonical bytes and give the
-  same challenge scalar. A key with imaginary part 1 gives a different scalar
-  (control).</li>
-<li>Honest key and signature: the honest signed message is accepted. Adding <code>p</code>
-  to the real part of the public-key coefficient is not rejected by the
-  parser; the part is read as zero, which is a different curve, and
-  verification rejects. The same holds for the auxiliary coefficient.</li>
+<li>exact <code>E_0</code> public-key concentration fractions (<code>66.02%</code>, <code>98.69%</code>, <code>87.16%</code>)
+  and field-decoder failure status (<code>0</code>) on out-of-range components;</li>
+<li>constructed-key trivial-ideal signing via unmodified <code>crypto_sign</code> and acceptance
+  (<code>crypto_sign_open == 0</code>) under all-zero <code>0x00..00</code> and all-<code>0xFF</code> <code>0xFF..FF</code>
+  public keys;</li>
+<li>simultaneous acceptance of one identical signed message under <code>pk_canon</code>,
+  <code>pk_ff</code>, and <code>pk_pp</code> across <code>hint in {0x00, 0x42, 0xFF}</code>, with wrong-hint and
+  wrong-message rejection controls;</li>
+<li>honest keypair/signature controls (<code>crypto_sign_open == 0</code> unmodified; adding
+  <code>p</code> to an honest non-zero public-key or auxiliary-curve coordinate zeroes that
+  coordinate to a different curve and rejects);</li>
+<li>two temporary-copy repaired <code>p324_3</code> controls: propagating the <code>fp2_decode</code>
+  canonicality mask rejects <code>0xFF..FF</code> and <code>(p, p)</code> while accepting honest
+  signatures, and additionally rejecting <code>A = 0</code> in <code>ec_curve_verify_A</code> rejects
+  <code>0x00..00</code> as well while honest keys and signatures still verify.</li>
 </ul>
-<p>A zero part has about <code>2^327.7</code>, <code>2^512.0</code> and <code>2^671.9</code> encodings at the
-three levels.</p>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Informational / Confirmed / Implementation. The parser accepts non-canonical
-encodings, but no consequence was shown for inputs that honest parties
-produce:</p>
+<p><code>Low / Confirmed / Implementation</code>. An earlier revision rated this finding
+<code>Informational</code> pending an accepted signature under multiple encodings of one
+key. The all-level <code>E_0</code> constructed-key signing and dual-encoding acceptance witness
+satisfies that criterion and demonstrates concrete caller hazards when an
+application verifies against an uninitialized (<code>0x00..00</code>), erased-flash
+(<code>0xFF..FF</code>), or unvalidated malformed public-key buffer, or treats public-key
+byte strings as unique key identifiers.</p>
 <ul>
-<li>A uniformly random Fp2 element has a zero part with probability about <code>2/p</code>,
-  whereas supersingular curves defined over Fp ("spine" curves, including
-  <code>E0: A = 0</code>) have <code>Im(A) = 0</code> with density <code>~O(p^(-1/2))</code> (<code>~2^-160</code> at
-  Level I). Even so, honest key generation and signing hit a zero coefficient
-  part only with negligible probability <code>~O(p^(-1/2))</code>, and no accepted alias of
-  an honest key or signature was produced.</li>
-<li>The aliasing key is synthetic, and no signature was verified under it. A
-  signer would need a valid key or auxiliary curve with a zero coefficient
-  part to give one key, or one signature, several encodings.</li>
-<li>Only the reference tree is built. The broadwell and arm64 trees share the
-  parser files but have their own field decoders, which are not run here.</li>
+<li><strong>EUF-CMA for honestly generated keys is unaffected.</strong> Honest
+  <code>crypto_sign_keypair</code> samples <code>E_pk</code> nearly uniformly over the
+  supersingular graph (<code>~p/12</code> isomorphism classes) and hits <code>E_0</code> or any
+  zero-component <code>Fp</code>-defined curve only with negligible probability
+  <code>~O(p^(-1/2))</code> (<code>~2^-160</code> at Level I).</li>
+<li>Only the reference libraries are executed; <code>broadwell</code> and <code>arm64</code> share
+  <code>encode_public.c</code>, <code>verify.c</code>, <code>ec.c</code>, <code>basis.c</code>, and <code>common.c</code>
+  byte-for-byte and apply the identical zero-masking rule in
+  <code>gf/sat64/lvlx/fp_generic.c</code>.</li>
 </ul>
-<p>The reporter proposed Low. An accepted signature under two encodings of one
-key, or two accepted encodings of one signature, would support that rating.</p>
-<p>Return the validity flag from the parsers and reject the key or signature
-when either component is out of range. The specification should require the
-rejection.</p>
+<p>Propagate the <code>fp2_decode</code> canonicality mask through <code>fp2_from_bytes</code>,
+<code>public_key_from_bytes</code>, and <code>signature_from_bytes</code> so any limb <code>&gt;= p</code> is
+rejected before curve arithmetic (and consider rejecting <code>A = 0</code> in
+<code>ec_curve_verify_A</code>), and mandate canonical <code>[0, p - 1]</code> checks in Chapter 6.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_16.py
 </code></pre>
-<p>The script needs a C compiler and <code>make</code>, and runs for about 10 s. It checks
-the specification line when <code>pdftotext</code> is available, pins the seven source
-files it reads, and patches no submitted source.</p>
+<p>The script needs a C compiler and <code>make</code>, runs in about 10 seconds, checks the
+specification text when <code>pdftotext</code> is available, and modifies no submitted
+files in place.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py SQIsign-16

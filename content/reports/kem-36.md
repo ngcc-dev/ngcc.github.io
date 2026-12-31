@@ -376,3 +376,29 @@ sh kem-36/reproduce_sample_secret_indexing.sh
 ```
 
 The standalone witness checks 8-tree byte-identity (and SHA-256) of `src/sample.c`, exact source lines, and `KEM_AlgorithmInstance.c` call sites across all Reference and Optimized sets; then builds TRIKE-2 with the single selected `$CC` (default `gcc`) at `-O2` to inspect `objdump` of `sample.o` (confirming `0` `div`/`idiv` instructions and, when `$CC` is GCC, `lmod32_r` branching at `sample.c:10`) and run Valgrind Memcheck on TRIKE-2 Reference and Optimized builds for `generate_secret_key`, `generate_error_vector`, and full unmodified `kem_dec` against `0`-error untainted controls. The dual-compiler GCC/Clang figures above were established in separate `$CC`-selected runs (pass `CC=clang` to exercise Clang `-O2`).
+
+## kem-36-14: bit_flip_decode silently returns void on calloc failure, causing kem_dec to return 0 with the implicit-rejection shared secret
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: TRIKE-2, -5, -7 and -9; all four Reference_Implementation trees (src/decoder.c:113–124) and all four Optimized_Implementation trees in their default shipped CMake configuration (AVX512_AVAILABLE=OFF in CMakeLists.txt:5, compiling src/decoder.c:310–321)
+Discovery: Moderate
+Exploitation: Failing either candidate-owned calloc (unsat_cnt or s, 1,984 B to 1,368,516 B) inside bit_flip_decode leaves e = (0, 0, 0) and makes kem_dec return 0 with the secret implicit-rejection key K(sigma2, ct) (ss_dec != ss_enc) on any valid ciphertext; no secret key or session key is exposed
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #570](https://github.com/ngcc-dev/ngcc-harness/issues/570)
+
+Across all four Reference trees (`src/decoder.c:113–124`, byte-identical) and all four default-CMake Optimized trees (`src/decoder.c:310–321`, byte-identical and compiled whenever `AVX512_AVAILABLE` and `VPCLMUL_AVAILABLE` default to `OFF` in `CMakeLists.txt:4–5`), `bit_flip_decode` and its caller `decode` have return type `void`. Inside `bit_flip_decode`, `unsat_cnt = calloc(PARAM_N, sizeof(uint32_t))` (`186,972`–`1,368,516` B) and `s = calloc(R_ZMM_SIZE_BYTES, sizeof(uint8_t))` (`1,984`–`14,272` B) are checked with `if (unsat_cnt == NULL || s == NULL) { free(unsat_cnt); free(s); return; }`, leaving the caller's zero-initialized error vectors `(e0, e1, e2) = (0, 0, 0)` untouched.
+
+`kem_dec` (`src/KEM_AlgorithmInstance.c:347–380` Ref / `:358–391` Opt) proceeds with `e = (0, 0, 0)`, fails the FO re-encryption check `compare_vec(e, e_calc)` against weight-`PARAM_T` `e_calc`, substitutes `sigma2`, and returns `0` (success) with the deterministic implicit-rejection key `K(sigma2, ct)` (`ss_dec != ss_enc`). Unlike `kem-36-10` (where helper and `sample.c` allocation failures yield zero or publicly computable keys), `K(sigma2, ct)` remains blinded by secret `sigma2` (`Q1 = No` → Low). Note that when `-DAVX512_AVAILABLE=ON` (or `-DVPCLMUL_AVAILABLE=ON`) is manually passed to Optimized CMake, `Optimized_Implementation/.../src/decoder.c:143–156` compiles the vectorized `bit_flip_decode`, which avoids `calloc` and instead allocates six workspace buffers via unchecked `aligned_alloc(64, ...)` (crashing with `SIGSEGV` on `NULL` dereference rather than returning `0`). (`calculate_syndrome` at `decoder.c:83–89` Ref / `:280–286` Opt also returns `void` on `calloc` failure, though single-site failure on iteration 0 leaves `s = s_init` and is corrected by later iterations.)
+
+Fix: Change `calculate_syndrome`, `bit_flip_decode`, and `decode` to return an `int` status, check all allocations (including `aligned_alloc` in the AVX-512 path), and propagate allocation failure out of `kem_dec` with a non-zero error return after zeroing temporary buffers.
+
+### Reproducing
+
+```sh
+sh kem-36/reproduce_decode_calloc_fail_open.sh
+```
+
+The standalone witness verifies `src/decoder.c` across all eight Reference and Optimized trees and `CMakeLists.txt` defaults across all four Optimized trees, builds unmodified Reference and default-CMake Optimized `TRIKE-2` in a temporary directory with `-Wl,--wrap=calloc`, and confirms that failing either `unsat_cnt` or `s` in `bit_flip_decode` makes `kem_dec` return `0` with `K(sigma2, ct)` (< 2 seconds).

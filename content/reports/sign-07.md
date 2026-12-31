@@ -462,3 +462,33 @@ sh sign-07/reproduce_clang_multiplypoly_branch.sh
 ```
 
 The script checks that `ntt.c`, `cs.c` and `sampling.c` are byte-identical across all six Reference and Optimized trees, checks Reference CS-128 `MultiplyPoly` disassembly under Clang and GCC `-O2`/`-O3`, runs Valgrind Memcheck on Reference standalone `MultiplyPoly` (CS-128/256/512 under Clang and GCC `-O2`/`-O3`, plus CS-128 Clang `-O0`/`-Os` negative controls), Reference CS-128 accepted-signature `ScalarMulVector` (Clang and GCC `-O2`/`-O3`), and Reference CS-128 end-to-end `CS_Sign` (Clang and GCC `-O3`) against untainted controls, and verifies both the unsigned-only LoopUnswitch failure and the value-barrier fix on Reference CS-128 under Clang `-O3`. It takes about 3–5 seconds.
+
+## sign-07-16: The proof of Theorem 3.2 reverses the AM-GM inequality across all three parameter sets
+
+Severity: Low
+Status: Proof gap
+Layer: Design
+Affected: CS-128, CS-256 and CS-512 specification (§3.4 Proof of Theorem 3.2, physical p. 23 / printed p. 22); all six Reference and Optimized implementations use conservative `M0[]` constants that preserve `p_i <= 1`
+Discovery: Trivial
+Exploitation: None; setting M_i (M0[] in params.h) to the larger reciprocal-GM expression defines a conservative rejection constant so p_i <= 1 holds across all coordinates in sampling.c, leaving signing correctness and rejection-step indistinguishability unaffected
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #555](https://github.com/ngcc-dev/ngcc-harness/issues/555)
+
+In `sign-07-spec.pdf` §3.4 Proof of Theorem 3.2 (physical p. 23 / printed p. 22; `sign-07-spec.md:747`), the derivation of the per-chunk rejection-sampling repetition constant $M_i$ (needed to enforce $p_i \le 1$ in Lemma B.4) reverses the AM–GM inequality when taking reciprocals, writing
+
+$$M_i \ge \frac{2A^i}{A^{i+1}}\frac{g(\mathbf{x})}{g(\mathbf{x} + \mathbf{r}) + g(\mathbf{x} - \mathbf{r})} \ge \frac{A^i}{A^{i+1}}\frac{g(\mathbf{x})}{\sqrt{g(\mathbf{x} + \mathbf{r})g(\mathbf{x} - \mathbf{r})}}$$
+
+instead of $\le$. Because $\frac{1}{2}(g(\mathbf{x} + \mathbf{r}) + g(\mathbf{x} - \mathbf{r})) \ge \sqrt{g(\mathbf{x} + \mathbf{r})g(\mathbf{x} - \mathbf{r})}$ with equality if and only if $g(\mathbf{x} + \mathbf{r}) = g(\mathbf{x} - \mathbf{r})$, the true inequality on reciprocals is strictly $<$. Evaluated on the exact 1D Centered Multinomial distributions $f_0, f_1, f_2$ (`CM(a_p, b_p)` from `params.h`), the printed $\ge$ step fails strictly across 100% of nonzero interior coordinates $x \in [1, B_p - 1]$ on `CS-128`, `CS-256`, and `CS-512` (`115/115`, `277/277`, and `260/260` on $y_0$ at $r = 1$, max gaps `1.984e-2`, `5.265e-3`, `3.895e-3`; `2778/2778`, `5384/5384`, and `12792/12792` on $y_1$ at $r = \tau'$; `1961/1961`, `2568/2568`, and `9770/9770` on $y_2$ at $r = \tau'$). On the same page, the factored display equation for $M'_i(\mathbf{x})$ (`sign-07-spec.md:759`) omits the outer square root (printing $(M'_i)^2$, while `:735, :765, :771` write $g_i(\mathbf{x}^i + \mathbf{r}^i)$ with a stray subscript and closing parenthesis), whereas `params.h`'s `M0[]` table includes the square root.
+
+Because the true direction is $\le$, setting $M_i$ to at least a verified upper bound on the reciprocal-GM right-hand side (`2^64 / M0[i]` in `params.h`, applied via `Approx(&A, A, M0[i])` at `sampling.c:952–957` across all six Reference and Optimized trees) defines a conservative rejection constant. For each of the $N \in \{6, 15, 20\}$ chunk iterations of `CS-128`, `CS-256`, and `CS-512`, the witness forms a product of coordinate-wise maxima $B_{i,\mathrm{RHS}}$ and verifies `2^64 / M0[i] >= B_{i,RHS}`. This product **upper-bounds** $\sup_{\mathbf{x}} M'_{i,\mathrm{RHS}}(\mathbf{x})$; it is not an exact coordinate-wise supremum of the product. Together with the pointwise AM–GM reversal checked above, this supports $p_i \le 1$ across the sampled coordinates in `sampling.c`. The earlier exact-`sup` notation and numerical acceptance-overhead percentages are withdrawn: the witness does not compute the exact supremum of the product or an exact acceptance overhead.
+
+Fix: Replace the second $\ge$ in the proof of Theorem 3.2 (physical p. 23) with $\le$ (explaining that choosing $M_i$ at or above a verified upper bound on the larger right-hand side suffices to guarantee $p_i \le 1$), restore the outer square root on the factored $M'_i(\mathbf{x})$ product, and remove the stray subscript and parenthesis on $g_i(\mathbf{x}^i + \mathbf{r}^i))$.
+
+### Reproducing
+
+```sh
+python3 -B sign-07/reproduce_thm32_amgm_reversal.py
+```
+
+The pure-stdlib witness audits `params.h` (`M0[]`) and `sampling.c` across all six Reference and Optimized CS trees (and `sign-07-spec.md` when present), computes the exact 1D Centered Multinomial PMFs $f_0, f_1, f_2$, confirms strict AM–GM reversal across 100% of nonzero interior points at all three levels alongside the $r = 0$ equality control, and verifies `2^64 / M0[i]` against product-of-maxima RHS upper bounds across all chunk iterations, without claiming exact suprema or acceptance overhead, in under a second.

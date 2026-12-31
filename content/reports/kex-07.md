@@ -292,3 +292,37 @@ sh kex-07/reproduce_nevaker3_mont_mul_overflow.sh
 ```
 
 The witness checks both `kex-07` `NEV-AKE-R3` trees in source, then compiles Reference, AVX2 (when supported by the host CPU), and a full Barrett-reduced Reference control directly from `kex-07/Implementations and Test_Vectors/Implementations/` in a temporary directory. It confirms the `val = 1` control (`0` mismatches), `20/20` honest full AKE sessions, the deterministic post-`poly_reduce` `val = 180` wrap at blocks `3` and `27` (`-34,109`, `deltas = 1072, 722`), an uninjected arithmetic wrap on a real reduced static secret key `f` with coordinate-searched `v` in both Reference and AVX2 (`0` mismatches on the full-Barrett control), `128/128` responder-side and `128/128` initiator-side AKE session key mismatches on injected single-slot static-key `ow_pke_dec` wraps, and the calibrated `K = 117` sub-Gaussian saddlepoint model. It takes about 6 seconds.
+
+## kex-07-11: NEV-AKE-R3 static-key Karatsuba int16_t overflow causes natural decapsulation errors and reduced-threshold single-lane NTT recovery; a public AKE reaction oracle remains unvalidated
+
+Severity: High
+Status: Lead
+Layer: Implementation
+Affected: NEV-AKE-R3 (PARAMS 6, n = 2048, q = 1409, NTT_DIM = 64, K = 32), both submitted Reference and AVX2 implementations; NEV-AKE-R1, NEV-AKE-R2, and the six q = 769 C1..C3-c sets are not affected (standalone sibling NEV-R3 shares the same poly_mont_mul overflow and NTT-domain secret key in kem-25-13)
+Discovery: Non-trivial
+Exploitation: Natural uninjected wraps were executed on genuine Reference and AVX2 static keys and changed decapsulation output relative to exact wide arithmetic; blinded 32/32 single-lane NTT recovery was executed at reduced white-box threshold T = 15,500. No natural-wrap public AKE reaction oracle, full-threshold multi-lane recovery, or validated end-to-end attack cost is demonstrated
+Credit: Freeman Slaughter <fslaughter@usf.edu>; AVX2/R1/R2 scope correction and reduced-threshold audit by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2026-12-31
+Original source: Direct email (maintainer-approved exception 2026-12-31): Freeman Slaughter; cover 2026-12-31; individual report 2026-12-30
+
+Reported directly to the evaluation team by Freeman Slaughter (cover dated 2026-12-31; individual report dated 2026-12-30), building on the `mont_mul16` / `poly_mont_mul` `int16_t` overflow documented in `kex-07-10`. Because `kex-07-spec.pdf` §4.2 and Algorithms 20–24 (physical pp. 23, 37–38) specify exact ring multiplication in `R_q` (`Dec. Failure = 2^-147`, Table 2, physical p. 28), this is a `Layer: Implementation` defect in `poly.c`. Two scope points are verified: (1) **both submitted Reference and AVX2 `NEV-AKE-R3` implementations are affected** — AVX2's `poly_reduce` guards do not prevent the 117-term recombination wrap, and Reference's shipped C99 flags evaluate the promoted sums before narrowing back to `int16_t` without `-fwrapv`; and (2) **`NEV-AKE-R1` (`K = 8`) and `NEV-AKE-R2` (`K = 16`) do not enter the affected `mont_mul16` branch**, with the R2 `L = 36` hot-store model having zero tail at 32,768.
+
+The repaired witness establishes the following directly:
+
+- **Scoped exact tail model:** Exact rational `L = 117` Irwin–Hall integration gives `2^-45.291289` per audited hot store. An explicit model of 64 lanes × two audited stores (`C3` and `B27`) gives `2^-38.291289` per decryption; two such decryptions in a two-pass session give `2^-37.291289` per session. These are model outputs under the stated store selection and independence assumptions, not measured full-scheme rates; other stores and operand-sharing dependence are not bounded by this witness.
+- **Natural wrap and exact-decoding control:** Coordinate search on genuine static keys produces uninjected wraps with `|acc| = 49,536` (Reference) and `47,424` (AVX2). Replaying the selected lane against 200 fresh honest static keys gives `0 / 200` wraps. On the same naturally wrapping ciphertext, shipped `ow_pke_dec` differs from exact wide outer-product decoding in **2 message bytes** in both shipped builds; the full-Barrett Reference control has **0** differing bytes. Twenty honest full-AKE runs complete with matching session keys in each build.
+- **Reduced-threshold recovery:** Because `owpke.c:124` serializes the static secret key directly in NTT domain, recovering 32 coefficients in one lane requires no lattice step. Strictly blinded recovery at white-box reduced threshold **`T = 15,500`** recovers **`32 / 32`** coefficients, with `24 / 24` overlap agreement and `0 / 32` on the unthresholded control. These observations do not themselves overflow `int16_t` or exercise a public AKE oracle.
+
+The earlier AKE loop flipped an arbitrary `M1` byte and did not use its naturally wrapping ciphertext. Replacing that byte string with an arbitrary wrapping ciphertext would not fix the causal gap: `ake_pke_decrypt_verify` re-encrypts the decoded message and can reject the ciphertext independently of overflow. The repaired witness therefore compares natural decapsulation against exact arithmetic and retains only an honest-AKE control; it **does not claim a natural-wrap public session-key mismatch oracle**.
+
+This is **High / Lead / Implementation**, not Critical on the current evidence. A full-scale attack still requires a genuine public observation channel, full-`T = 32,768` harvesting, multi-lane sign/store disambiguation, and validation of the diluted recovery cost. For scale only, if the separate extrapolated `G_crit = 2^21.6` assumption is imposed, the explicit 128-store model gives approximately `2^59.89` decryptions, or `2^58.89` two-decryption sessions; that conditional illustration is not a reproduced attack cost and is not used to support a Critical rating.
+
+Fix: Apply `poly_reduce` before `poly_mont_mul` in Reference `owpke.c:142,164` (matching AVX2 `owpke.c:146–148,172–175`), Barrett-reduce block 3 in `mont_mul4` and `mont_double_mul4`, and Barrett-reduce the `15` recombination outputs of `mont_mul16` (or widen `mont_mul16` / `poly_mont_mul` recombination accumulators to `int32_t` before final Barrett reduction) in both Reference and AVX2 `NEV-AKE-R3` `poly.c`.
+
+### Reproducing
+
+```sh
+sh kex-07/reproduce_nevaker3_reaction_recovery_lead.sh
+```
+
+The self-contained witness audits Reference and AVX2 `NEV-AKE-R3` (plus R1/R2 controls), recomputes the exact per-store tail and explicit 128/256-store models, compiles unmodified Reference and AVX2 plus a full-Barrett Reference control, and verifies the natural-wrap/exact-decoding results above, `0 / 200` fresh-key replays, `20 / 20` honest AKE controls, and blinded `32 / 32` recovery at `T = 15,500`. It prints any full-scale cost only as a conditional model and does not insert an arbitrary wrapping ciphertext into AKE or claim a public reaction oracle.

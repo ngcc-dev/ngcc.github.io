@@ -493,3 +493,130 @@ sh kex-05/reproduce_prf_derive_swap.sh
 ```
 
 The script checks `loom/prf_mac.c:36–56` in all six trees, builds and tests `loom_prf_derive` and `loom_mac_verify` across `LoomKEX-{128,256,512}` in both default ICCS/SM3 and SHAKE builds against Algorithm 16, §2.3 prose, and swapped references (with `SS` as the matching control), and runs a full four-pass `LoomKEX-128` ICCS handshake confirming MAC rejection (`-11`) against Algorithm 16 and §2.3 prose initiators. It takes about 3 seconds.
+
+## kex-05-18: GCC `-O3` compiles embedded Shuttle `ntt_ref.c` ternary modular reductions into secret-dependent branches across all reference and optimized trees
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: LoomKEX-128, -256 and -512 Reference_Implementation (CMake `Release` `-O3`) and Optimized_Implementation (where shipped `CMakeLists.txt` unconditionally hardcodes `-O3` and `sig/poly_ntt.c` dispatches directly to `ntt_ref`) under GCC 15.2 `-O3` (all six trees); GCC `-O2` and Clang 21.1.8 (`-O2`/`-O3`) emit branchless `cmov`
+Discovery: Moderate
+Exploitation: Local branch traces on secret signing polynomials (`yp`, `s1`, `s2`) inside `ntt_ref` and `invntt_tomont_ref` during authenticated Pass 3 (`kex_generate_pass3_msg_a`) and Pass 4 (`kex_generate_pass4_msg_b`) handshake signing (and identity keygen); no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #561](https://github.com/ngcc-dev/ngcc-harness/issues/561)
+
+Every LoomKEX tree embeds Shuttle's reference NTT kernel `sig/ntt/q{15361n256,61441n512,59393n1024}/ntt_ref.c`, which defines ternary modular helpers `addm(a, b)` (`s >= NTT_Q ? s - NTT_Q : s`, line `53` at `-128` and line `52` at `-256`/`-512`) and `subm(a, b)` (`a >= b ? a - b : a + NTT_Q - b`, line `54` / `53`) called inside `ntt_ref` and `invntt_tomont_ref`. Expanding issue #561's scope from the three Reference trees to **all `6 / 6` Reference and Optimized trees**:
+
+- **`Optimized_Implementation` ships hardcoded `-O3` and still dispatches live signing NTTs to `ntt_ref`:** `Optimized_Implementation/CMakeLists.txt:12` unconditionally adds `-O3 -mavx2 -mbmi2 -mpopcnt -mfma`, `Optimized_Implementation/LoomKEX-*/sig/CMakeLists.txt:19` compiles `ntt_ref.c`, and `Optimized_Implementation/LoomKEX-*/sig/poly_ntt.c:64–76` dispatches `poly_ntt` and `poly_invntt_tomont` directly to scalar `ntt_ref` and `invntt_tomont_ref` (as `:94–97,113–118` notes, the `.S` AVX2 kernels are only wired into `poly_ntt_cache` / `test_ntt_avx`). During Pass 3 (`loom_auth_init`) and Pass 4 (`loom_auth_resp`), `mat_mul_2q` (`sig/sign.c`) transforms the secret Gaussian masking vector `yp` through `poly_ntt` -> `ntt_ref` (and Reference builds additionally transform unpacked secret key polynomials and products through `ntt_ref` / `invntt_tomont_ref`).
+- **Disassembly (`objdump -d -l`) across all `6 / 6` trees:** Under GCC 15.2 `-O3` — both plain CMake `Release` (`-O3`) on Reference and exact shipped `-O3 -mavx2 -mbmi2 -mpopcnt -mfma` on Optimized (as well as `-O3 -fno-omit-frame-pointer`) — GCC unrolls the butterfly stages without AVX2-vectorizing `ntt_ref` and lowers `addm`/`subm` into conditional jumps (`jbe`/`jae`: `4` jumps per object at plain `-O3` and shipped Optimized `-O3 -mavx2`, `16` jumps with `-fno-omit-frame-pointer`). By contrast, GCC 15.2 `-O2` (harness `Makefile`) and Clang 21.1.8 (`-O2` and `-O3`) if-convert both helpers to branchless `cmov` (`0` conditional jumps across all six trees).
+
+Valgrind 3.26 Memcheck on `LoomKEX-128` confirms `0` errors on untainted controls, **`8` `ntt_ref.c` conditional-jump contexts** (`4` at plain `-O3` without `-fno-omit-frame-pointer`) during public `kex_generate_pass3_msg_a` with only the 32-byte `masterSeed` (`K`) in `ska` tainted on Reference GCC `-O3` versus **`0`** on Reference GCC `-O2` and Clang `-O3`, and **`4` `ntt_ref.c` conditional-jump contexts** on Optimized shipped GCC `-O3 -mavx2` `poly_ntt`/`poly_invntt_tomont` (`0` clean; in full Optimized `kex_generate_pass3_msg_a`, earlier CDT `if` branches in `shuttle128_avx2_sample_y` strip Valgrind's value taint from `y` before `yp` enters `ntt_ref`). Replacing `addm` and `subm` with arithmetic sign-shift masks (`s + ((s >> 31) & (int32_t)NTT_Q)`) reduces `ntt_ref.c` Valgrind contexts to `0` across both Reference and Optimized GCC `-O3` builds. Loom makes no constant-time claim (`kex-05-spec.pdf` §4.3 physical p. 47 disclaims variable-time CPU instructions) and no timing attack or key recovery is shown -> Low.
+
+Fix: Replace the ternary expressions in `addm` and `subm` (`sig/ntt/q*/ntt_ref.c`) across all six Reference and Optimized trees with branchless signed-shift mask arithmetic (guarded by a compiler barrier if needed), or wire constant-time AVX2 NTT kernels into `Optimized_Implementation/.../sig/poly_ntt.c`.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_gcc_o3_ntt_ref_branch.sh
+```
+
+The standalone witness verifies `addm`/`subm`, hardcoded Optimized `CMakeLists.txt` `-O3`, and `Optimized_Implementation/.../sig/poly_ntt.c` -> `ntt_ref` dispatch across all six trees, checks `objdump -d -l` across all six Reference and Optimized trees under GCC `-O2`/`-O3` (and x86-64 Clang `-O3` when present), and runs Valgrind Memcheck on Reference `LoomKEX-128` `kex_generate_pass3_msg_a` and Optimized shipped `-O3 -mavx2` `poly_ntt`/`poly_invntt_tomont` against untainted, GCC `-O2`, Clang `-O3`, and mask-patched controls. It takes about 2 seconds.
+
+## kex-05-19: Clang compiles embedded Shuttle `ApproxLog` masked segment selection into secret-dependent branches during handshake signing
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: LoomKEX-128, -256 and -512 Reference_Implementation and Optimized_Implementation builds under Clang 21.1.8 (`-O2` and `-O3`, including shipped Optimized `-O3 -mavx2 -mbmi2 -mpopcnt -mfma`, all six trees); GCC 15.2 (`-O2`/`-O3`) emits `0` segment-index branches
+Discovery: Moderate
+Exploitation: Local branch traces on secret 2-bit polynomial-approximation segment indices inside `shuttle_log_fetch_row_ct` (`SamplerU` Gaussian rejection sampling) during Pass 3 and Pass 4 AKE signature generation; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University (standalone Shuttle pattern originally reported on sign-23-5 by Bhabani Sankar Das)
+Date: 2026-12-31
+Original source: [GitHub issue #562](https://github.com/ngcc-dev/ngcc-harness/issues/562)
+
+All six Reference and Optimized LoomKEX trees embed byte-identical copies of Shuttle's `sig/approx_log.h` and `sig/approx_log_poly.h` (`Optimized_Implementation/CMakeLists.txt:11–12` explicitly matches `GNU|Clang` with `-O3 -mavx2 -mbmi2 -mpopcnt -mfma`). During Pass 3 (`kex_generate_pass3_msg_a` -> `loom_auth_init`) and Pass 4 (`kex_generate_pass4_msg_b` -> `loom_auth_resp`) handshake signing, `SamplerU` (`sig/sampler_u.c`) evaluates `ApproxLog` on secret uniform-rejection variates derived from the signing seed. To avoid secret-indexed table lookups over the four approximation segments, `shuttle_log_fetch_row_ct` (`sig/approx_log.h:186–204`) scans `j = 0 .. 3` and blends coefficients with `uint64_t m = shuttle_log_eqmask(j, sel);` (`:199`), where `sig/approx_log_poly.h:40–47` explicitly states that selection is performed *"never by a conditional jump"*.
+
+As in standalone Shuttle (`sign-23-5`), Clang 21.1.8 pattern-matches the 4-iteration equality-mask accumulator across **all `6 / 6` Reference and Optimized trees** (`LoomKEX-128`, `-256`, `-512`) at both `-O2` and `-O3` (including shipped Optimized `-O3 -mavx2 -mbmi2 -mpopcnt -mfma`), replacing the branchless mask loop in `sig/sampler_u.o` with **`3–4` conditional jumps** (`cmp $0x3; je; cmp $0x2; je; cmp $0x1; jne`) directly on the secret 2-bit segment index `sel`. GCC 15.2.0 (`-O2` and `-O3`) preserves branchless `cmovne` selection (`0` segment-index branches across all six trees).
+
+Under Valgrind 3.26 Memcheck on public `LoomKEX-128` `kex_generate_pass3_msg_a` tainting only the 32-byte `masterSeed` (`K`) in `ska` (`0` errors on untainted Reference and Optimized controls):
+- Reference Clang 21.1.8 `-O2`: **`4` `approx_log` conditional-jump contexts**.
+- Optimized Clang 21.1.8 `-O3 -mavx2 -mbmi2 -mpopcnt -mfma`: **`5` `approx_log` conditional-jump contexts**.
+- Reference GCC 15.2 `-O2`: **`0` `approx_log` contexts**.
+- Patched Reference Clang 21.1.8 `-O2` (adding `__asm__ __volatile__("" : "+r"(m));` after `shuttle_log_eqmask(j, sel)` at `sig/approx_log.h:199`): **`0` `approx_log` contexts**.
+
+Because Loom makes no constant-time claim, no physical timing channel or key recovery is shown, and a one-line value barrier restores branchless masking, severity is Low.
+
+Fix: Place an explicit compiler optimization barrier (`__asm__ __volatile__("" : "+r"(m));` under GNU/Clang C) on the mask returned by `shuttle_log_eqmask` in `sig/approx_log_poly.h` / `sig/approx_log.h` across all six Reference and Optimized trees.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_clang_shuttle_approx_log_branch.sh
+```
+
+The standalone witness verifies byte-identity of `sig/approx_log.h` and `sig/approx_log_poly.h` across all six Reference and Optimized trees, checks `objdump -d -l` of `sig/sampler_u.o` across all six trees under Clang `-O2`/`-O3` (`3–4` segment branches) and GCC `-O2`/`-O3` (`0`), and runs Valgrind Memcheck on public `LoomKEX-128` `kex_generate_pass3_msg_a` across Reference Clang `-O2` (`4`), shipped Optimized Clang `-O3 -mavx2` (`5`), Reference GCC `-O2` (`0`), untainted controls (`0/0`), and barrier-patched Reference Clang `-O2` (`0`). It takes about 2 seconds.
+
+## kex-05-20: Lemma 4.8 and Theorem 4.10 underbound `OW-CPAF` message guessing by `|T|/|M| = 2^128..2^512`, making the modular `IND-CPAF` bound vacuous below target on all three Loom-AKE levels
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: LOOM specification §4.1.3 (Lemma 4.8 pp. 28–29, Lemma 4.9 pp. 29–30, and Theorem 4.10 p. 30, feeding Theorem 4.13 pp. 34, 43) across Loom-AKE-128, -256 and -512
+Discovery: Moderate
+Exploitation: No attack on Weaver-CPAF or Loom-AKE is demonstrated and no direct joint reduction avoiding the intermediate `OW-CPAF` step is established here; Lemma 4.8's stated reduction bound is algebraically false even for a perfectly hiding PKE, underestimates the bad-event probability by `2^128` to `2^512`, and the corrected modular term crosses 1 at `2^63.5`, `2^127.5`, and `2^255.5` queries on Loom-AKE-128, -256, and -512 respectively
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #572](https://github.com/ngcc-dev/ngcc-harness/issues/572)
+
+Section 4.1.3 of `kex-05-spec.pdf` (physical pp. 27–30) proves `IND-CPAF` security of Loom's ephemeral tagged KEM `Weaver-CPAF` modularly via `IND-CPA -> OW-CPAF` (Lemma 4.8) followed by `OW-CPAF -> IND-CPAF` (Lemma 4.9), assembled in Theorem 4.10 and substituted into the main AKE security bound (Theorem 4.13). In the submitted `kem/kem_cpaf.c`, encapsulation encrypts `m` to `c`, attaches `t = H(m || c)`, and derives `K = H(m)`; decapsulation recomputes the tag from decrypted `m'` and outputs `H(m')` only if the tag matches. Table 3 and `loom/kemparams.h` across all six trees fix `|M| = 2^{128,256,512}` and `|T| = 2^{256,512,1024}`. Three compounding errors invalidate the modular proof as written:
+
+1. **Dropped negative event and incorrect `G0/G1` advantage chain (Lemma 4.8, pp. 28–29):** Let `a = Pr[G0 = 1]` be OW-CPAF success and `g = Pr[G1 = 1]`. The specification's random-coin hop gives `a <= 2g`. For the two-invocation IND-CPA reduction, write `r` for the bad invocation's success probability. The exact signed advantage under the stated “exactly one side wins, otherwise random” rule is `(g - r)/2`, not `g(1-r)/2`: the dropped `¬E_good ∧ E_bad` term can cancel the claimed positive advantage. Thus the defensible inequality is `g <= 2 Adv_B + r`, and therefore `a <= 2g <= 4 Adv_B + 2r`. Lemma 4.9 then gives `IND-CPAF <= q_H a <= 4 q_H Adv_B + 2 q_H r`. For a perfectly hiding PKE (`Adv_B = 0`), the printed Lemma 4.8 claims zero OW-CPAF advantage, whereas testing `q_F` candidate messages plus one final guess achieves `(q_F + 1)/|M| > 0`.
+2. **`|T|` versus `|M|` domain conflation and modular vacuity (pp. 28–30):** The bad event requires recovering uniform `m_{1-b} ∈ M` given `(c*_b, F_{m_{1-b}}(c*_b))`. Against an ideal keyed oracle, testing `q_F` candidates plus one unqueried guess succeeds with probability up to `min(1, (q_F + 1)/|M|)`, not `q_F/|T|`—an underestimate by `|T|/|M| = 2^128`, `2^256`, and `2^512`. Substitution into the corrected chain gives the additive modular loss **`2 q_H (q_F + 1)/|M|`**, not `4 q_H (q_F + 1)/|M|`. At `q_H = q_F = Q`, the approximate unity crossings are **`2^63.5` on Loom-AKE-128**, **`2^127.5` on Loom-AKE-256**, and **`2^255.5` on Loom-AKE-512**, below the respective `2^80`, `2^128`, and `2^256` targets. At those targets the term is approximately `2^+33`, `2^+1`, and `2^+1`. This `q_H q_F/|M|` bottleneck is an artifact of the printed modular decomposition; no direct joint `IND-CPA -> IND-CPAF` reduction avoiding it is supplied or established in this report.
+3. **PRF versus random-oracle model and classical list logging for QPT adversaries (pp. 28–30, 34):** Theorem 4.10 calls `F` a secure PRF while omitting `Adv^{PRF}_F`, although Lemma 4.8 treats tags as independent random-oracle values. Theorems 4.10 and 4.13 also claim QPT reductions while Lemma 4.9 extracts `m*` by inspecting a classical query log `L_H` without QROM/O2H extraction.
+
+Rated `High / Proof gap / Design` under `security/REPORT_CLASSIFICATION.md:109–114,178–194`: the candidate-specific modular bound becomes vacuous below each level's query target, while no concrete attack follows.
+
+Fix: Supply and verify a direct `IND-CPA -> IND-CPAF` proof under one consistent oracle model for `(F,H)`, using O2H extraction for QPT claims and an explicit `Adv^{PRF}_F` hop if `F` is standard-model. If the modular chain is retained, replace `g(1-r)/2` with `(g-r)/2`, propagate `a <= 4 Adv_B + 2r`, and replace `q_F/|T|` with `(q_F + 1)/|M|`, yielding the additive `2 q_H (q_F + 1)/|M|` term.
+
+### Reproducing
+
+```sh
+python3 kex-05/reproduce_lemma48_thm410_cpaf_gap.py
+```
+
+The standalone witness checks all six `loom/kemparams.h` headers and specification anchors, verifies the exact `(g-r)/2` identity across 60 correlation points and the perfectly-hiding counterexample, and prints the corrected `2 q_H(q_F+1)/|M|` crossings for all three suites (`2^63.5`, `2^127.5`, `2^255.5`) with an `r = 0` control. It does not claim a direct joint reduction or an attack.
+
+## kex-05-21: Lemma 4.7 omits honest decryption-failure tag collisions from passive KEM rigidity, and Theorem 4.13 does not account for per-session `epsilon` accumulation across its run-wide P1 requirement
+
+Severity: Low
+Status: Proof gap
+Layer: Design
+Affected: LOOM specification §4.1.3 (Definition 4.6 & Lemma 4.7 p. 27, Theorem 4.10 p. 30), Definition 4.11 P1 (p. 32), and Theorem 4.13/P1 (pp. 34–35, 43) across Loom-KEM / Loom-AKE-128, -256 and -512
+Discovery: Moderate
+Exploitation: None; modeling the tag and key hash as random oracles gives strictly nonzero passive rigidity violation probability `delta (1 - 1/|K|) / |T| ≈ 2^-275.7, 2^-530.9, 2^-1048.8` across the three levels, refuting Lemma 4.7's `0` bound at `q_F in {0, 1}` without enabling an attack. The separate session-accounting issue remains Low because even polynomially many sessions leave these concrete values negligible
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #573](https://github.com/ngcc-dev/ngcc-harness/issues/573)
+
+Definition 4.6 (`kex-05-spec.pdf` §4.1.3, physical p. 27) defines `epsilon`-rigidity over an **honest, passive** encapsulation/decapsulation trial `(K_e, ct) <- Encap(pk)`, `K_d = Decap(sk, ct)` as `Pr[K_d != bot ∧ K_d != K_e] <= epsilon`. Lemma 4.7 (p. 27) and Theorem 4.10 (p. 30) state `epsilon <= q_F (q_F - 1) / (2 |T|)`, which evaluates to **`0`** whenever `q_F in {0, 1}`, including Definition 4.6's passive `q_F = 0` experiment.
+
+In the submitted `kem/kem_cpaf.c:22–33,94–169`, `Encap(pk)` encrypts `m` to `c`, attaches **`t = H(m || c)`**, and derives **`K_e = H(m)`**. `Decap(sk, (c,t))` computes `m' = Dec(sk,c)`, checks `H(m' || c) == t`, and outputs **`K_d = H(m')`** on acceptance. Because the underlying lattice PKE has nonzero intentional decryption-failure probability `delta = Pr[Dec(sk, Enc(pk,m)) != m]` (`2^-19.7`, `2^-18.9`, `2^-24.8` in Table 5; cf. `kex-05-1`), an honest failure `m' != m` can be accepted when the independent tag values collide (`1/|T|`) while the key hashes differ (`1 - 1/|K|`). Modeling the distinct-input random-oracle evaluations as independent gives
+
+```text
+epsilon_passive = delta · (1 - 1/|K|) / |T| > 0,
+```
+
+evaluating to **`≈ 2^-275.7`**, **`≈ 2^-530.9`**, and **`≈ 2^-1048.8`** at Loom-KEM-128, -256, and -512—strictly greater than Lemma 4.7's claimed `0`, though astronomically negligible. Lemma 4.7 also calls `F` a PRF without including an `Adv^{PRF}_F` term.
+
+**Session quantifier accounting.** Definition 4.11 P1 requires that **any two completed matching sessions in a run** derive the same key except with negligible probability. Theorem 4.13 quantifies an adversary activating at most `N_s` sessions but displays only unscaled `+ epsilon`. Its P1 argument considers one matching pair and applies one rigidity error; it does not state a union bound over all matching pairs in the run. Consequently, the displayed theorem does not account for accumulation of per-session rigidity failures across the run-wide P1 event. A conservative repair is to add `N_s · epsilon` (or a tighter explicitly justified matching-pair count), rather than the single unscaled `epsilon`. The specification does **not** contain the previously alleged `G_0 -> G_1` / `N_s · delta` passage, and this finding does not rely on one. The witness's independent-session calculation illustrates strict probability accumulation; it is not an exact Loom matching-pair count. Since even `N_s = 2^64` leaves `N_s · 2^-275.7 < 2^-211.7` at the weakest level, this accounting defect is Low.
+
+Fix: Replace `q_F(q_F-1)/(2|T|)` in Lemma 4.7 and Theorem 4.10 with `delta/|T|` for passive Definition 4.6 rigidity (or `delta/|T| + q_F(q_F+1)/(2|T|)` in an active ROM game, plus `Adv^{PRF}_F` if `F` is a PRF). In Theorem 4.13, explicitly union-bound the run-wide P1 rigidity-bad event, conservatively replacing unscaled `+ epsilon` with `+ N_s · epsilon` or a tighter proved session/pair factor.
+
+### Reproducing
+
+```sh
+python3 kex-05/reproduce_lemma47_rigidity_dfr_gap.py
+```
+
+The standalone witness checks `WEAVER_TAGBYTES`, `WEAVER_SSBYTES`, `verify()`, and the actual `H(m || c)` tag / `H(m)` key calls in all six `LoomKEX` trees, plus Definition 4.11 P1 and Theorem 4.13's `N_s`/unscaled-`epsilon` wording when the specification is present. It evaluates `delta(1-1/|K|)/|T|` against Lemma 4.7's zero, confirms exact and Monte Carlo agreement (`15/512` versus claimed `0`) on a scaled tagged KEM, illustrates multi-session accumulation without claiming an exact Loom pair count, and verifies a `delta = 0` clean control.

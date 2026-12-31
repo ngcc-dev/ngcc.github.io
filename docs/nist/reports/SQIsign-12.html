@@ -16,85 +16,178 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-12</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, Broadwell, and ARM64 internal helpers and specification Algorithm 4.99 for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None through the submitted NIST API: all three arithmetic, mask, and point-transport bugs are confirmed in direct helper calls but unreached by top-level keygen, sign, and verify</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-12</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_12.py</code> · SHA-256 <code class="digest">74cf58e2<wbr>51faf6d2<wbr>8e4097a9<wbr>947fef26<wbr>d9ce8fda<wbr>72c7a5a4<wbr>ee654c31<wbr>03c03e21</code></small><br><small>specification-text and source check, plus direct driver calls to ibz_set_bound/ibz_abs, ec_is_equal, and ec_normalize_montgomery on unmodified p324_3 with passing controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Internal helpers and Algorithms 3.10 and 4.99, all levels and trees</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>None on terminating honest NIST API paths: all seven defects are confirmed by direct Reference p324_3 calls (with controls) but unreached in normal keygen, sign, and verify</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (Items 1, 3, and +/-16384 Item 5 sharpening); @TheNullumProject (Items 2 and 7, upstream SQISign/the-sqisign#27); Freeman Slaughter, with AI assistance (Items 4, 5, and 6)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-12</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_12.py</code> · SHA-256 <code class="digest">aede05a7<wbr>905fad06<wbr>148997b7<wbr>5b401d19<wbr>f94c9dbc<wbr>85982f07<wbr>b703457d<wbr>ccb3f2d0</code></small><br><small>14-file 3-tree source/spec checks; all seven direct helper witnesses with controls on Reference p324_3 only; no terminating honest API path reached; other levels/trees source-pinned</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sqisign-12-informational-latent-arithmetic-mask-and-point-transport-defects-in-mpc-ecc-normalizec-and-algorithm-499">SQIsign-12 — Informational: Latent arithmetic, mask, and point-transport defects in mp.c, ec.c, normalize.c, and Algorithm 4.99</h1>
+<h1 id="sqisign-12-informational-seven-latent-arithmetic-mask-lll-unimodularity-matrix-normalization-and-point-transport-defects-in-internal-helpers-and-algorithms-310-and-499">SQIsign-12 — Informational: Seven latent arithmetic, mask, LLL-unimodularity, matrix-normalization, and point-transport defects in internal helpers and Algorithms 3.10 and 4.99</h1>
 <h2 id="defects">Defects</h2>
-<p>Three confirmed implementation and pseudocode defects affect internal helpers
+<p>Seven confirmed implementation and pseudocode defects affect internal helpers
 shared across all three trees (<code>Reference_Implementation</code>, <code>broadwell</code>, and
 <code>arm64</code>) and security levels (<code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code>), without
-changing top-level <code>crypto_sign_*</code> behavior on current call paths:</p>
+altering terminating honest top-level <code>crypto_sign_*</code> behavior on current call
+paths:</p>
 <ol>
 <li><strong>Dead <code>-2^(bitlen - 1)</code> boundary check in <code>normalise</code>
    (<code>mp.c:108-130</code>).</strong>
    Definition 4.1.1 (<a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Section 4.1.2</a>, physical page 28)
-   requires $|a| &lt; 2^{b - 1}$ for <code>b = a-&gt;bitlen</code>, and <code>normalise</code> documents
+   requires <code>|a| &lt; 2^(b - 1)</code> for <code>b = a-&gt;bitlen</code>, and <code>normalise</code> documents
    <em>"if a is equal to <code>-2^(bitlen-1)</code>, a is set to zero."</em> Its scan writes
    <code>int i = 0; while (i &lt; n - 1 &amp;&amp; !a-&gt;limbs[i]) ++i; if (i == n) { ... }</code>.
    Because the loop stops at <code>n - 1</code> and never checks <code>a-&gt;limbs[n - 1]</code>,
-   <code>if (i == n)</code> is unreachable dead code. Shrinking $-2^{b - 1}$ to bound $b$
-   via <code>ibz_set_bound</code> leaves $-2^{b - 1}$ intact, on which <code>ibz_abs</code> and
-   <code>ibz_neg</code> overflow back to $-2^{b - 1} &lt; 0$.</li>
+   <code>if (i == n)</code> is unreachable dead code. Shrinking <code>-2^(b - 1)</code> to bound <code>b</code>
+   via <code>ibz_set_bound</code> leaves <code>-2^(b - 1)</code> intact, on which <code>ibz_abs</code> and
+   <code>ibz_neg</code> overflow back to <code>-2^(b - 1) &lt; 0</code> (also reached under fault
+   injection at <a href="SQIsign-17.html">SQIsign-17</a> Site 3, where <code>deg_odd = 0</code> turns
+   <code>+2^RESPONSE_BITS</code> into <code>-2^RESPONSE_BITS</code>).</li>
 <li><strong>Operator typo (<code>*</code> for <code>&amp;</code>) in <code>ec_is_equal</code>
-   (<code>ec.c:120-138</code>).</strong>
+   (<code>ec.c:120-138</code>;
+   upstream <a href="https://github.com/SQISign/the-sqisign/issues/27"><code>SQISign/the-sqisign#27</code></a>).</strong>
    <code>ec_is_equal</code> documents <code>Returns 0xFFFFFFFF (true) if P=Q, 0 (false) otherwise</code>,
    matching the <code>0xFFFFFFFF</code> constant-time mask convention of <code>fp_is_equal</code>,
    <code>fp2_is_equal</code>, and <code>ec_is_zero</code>. Line 137 computes
    <code>(l_zero &amp; r_zero) | (~l_zero &amp; ~r_zero * lr_equal)</code> (<code>*</code> instead of <code>&amp;</code>).
-   Because <code>0xFFFFFFFFu * 0xFFFFFFFFu == 1u</code> modulo $2^{32}$, <code>ec_is_equal</code>
+   Because <code>0xFFFFFFFFu * 0xFFFFFFFFu == 1u</code> modulo <code>2^32</code>, <code>ec_is_equal</code>
    returns <code>0x00000001</code> for every pair of equal finite points and <code>0xFFFFFFFF</code>
-   only when both points are $\mathcal{O}$.</li>
+   only when both points are the point at infinity <code>O</code>.</li>
 <li><strong>Untransported / mismatched point normalization in Algorithm 4.99 and
    <code>ec_normalize_montgomery</code>
    (<code>normalize.c:124-137</code>,
    <code>isog.c:130</code>).</strong>
    In <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Algorithm 4.99</a> (<code>TwoIsogenyChain</code>, physical page 62),
    Line 24 evaluates <code>pts</code> onto the un-normalized codomain of the last
-   4-isogeny, and Line 26 sets <code>(A'_{24} : C'_{24}) &lt;- NormalizeMontgomery(Q)</code>—
-   both assigning an <code>(A_{\max} : 1)</code> curve to an <code>(A_{24} : C_{24})</code> variable
-   and returning <code>pts</code> without applying the normalizing curve isomorphism. In
-   C, <code>ec_normalize_montgomery(E, four_torsion, B)</code> passes the Montgomery
-   4-torsion point <code>four_torsion</code> directly as a 1D theta null-point to
+   4-isogeny, and Line 26 sets <code>(A'_{24} : C'_{24}) &lt;- NormalizeMontgomery(Q)</code> —
+   assigning an <code>(A_max : 1)</code> curve to an <code>(A_24 : C_24)</code> variable and
+   returning <code>pts</code> without applying the normalizing curve isomorphism. In C,
+   <code>ec_normalize_montgomery(E, four_torsion, B)</code> passes the Montgomery 4-torsion
+   point <code>four_torsion</code> directly as a 1D theta null-point to
    <code>ec_theta_to_montgomery(E, &amp;M, four_torsion)</code>: while the six candidate
-   Montgomery coefficients are identical up to permuting indices 0 and 1, <code>M</code>
-   is a 1D-theta-to-Montgomery transform ($c = \pm \mathrm{th}_z \ne 0$,
-   mapping $\mathcal{O} = (1:0)$ to the finite point $(M_a : \pm \mathrm{th}_z)$,
-   which equals $(1:\pm 1)$ only when $\max \in {0, 3}$) rather than a
-   Montgomery curve isomorphism, so the <code>if (B != NULL)</code> branch maps <code>B</code> off
-   $\mathcal{O}$-fixing Montgomery coordinates.</li>
+   Montgomery coefficients match up to permuting indices 0 and 1, <code>M</code> is a
+   1D-theta-to-Montgomery transform (<code>c = +/- th_z != 0</code>, mapping
+   <code>O = (1:0)</code> to <code>(M_a : +/- th_z)</code>) rather than a
+   Montgomery curve isomorphism, so <code>if (B != NULL)</code> maps <code>B</code> off
+   <code>O</code>-fixing Montgomery coordinates.</li>
+<li><strong>Non-canonical output and sign flip on negative inputs in <code>ibz_div_2exp</code>
+   (<code>mp.c:994-1008</code>,
+   <code>mp.c:65-74</code>,
+   <code>mp.h:230-232</code>,
+   <code>mp.h:413</code>).</strong>
+   <code>mp.h:230-232</code> documents <code>ibz_div_2exp</code> as floor division
+   <code>floor(a / 2^exp)</code> (<em>"rounding towards NEGATIVE
+   INFINITY, not towards zero"</em>), contradicting <code>mp.h:413</code> (<code>ibz_ct_shift</code>:
+   <em>"not ibz_div_2exp, which truncates toward zero"</em>) and <code>ec.c:434</code>. Neither
+   contract holds on negative inputs: <code>mp_shiftr</code> uses unsigned logical
+   <code>x[nwords - 1] &gt;&gt;= shift</code>, and <code>ibz_div_2exp</code> updates <code>quotient-&gt;bitlen</code>
+   without sign-extending or calling <code>normalise</code>. High bits of the top active
+   limb are left zero, flipping the sign bit: for <code>a = -1</code> at <code>bitlen = 128</code>
+   and <code>exp = 9</code>, <code>ibz_div_2exp</code> produces <code>bitlen = 119</code> with
+   <code>ibz_cmp(q, 0) == +1</code>, <code>ibz_is_positive(q) == -1</code> (true), and
+   <code>ibz_abs(q) == +2^119 - 1</code>. Active callers avoid negative operands
+   (<code>ec.c:436-439</code> wraps modulo <code>2^kbits</code>; <code>ideal.c:577-590</code> halves
+   non-negative <code>quat_ideal_mul_O0</code> differences, where four
+   <code>assert(ibz_is_positive(...))</code> lines at <code>ideal.c:581,582,589,590</code> are
+   commented out). Appending <code>normalise</code> alone is insufficient when
+   <code>exp &gt;= a-&gt;bitlen - 1</code> on <code>a &lt; 0</code>, because floor division yields <code>-1</code>,
+   requiring <code>quotient-&gt;bitlen &gt;= 2</code> and saving/extending the input sign bit
+   before shifting.</li>
+<li><strong>Non-unimodular sublattice output (<code>det(Ainv)</code> in <code>{+/-128, +/-16384}</code>)
+   in <code>quat_lll_dual_reduce_ideal</code> on 67–70-bit norms at <code>p324_3</code>
+   (<code>lll.h:60-61</code>,
+   <code>lll_dim4.c:647-757</code>,
+   <code>lll_config.h:52</code>).</strong>
+   <code>lll.h:60-61</code> specifies <code>reduced-&gt;basis == hnf-&gt;basis * Ainv</code> with
+   <code>det(Ainv) = +-1</code>. In <code>lll_dim4.c</code>, <code>fp_ldl_init_dual</code> shifts the initial
+   Gram entries <code>[(2N)^2, (2N)^2, p, p]</code> right by <code>FP_D_SHIFT = 134</code> at
+   <code>p324_3</code>, quantizing <code>(2N)^2 &gt;&gt; 134</code> to single digits (<code>1..255</code>) for
+   67–70-bit ideal norms. In <code>ct_minkowski_reduce</code>, <code>select_basis</code> tests only
+   linear independence (<code>det4 != 0</code> at line 678 rather than <code>|det4| == 1</code>),
+   admitting index-2 and index-4 <code>{-1, 0, +1}^4</code> combinations
+   (<code>det(T)</code> in <code>{+/-2, +/-4}</code>), and <code>ct_mk_invert_transpose_int</code> computes
+   <code>V = cof(T) * det(T)</code> (with <code>assert(det_U == 1 || det_U == -1)</code>
+   at line 751 stripped under <code>-DNDEBUG</code>), whose determinant is
+   <code>det(T)^4 * det(cof(T)) = det(T)^7</code> in <code>{+/-128, +/-16384}</code>.
+   Active signing passes <code>~340</code>-bit <code>prod</code> lattices (<code>lll_applications.c:66</code>),
+   staying well above the underflow regime.</li>
+<li><strong>Omitted <code>mod 2^e</code> reduction on zero entries in <code>ibz_mat_2x2_normalize</code>
+   (<code>dim2.c:185-210</code>
+   vs <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Algorithm 3.10</a> line 6, physical page 20).</strong>
+   Algorithm 3.10 (<code>NormalizeMatrix</code>) outputs the lexicographically smaller of
+   <code>M</code> and <code>-M mod 2^e</code> with entries in <code>[0, 2^e)</code>. When negating <code>M</code>,
+   <code>ibz_mat_2x2_normalize</code> computes <code>ibz_sub(&amp;mat-&gt;m[k][l], &amp;tmp, &amp;mat-&gt;m[k][l])</code>
+   for <code>tmp = 2^e</code> without reducing modulo <code>2^e</code>, turning any <code>0</code> entry into
+   <code>2^e</code> (<code>ibz_bitsize == e + 1</code>). If reached in <code>Sign</code> (<code>~3 * 2^-(e+1) &lt;= 2^-197.4</code>
+   on random matrices), Debug builds trip <code>assert(ibz_bitsize(...) &lt;= f)</code> at
+   <code>sign.c:178-181</code>, Release builds at Levels I and V (<code>8 * RESPONSE_BYTES = 200, 408 &gt; 198, 402</code>)
+   encode <code>2^e</code> and fail closed at <code>verify.c:21</code>, and Release builds at Level
+   III (<code>8 * 38 = 304 == e</code>) truncate the low <code>304</code> bits back to <code>0</code>.</li>
+<li><strong>32-bit <code>int</code> cast sign-extension and truncation in <code>ref</code> <code>fp_set_small</code>
+   and <code>fp_mul_small</code> vs <code>sat64</code>
+   (<code>fp.h:23-24</code>,
+   <code>fp_p324_3_64.inc:544-556</code>,
+   <code>fp_generic.c:119-139</code>;
+   upstream <a href="https://github.com/SQISign/the-sqisign/issues/27"><code>SQISign/the-sqisign#27</code></a>).</strong>
+   In <code>ref</code>, <code>fp_set_small(fp_t *x, const digit_t val)</code> accepts a 64-bit
+   <code>digit_t</code> (and <code>fp_mul_small</code> accepts <code>uint32_t val</code>), but both cast <code>val</code>
+   to signed 32-bit <code>int</code> before calling <code>modint(int x, spint *a)</code>, which sets
+   <code>a[0] = (spint)x</code>. On 64-bit <code>ref</code> builds, values <code>2^31 &lt;= val &lt; 2^32</code>
+   sign-extend to <code>2^64 - 2^32 + val</code> (computing
+   <code>(2^64 - 2^32 + val) mod p</code> instead of <code>val mod p</code>),
+   and values <code>val &gt;= 2^32</code> in <code>fp_set_small</code> truncate high bits
+   (<code>val = 2^32 -&gt; 0</code>), diverging from <code>sat64</code> (<code>broadwell</code>/<code>arm64</code>), which
+   assigns unsigned <code>uint32_t x</code> directly into <code>t.v[0] = x</code>. Terminating honest
+   callers (<code>basis.c:108,118,385</code>, <code>fp_decode_reduce</code>) stay well below <code>2^31</code>.</li>
 </ol>
 <h2 id="evidence">Evidence</h2>
-<p>The reproducer checks the pinned specification pages and source lines, builds
-the unmodified reference <code>p324_3</code> library with a small driver calling the
-submitted <code>ibz_set_bound</code>, <code>ibz_abs</code>, <code>ec_is_equal</code>, and
-<code>ec_normalize_montgomery</code>, and verifies:</p>
+<p>The reproducer checks physical pages 20, 28, and 62 of the specification (when
+<code>pdftotext</code> is available) and fourteen pinned source files across all three
+trees, builds the unmodified reference <code>p324_3</code> library with a small C driver,
+and verifies all seven defects alongside passing controls:</p>
 <ul>
-<li><code>ibz_set_bound(-2^63, 64)</code> leaves the value equal to $-2^{63}$ (non-zero,
-  negative), and <code>ibz_abs</code> of that value remains negative ($-2^{63} &lt; 0$),
-  whereas <code>ibz_set_bound(-(2^63 - 1), 64)</code> gives a positive <code>ibz_abs</code>
+<li><strong>Item 1:</strong> <code>ibz_set_bound(-2^63, 64)</code> leaves <code>-2^63</code> non-zero with
+  <code>ibz_abs(-2^63) &lt; 0</code>, whereas <code>-(2^63 - 1)</code> gives <code>ibz_abs &gt; 0</code> (control).</li>
+<li><strong>Item 2:</strong> <code>ec_is_equal(&amp;P, &amp;P)</code> on finite points returns <code>0x00000001</code>
+  instead of <code>0xFFFFFFFF</code>, vs <code>0xFFFFFFFF</code> on <code>(O, O)</code> and
+  <code>0</code> on distinct points (controls).</li>
+<li><strong>Item 3:</strong> <code>ec_normalize_montgomery</code> with <code>B != NULL</code> maps <code>O = (1:0)</code>
+  to a finite point (<code>ec_is_zero == 0</code>), while <code>E-&gt;A</code> matches Algorithm 4.96
   (control).</li>
-<li><code>ec_is_equal(&amp;P, &amp;P)</code> on a finite point returns <code>0x00000001</code> rather than
-  <code>0xFFFFFFFF</code>, whereas <code>ec_is_equal(&amp;O, &amp;O)</code> returns <code>0xFFFFFFFF</code> and distinct
-  points return <code>0</code> (controls).</li>
-<li>Passing a non-<code>NULL</code> basis <code>B</code> whose first point is $\mathcal{O} = (1 : 0)$
-  into <code>ec_normalize_montgomery</code> maps $\mathcal{O}$ to a finite point with
-  $Z \ne 0$ (<code>ec_is_zero</code> becomes <code>0</code>), whereas <code>E-&gt;A</code> still matches
-  Algorithm 4.96's maximal Montgomery coefficient (control).</li>
+<li><strong>Item 4:</strong> <code>ibz_div_2exp(-1, 9)</code> at <code>bitlen = 128</code> flips positive
+  (<code>ibz_cmp(q, 0) == +1</code>, <code>ibz_is_positive(q) == -1</code>, <code>ibz_abs(q) == 2^119 - 1</code>),
+  whereas <code>+512 &gt;&gt; 9 == +1</code> and a sign-preserving floor-division repair gives
+  <code>-1</code> at both <code>(bitlen = 128, exp = 9)</code> and <code>(bitlen = 2, exp = 5)</code> (controls).</li>
+<li><strong>Item 5:</strong> Direct <code>quat_lll_dual_reduce_ideal</code> calls on deterministic
+  67-bit, 68-bit, and 69-bit prime-norm inert <code>O_0</code>-ideals return
+  non-unimodular sublattice transforms with <code>det(Ainv) = +128</code>,
+  <code>+128</code>, and <code>+16384</code> (all satisfying <code>reduced.basis == hnf.basis * Ainv</code>),
+  whereas a 160-bit prime-norm ideal returns <code>det(Ainv) = +1</code>
+  (control).</li>
+<li><strong>Item 6:</strong> <code>ibz_mat_2x2_normalize</code> at <code>e = 198</code> on <code>[[0, 2^197 + 1], [1, 1]]</code>
+  writes <code>2^198</code> (<code>bitsize == 199 &gt; 198</code>) into entry <code>(0, 0)</code>, whereas
+  <code>[[1, 2^197 + 1], [0, 1]]</code> stays below <code>2^198</code> without negating (control).</li>
+<li><strong>Item 7:</strong> <code>fp_set_small(&amp;x, 2^31)</code> and <code>fp_mul_small(&amp;y, &amp;ONE, 2^31)</code> both
+  encode to <code>2^64 - 2^31</code> (<code>0xffffffff80000000</code>) instead of <code>2^31</code>, and
+  <code>fp_set_small(&amp;x, 2^32)</code> encodes to <code>0</code>, whereas <code>val = 42</code> encodes to <code>42</code>
+  (control).</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Informational / Confirmed / Implementation: confirmed bugs in shared internal
-helpers and pseudocode that are currently unreached in top-level NIST API calls
-(<code>ibz_set_bound</code> callers maintain extra bit headroom; <code>ec_is_equal</code> callers
-test boolean truthiness; <code>isog.c:130</code> passes <code>B = NULL</code> and Algorithm 3.24
-passes an empty <code>pts</code> list to <code>TwoIsogenyChain</code>). Any future caller using
-<code>ec_is_equal</code> as a selection mask (<code>fp2_select</code>), passing <code>B != NULL</code> to
-<code>ec_normalize_montgomery</code>, or hitting <code>-2^(bitlen - 1)</code> in <code>ibz_set_bound</code>
-would silently miscompute.</p>
-<p>Check <code>i == n - 1 &amp;&amp; a-&gt;limbs[n - 1] == ((digit_t)1 &lt;&lt; (b - 1))</code> in
-<code>normalise</code> (and its constant-time counterpart <code>ibz_set_bound_ct</code>), replace <code>*</code>
-with <code>&amp;</code> in <code>ec_is_equal</code>, and either remove the unused <code>B</code> / <code>pts</code> parameter
-from <code>ec_normalize_montgomery</code> and <code>TwoIsogenyChain</code> or apply the true
-Montgomery curve isomorphism $(X : Z) \mapsto (u X + r Z : Z)$.</p>
+<p><code>Informational / Confirmed / Implementation</code>. All seven bugs are confirmed in
+shared internal helpers or specification pseudocode, and none is triggered on
+terminating honest NIST API paths. Runtime confirmation is limited to direct
+calls into the Reference <code>p324_3</code> library; the <code>p500_27</code> and <code>p664_17</code>
+Reference builds and the <code>broadwell</code> and <code>arm64</code> trees share the cited source
+files but were not executed, so their coverage is source-derived. Any caller reusing <code>ec_is_equal</code> as a bit
+mask, passing negative operands to <code>ibz_div_2exp</code>, passing <code>&lt;= 70</code>-bit ideals to
+<code>quat_lll_dual_reduce_ideal</code> on <code>p324_3</code>, hitting a zero entry in a negated
+<code>ibz_mat_2x2_normalize</code> call, passing values <code>&gt;= 2^31</code> to <code>ref</code>
+<code>fp_set_small</code> / <code>fp_mul_small</code>, or passing <code>B != NULL</code> to
+<code>ec_normalize_montgomery</code> will miscompute.</p>
+<p>Repair each helper locally: test <code>a-&gt;limbs[n - 1] == ((digit_t)1 &lt;&lt; (b - 1))</code>
+when <code>i == n - 1</code> in <code>normalise</code>; replace <code>*</code> with <code>&amp;</code> in <code>ec_is_equal</code>; align
+<code>TwoIsogenyChain</code> and <code>ec_normalize_montgomery</code> on a true Montgomery curve
+isomorphism (or drop unused point parameters); reconcile <code>mp.h</code>'s
+<code>ibz_div_2exp</code> contract and perform sign-preserving arithmetic shift with
+<code>bitlen &gt;= 2</code> on negative floor quotients; require <code>|det4| == 1</code> (or fall back
+to the post-LLL basis when <code>|det_U| != 1</code>) in <code>lll_dim4.c</code>; mask negated entries
+with <code>ibz_mod2exp(..., e)</code> in <code>ibz_mat_2x2_normalize</code>; and take unsigned
+64-bit/32-bit inputs in <code>ref</code> <code>modint</code> / <code>fp_set_small</code> / <code>fp_mul_small</code>.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_12.py
 </code></pre>

@@ -16,43 +16,69 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-3</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>All 12 parameter sets under signing root-seed and retained-salt reuse</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>End-to-end key reconstruction and fresh-message forgery under one repeated signing-RNG output</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-3</code><br><small>source: <code>nist/SDitH/reproduce_sdith_3.py</code> · SHA-256 <code class="digest">2bcdff61<wbr>b7994774<wbr>2f90c2f1<wbr>4a3fe0d7<wbr>6323b3e5<wbr>943dc537<wbr>47e0fee2<wbr>83884b90</code></small><br><small>submitted-runtime witness recovery and fresh-message forgery</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>design</td></tr><tr><th>Affected</th><td>All 12 parameter sets under signing root-seed and retained-salt reuse or single-signature root-seed exposure</td></tr><tr><th>Discovery</th><td>Non-trivial</td></tr><tr><th>Exploitation</th><td>End-to-end key reconstruction and fresh-message forgery from two repeated-RNG signatures or one duplicated-half/partial-RNG signature</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance; Freeman Slaughter, with AI assistance (single-signature duplicated-half/partial root-seed failure analysis)</td></tr><tr><th>Updated</th><td><time datetime="2026-10-18">2026-10-18</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-3</code><br><small>source: <code>nist/SDitH/reproduce_sdith_3.py</code> · SHA-256 <code class="digest">3644a5bf<wbr>425a27a5<wbr>57e8f3e7<wbr>2398de15<wbr>5b5a579e<wbr>e534c584<wbr>41639941<wbr>34390976</code></small><br><small>submitted-runtime cat1_fast two-signature repeated-DRBG and single-signature per-call duplicated-half/partial-second-half recoveries and fresh-message forgeries with independent-halves/distinct-seed controls; other sets source-derived</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sdith-3-informational-one-signing-entropy-repeat-reveals-the-witness">SDitH-3 — Informational: one signing-entropy repeat reveals the witness</h1>
-<p>SDitH signing draws <code>salt</code> and <code>rseed</code> directly from fresh randomness, without
-deriving or hedging them with the secret key and message. If two signatures on
-different messages reuse the root seed and the salt bits that Algorithm 5's
-<code>TweakSalt</code> retains,
-they use the same GGM trees and VOLE values. At category I, <code>TweakSalt</code> clears
-24 low bits and overwrites one high domain bit, so equality of the other 103
-salt bits is sufficient; a complete RNG-output repeat is a simple way to meet
-the condition. The signatures also carry the same auxiliary and witness
-corrections. Their different Fiat–Shamir challenges normally hide different
-leaves. For any repetition with different hidden leaves, the union of the two
-openings exposes every leaf of that repetition.
-The attacker reconstructs the corresponding VOLE value and removes it from the
-public witness correction to obtain the complete signing witness.
-The remaining secret-key prefix is the public key, so the recovered witness
-reconstructs a working signing key.</p>
-<p>The retained runtime witness resets the submitted 48-byte harness DRBG before
-two <code>cat1_fast</code> signing calls, checks both signatures with the submitted
-verifier, combines only their public openings, compares the recovered witness
-with the secret key as a final control, and signs a fresh message with the
-reconstructed key. A distinct-DRBG-seed control does not recover the witness:</p>
+<h1 id="sdith-3-informational-unhedged-signing-coins-expose-the-witness-under-two-signature-nonce-reuse-or-single-signature-duplicated-halfpartial-rng-faults">SDitH-3 — Informational: Unhedged signing coins expose the witness under two-signature nonce reuse or single-signature duplicated-half/partial RNG faults</h1>
+<p>SDitH signing draws <code>salt</code> and <code>rseed</code> directly from a single <code>2 * lambda_bytes</code>
+randomness buffer — copying <code>global_salt = entropy[0..lambda_bytes)</code> and
+<code>root_seed = entropy[lambda_bytes..2*lambda_bytes)</code> at
+<code>src/sdith_signature.c:349-350</code>
+— without a KDF or hedging step combining <code>(sk, msg, fresh_randomness)</code>, and
+publishes the masked witness <code>circuit_in_pub = wit XOR u</code> at
+<code>src/piop_circuit.c:24</code>.
+This unhedged design exposes the full signing witness under two distinct
+external-RNG failure modes:</p>
+<ol>
+<li><strong>Two-signature signing-entropy reuse:</strong> If two signatures on different
+   messages reuse <code>root_seed</code> and the salt bits that Algorithm 5's <code>TweakSalt</code>
+   retains (at Category I, <code>TweakSalt</code> clears 24 low bits and overwrites 1 or 2
+   high domain bits, so equality of the remaining 103 or 102 salt bits suffices;
+   an exact RNG repeat meets this trivially), both signatures share the same GGM
+   trees, VOLE masks, and public witness corrections <code>circuit_in_pub</code> while
+   their distinct Fiat–Shamir challenges normally hide different leaves. For any
+   repetition with distinct hidden leaves, the union of the two openings reveals
+   all <code>N</code> leaves of that repetition, reconstructing its VOLE mask and exposing
+   <code>wit = circuit_in_pub XOR u</code>.</li>
+<li><strong>Single-signature per-call duplicated-half or partial second-half RNG
+   fault:</strong> Because <code>entropy</code> is sliced directly in half with no mixing between
+   halves or with <code>sk</code>, an RNG malfunction within one signing call that makes
+   the second <code>lambda_bytes</code> half predictable from public data — a per-call
+   duplicated half (<code>root_seed == global_salt</code>, e.g. a buffer-fill routine
+   that copies one <code>lambda_bytes</code> block twice while still drawing a new block
+   on each call) or a partial fill leaving the second half all-zero (cf.
+   <a href="SDitH-12.html">SDitH-12</a>) — exposes <code>wit</code> from <strong>a single signature</strong>. This
+   is narrower than a continuous <code>lambda_bytes</code>-periodic RNG stream: such a
+   stream would also repeat <code>global_salt</code> on later signing calls, which is the
+   two-signature case 1 rather than a fresh-salt single-signature case. Testing <code>root_seed_cand = global_salt</code>
+   (or <code>0^lambda</code>) against the signature's public BAVC commitments immediately
+   identifies the GGM root seed, expands repetition 0's VOLE vector <code>u</code> from
+   <code>(global_salt, root_seed_cand)</code>, and recovers <code>wit = circuit_in_pub XOR u</code>.</li>
+</ol>
+<p>Because the remaining secret-key prefix is the public key (<code>pk_seed || y</code>), the
+recovered <code>wit</code> reconstructs a complete working signing key <code>pk || wit</code> in both
+modes.</p>
+<p>The retained runtime witness exercises both failure modes on the <code>cat1_fast</code>
+reference library: (a) resetting the submitted 48-byte harness DRBG before two
+signing calls on distinct messages and recovering <code>wit</code> from the two public
+openings alone, and (b) signing one message under a duplicated-half
+(<code>root_seed == global_salt</code>) <code>32</code>-byte entropy buffer and recovering <code>wit</code> from
+that single public signature alone; it also signs one message with an
+all-zero second half and recovers <code>wit</code> from that signature with candidate
+<code>root_seed = 0^lambda</code>. The script verifies the emitted signatures, confirms
+exact witness recovery, and signs fresh messages with the reconstructed keys; distinct-DRBG-seed and independent-halves controls
+do not recover the witness:</p>
 <pre><code class="language-sh">python3 SDitH/reproduce_sdith_3.py
 </code></pre>
-<p>This is outside EUF-CMA because the attacker cannot normally reset or clone the
-signer's RNG. It models a stuck RNG, process fork, or VM snapshot restore. The
-mechanism is common to all 12 parameter sets; the retained end-to-end run covers
-the category-1 fast reference library. Because this requires severe entropy
-failure and SDitH does not claim hedged-signing robustness, it does not break
-the required EUF-CMA property. It is rated Informational because NIST call
-§4.B.4, physical p.18, identifies resilience to RNG malfunction and nonce
-reuse as desirable rather than mandatory, and SDitH makes no hedged-signing or
-reuse-resistance claim. The report still records the demonstrated full key
-recovery and fresh-message forgery. Deriving signing
-coins from the secret key, message, and fresh randomness would make the signer
-robust to this exact entropy repetition.</p>
+<p>Both modes lie outside EUF-CMA because an attacker cannot normally reset,
+truncate, or duplicate halves of the signer's external RNG output; they model a
+stuck/forked RNG, VM snapshot restore, or per-call duplicated/partial RNG
+buffer fault across all 12 parameter sets. Because NIST Call for Proposals §4.B.4 (physical p. 18) treats
+resilience to RNG malfunction and nonce reuse as desirable rather than mandatory
+and SDitH makes no hedged-signing claim, the finding remains rated
+<strong>Informational</strong>. Deriving <code>(salt, root_seed)</code> via a KDF or XOF over
+<code>H(sk, msg, fresh_randomness)</code> with distinct domain separation for <code>salt</code> and
+<code>root_seed</code> mitigates both cross-signature RNG repetition and single-call
+duplicated-half/partial <code>root_seed</code> failures.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py SDitH-3

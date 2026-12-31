@@ -240,3 +240,34 @@ Date: 2026-12-22
 Original source: [GitHub issue #381](https://github.com/ngcc-dev/ngcc-harness/issues/381)
 
 Withdrawn on 2026-12-22. In `kem-10-spec.pdf` (pp. 11–12), Algorithm 4 writes `Sample [R_1; E; R_2] ←_θ S^{(2n+N_1)×N_2}_{w_2}` as an abstract seeded draw of a stacked matrix, without defining the byte-level RBC sampling algorithms or requiring a specific order for consuming `seedexpander` bytes across blocks (cf. `kem-10-4`, which already records the unspecified SM3-DRBG / sampler dependency). Although `cmultiurag_pke_encrypt()` (`src/cmultiurag.c:157–162`) carries the inline comment `Generate [R1; E; R2] from S_{w2}` before invoking `rbc_mat_set_random_from_support()` in order `(E, R1, R2)`, Algorithm 4 itself fixes no normative byte-consumption order, so testing the `(R1, E, R2)` consumption order on that sampler imposes one possible convention rather than establishing a deterministic interoperability defect. The same withdrawal applies to sibling BRA (`kem-06-11`). This ID is retained to record the withdrawal, not as an active vulnerability.
+
+## kem-10-10: Clang compiles `rbc_elt_ur_mul` single-bit masking into secret-bit conditional branches on `Y_T` and decoder intermediates
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: CMultiURAG-128, CMultiURAG-256 and CMultiURAG-512 Reference_Implementation builds under Clang 21.1.8 (`-O3` affects all three reference trees; `-O2` affects 3-limb CMultiURAG-128 and CMultiURAG-256 while 4-limb CMultiURAG-512 stays SSE2-masked at `-O2`); GCC 15.2 (`-O2`/`-O3`) and all three Optimized_Implementation PCLMUL trees are unaffected
+Discovery: Moderate
+Exploitation: Local branch traces directly on secret key matrix `Y_T` bits in `rbc_mat_mul(tmp, Y_T, U, ...)` as well as `rbc_augmented_gabidulin_decode` and FO re-encryption during reference decapsulation (and on secret matrices in keygen/encaps); contradicts the specification's constant-time claim for the reference implementation, with no physical timing measurement or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #578](https://github.com/ngcc-dev/ngcc-harness/issues/578)
+
+Both `kem-10-spec.pdf` §5 (physical p. 15, `kem-10-spec.md:517`) and §8 (`kem-10-spec.md:1014`) explicitly claim that both the reference and optimized implementations follow constant-time programming principles with no secret-dependent conditional branches. In all three reference trees (`Reference_Implementation/CMultiURAG-{128,256,512}/src/rbc-{79,127,181}/rbc_elt.c`: lines `410–439` and `421–450`), `rbc_elt_ur_mul(o, e1, e2)` masks pre-shifted limbs of `e2` with `uint64_t multiplier = (e1[offset] >> shift) & 0x1; o[j+offset] ^= multiplier * shifts[shift][j];`. Unlike `kem-06` and `kem-07` (where `u * y` places public `u` in `e1` before syndrome decoding), `cmultiurag_pke_decrypt` (`src/cmultiurag.c:250`) calls `rbc_mat_mul(tmp, Y_T, U, ...)` with the transposed secret key matrix **`Y_T` directly as first operand `e1`**, followed by `rbc_augmented_gabidulin_decode` and FO re-encryption (`cmultiurag_pke_encrypt`).
+
+Disassembly (`objdump -d`) across all six submitted trees shows:
+- **Clang 21.1.8 `-O3` (all `3 / 3` Reference trees):** hoists `test $0x1,%dl; je` around the inner XOR loop across `CMultiURAG-128`, `CMultiURAG-256`, and `CMultiURAG-512`.
+- **Clang 21.1.8 `-O2` (`2 / 3` Reference trees):** lowers the odd third scalar tail limb after SSE2 limb-pair vectorization to `bt %r9,%r8; jb` on 3-limb `CMultiURAG-128` (`rbc-79`) and `CMultiURAG-256` (`rbc-127`), whereas even 4-limb `CMultiURAG-512` (`rbc-181`, `RBC_181_ELT_SIZE + 1 = 4`) vectorizes both limb pairs branchlessly (`0` branches at `-O2`, branching at `-O3`).
+- **GCC 15.2.0 (`-O2` and `-O3`) and all `3 / 3` Optimized trees:** GCC emits branchless `neg; and; xor`, and `Optimized_Implementation/CMultiURAG-{128,256,512}` uses carry-less `_mm_clmulepi64_si128` (`vpclmullqlqdq`) with `0` secret-bit branches under both compilers.
+
+Valgrind 3.26 Memcheck confirms `0` errors on untainted controls, isolated `rbc_elt_ur_mul` conditional-jump errors matching the limb-parity split across `128`, `256`, and `512`, and direct `rbc_elt_ur_mul` <- `rbc_mat_mul` <- `cmultiurag_pke_decrypt` conditional-jump contexts on `Y_T` during public `CMultiURAG-128` `kem_dec` under Clang `-O2` (`1` context in the bounded witness run; `29` contexts / `~9.92M` errors in an unwrapped full `-O2` run and `1` context / `491,716` errors at `-O3`) against `0` under GCC `-O2` and a mask-barrier-patched Clang `-O2` build. Distinct from `kem-10-2` (decoder pivot indexing), `kem-10-6` (4th-limb OOB access), and `kem-10-8` (`rbc_mat_set_random_from_support`). Because shipped `Makefile`s default to `gcc`, Optimized trees use `pclmulqdq`, the fix is local, and no physical timing attack or key recovery is demonstrated, severity is Low.
+
+Fix: Replace `multiplier * shifts[shift][j]` in `rbc_elt_ur_mul` (`src/rbc-{79,127,181}/rbc_elt.c`) with `uint64_t mask = -multiplier;` guarded by a compiler optimization barrier before `mask & shifts[shift][j]`.
+
+### Reproducing
+
+```sh
+sh kem-10/reproduce_clang_rbc_ur_mul_branch.sh
+```
+
+The standalone witness checks `rbc_elt_ur_mul`, `rbc_mat_mul(tmp, Y_T, U, ...)`, and Optimized `_mm_clmulepi64_si128` across all six trees (plus `kem-10-spec.md` when present), verifies `objdump -d` across all six trees (`-O3` `3/3` and `-O2` `2/3` with 4-limb `CMultiURAG-512` clean at `-O2`), and runs Valgrind Memcheck on isolated `rbc_elt_ur_mul` across `128/256/512` and public `CMultiURAG-128` `kem_dec` confirming `rbc_mat_mul` -> `rbc_elt_ur_mul` hits on Clang `-O2` versus `0` on untainted, GCC `-O2`, and mask-barrier-patched Clang controls. It takes about 5 seconds.

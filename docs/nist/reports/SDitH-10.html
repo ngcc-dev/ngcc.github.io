@@ -16,9 +16,9 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-10</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized key generation (plus direct signing API scratch buffer) across all 12 parameter sets</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Local post-keygen dead-stack read recovers unwiped sk_seed and cipher round keys after crypto_sign_keypair, reconstructing the full secret key from pk (outside black-box EUF-CMA)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); independent multi-category stack-residue recovery, fresh-message verification, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-10</code><br><small>source: <code>nist/SDitH/reproduce_sdith_10.py</code> · SHA-256 <code class="digest">85f61758<wbr>f29d6c2c<wbr>9065aec8<wbr>896ce1ac<wbr>0e7b9ff1<wbr>21006e77<wbr>70f2abd9<wbr>c02780b4</code></small><br><small>24-directory source check and Release Reference/AVX2 builds (Cat I/III/V) with prefilled pthread stack scans, blind sk_seed key reconstruction, and volatile-wipe controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-low">Low</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized keygen (all 12 sets), Category III keygen/signing seed-padding buffers, and direct sign scratch</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Local dead-stack reads recover unwiped sk_seed and cipher round keys after crypto_sign_keypair (rebuilding sk from pk) and Category III padded stack seeds in keygen/leaf-seed helpers</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Bhabani Sankar Das (@007bsd); @ravikanthreddy89 (upstream sdith/sdith#7, Category III seed-padding stack buffers); independent multi-category stack-residue recovery, fresh-message verification, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-10</code><br><small>source: <code>nist/SDitH/reproduce_sdith_10.py</code> · SHA-256 <code class="digest">0003b70f<wbr>a335332b<wbr>7c2f6064<wbr>f52dd2cd<wbr>2be19a51<wbr>70920b3c<wbr>386e2681<wbr>448bf6ee</code></small><br><small>24-directory source pins; dead-stack recovery on Reference cat1_fast/cat3_fast/cat5_short and AVX2 Optimized cat1_fast/cat3_fast/cat5_short_cipherpow; issue-7 Category III runtime/repaired controls only Reference/Optimized cat3_fast; public-seed matrix RNG excluded</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sdith-10-low-key-generation-leaves-sk_seed-full-cipher-round-key-schedule-and-keystream-blocks-unwiped-on-the-stack">SDitH-10 — Low: Key generation leaves sk_seed, full cipher round-key schedule, and keystream blocks unwiped on the stack</h1>
+<h1 id="sdith-10-low-key-generation-and-category-iii-seed-expansion-helpers-leave-sk_seed-cipher-round-keys-and-seed-padding-buffers-unwiped-on-the-stack">SDitH-10 — Low: Key generation and Category III seed-expansion helpers leave sk_seed, cipher round keys, and seed-padding buffers unwiped on the stack</h1>
 <h2 id="defect">Defect</h2>
 <p>Both the NIST API wrapper and the core library explicitly attempt to scrub
 ephemeral secret key-generation state before returning
@@ -71,25 +71,80 @@ uninitialized stack variable, a crash dump, or stack-frame reuse) after
 directly from the intact round-key schedule, re-run key generation on
 <code>(pk_seed || sk_seed)</code> to reconstruct the exact full secret key, and sign
 arbitrary fresh messages.</p>
+<h3 id="category-iii-24-to-32-byte-seed-padding-stack-buffers-sdithsdith7">Category III 24-to-32-byte seed-padding stack buffers (<code>sdith/sdith#7</code>)</h3>
+<p>Independently reported upstream on 4 October 2026 by <code>@ravikanthreddy89</code> in
+<a href="https://github.com/sdith/sdith/issues/7">sdith/sdith#7</a>, all four Category III
+parameter sets (<code>cat3_fast</code>, <code>cat3_short</code>, <code>cat3_fast_cipherpow</code>,
+<code>cat3_short_cipherpow</code>) pad 24-byte (<code>192</code>-bit) seeds with 8 zero bytes into
+unwiped local stack arrays before scheduling Rijndael-256 keys across five
+functions in <code>src/sdith_prng.c</code> (all 24 directories) and <code>src/sdith_prng_avx2.c</code>
+(all 12 <code>Optimized_Implementation</code> directories):</p>
+<ol>
+<li><strong>Category III key generation (<code>key256</code>):</strong>
+   <code>keygen_rng_init_rijndael256_cat3_ref</code>
+   (<code>sdith_prng.c:1012-1019</code>)
+   and <code>keygen_rng_init_rijndael256_cat3_avx</code>
+   (<code>sdith_prng_avx2.c:880-887</code>)
+   copy 24-byte <code>sk_seed</code> into <code>uint64_t key256[4] = {};</code> (lines <code>1015-1017</code>
+   and <code>883-885</code>: declaration, <code>memcpy</code>, and key schedule)
+   and return without wiping <code>key256</code>. Consequently, wiping <code>sk_rng</code> in <code>rsd.c</code>
+   alone is incomplete as a general remediation on Category III whenever a
+   callee frame or inlined <code>key256</code> slot is not overwritten by later calls.</li>
+<li><strong>Category III signing GGM node and hidden-leaf expansion (<code>key256</code> and <code>k[4][32]</code>):</strong>
+   <code>extend_leaf_seed_cat3_rijndael256_ref</code>
+   (<code>sdith_prng.c:64-68</code>),
+   <code>extend_leaf_seed_cat3_rijndael256_avx2</code>
+   (<code>sdith_prng_avx2.c:65-69</code>),
+   and <code>extend_leaf_seed_cat3_rijndael256_4x_avx2</code>
+   (<code>sdith_prng_avx2.c:83-89</code>,
+   <code>uint8_t k[4][32] = {};</code>) copy ephemeral 24-byte GGM tree seeds — including
+   <code>root_seed</code>, internal node seeds, and the hidden leaf seeds expanded at the
+   end of <code>sdith_sign</code> in <code>full_ggm_tree_open_sibling_path_from_root</code>
+   (<code>vole_expansion.c:694,726</code>)
+   — onto the stack without wiping them (note that exposing even a single
+   hidden leaf seed of repetition <code>e</code> alongside the signature's <code>N - 1</code> opened
+   sibling-path leaves reconstructs repetition <code>e</code>'s full VOLE mask and unmasks
+   <code>wit = circuit_in_pub XOR u</code>). On x86-64 GCC <code>-O3 -DNDEBUG</code>, the immediately
+   following sibling call <code>ggm_commit_rng_ext_cat3_rijndael256_{ref,avx2}</code> at
+   <code>vole_expansion.c:727</code> (<code>uint8_t output512[64] = {};</code>) happens to reuse the
+   same 32-byte callee frame depth after <code>sdith_sign</code>, whereas returning from
+   <code>keygen_rng_init_rijndael256_cat3_{ref,avx}</code>,
+   <code>extend_leaf_seed_cat3_rijndael256_{ref,avx2}</code>, or
+   <code>extend_leaf_seed_cat3_rijndael256_4x_avx2</code> leaves <code>key256</code> (<code>32</code> B) and all
+   four padded seeds in <code>k[4][32]</code> (<code>128</code> B) intact on the dead stack.</li>
+</ol>
+<p>The same zero-padding pattern (<code>uint64_t key256[4] = {};</code>) also appears in
+<code>matrix_rng_init_rijndael256_cat3_ref</code>
+(<code>sdith_prng.c:792-802</code>)
+and <code>matrix_rng_init_rijndael256_cat3_avx</code>
+(<code>sdith_prng_avx2.c:375-385</code>),
+but these are excluded from the five-site census: every <code>matrix_rng_init</code>
+caller (<code>rsd.c:67,116,211</code>)
+passes the public <code>pk_seed</code> (or the public-key seed parameter <code>h_seed</code>), so
+their residual <code>key256</code> holds only public key material. The reproducer checks
+this exclusion in source.</p>
 <p>As a secondary library-API observation, <code>sdith_sign</code>
 (<code>sdith_signature.c:319,350</code>)
 retains <code>root_seed</code> and signing VOLE/GGM intermediates in the caller-supplied
 <code>tmp_space</code> on return; while <code>generator/sign.c:47-48</code> scrubs <code>tmp_space</code> after
 signing, <code>sdith_signature.h:100</code>
 documents caller scrubbing only on <code>sdith_keygen</code> (<code>lines 64-65</code>), not on
-<code>sdith_sign</code>. The reporter also noted that the same <code>rsd.c</code> key-generation code
-is integrated in <code>liboqs 0.17.0</code> (<code>SDitH3-L{1,3,5}-gf2-*</code>).</p>
+<code>sdith_sign</code>. The original reporter also noted that the same <code>rsd.c</code>
+key-generation code is integrated in <code>liboqs 0.17.0</code>
+(<code>SDitH3-L{1,3,5}-gf2-*</code>).</p>
 <h2 id="evidence">Evidence</h2>
 <p><code>reproduce_sdith_10.py</code> pins the SHA-256 digests of <code>src/rsd.c</code>,
-<code>src/sdith_prng.h</code>, <code>src/sdith_prng_private.h</code>, <code>src/sdith_signature.h</code>, and
-<code>generator/sign.c</code> across all 24 <code>Reference_Implementation</code> and
-<code>Optimized_Implementation</code> directories, builds unmodified Release
-(<code>-O3 -DNDEBUG</code>) binaries in a temporary directory, runs <code>crypto_sign_keypair</code>
-on a driver-owned <code>0xA5</code>-prefilled <code>pthread</code> stack, immediately wipes the
-caller's <code>sk</code> buffer, snapshots the dead stack region, blindly locates <code>sk_seed</code>
-by recognizing the intact AES-128 or Rijndael-256 key schedule on the dead
-stack, reconstructs the full <code>sk</code> from <code>(pk_seed || recovered_sk_seed)</code>, and
-verifies a fresh-message signature through unmodified <code>crypto_sign_open</code>:</p>
+<code>src/sdith_prng.c</code>, <code>src/sdith_prng.h</code>, <code>src/sdith_prng_private.h</code>,
+<code>src/vole_expansion.c</code>, <code>src/sdith_signature.h</code>, and <code>generator/sign.c</code> across
+all 24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories
+(plus <code>src/sdith_prng_avx2.c</code> across all 12 <code>Optimized_Implementation</code>
+directories), builds unmodified Release (<code>-O3 -DNDEBUG</code>) binaries in a
+temporary directory, runs <code>crypto_sign_keypair</code> on a driver-owned
+<code>0xA5</code>-prefilled <code>pthread</code> stack, immediately wipes the caller's <code>sk</code> buffer,
+snapshots the dead stack region, blindly locates <code>sk_seed</code> by recognizing the
+intact AES-128 or Rijndael-256 key schedule on the dead stack, reconstructs the
+full <code>sk</code> from <code>(pk_seed || recovered_sk_seed)</code>, and verifies a fresh-message
+signature through unmodified <code>crypto_sign_open</code>:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -131,6 +186,15 @@ verifies a fresh-message signature through unmodified <code>crypto_sign_open</co
 <td><code>2</code> hits</td>
 </tr>
 <tr>
+<td><code>Optimized/cat3_fast</code> (AVX2)</td>
+<td><code>1</code> (24 B)</td>
+<td><code>30/30</code> (480 B Rijndael-256)</td>
+<td><code>4</code></td>
+<td>Exact (<code>1/1</code>)</td>
+<td><code>rc == 0</code> (exact msg)</td>
+<td><code>2</code> hits</td>
+</tr>
+<tr>
 <td><code>Reference/cat5_short</code></td>
 <td><code>1</code> (32 B)</td>
 <td><code>30/30</code> (480 B Rijndael-256)</td>
@@ -151,30 +215,66 @@ verifies a fresh-message signature through unmodified <code>crypto_sign_open</co
 </tbody>
 </table></div>
 <ul>
+<li><strong>Category III <code>key256</code> and <code>extend_leaf_seed</code> dead-stack checks (<code>Reference/cat3_fast</code> and <code>Optimized/cat3_fast</code>, <code>-O3 -DNDEBUG</code>):</strong>
+  all Category III runtime evidence in this report (this bullet, the table
+  row, and the repaired controls) was executed on <code>Reference/cat3_fast</code> and
+  <code>Optimized/cat3_fast</code> only; <code>cat3_short</code>, <code>cat3_fast_cipherpow</code>, and
+  <code>cat3_short_cipherpow</code> are covered by the source census and SHA-256 pins
+  (<code>sdith_prng.c</code> byte-identical across all 24 directories and
+  <code>sdith_prng_avx2.c</code> across all 12 Optimized directories), not by execution.</li>
+<li>Invoking <code>vole_params.keygen_rng.init(&amp;sk_rng, sk_seed)</code> on a
+    <code>0xA5</code>-prefilled <code>pthread</code> stack and immediately volatile-wiping <code>sk_rng</code>
+    still leaves the 32-byte zero-padded <code>key256</code> (<code>sk_seed || 0^64</code>) intact on
+    the dead stack (<code>1</code> hit in both <code>Reference/cat3_fast</code> and
+    <code>Optimized/cat3_fast</code>).</li>
+<li>Invoking <code>vole_params.extend_leaf_seed(ext_seed, hidden_leaf_seed)</code> and
+    <code>vole_params.extend_leaf_seed_4x(ext_seeds4, leaf_seeds4)</code> on the actual
+    signing hidden leaf seeds (from <code>vole_expansion.c:726</code> / <code>:186</code>) and
+    immediately volatile-wiping <code>ext_seed</code> and <code>ext_seeds4</code> leaves the 32-byte
+    padded hidden leaf seed in <code>key256</code> (<code>1</code> hit in both Reference and
+    Optimized) and all <strong><code>4/4</code></strong> padded 24-byte leaf seeds in <code>k[4][32]</code> on
+    <code>Optimized/cat3_fast</code> (<code>1</code> last-iteration <code>key256</code> hit on
+    <code>Reference/cat3_fast</code>; whole-call <code>sdith_sign</code> frame reuse by
+    <code>ggm_commit_rng_ext_cat3_rijndael256_*</code> is also recorded).</li>
 <li><strong>Prefill and negative controls:</strong> scanning the <code>0xA5</code>-prefilled stack before
   <code>crypto_sign_keypair</code> yields <code>0</code> hits; searching the post-keygen dead stack
   for an unused 16-byte control pattern yields <code>0</code> hits.</li>
-<li><strong>Volatile-wipe repaired controls (<code>Reference/cat1_fast</code> and
-  <code>Optimized/cat1_fast</code> at <code>-O3 -DNDEBUG</code>):</strong> adding a <code>volatile</code> wipe of
-  <code>sk_rng</code> (and <code>pos</code>, <code>quo</code>) immediately after the sampling loop in a
-  temporary copy of <code>rsd.c</code> leaves <strong><code>0</code></strong> <code>sk_seed</code> hits, <strong><code>0/11</code></strong>
-  round-key blocks, <strong><code>0</code></strong> keystream blocks, and <strong><code>0</code></strong> blind recoveries on
-  the dead stack while producing byte-identical public keys, secret keys, and
+<li><strong>Volatile-wipe repaired controls (<code>Reference/cat1_fast</code>,
+  <code>Optimized/cat1_fast</code>, <code>Reference/cat3_fast</code>, and <code>Optimized/cat3_fast</code> at
+  <code>-O3 -DNDEBUG</code>):</strong> adding <code>volatile</code> wipes of <code>sk_rng</code> in <code>rsd.c</code> and of
+  <code>key256</code> and <code>k[4][32]</code> in <code>sdith_prng.c</code> and <code>sdith_prng_avx2.c</code> leaves
+  <strong><code>0</code></strong> <code>sk_seed</code> hits, <strong><code>0</code></strong> round-key blocks, <strong><code>0</code></strong> keystream blocks,
+  <strong><code>0</code></strong> blind recoveries, and <strong><code>0</code></strong> Category III <code>key256</code> / <code>k[4][32]</code>
+  dead-stack hits while producing byte-identical public keys, secret keys, and
   valid signatures.</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Low / Confirmed / Implementation under <a href="../classification.html"><code>../security/methodology.md</code></a>.
-The residue requires local read access to freed stack memory of the
-key-generation process (outside NIST's black-box EUF-CMA model), so it is rated
-<strong>Low</strong> in line with the cross-scheme secret-residue precedents (<code>QR-UOV-5</code>,
-<code>FAEST-8</code>, <code>SNOVA-16</code>, <code>UOV-8</code>, and <code>SQIsign-8</code>). It is a clear security-hygiene
-defect because the same code already implements explicit <code>volatile</code> zeroization
-for heap scratch (<code>tmp_space</code>) and <code>entropy</code> precisely to prevent secret key
-material from persisting after <code>crypto_sign_keypair</code>.</p>
+<p>Low / Confirmed / Implementation under the <a href="../classification.html">security methodology</a>.
+The general residue table executes Reference/Optimized <code>cat1_fast</code>,
+Reference <code>cat5_short</code>, and (on AVX2 hosts) Optimized <code>cat5_short_cipherpow</code>.
+The new Category III issue-7 residue and its repaired controls are executed only
+on Reference/Optimized <code>cat3_fast</code>; the other Category III sets are
+source-pinned, not runtime-confirmed. Public-seed
+<code>matrix_rng_init_rijndael256_cat3_{ref,avx}</code> callers are excluded from the
+secret-site census. The residue requires local read access to freed stack memory of the
+key-generation or signing process (outside NIST's black-box EUF-CMA model), so
+it is rated <strong>Low</strong> in line with the cross-scheme secret-residue precedents
+(<code>QR-UOV-5</code>, <code>FAEST-8</code>, <code>SNOVA-16</code>, <code>UOV-8</code>, and <code>SQIsign-8</code>). It is a clear
+security-hygiene defect because the same code already implements explicit
+<code>volatile</code> zeroization for heap scratch (<code>tmp_space</code>) and <code>entropy</code> precisely to
+prevent secret material from persisting after <code>crypto_sign_keypair</code> and
+<code>crypto_sign</code>.</p>
 <p><strong>Remediation:</strong> Scrub <code>sk_rng</code> (and stack temporaries <code>pos</code>, <code>quo</code>) in
-<code>rsd_generate_random_instance_ref</code> (<code>src/rsd.c</code>) with a <code>volatile</code>-pointer or
-<code>explicit_bzero</code>/<code>memset_explicit</code> wipe immediately after the position-sampling
-loop completes. Also document in <code>src/sdith_signature.h</code> that callers invoking
+<code>rsd_generate_random_instance_ref</code> (<code>src/rsd.c</code>) immediately after the
+position-sampling loop completes, and scrub the Category III 32-byte stack
+padding buffers <code>key256</code> and <code>k[4][32]</code> in
+<code>keygen_rng_init_rijndael256_cat3_ref</code> (<code>src/sdith_prng.c:1015-1017</code>),
+<code>keygen_rng_init_rijndael256_cat3_avx</code> (<code>src/sdith_prng_avx2.c:883-885</code>),
+<code>extend_leaf_seed_cat3_rijndael256_ref</code> (<code>src/sdith_prng.c:65-67</code>),
+<code>extend_leaf_seed_cat3_rijndael256_avx2</code> (<code>src/sdith_prng_avx2.c:66-68</code>), and
+<code>extend_leaf_seed_cat3_rijndael256_4x_avx2</code> (<code>src/sdith_prng_avx2.c:86</code>) using a
+<code>volatile</code>-pointer or <code>explicit_bzero</code>/<code>memset_explicit</code> helper before
+returning. Also document in <code>src/sdith_signature.h</code> that callers invoking
 <code>sdith_sign</code> directly must scrub <code>tmp_space</code> on return.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SDitH/reproduce_sdith_10.py

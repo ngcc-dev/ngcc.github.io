@@ -547,3 +547,35 @@ sh sign-01/reproduce_keygen_eta_table_branch.sh
 ```
 
 The script checks all twelve trees by source (including `&a[ctr]` stores; NEON and AArch64 by source inspection only) and `sign-01-spec.pdf` §9 (p. 49), checks `nm -S` symbol sizes of `idx` (`0x2000`, `>= 128` 64-byte lines) and `popcount` (`0x400`, `>= 16` 64-byte lines) on AVX2 `-DUSE_SHA3` `poly.o`, runs Valgrind Memcheck on AVX2 Sets I–III (`-DUSE_SHA3` and `-DUSE_ICCS`, GCC `-O3`, plus Set I `-DUSE_SHA3` Clang `-O3`), Reference Set I (`-DUSE_ICCS` and `-DUSE_SHA3`, GCC `-O3`), and end-to-end `msig_keygen` (AVX2 Set I, GCC `-O3`) against untainted controls and a standalone table-free branchless `rej_eta_1` reimplementation control (not a drop-in patch to `poly.c`). It takes about 15–20 seconds.
+
+## sign-01-19: Hint generation uses secret-derived coefficient tests and rejects attempts whose inputs are not in the returned signature
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Aigis-Sig+ I, II and III across all twelve trees for the pre-`pack_sig` total-weight rejection; the scalar coefficient tests are in the six Reference/AArch64 trees (GCC machine code verified only on Reference Set I), while the six AVX2/NEON trees use source-inspected SIMD coefficient logic; the `NHW` block early return is source-audited in all twelve but was not exercised by the live deterministic run
+Discovery: Moderate
+Exploitation: A local branch-trace or timing observer can distinguish coefficient outcomes and a rejected hint attempt before any signature is packed; accepted-signature reconstruction does not make that rejected attempt's `tmp`/`w1` inputs public, but no physical timing measurement, secret recovery, or all-tree runtime result is shown
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #580](https://github.com/ngcc-dev/ngcc-harness/issues/580)
+
+Section 9 (`sign-01-spec.pdf`, physical p. 49) says that execution time is independent of secret-dependent values. Figure 6 (p. 50) marks the post-gate second `r0`, `v`, `MakeHint`, `h`, and their rejection path as non-sensitive, while §9.1 (p. 51) requires rejection sampling and its intermediate values to remain masked before acceptance. That accepted-path classification does not establish that the inputs to an unpublished, rejected attempt are public.
+
+In Reference Set I, `sign.c:125–141` computes `r0 = w0 - c·s2`, then `v = r0 + c·t0 = w0 - c·s2 + c·t0`, reduces it modulo `q`, and calls `polyveck_make_hint(&h, &tmp, &w1)` before `pack_sig`. Thus the coefficient arguments are `(a,b) = (v mod^+ q, w1)`. For an accepted signature only, verification computes `u = A·z - c·t1·2^d = w1·2γ2 + v`, so `v = u - w1·2γ2` is reconstructible from public values. On a hint-rejected attempt, no `(z,c,h)` triple is packed and the attempt's `tmp` and `w1` are not recovered from the eventual signature. The earlier formula that included an extra `w1·2γ2` term in the signing-side `a` was incorrect and is withdrawn.
+
+All twelve trees were checked by source: each calls `polyveck_make_hint` and executes `if (n > OMEGA || n == -1) goto rej;` before `pack_sig`, and each has an `if (s > NHW) return -1;` block-weight exit in `polyvec.c`. The six Reference/AArch64 trees use scalar `make_hint` (`rounding.c:86–90`), whose short-circuit condition tests `a` and `b`. Unmodified Reference Set I compiled by GCC 15.2 at both `-O2` and `-O3` contains the conditional unsigned `ja` at function offset `0x82`. The available Clang is not host-matching and its object could not be disassembled by host `objdump`, so no Clang result is claimed. The six AVX2/NEON trees instead use `sec_make_hint` SIMD comparisons by source inspection; their coefficient path was not executed here, and their total-weight rejection and `NHW` early return remain relevant source-level control flow.
+
+The standalone witness instruments only temporary copies of Reference Set I (`-DUSE_SHA3`) to log the nonce, `n`, coefficient-call count, and hashes of `tmp` and `w1`. Its deterministic run verified 88 accepted signatures and observed 89 hint attempts: message 87, nonce 2 produced `n = 78 > OMEGA = 72` after all 1,024 coefficient calls, followed by an accepted, verifying signature on that message. There were zero `NHW` early rejections and zero out-of-domain coefficient inputs in this run; consequently, the block early return is not claimed as dynamically observed. The rejected attempt's logged `tmp_hash=2057c53b2dd7f6d9` and `w1_hash=bb72627dee0c9921` belong to an attempt for which no signature was packed.
+
+A temporary branchless scalar-coefficient control was exhaustively compared with the submitted expression for all 8,343,554 pairs `(a,b)` with `0 <= a < q` and `b ∈ {0,1}` (the post-`amodq` domain and the only distinction made by `b`). Original and control builds produced byte-identical instrumented traces and accepted signatures, and the control's `make_hint` had no conditional branch at GCC `-O2` or `-O3`. This is a functional coefficient-rewrite control only: it does not remove the `polyvec.c` block exit or the signer's total-weight rejection, and the instrumented signer is not a constant-time certification.
+
+Fix: use branchless coefficient masks and fixed-work block/total-weight accumulation before any rejection, with rejected-attempt control flow included in the side-channel analysis rather than inferring safety from accepted-signature reconstructibility. If rejected-attempt traces are in scope, masking or another retry-countermeasure is still required; moving the final branch alone is insufficient.
+
+### Reproducing
+
+```sh
+sh sign-01/reproduce_make_hint_rejected_branch.sh
+```
+
+The script audits all twelve trees by source, checks the specification pages, disassembles unmodified Reference Set I at GCC `-O2`/`-O3`, uses Clang only if host-matching, runs the deterministic rejected-attempt trace, exhaustively checks the branchless coefficient expression, and compares original/control traces and signatures. Dynamic execution and machine-code inspection are limited to Reference Set I; NEON, AArch64, and AVX2 are source-audited only, and no physical-channel or key-recovery claim is made.

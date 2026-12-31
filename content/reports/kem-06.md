@@ -305,3 +305,37 @@ Date: 2026-12-22
 Original source: [GitHub issue #381](https://github.com/ngcc-dev/ngcc-harness/issues/381)
 
 Withdrawn on 2026-12-22. In `kem-06-spec.pdf` (p. 14), Algorithm 4 writes `(r_1, e, r_2) ←_θ S^{(n,n,n)}_{(w_{r_1}, w_e, w_{r_2})}` as an abstract seeded draw from a product set, without defining the byte-level RBC sampling algorithms or requiring a specific order for consuming `seedexpander` bytes across components (cf. `kem-06-5`, which already records the unspecified SM3-DRBG / sampler dependency). Across all six submitted BRA trees (`{Reference,Optimized}_Implementation/BRA-{128,256,512}`), `bra_pke_encrypt()` (`src/bra.c:182–194`) splits `support_re` and invokes `rbc_qre_set_random_from_support()` sequentially in order `(r1, r2, e)`. Because Algorithm 4 fixes no normative byte-consumption order, testing the `(r1, e, r2)` consumption order on that sampler imposes one possible convention rather than establishing a deterministic interoperability defect. The same withdrawal applies to sibling C-Multi-UR-AG (`kem-10-9`). This ID is retained to record the withdrawal, not as an active vulnerability.
+
+## kem-06-12: Clang compiles `rbc_elt_ur_mul` single-bit masking into secret-bit conditional branches across all reference trees
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: BRA-128, BRA-256 and BRA-512 Reference_Implementation builds under Clang 21.1.8 (`-O2` and `-O3`, all three reference trees); GCC 15.2 (`-O2`/`-O3`) and all three Optimized_Implementation PCLMUL trees are unaffected
+Discovery: Moderate
+Exploitation: Local branch traces on individual bits of a secret first operand (`e1`) inside `rbc_elt_ur_mul`; isolated tests cover all three Reference trees and a wrapper-limited BRA-128 decapsulation run confirms a secret-tainted `e1` path at Clang `-O2`, but public-first `rbc_qre_mul` calls are not evidence and no keygen/encapsulation, physical timing, or key-recovery claim is made
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #577](https://github.com/ngcc-dev/ngcc-harness/issues/577)
+
+Both `kem-06-spec.pdf` §5 (physical p. 17, `kem-06-spec.md:593`) and §8 (`kem-06-spec.md:1076`) explicitly state that both the reference and optimized implementations follow constant-time programming principles with no secret-dependent conditional branches. In all three reference trees (`Reference_Implementation/BRA-{128,256,512}/src/rbc-{67,83,127}/rbc_elt.c:410–439`), unreduced binary-field multiplication `rbc_elt_ur_mul(o, e1, e2)` scans every bit of `e1` and masks pre-shifted copies of `e2` via arithmetic multiplication:
+`uint64_t multiplier = (e1[offset] >> shift) & 0x1; o[j+offset] ^= multiplier * shifts[shift][j];`.
+
+The secret-`e1` claim is call-site-specific. In the audited BRA-128 `bra.c` calls, key generation uses `rbc_qre_mul(s, h, y)`, encapsulation uses `rbc_qre_mul(u, h, r2)` and `rbc_qre_mul(tmp, s, r2)`, and decryption uses `rbc_qre_mul(tmp, u, y)`. The first polynomial (`h`, `s`, or public ciphertext `u`) is public and flows through `rbc_poly_mulmod_sparse` / `rbc_kar_mul` to the `e1` side; these calls therefore do not themselves establish secret-`e1` leakage even when the second operand is secret. Other decoder/inversion call sites require individual attribution, and the registered end-to-end witness does not print source-call-site labels.
+
+Disassembly (`objdump -d`) across all six submitted trees establishes a sharp compiler split:
+- **Clang 21.1.8 `-O2` (all `3 / 3` Reference trees):** SSE2-vectorizes the first pair of 64-bit limbs in `o[j+offset]`, leaving the odd third limb (`RBC_{67,83,127}_ELT_SIZE + 1 = 3`) as a scalar tail that Clang lowers to a bit-test conditional jump `bt %r9,%r8; jb` on each bit of `e1`.
+- **Clang 21.1.8 `-O3` (all `3 / 3` Reference trees):** hoists `test $0x1,%dl; je` around the entire inner XOR loop, branching directly on every bit of `e1`.
+- **GCC 15.2.0 (`-O2` and `-O3`) and all `3 / 3` Optimized trees:** GCC compiles `multiplier * shifts[shift][j]` branchlessly (`neg; and; xor`), and `Optimized_Implementation/BRA-{128,256,512}` replaces schoolbook `rbc_elt_ur_mul` with carry-less `_mm_clmulepi64_si128` (`vpclmullqlqdq`), emitting `0` secret-bit branches under both GCC and Clang.
+
+Valgrind 3.26 Memcheck confirms `0` errors on untainted controls and one secret-`e1` conditional-jump context in isolated `rbc_elt_ur_mul` for each of BRA-128, BRA-256, and BRA-512 under Clang `-O2` and `-O3` (`0` under GCC `-O2`). The registered wrapper-limited public BRA-128 `kem_dec` run at Clang `-O2`, with `sk_seed` tainted, reports `16` `rbc_elt_ur_mul` contexts against `0` under GCC `-O2` and `0` in the mask-barrier-patched Clang control. This establishes a secret-tainted-`e1` path in that tested decapsulation, but does not attribute the contexts to individual source call sites or test key generation, encapsulation, or public `-O3` decapsulation. The earlier `30`-context / `~3.92M`-hit unwrapped-run and `26`-context public-`-O3` figures are withdrawn because they are not produced by the registered witness. Replacing `multiplier * ...` with a barrier-protected all-ones mask eliminates the isolated branches at both Clang optimization levels. Distinct from `kem-06-2`, `kem-06-3`, and `kem-06-10`; the local fix and absence of a demonstrated physical attack support Low.
+
+Fix: Replace `multiplier * shifts[shift][j]` in `rbc_elt_ur_mul` (`src/rbc-{67,83,127}/rbc_elt.c`) with an explicit all-ones bitmask `uint64_t mask = -multiplier;` protected by a compiler value barrier before `mask & shifts[shift][j]`.
+
+### Reproducing
+
+```sh
+sh kem-06/reproduce_clang_rbc_ur_mul_branch.sh
+```
+
+The standalone witness checks `rbc_elt_ur_mul` in all three Reference trees and `_mm_clmulepi64_si128` in all three Optimized trees (plus `kem-06-spec.md` when present), verifies `objdump -d` across all six trees under GCC and Clang (`-O2`/`-O3`), and runs Valgrind Memcheck on isolated secret-`e1` tests across BRA-128/256/512 at Clang `-O2`/`-O3`. Public decapsulation Memcheck is limited to a wrapper-limited BRA-128 Reference run at Clang `-O2` against clean, GCC `-O2`, and patched controls; it does not attribute source call sites or claim all-API/all-tree runtime coverage.

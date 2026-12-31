@@ -265,3 +265,36 @@ sh kem-12/reproduce_ctl3329_decrypt_branches.sh
 ```
 
 The witness checks the cited lines and default `-DCTL_AVX2=1` `Makefile` flag across Reference, Optimized, and `中文资料` `CTL-3329-2048` trees (and confirms `kem257.c`/`kem769.c` lack both helpers), verifies GCC `-O2`/`-O3`/`-Os` (including `2` `idiv` instructions at `-Os`) and Clang `-O3` disassembly via `objdump`, checks the live `6/10` vs `8/10` AVX2 dispatch jump across `max|w| <= 32,767`, and runs Valgrind Memcheck on Reference `-O2` and shipped Optimized `-O3 -mavx2 -DCTL_AVX2=1` decapsulation against `0/0` untainted controls. It needs `gcc`, `objdump`, `valgrind` (with `<valgrind/memcheck.h>`), AVX2, GMP, and libquadmath, and takes about 21 seconds.
+
+## kem-12-10: Clang breaks `api.c`'s masked Fujisaki–Okamoto implicit-rejection select into `-O3` conditional branches and `-O2` pointer-selected single-source loads
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Byte-identical `api.c` in all 12 submitted English (`6`) and `中文资料` (`6`) Reference and Optimized CTL trees; Clang 21.1.8 disassembly was run on the six English trees, with the six `中文资料` copies inferred from source byte identity rather than separately compiled (`test; je` at `-O3`, and `cmove` pointer select + single-source loads at `-O2` on CTL-769-1024/CTL-3329-2048); GCC 15.2 is unaffected in the tested disassembly; Valgrind is limited to Reference CTL-257-512 and CTL-769-1024
+Discovery: Moderate
+Exploitation: Local branch (`-O3`) or stack-address/cache-line (`-O2`) side-channel leakage of the 1-bit Fujisaki–Okamoto ciphertext validity predicate (`d == 0` vs `d != 0`) during `kem_dec`, directly violating `api.c:777–782`'s explicit constant-time replacement mandate; no remote timing attack or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #579](https://github.com/ngcc-dev/ngcc-harness/issues/579)
+
+All 12 submitted CTL trees — six English (`Reference_Implementation` and `Optimized_Implementation` × `{CTL-257-512, CTL-769-1024, CTL-3329-2048}`) and six byte-identical `中文资料` copies — share a byte-identical `api.c` (SHA-256 `3e4c8e347cef4db4...`). After Fujisaki–Okamoto re-encryption and comparison in `Zn(decapsulate)`, `api.c:777–788` carries an explicit constant-time requirement (*"We MUST NOT leak which was the case, and therefore we must always compute both hashes and perform constant-time conditional replacement"*) and implements bytewise XOR-mask selection between the decrypted message `m` and secret fallback `m_alt`:
+`d = -((uint32_t)(d | -d) >> 31); for (u = 0; u < sizeof m; u ++) { m[u] ^= d & (m[u] ^ m_alt[u]); }`.
+All six Reference `Makefile`s (and the harness `Makefile`) compile with `-O2`, while all six Optimized `Makefile`s compile with `-O3 -march=x86-64 -mavx2 -mtune=native -flto=auto -fomit-frame-pointer -std=c99 -w -DCTL_AVX2=1 -DCTL_X86_ASM=1`.
+
+Disassembly (`objdump -d`) across the six English Reference and Optimized trees, together with source byte-identity for the six `中文资料` copies, shows the following compiler split. Valgrind evidence is separately limited to the registered Reference CTL-257-512 and CTL-769-1024 runs:
+- **Clang `-O3` (six English disassembly builds; six source-identical `中文资料` copies):** Clang recognizes the loop-invariant all-zeros/all-ones mask and hoists `test %r13d,%r13d; je` around the replacement block in Reference and shipped Optimized `-O3 -march=x86-64 -mavx2 -DCTL_AVX2=1 -DCTL_X86_ASM=1` builds. Reference CTL-257-512 and CTL-769-1024 Memcheck each report one FO conditional-jump context. No Optimized or CTL-3329-2048 runtime result is claimed, so the earlier “one context per build across all 12” wording is withdrawn.
+- **Clang `-O2` (six English disassembly builds; six source-identical `中文资料` copies):** CTL-769-1024 emits two and CTL-3329-2048 three `cmove` source-pointer selections followed by single-source SIMD loads; 16-byte CTL-257-512 retains a branchless dual-load SSE2 blend. Reference CTL-769-1024 Memcheck reports `2 + 2` conditional-move/tainted-address contexts on valid and tampered ciphertexts, and Reference CTL-257-512 reports zero at `-O2`. The earlier `3 + 3` CTL-3329-2048 Valgrind contexts and all-`8 / 12`-tree runtime wording are withdrawn because that dynamic run is not registered.
+- **GCC 15.2.0:** the six English disassembly builds retain unconditional dual-source masked loads. Memcheck reports zero FO contexts only for the registered Reference CTL-257-512 `-O3` and CTL-769-1024 `-O2` runs, not “across all 12 trees.”
+
+In the registered Reference CTL-769-1024 runs, placing `__asm__ __volatile__("" : "+r"(d));` immediately after `api.c:785` reduces the Clang `-O2` `2 + 2` and `-O3` `1 + 0` FO contexts to zero. This is a local compiler-barrier control, not an all-tree timing certification; no timing/cache exploit or key recovery is demonstrated, so severity remains Low.
+
+Fix: Materialize the mask `d` through an explicit compiler value barrier (`__asm__ __volatile__("" : "+r"(d));` under GCC/Clang, or `volatile uint32_t` mask load per byte/word) at `api.c:785` across all English and `中文资料` Reference and Optimized trees so neither `-O2` nor `-O3` can turn the FO replacement into a branch or pointer select.
+
+### Reproducing
+
+```sh
+sh kem-12/reproduce_clang_fo_select_sidechannel.sh
+```
+
+The standalone witness verifies byte-identity of `api.c` and the shipped flags across all 6 English trees (and all 6 `中文资料` copies when present), inspects `objdump -d` across the 6 English Reference and Optimized trees under GCC and Clang, and runs public `kem_dec` Valgrind Memcheck only on Reference CTL-257-512 and CTL-769-1024 against clean, GCC, and barrier-patched controls. It does not claim Optimized, CTL-3329-2048, Chinese-copy, or all-12-tree runtime coverage.

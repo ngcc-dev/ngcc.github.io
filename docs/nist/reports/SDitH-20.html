@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-20</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-20</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-probable">Probable</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference/Optimized internal helpers, all 12 sets; 64-bit big-endian PoW builds (target support unconfirmed)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Items 2–4 are direct-helper/synthetic witnesses with no honest-API exploit; Item 1 is endianness simulation only, with supported big-endian API impact unconfirmed</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance; independent verification, AVX2 4-way dispatch correction, and clean-checkout little-endian simulation/direct-helper reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-20</code><br><small>source: <code>nist/SDitH/reproduce_sdith_20.py</code> · SHA-256 <code class="digest">aa531ccb<wbr>63c4ae59<wbr>ccd42852<wbr>25277e6f<wbr>4fcf11db<wbr>d92f3828<wbr>76f39433<wbr>9193497b</code></small><br><small>288 source digests; little-endian-host big-endian layout simulation, direct-helper carry/alignment witnesses, 1152 macro/model arena combinations plus 96 live cat1_fast canaries; no big-endian hardware or audit-I10 API test</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-20-informational-confirmed-latent-helper-hygiene-and-probable-64-bit-big-endian-pow-portability-defect">SDitH-20 — Informational: Confirmed latent helper hygiene and probable 64-bit big-endian PoW portability defect</h1>
+<h2 id="findings">Findings</h2>
+<p>This report consolidates four portability, internal-helper, and defensive-coding
+observations across the On-Ramp Round 3 SDitH C implementations. Items 2–4 are
+confirmed latent direct-helper or model behaviors; Item 1 is a probable
+big-endian portability defect supported by simulation, not big-endian hardware
+or an end-to-end submitted-API run. None yields a forgery, key-recovery attack,
+or demonstrated NIST <code>crypto_sign</code> / <code>crypto_sign_open</code> failure on the tested
+64-bit little-endian builds. Audit-I10 API claims are recorded separately below
+as open leads and are not included in this rating.</p>
+<h3 id="1-probable-host-endian-4-byte-ctr-absorptionserialization-defect-on-64-bit-big-endian-builds-simulation-only">1. Probable host-endian 4-byte <code>&amp;ctr</code> absorption/serialization defect on 64-bit big-endian builds (simulation only)</h3>
+<p>SDitH represents its 32-bit proof-of-work counter in memory as a <code>uint64_t</code>
+(<code>ctr</code>, <code>pow_ctr</code>, <code>proof_of_work_counter</code>), but absorbs and serializes it by
+passing the raw pointer <code>&amp;ctr</code> with byte length <code>4</code>
+(<code>PROOFOW_CTR_REVEALED_BYTES</code>):</p>
+<ul>
+<li><strong>12 scalar grinder/verifier sites in
+  <code>src/sdith_prng.c</code>:</strong>
+  all six reference cipher-PoW functions (<code>proofow_grind_w_cipher_cat{1,5,3}_ref</code>
+  and <code>proofow_verify_w_cipher_cat{1,5,3}_ref</code> at lines
+  <code>364, 390, 441, 467, 520, 546</code>) pass <code>(&amp;ctr, PROOFOW_CTR_REVEALED_BYTES)</code> to
+  <code>xof_seed_shake{128,256}</code>, and all six scalar SHAKE-PoW functions
+  (<code>proofow_grind_w_shake_cat{1,3,5}</code> and <code>proofow_verify_w_shake_cat{1,3,5}</code> at
+  lines <code>582, 605, 640, 663, 698, 721</code>) pass <code>(&amp;ctr, 4)</code>.</li>
+<li><strong>4-way batched SHAKE grinder dispatch vs. <code>&lt; 4</code> tail:</strong> contrary to a
+  static-only assumption that <code>PROOFOW_GRIND_SHAKE_4WAY</code>
+  (<code>src/sdith_prng.c:730-770</code>)
+  is dead code, <code>Optimized_Implementation</code> actively dispatches
+  <code>proofow_grind_w_shake_cat{1,3,5}_4way</code> on x86-64 AVX2 hosts at
+  <code>src/vole_parameters_avx2.c:27,69,111</code>,
+  whose main loop packs counters into <code>uint32_t ctr32[4]</code> (<code>lines 739, 747</code>).
+  However, its <code>&lt; 4</code> tail near <code>CTR_MAX</code> (<code>line 761</code>) reverts to <code>&amp;ctr, 4</code> on
+  <code>uint64_t ctr</code>, and <code>vole_parameters_avx2.c:28,70,112</code> still dispatches the
+  scalar <code>uint64_t</code> verifiers <code>proofow_verify_w_shake_cat{1,3,5}</code> (while x86-64
+  itself is little-endian).</li>
+<li><strong>Signature serialization and deserialization in
+  <code>src/sdith_signature.c:498,631</code>:</strong>
+  <code>sdith_sign</code> writes <code>memcpy(sign.proofow_ctr_reveal, &amp;pow_ctr, PROOFOW_CTR_REVEALED_BYTES);</code>
+  from <code>uint64_t pow_ctr</code>, and <code>sdith_verify</code> loads
+  <code>memcpy(&amp;proof_of_work_counter, sign.proofow_ctr_reveal, PROOFOW_CTR_REVEALED_BYTES);</code>
+  into <code>uint64_t proof_of_work_counter = 0;</code>.</li>
+</ul>
+<p>If a 64-bit big-endian platform (<code>s390x</code>, <code>ppc64</code>, <code>sparc64</code>, big-endian
+AArch64/MIPS64) is a supported target and this code is built unmodified, every
+<code>uint64_t ctr &lt; 2^32</code> has big-endian memory layout
+<code>[00, 00, 00, 00, b3, b2, b1, b0]</code>. Reading 4 bytes at <code>&amp;ctr</code> therefore reads
+the constant upper 32 bits <code>00 00 00 00</code> on every iteration <code>0 &lt;= ctr &lt; 2^32</code>
+(making SHAKE-PoW grinding completely independent of <code>ctr</code>, so any transcript
+where <code>ctr = 0</code> fails the PoW or <code>topen</code> check exhausts all <code>2^32</code> iterations
+and hits <code>abort()</code> at <code>sdith_signature.c:491</code>, while cipher-PoW signing writes
+<code>00 00 00 00</code> onto the wire in place of any nonzero winning counter). Conversely,
+<code>memcpy(&amp;proof_of_work_counter, sign.proofow_ctr_reveal, 4)</code> in <code>sdith_verify</code>
+loads the 4 wire bytes into bits <code>32..63</code> of <code>proof_of_work_counter</code>, corrupting
+<code>s-&gt;p[0].v64[0] = (s-&gt;p[0].v64[0] &amp; MASK_ELL_HI) | ctr</code> in cipher-PoW
+verification whenever <code>ctr != 0</code>.</p>
+<p>Only byte-layout and little-endian-host simulations were executed. No
+big-endian hardware, cross-linked big-endian submitted library, or end-to-end
+big-endian <code>crypto_sign</code>/<code>crypto_sign_open</code> run established target support or
+the full API consequence. In particular, the <code>2^32</code>-iteration exhaustion and
+<code>abort()</code> outcome above is source-derived, not an observed 76-minute or other
+timed run. This is why Item 1 is Probable rather than Confirmed.</p>
+<h3 id="2-latent-reference-vs-avx2-cipher-grinder-s-p0v640-carry-mutation-at-ctr-232-1">2. Latent Reference vs. AVX2 cipher-grinder <code>s-&gt;p[0].v64[0]</code> carry mutation at <code>ctr = 2^32 - 1</code></h3>
+<p>In <code>Reference_Implementation</code> (and non-AVX2 fallback paths), all three
+cipher-PoW grinders <code>proofow_grind_w_cipher_cat{1,5,3}_ref</code>
+(<code>src/sdith_prng.c:349-375,426-452,505-531</code>)
+initialize the low 32 bits of <code>s-&gt;p[0].v64[0]</code> and <code>s-&gt;p[1].v64[0]</code> while
+preserving their <code>PROOFOW_H0</code>-derived upper 32 bits via <code>MASK_ELL_HI</code>, and then
+increment <code>s-&gt;p[*].v64[0]</code> directly inside <code>while (ctr &lt; CTR_MAX)</code>:</p>
+<pre><code class="language-c">s-&gt;p[0].v64[0] = (s-&gt;p[0].v64[0] &amp; MASK_ELL_HI) | ctr;
+s-&gt;p[1].v64[0] = (s-&gt;p[1].v64[0] &amp; MASK_ELL_HI) | ctr;
+while (ctr &lt; CTR_MAX) {
+  ...
+  ++ctr;
+  ++s-&gt;p[0].v64[0];
+  ++s-&gt;p[1].v64[0];
+}
+</code></pre>
+<p>When iteration <code>ctr = 0xFFFFFFFF</code> (<code>2^32 - 1</code>) fails the <code>w - 1</code>-bit cipher
+predicate, <code>++s-&gt;p[0].v64[0]</code> and <code>++s-&gt;p[1].v64[0]</code> carry from bit <code>31</code> into
+bit <code>32</code>, permanently adding <code>1</code> to the persistent upper 32 bits of <code>s-&gt;p</code>
+inside <code>proofow_state</code> before returning <code>0</code>. By contrast, the AVX2 cipher
+grinders <code>proofow_grind_w_cipher_cat{1,5,3}_avx</code>
+(<code>src/sdith_prng_avx2.c:175-193,243-261,311-329</code>)
+pass <code>s-&gt;p</code> as <code>const void*</code> to <code>aes128_proofow_grind_avx2</code> /
+<code>rijndael256_proofow_grind_avx2</code>, leaving the upper 32 bits of <code>s-&gt;p</code> untouched.
+Any direct caller reusing <code>proofow_ctx_t</code> after <code>ctr = 0xFFFFFFFF</code> therefore
+diverges between Reference and AVX2 on subsequent <code>proofow_grind_w</code> /
+<code>proofow_verify_w</code> calls because <code>(s-&gt;p[0].v64[0] &amp; MASK_ELL_HI) | ctr</code> retains
+the carried bit <code>32</code>. Through the public signature APIs this desynchronization
+is unreachable: <code>sdith_sign</code> calls <code>abort()</code> immediately if <code>proofow_grind_w</code>
+returns <code>0</code> (<code>sdith_signature.c:491</code>), and <code>sdith_verify</code> re-runs <code>proofow_init</code>
+on each call (<code>sdith_signature.c:632</code>).</p>
+<h3 id="3-direct-call-echelon_pow2-misaligned-buffer-sigsegv-in-release-builds-and-ifndef-ndebug-crequire_alignment">3. Direct-call <code>echelon_pow2</code> misaligned-buffer <code>SIGSEGV</code> in Release builds and <code>#ifndef NDEBUG</code> <code>CREQUIRE_ALIGNMENT</code></h3>
+<p><code>src/sdith_arithmetic.h:8-10</code>
+attaches over-aligned attributes to the internal field typedefs:</p>
+<pre><code class="language-c">typedef union gf128_t gf128 __attribute((aligned(16)));
+typedef union gf192_t gf192 __attribute((aligned(8)));
+typedef union gf256_t gf256 __attribute((aligned(32)));
+</code></pre>
+<p>However, the exported dispatch layer erases those types behind
+<code>typedef void flambda_t;</code>
+(<code>src/commons.h:20</code>)
+and casts <code>flambda_t*</code> directly back to <code>gf256*</code> / <code>gf128*</code> inside
+<code>gf256_flambda_echelon_pow2_ref</code>
+(<code>src/gf256.c:317-341</code>),
+<code>gf256_flambda_echelon_pow2_avx</code>
+(<code>src/gf256_avx2.c:373-400</code>),
+and <code>gf128_flambda_echelon_pow2_avx</code>
+(<code>src/gf128_avx2.c:188-212</code>).
+Only <code>gf256_echelon_pow2_avx</code> contains <code>CASSERT_ALIGNMENT(res, 32)</code> /
+<code>CASSERT_ALIGNMENT(x, 32)</code> checks, which compile out under Release <code>-DNDEBUG</code>
+(<code>src/vole_private.h:30-32</code>).
+Similarly, all five <code>CREQUIRE_ALIGNMENT</code> checks in
+<code>src/vole_to_piop.c:154-159,172-176</code>
+are wrapped in <code>#ifndef NDEBUG</code>, stripping them in Release builds despite using
+<code>CREQUIRE_ALIGNMENT</code> rather than <code>CASSERT_ALIGNMENT</code>.</p>
+<p>At <code>-O3 -DNDEBUG</code> on x86-64, dereferencing <code>(const gf256*)x</code> and <code>(gf256*)res</code>
+emits aligned 16-byte SSE <code>movdqa</code> instructions in <code>gf256_echelon_pow2_ref</code>
+(crashing with <code>SIGSEGV</code> at 8- and 24-byte misaligned offsets while succeeding at
+offset <code>16</code>) and aligned 32-byte AVX <code>vmovdqa</code> instructions in
+<code>gf256_echelon_pow2_avx</code> (crashing with <code>SIGSEGV</code> at offsets <code>8</code>, <code>16</code>, and <code>24</code>
+— a Reference-vs.-AVX2 behavioral divergence at offset <code>16</code>), while
+<code>gf128_echelon_pow2_avx</code> faults at offsets <code>8</code> and <code>24</code>. Internal PIOP callers
+(<code>src/piop_circuit.c:238,239,254</code>)
+pass 32-byte-aligned <code>TMP_SPACE_MAP_ALIGNED</code> buffers with strides <code>lambda_bytes</code>
+or <code>2 * lambda_bytes</code>, so normal <code>sdith_sign</code> / <code>sdith_verify</code> execution is
+unaffected (distinct from the honest-execution UBSan pointer-cast sites tracked
+in <a href="SDitH-17.html">SDitH-17</a>).</p>
+<h3 id="4-tmp_bytes_reserve_local_var_aligned-general-alignment-under-count-and-minor-defensive-observations">4. <code>tmp_bytes_reserve_local_var_aligned</code> general alignment under-count and minor defensive observations</h3>
+<p><code>tmp_bytes_reserve_local_var_aligned</code>
+(<code>src/piop_circuit.c:547-560</code>)
+tracks scratch-arena sizing via <code>(local_size, last_alignment)</code>:</p>
+<pre><code class="language-c">if (var_align &gt; tmp_bytes_comp-&gt;last_alignment) {
+  tmp_bytes_comp-&gt;local_size =
+      (tmp_bytes_comp-&gt;local_size + tmp_bytes_comp-&gt;last_alignment - 1) &amp; (uint64_t)(-tmp_bytes_comp-&gt;last_alignment);
+  tmp_bytes_comp-&gt;local_size += var_align - tmp_bytes_comp-&gt;last_alignment;
+  tmp_bytes_comp-&gt;last_alignment = var_align;
+} else {
+  tmp_bytes_comp-&gt;local_size = (tmp_bytes_comp-&gt;local_size + var_align - 1) &amp; (uint64_t)(-var_align);
+}
+tmp_bytes_comp-&gt;local_size += var_bytes;
+</code></pre>
+<p>Because the <code>var_align &gt; last_alignment</code> branch folds the worst-case initial
+base shift <code>var_align - 1</code> (<code>31</code> bytes for <code>var_align = 32</code>) directly into
+<code>local_size</code> <em>before</em> adding <code>var_bytes</code>, a subsequent <code>var_align &lt;= last_alignment</code>
+reservation rounds <code>(31 + var_bytes)</code> up to a multiple of <code>32</code>, absorbing
+<code>var_bytes &lt;= 1</code> into the initial alignment slack instead of accounting for
+inter-variable alignment padding. For two <code>1</code>-byte, <code>32</code>-byte-aligned variables,
+<code>tmp_bytes_reserve_local_var_aligned</code> declares <strong><code>33</code> bytes</strong>, whereas
+<code>TMP_SPACE_MAP_ALIGNED</code>
+(<code>src/vole_private.h:168-171</code>)
+at <code>tmp_space ≡ 1 (mod 32)</code> aligns variable 1 to offset <code>32</code> (<code>[32, 33)</code>) and
+variable 2 to offset <code>64</code> (<code>[64, 65)</code>), consuming <strong><code>64</code> bytes</strong> (<code>+31</code>-byte
+overrun). Across all 12 shipped parameter sets and all 32 base alignments
+<code>0..31</code>, the macro/model sweep found every variable reserved at alignment
+<code>32</code> in <code>sdith_keygen</code>, <code>sdith_sign</code>, and <code>sdith_verify</code> has size divisible by
+<code>8</code> (or <code>&gt;= 16</code>), so no shipped entry point overruns <strong>in that model</strong>: every
+one of the <code>12 * 3 = 36</code> entry-point budgets clears its worst-case <code>tmp_space</code>
+base alignment by <strong><code>1</code> byte of slack</strong> (for
+instance, Category I <code>sdith_verify</code>'s two-variable 32-byte prologue declares
+<code>96</code> B vs. <code>95</code> B consumed at <code>base ≡ 1 (mod 32)</code>). The <code>12 * 3 * 32 = 1,152</code>
+combinations are a macro/model sweep, not 1,152 runtime executions; only 96
+live <code>cat1_fast</code> canary runs supplement it.</p>
+<p>Three minor defensive source observations were verified alongside the arena
+audit:</p>
+<ul>
+<li><strong>Post-store <code>isibling</code> check
+  (<code>src/vole_expansion.c:371,377,379</code>):</strong>
+  <code>verifier_open_midsize_grey_vole_from_seeds_bfs_ref</code> checks
+  <code>CREQUIRE(isibling == topen + 1, ...)</code> only after writing into
+  <code>sibling_nodes_idx[isibling++]</code>. Through <code>sdith_verify</code>, <code>topen</code> is computed by
+  <code>estimate_topen</code> and checked against <code>par.target_topen</code>
+  (<code>sdith_signature.c:637-638</code>) while <code>sibling_nodes_idx</code> is sized for
+  <code>target_topen + 1</code> entries (<code>vole_expansion.c:320,342</code>), so no out-of-bounds
+  write is reachable through <code>sdith_verify</code>.</li>
+<li><strong><code>CASSERT</code>-only VOLE <code>2^16</code>-block domain-separation check and Category V
+  rate-agnostic SHAKE finalize name
+  (<code>src/sdith_prng.c:132,141,150,699,722</code>):</strong>
+  <code>vole_rng_ext_cat{1,3,5}_*</code> guards <code>domain_sep_check</code> (<code>out_bytes</code> within the
+  <code>2^16</code>-block repetition tweak window) only with debug <code>CASSERT</code> (all 12
+  shipped parameter sets use <code>Lslice &lt;= 256</code> B, i.e., <code>&lt;= 16</code> blocks); and
+  <code>proofow_grind_w_shake_cat5</code> / <code>proofow_verify_w_shake_cat5</code> call
+  <code>xof_finalize_and_output_shake128</code> on a <code>SHAKE256</code>-initialized <code>xof_ctx</code>, which
+  is functionally benign because <code>xof_finalize_and_output_shake128</code> and
+  <code>xof_finalize_and_output_shake256</code> (<code>sdith_prng.c:204-213</code>) have identical
+  rate-agnostic implementations (<code>Keccak_HashFinal</code> + <code>Keccak_HashSqueeze</code> read
+  <code>rate</code> from <code>inst</code>).</li>
+<li><strong><code>void sdith_sign</code> API contract
+  (<code>src/sdith_signature.h:102</code>,
+  <code>src/sdith_signature.c:298,491</code>):</strong>
+  <code>sdith_sign</code> returns <code>void</code>, terminates the caller via <code>abort()</code> on PoW
+  exhaustion (<code>// TODO return code?</code>), and does not validate that a caller-passed
+  <code>skey</code> encodes a valid RSD witness for <code>(pkey_seed, pkey_y)</code> unless compiled
+  with <code>PARANOIA_CHECK</code>.</li>
+</ul>
+<h3 id="open-audit-i10-api-leads-not-established-or-refuted-by-this-report">Open audit-I10 API leads — not established or refuted by this report</h3>
+<p>The external review also raised API behaviors that the present reproducer does
+<strong>not</strong> test: a uniformly random secret key reportedly returned cleanly and
+emitted a signature that failed verification without a diagnostic; forced
+grinding failure reportedly aborted the process; a permanently rejecting
+opening estimate reportedly spun for roughly 76 minutes before aborting; and
+library-level aliasing of message and signature buffers reportedly produced a
+non-verifying signature without a documented precondition.</p>
+<p>These are <strong>open leads</strong>, not confirmed findings and not refuted claims. No
+random-secret-key fail-open witness, supported-platform 76-minute timeout, or
+buffer-aliasing test was executed for SDitH-20. The aliasing lead is distinct
+from the submitted-wrapper overlap in <a href="SDitH-7.html">SDitH-7</a>. If random-key
+fail-open behavior is reproduced through the submitted API, it should be split
+into a separate Low API/key-validation report parallel to FAEST-7 and
+SQIsign-27; abort/timeout claims likewise need reachability, attacker-model,
+and baseline-scaled timeout evidence. A post-sign verification self-check would
+not prevent a crash or timeout before signing returns.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_20.py</code> verifies <strong>288</strong> pinned SHA-256 file digests across all
+24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories, checks
+every line anchor for Items 1–4, and executes clean-checkout C witnesses in a
+temporary directory. Item 1 is an endianness <strong>simulation on a little-endian
+host</strong>, not big-endian hardware or a submitted-API execution. Item 4 combines a
+macro/model sweep with 96 live <code>cat1_fast</code> canary runs:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Executed witness</th>
+<th>Observed result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1. 64-bit big-endian <code>&amp;ctr</code></strong></td>
+<td><code>cat1_fast</code> SHAKE-PoW 4,096-counter big-endian <code>uint64_t</code> grind + <code>cat1_fast_cipherpow</code> big-endian verify (<code>wire_ctrc_le = 875</code>) + explicit LE repair</td>
+<td><code>0 / 4,096</code> distinct XOF outputs during BE64 grind (<code>0</code> hits when <code>ctr = 0</code> fails); BE64 cipher-PoW verify rejects valid LE signature (<code>0</code> vs. LE <code>1</code>); explicit 4-byte LE encoding matches <code>100%</code></td>
+</tr>
+<tr>
+<td><strong>2. Cipher-PoW <code>ctr = 2^32 - 1</code> carry</strong></td>
+<td><code>cat1_fast_cipherpow</code> <code>proofow_grind_w_cipher_cat1_ref</code> vs. <code>avx</code> and repaired Reference at <code>ctr = 0xFFFFFFFF</code>, followed by <code>ctr = 0</code> reuse and <code>[0, 4096)</code> verify sweep</td>
+<td>Reference carries <code>s-&gt;p[0].v64[0] &gt;&gt; 32</code> from <code>0xeb48804e</code> to <code>0xeb48804f</code>, shifting next winning counter <code>447 -&gt; 371</code> and causing <strong><code>13 / 4,096</code></strong> <code>proofow_verify_w</code> mismatches; AVX2 and repaired Reference keep <code>0xeb48804e</code> and counter <code>447</code> (<code>0</code> mismatches)</td>
+</tr>
+<tr>
+<td><strong>3. Direct <code>echelon_pow2</code> alignment</strong></td>
+<td>Forked-child <code>-O3 -DNDEBUG</code> calls across byte offsets <code>{0, 8, 16, 24}</code> + honest <code>cat5_short</code> internal PIOP control</td>
+<td><code>gf256_echelon_pow2_ref</code>: <code>[0, -11, 0, -11]</code>; <code>gf256_echelon_pow2_avx</code>: <code>[0, -11, -11, -11]</code> (<code>SIGSEGV</code> at offset <code>16</code> too); <code>gf128_echelon_pow2_avx</code>: <code>[0, -11, 0, -11]</code>; internal <code>cat5_short</code> verify returns <strong><code>1</code></strong></td>
+</tr>
+<tr>
+<td><strong>4. Scratch-arena &amp; defensive checks</strong></td>
+<td>Synthetic <code>(32, 1) + (32, 1)</code> check + <code>12</code> sets x <code>3</code> entry points x <code>32</code> base offsets (<code>1,152</code> combos) + <code>96</code> live canary-guarded <code>cat1_fast</code> runs + <code>cat5_fast</code> SHAKE finalize check</td>
+<td>Synthetic declares <strong><code>33</code> B</strong> vs. <strong><code>64</code> B</strong> consumed at <code>base ≡ 1 (mod 32)</code> (<strong><code>+31</code> B overrun</strong>); shipped sets have <strong><code>0 / 1,152</code> model-combination overruns</strong> (<code>min_slack = 1</code> B; Cat-I verify 2-var prologue <code>96</code> B vs. <code>95</code> B); <strong><code>0 / 96</code></strong> live <code>cat1_fast</code> canary corruptions; Cat-V finalize matches <code>SHAKE256</code> <code>100%</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p><strong>Informational / Probable / Implementation</strong> for this consolidated report:</p>
+<ul>
+<li>Items 2–4 are <strong>Confirmed only as latent direct-helper, synthetic, or
+  macro/model behaviors</strong>. Their tested little-endian honest-API controls do not
+  establish an attack, and the 1,152 arena combinations are not all runtime
+  executions.</li>
+<li>Item 1 is <strong>Probable</strong>: the byte-layout mechanism and simulation strongly
+  support a big-endian defect, but supported-target inclusion and the submitted
+  API consequence remain unchecked. No big-endian hardware run or full
+  <code>2^32</code>-iteration abort/timeout was performed.</li>
+<li>Informational severity records the absence of an established candidate-specific
+  consequence on a supported pinned build. If a supported build and submitted-API
+  failure are established, the affected item must be split and rated Low or above
+  under the live-defect rule; it must not remain buried in this hygiene report.</li>
+<li>The audit-I10 random-key, abort/timeout, and aliasing claims are open leads and
+  are excluded from both the Confirmed evidence and the severity rationale.</li>
+</ul>
+<p>On non-AVX2 hosts, <code>reproduce_sdith_20.py</code> executes all 24-directory source
+checks, Item 1 simulation, Item 2 (Reference vs. fresh/repaired Reference), Item
+3 (<code>gf256_echelon_pow2_ref</code> on x86-64 + <code>cat5_short</code> control), and Item 4, while
+recording <code>avx_tested = 0</code> for the AVX2-specific subchecks.</p>
+<h2 id="remediation">Remediation</h2>
+<ul>
+<li><strong>Item 1:</strong> serialize and absorb <code>ctr</code> through an explicit 4-byte little-endian
+  buffer <code>uint8_t ctr_le[4] = {(uint8_t)ctr, (uint8_t)(ctr &gt;&gt; 8), (uint8_t)(ctr &gt;&gt; 16), (uint8_t)(ctr &gt;&gt; 24)};</code>
+  (and decode <code>proof_of_work_counter</code> with explicit little-endian shifts) across
+  all 12 scalar PoW functions, the 4-way <code>&lt; 4</code> tail (<code>sdith_prng.c:761</code>), and
+  <code>sdith_signature.c:498,631</code>.</li>
+<li><strong>Item 2:</strong> set <code>s-&gt;p[k].v64[0] = (s-&gt;p[k].v64[0] &amp; MASK_ELL_HI) | (ctr &amp; UINT64_C(0xFFFFFFFF));</code>
+  on each cipher-PoW iteration instead of incrementing <code>s-&gt;p[k].v64[0]</code> across
+  the 32-bit boundary.</li>
+<li><strong>Item 3:</strong> load/store <code>gf256</code> and <code>gf128</code> elements via <code>memcpy</code> / unaligned
+  intrinsics (<code>_mm256_loadu_si256</code>, <code>_mm_loadu_si128</code>) at <code>flambda_t*</code> entry
+  boundaries, or keep <code>CREQUIRE_ALIGNMENT</code> active in Release builds outside
+  <code>#ifndef NDEBUG</code>.</li>
+<li><strong>Item 4:</strong> track <code>max_alignment</code> separately from <code>local_size</code> in
+  <code>tmp_bytes_comp_t</code> (<code>local_size = align_up(local_size, var_align) + var_bytes</code>,
+  returning <code>max_size + (max_alignment - 1)</code>), validate <code>isibling &lt; target_topen + 1</code>
+  before storing into <code>sibling_nodes_idx</code>, call <code>xof_finalize_and_output_shake256</code>
+  at <code>sdith_prng.c:699,722</code>, and add an <code>int</code> status return to <code>sdith_sign</code>.</li>
+<li><strong>Open I10 leads:</strong> first reproduce any random-secret-key fail-open, abort,
+  baseline-scaled timeout, or buffer-aliasing behavior through the submitted
+  API. Then split the confirmed consequence into its own appropriately rated
+  report; do not use a post-sign self-check as a remedy for pre-return crashes
+  or timeouts.</li>
+</ul>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_20.py
+</code></pre>
+<p>Requires Python 3 on a 64-bit little-endian POSIX host with <code>fork()</code> and a C
+compiler (<code>gcc</code> or <code>cc</code>); exits <code>77</code> (<code>SKIP</code>) if unavailable. AVX2 comparison
+witnesses in Items 2 and 3 run automatically when the host x86-64 CPU supports
+AVX2, AES-NI, PCLMULQDQ, and SSE2. All builds run in a temporary directory and
+leave <code>submission/</code> untouched. The script does not execute big-endian hardware
+or test the open audit-I10 random-key/aliasing claims; its PASS status covers
+only the scripted source, simulation, and direct-helper checks.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-20
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

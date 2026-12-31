@@ -16,84 +16,150 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SQIsign-17</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference, Broadwell, and ARM64 NDEBUG/Release signing builds for p324_3, p500_27, and p664_17</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>None shown: no failing helper call was produced; a failed ideal-to-isogeny conversion would leave the signer using a curve and basis that the callee did not write</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; independent reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-11">2026-12-11</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-17</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_17.py</code> · SHA-256 <code class="digest">ffa5b168<wbr>d71d6b20<wbr>87eaf961<wbr>3a6b81dc<wbr>96c1bf11<wbr>829972f5<wbr>674c994b<wbr>5a345f27</code></small><br><small>pinned-source check and preprocessing of sign.c and protocol.c with and without NDEBUG at three levels</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>NDEBUG/Release signing and ball sampler, all levels and trees</td></tr><tr><th>Discovery</th><td>Trivial</td></tr><tr><th>Exploitation</th><td>None on honest runs: lattice.c omits BoundIterationRBE and 4 signing statuses use assert only; under Reference p324_3 fault injection Sites 1, 3, and 4 fail closed (-1) while Site 2 times out (&gt;=20x baseline)</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter, with AI assistance (NDEBUG assert-only status census, unbounded ball-sampler divergence, and Release failure-injection analysis); independent reproduction and runtime witnesses by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SQIsign-17</code><br><small>source: <code>nist/SQIsign/reproduce_sqisign_17.py</code> · SHA-256 <code class="digest">64a08c61<wbr>1b948351<wbr>17a9aff0<wbr>1ac7b31d<wbr>761575b8<wbr>6a5ed934<wbr>fedcd971<wbr>c709d75f</code></small><br><small>5-file 3-tree source/spec checks and 3-level NDEBUG census; Reference p324_3 reduced-radius and four-site failure-injection suites with repaired controls; retained results predate new elapsed/per-baseline instrumentation (syntax-checked only)</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign.zip">submission ZIP</a></td></tr></table>
 
-<h1 id="sqisign-17-informational-signing-continues-after-a-helper-reports-failure-when-assertions-are-disabled">SQIsign-17 — Informational: signing continues after a helper reports failure when assertions are disabled</h1>
-<p>Freeman Slaughter reported this defect on 9 December 2026 by preprocessing
-each level with its release compiler flags.</p>
+<h1 id="sqisign-17-informational-unbounded-ball-sampling-loop-and-four-assert-only-signing-status-checks-time-out-or-read-uninitialized-bases-on-release-helper-failure">SQIsign-17 — Informational: Unbounded ball-sampling loop and four assert-only signing status checks time out or read uninitialized bases on Release helper failure</h1>
+<p>Freeman Slaughter originally reported the four <code>assert</code>-only signing helper
+calls on 9 December 2026 by preprocessing each level with its Release flags,
+and in a follow-up analysis connected them to the unbounded rejection loop in
+<code>quat_lattice_sample_from_ball</code> and traced the Release (<code>-O2 -DNDEBUG</code>)
+consequences at each site. The direct reduced-radius ball-sampler witness,
+four-site Release failure-injection witnesses, and bounded/checked repair
+controls were added here.</p>
 <h2 id="defect">Defect</h2>
-<p>Four helpers called from <code>protocols_sign</code> (<code>sign.c</code>) and
-<code>quat_response_element</code> (<code>protocol.c</code>) on the signing path return a status that
-is consumed only by <code>assert</code>:</p>
+<p>Two coupled failure-handling omissions affect the signing path across all three
+submitted trees (<code>Reference_Implementation</code>, <code>broadwell</code>, and <code>arm64</code>) and all
+three parameter sets (<code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code>):</p>
+<h3 id="1-omitted-bounditerationrbe-cap-in-quat_lattice_sample_from_ball">1. Omitted <code>BoundIterationRBE</code> cap in <code>quat_lattice_sample_from_ball</code></h3>
+<p>In <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sqisign_specification.pdf">Algorithm 4.83</a> (<code>RandomBoundedElement</code>, physical page
+52), Line 4 bounds rejection sampling by
+<code>for i from 1 up to BoundIterationRBE do</code> and raises an exception on Line 14
+if no odd-norm lattice element <code>&lt;= B</code> is found, where Section 9.5 Eq. (20)
+(physical page 117) and Table 9 (physical page 92) specify
+<code>BoundIterationRBE = ceil(-lambda / log2(1 - p_{4,o})) = 1490</code>,
+<code>2235</code>, and <code>2979</code> at Levels I, III, and V. In C,
+<code>quat_lattice_sample_from_ball</code> (<code>lattice.c:158</code>)
+(<code>lattice.c:158-228</code>) omits the iteration bound altogether (leaving even its
+debug counter <code>// int cnt = 0;</code> commented out at line 195) and loops
+unboundedly:</p>
+<pre><code class="language-c">do {
+    ...
+} while ((ibz_get(&amp;tmp) % 4 == 0) || (ibz_cmp(&amp;tmp, &amp;rad) &gt; 0));
+</code></pre>
+<p>Whenever <code>quat_lattice_bound_parallelogram</code> returns a non-trivial bounding box
+that contains no odd-norm lattice vector within <code>radius</code>, no sample can
+satisfy the exit condition and the loop cannot terminate. The witness below
+observes this as a timeout; it does not separately prove that its constructed
+box has no odd-norm point.</p>
+<h3 id="2-four-assert-only-helper-statuses-in-protocols_sign-and-quat_response_element">2. Four <code>assert</code>-only helper statuses in <code>protocols_sign</code> and <code>quat_response_element</code></h3>
+<p>Four helpers on the signing path return a failure flag that is consumed only by
+<code>assert</code>, which Release and KAT builds (<code>-DNDEBUG</code>) strip:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th>Operation</th>
-<th>Call site</th>
-<th>Status</th>
+<th>Site</th>
+<th>Operation and call site</th>
+<th>Status variable</th>
+<th>Measured Release (<code>-O2 -DNDEBUG</code>) outcome on helper <code>0</code> return</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Commitment generation</td>
-<td><code>sign.c:247</code></td>
-<td><code>ret</code>, then <code>assert(ret)</code> under the comment "should never fail"</td>
+<td>1</td>
+<td>Commitment generation (<code>sign.c:247</code>, <code>commit</code>)</td>
+<td><code>ret</code>, <code>assert(ret)</code></td>
+<td>Leaves stack <code>Ecom_Eaux.B1</code> (<code>sign.c:229</code>) uninitialized; <code>ec_dbl_iter_basis</code> (<code>sign.c:346</code>) and <code>compute_dim2_isogeny_challenge</code> (<code>sign.c:357</code>) read uninitialized coordinates (C11 UB, invisible to MSan's carry-free <code>modis0</code> bit-55 shadow OR) before rejecting so <code>crypto_sign</code> returns <code>-1</code> (fail-closed)</td>
 </tr>
 <tr>
-<td>Equivalent-ideal selection</td>
-<td><code>protocol.c:32</code></td>
-<td><code>resp</code>, then <code>assert(resp)</code></td>
+<td>2</td>
+<td>Equivalent-ideal selection (<code>protocol.c:32</code>, <code>quat_ideal_small_equivalent_coprime</code>)</td>
+<td><code>resp</code>, <code>assert(resp)</code></td>
+<td>Leaves <code>sk_chall_ideal</code> as the unreduced <code>~298</code>-bit <code>Intersect</code> ideal, inflating <code>prod</code> (<code>protocol.c:40</code>) to <code>~466–470</code> bits and trapping the unbounded <code>quat_lattice_sample_from_ball</code> loop (<code>protocol.c:49</code>): <code>crypto_sign</code> had not returned at a <code>2</code> s <code>SIGALRM</code> timeout, about <code>33x</code> the timed <code>60</code> ms healthy signing baseline</td>
 </tr>
 <tr>
-<td>Lattice sampling</td>
-<td><code>protocol.c:49</code></td>
-<td><code>ok</code>, then <code>assert(ok)</code></td>
+<td>3</td>
+<td>Lattice ball sampling (<code>protocol.c:49</code>, <code>quat_lattice_sample_from_ball</code>)</td>
+<td><code>ok</code>, <code>assert(ok)</code></td>
+<td>Leaves <code>deg_odd = 0</code>; <code>sign.c:287-289</code> computes <code>random_aux_norm = 2^RESPONSE_BITS</code> and <code>ibz_set_bound(..., RESPONSE_BITS + 1)</code> flips it to <strong><code>-2^RESPONSE_BITS</code></strong> via <a href="SQIsign-12.html">SQIsign-12</a> Item 1, after which auxiliary-ideal sampling / coprimality (<code>sign.c:295-315</code>) rejects and <code>crypto_sign</code> returns <code>-1</code> (fail-closed)</td>
 </tr>
 <tr>
-<td>Ideal-to-isogeny conversion</td>
-<td><code>sign.c:326</code></td>
-<td><code>qlapoty</code>, then <code>assert(qlapoty)</code></td>
+<td>4</td>
+<td>Ideal-to-isogeny conversion (<code>sign.c:326</code>, <code>dim2id2iso_ideal_to_isogeny_qlapoty</code>)</td>
+<td><code>qlapoty</code>, <code>assert(qlapoty)</code></td>
+<td>Early HD-chain failure (<code>dim2id2iso.c:87</code>) leaves stack <code>Ecom_Eaux.E2</code> (<code>A = 0</code>) and uninitialized <code>Ecom_Eaux.B2</code> (<code>sign.c:229</code>), read at <code>sign.c:338,347,357</code> before <code>compute_dim2_isogeny_challenge</code> rejects and <code>crypto_sign</code> returns <code>-1</code> (fail-closed)</td>
 </tr>
 </tbody>
 </table></div>
-<p>Release and KAT builds define <code>NDEBUG</code>, which removes the assertions. Signing
-then continues whatever the helper returned. For the conversion, the callee
-<code>dim2id2iso_ideal_to_isogeny_qlapoty</code> (<code>dim2id2iso.c:87</code>)
-has a failure return before it assigns the output curve and basis, and the
-caller goes on to use that basis.</p>
-<p><code>protocols_sign</code> shows the intended pattern elsewhere: the status of
-<code>compute_dim2_isogeny_challenge</code> is asserted and then checked with
-<code>if (!ret)</code>.</p>
+<p>By contrast, <code>protocols_sign</code> properly checks the later call
+<code>compute_dim2_isogeny_challenge</code> at <code>sign.c:357-359</code> (<code>assert(ret); if (!ret) goto err;</code>).
+(If <code>commit</code> instead failed at its first step
+<code>quat_random_ideal_O0_given_prime_norm</code>, whose own <code>assert(found)</code> at
+<code>sign.c:18</code> is also stripped, <code>ideal_commit.norm</code> remains <code>0</code> and
+<code>quat_ideal_mul_O0</code> raises <code>SIGFPE</code> division by zero.)</p>
 <h2 id="evidence">Evidence</h2>
-<p>The reproducer checks the four call sites and the callee's early return in
-the pinned sources. It then preprocesses <code>sign.c</code> and <code>protocol.c</code> for each
-parameter set (<code>p324_3</code>, <code>p500_27</code>, and <code>p664_17</code>) with the reviewed compile
-flags, which include <code>-DNDEBUG</code>, and again with <code>NDEBUG</code> undefined.</p>
+<p>The reproducer checks Algorithm 4.83, Table 9, and Eq. (20) in the pinned
+specification (when <code>pdftotext</code> is available) and five pinned source files
+across all three trees, preprocesses <code>sign.c</code> and <code>protocol.c</code> across <code>p324_3</code>,
+<code>p500_27</code>, and <code>p664_17</code> with and without <code>NDEBUG</code>, and runs two live Release
+(<code>-O2 -DNDEBUG</code>) runtime suites on Reference <code>p324_3</code> only (the other levels
+and the <code>broadwell</code> / <code>arm64</code> trees share the cited files but were not
+executed):</p>
 <ul>
-<li>With <code>NDEBUG</code>, all four calls remain at every parameter set. <code>qlapoty</code>,
-  <code>resp</code> and <code>ok</code> each occur once, at their definition, and the statement
-  after the commitment call is the empty expansion of <code>assert</code>
-  (<code>((void) (0))</code> on the test host).</li>
-<li>Without <code>NDEBUG</code>, each of the three variables occurs three times and the
-  statement after the commitment call tests <code>ret</code>.</li>
+<li><strong>Preprocessor census (<code>p324_3</code>, <code>p500_27</code>, <code>p664_17</code>):</strong> Under <code>-DNDEBUG</code>,
+  all four helper calls remain while <code>qlapoty</code>, <code>resp</code>, and <code>ok</code> appear only
+  once (at their definition) and the statement after <code>commit</code> does not test
+  <code>ret</code>; under <code>-UNDEBUG</code>, all four statuses are read.</li>
+<li><strong>Direct reduced-radius ball-sampler witness (<code>p324_3</code>):</strong> On a valid 340-bit
+  ideal-product lattice whose shortest dual-reduced vector has even reduced norm
+  <code>m_1</code> (<code>160</code> bits) strictly below its second vector (<code>162</code> bits), calling
+  unmodified <code>quat_lattice_sample_from_ball</code> at <code>radius = m_1</code> produces a
+  non-trivial bounding parallelogram and had not returned at a <code>2</code> s <code>SIGALRM</code>
+  timeout, whereas the same call at normal <code>radius = 2^195 - 1</code> returns <code>1</code> in
+  about <code>4.2</code> ms (slowest of three timed calls; the timeout is about <code>480x</code>
+  this baseline). A temporary-copy repair enforcing <code>BoundIterationRBE = 1490</code>
+  cleanly returns <code>0</code>. The construction selects a lattice whose shortest
+  reduced vector has norm <code>m_1</code> with <code>m_1 == 0 (mod 4)</code> and <code>m_1 &lt; m_2</code> for
+  the second reduced vector. That is consistent with no odd-norm point lying
+  within radius <code>m_1</code>, but a dual-LLL-reduced basis need not realise the
+  successive minima, so we report the outcome as an observed timeout rather
+  than a proof of non-termination.</li>
+<li><strong>Four-site Release failure-injection witness (<code>p324_3</code>):</strong> Injecting a <code>0</code>
+  return from each callee while compiling <code>sign.c</code> and <code>protocol.c</code> unmodified
+  under <code>-O2 -DNDEBUG</code> confirms that Sites 1, 3, and 4 return <code>-1</code> (with Site 3
+  flipping <code>random_aux_norm</code> to <code>-2^196</code>, <code>197</code> bits, <code>&lt; 0</code>) while Site 2
+  leaves <code>sk_chall_ideal</code> at <code>298</code> bits (<code>prod</code> at <code>466</code> bits) and times out
+  inside <code>quat_lattice_sample_from_ball</code> (<code>2</code> s <code>SIGALRM</code>, set to at least
+  <code>20x</code> the slowest of three timed healthy Release signing calls, about
+  <code>60</code> ms each). A temporary-copy repair
+  adding <code>BoundIterationRBE = 1490</code> and explicit failure checks at all four
+  sites makes Sites 1–4 all return <code>-1</code> immediately while healthy signing and
+  verification succeed.</li>
 </ul>
 <h2 id="classification-and-limits">Classification and limits</h2>
-<p>Informational / Confirmed / Implementation, as the reporter proposed.</p>
-<ul>
-<li>No failing helper call was produced, so the effect on a signing call is not
-  measured. The source comments describe the failures as not expected.</li>
-<li>The check is on preprocessed text, not on generated code.</li>
-<li>Only the reference tree is preprocessed. The broadwell and arm64 trees
-  contain byte-identical copies of the three files.</li>
-</ul>
-<p>Check each return value before using the outputs and return failure through
-the existing signing API. <a href="SQIsign-3.html">SQIsign-3</a> concerns a separate
-unchecked failure in verification.</p>
+<p><code>Informational / Confirmed / Implementation</code>. Runtime evidence is limited to
+Reference <code>p324_3</code>; the preprocessor census covers all three levels, and the
+<code>broadwell</code> and <code>arm64</code> trees share the five pinned files byte-for-byte. The
+two timeout outcomes are observed kills at <code>&gt;= 20x</code> a measured healthy baseline, not
+proofs of non-termination. Under honest random-oracle and
+PRNG operation, the four helpers fail only with heuristically negligible
+probability (<code>&lt;= 2^-128</code> under Section 9.3–9.5 heuristics) and no uninjected
+failing call or invalid accepted signature was produced. Counter-review added
+per-baseline signature verification and actual elapsed-time gates to the script;
+those instrumentation changes were syntax-checked but not rerun, and the retained
+numerical results predate them.</p>
+<p>Enforce <code>BoundIterationRBE</code> (<code>1490</code>, <code>2235</code>, <code>2979</code>) inside
+<code>quat_lattice_sample_from_ball</code>, change <code>quat_response_element</code> to return an
+<code>int</code> status, and check <code>ret</code>, <code>resp</code>, <code>ok</code>, and <code>qlapoty</code> with explicit
+<code>if (!...)</code> branches in Release builds so every failure cleans up and returns
+<code>-1</code> without reading uninitialized stack bases or looping indefinitely.
+<a href="SQIsign-3.html">SQIsign-3</a> and <a href="SQIsign-21.html">SQIsign-21</a> cover related
+verifier-side error-checking and <code>NDEBUG</code> findings.</p>
 <h2 id="reproduction">Reproduction</h2>
 <pre><code class="language-sh">python3 SQIsign/reproduce_sqisign_17.py
 </code></pre>
-<p>The script needs a C compiler and <code>make</code> and runs in about a second. It pins
-<code>sign.c</code>, <code>protocol.c</code> and <code>dim2id2iso.c</code> and patches no submitted source.</p>
+<p>The script needs a C compiler and <code>make</code> on POSIX, runs in about 8 seconds,
+checks the specification text when <code>pdftotext</code> is available, and modifies no
+submitted files in place.</p>
 <h2 id="harness-reproduction">Harness reproduction</h2>
 <p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
 <pre><code class="language-sh">python3 nist/reproduce.py SQIsign-17

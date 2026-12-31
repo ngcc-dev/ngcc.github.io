@@ -446,3 +446,33 @@ NGCC_LONG=1 sh sign-22/reproduce_sign_creduce_zpntt_branches.sh
 ```
 
 The script verifies `include/reduce.h` and `src/zpntt.c` byte-identity and cited lines across all 16 trees, checks `objdump -d -l` conditional jumps for shipped Optimized `Rhyme-SM3-128` GCC (`reduce.h:21`, reporting `:36`) and Reference `Rhyme-SM3-128` Clang `-O3` (`zpntt.c:17,22,25`), and runs Valgrind Memcheck on `Rhyme-SM3-128` `sig_sign` across Reference GCC `-O3` and Clang `-O3` untainted controls (`0` errors), Reference/Optimized GCC `-O3` (`12` `reduce.h:21` + `1` `reduce.h:36`, `0` `zpntt.c`), Reference Clang `-O3` (`72` `zpntt.c`, `0` `reduce.h`), and a local branchless barrier patch on Reference `Rhyme-SM3-128` (`0`/`0` under both GCC `-O3` and Clang `-O3` with byte-identical verifying signatures). It takes about 37 seconds (`NGCC_LONG=1` adds Reference GCC `-O2` and Reference Clang `-O2` tainted runs).
+
+## sign-22-16: Theorem 4.2's printed lossy-soundness term exceeds 1 by 2^+8,298 to 2^+38,100, vacating Rhyme's sole printed QROM EU-CMA bound
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: Rhyme-128, -256, -384 and -512, SHAKE and SM3 profiles (all 8 parameter sets across all 16 Reference and Optimized trees); `sign-22-spec.pdf` §4.2 Theorem 4.2 (physical pp. 38–39 / printed pp. 36–37), Corollary 3 (p. 40 / p. 38) and §4.5 Theorem 4.6 bullet 2 (p. 46 / p. 44)
+Discovery: Moderate
+Exploitation: None beyond existing Rhyme findings; the printed Corollary 3 and Theorem 4.6 bullet 2 QROM bound is vacuous even at Q_S = 0, Q_H = 0, and no new forgery or universal distinct-challenge collision is demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #553](https://github.com/ngcc-dev/ngcc-harness/issues/553)
+
+In `sign-22-spec.pdf` §4.2 Theorem 4.2 (physical pp. 38–39 / printed pp. 36–37), Rhyme claims statistical $\varepsilon_{\mathrm{ls}}$-lossy soundness for `Rhyme_ID` with
+
+$$\varepsilon_{\mathrm{ls}} = \frac{1}{|\mathcal{C}|} + \frac{(4B + 1)^{(k + l)n}}{q^{kn}}, \qquad B = \max(B_1, B_2).$$
+
+Evaluated against all 16 submitted `include/params_tables.h` and `include/params.h` trees (`Reference_Implementation` and `Optimized_Implementation` × `Rhyme-{SHAKE,SM3}-{128,256,384,512}`), the printed $(4B + 1)^{(k+l)n} / q^{kn}$ term exceeds `1` by **`2^+8,297.82` to `2^+38,099.66`** across all 8 parameter sets (`Rhyme-SM3-128..512`, with $(B_1, B_2) = (382, 573), (582, 1202), (599, 1634), (903, 2180)$: `2^+8,297.82`, `2^+17,786.06`, `2^+24,652.72`, `2^+38,002.06`; `Rhyme-SHAKE-128..512`, with $(B_1, B_2) = (388, 581), (598, 1219), (605, 1654), (916, 2209)$: `2^+8,323.41`, `2^+17,837.92`, `2^+24,715.61`, `2^+38,099.66`).
+
+This is a **printed-bound failure**, not a universal collision proof. Domain compression alone does not establish the distinct-challenge collision required by the lossy-soundness definition for every matrix, and the withdrawn scaled toy search did not establish that stronger claim. As printed, however, Theorem 4.2 supplies no non-vacuous $\varepsilon_{\mathrm{ls}}$; therefore Corollary 3 (QROM EU-NMA, physical p. 40 / printed p. 38) and Theorem 4.6 bullet 2 (physical p. 46 / printed p. 44) — Rhyme's **sole printed QROM EU-CMA and sEU-CMA security bound**, carrying $8(Q_H + 1)^2 \varepsilon_{\mathrm{ls}}$ with no classical-forking fallback — cannot support the claimed security already at `Q_S = 0, Q_H = 0`. This complements `sign-22-7`, whose $(1 + 4\varepsilon)^{Q_S}$ factor becomes vacuous beyond $Q_S \approx 2^{33}$. No new forgery beyond existing Rhyme findings is demonstrated.
+
+Fix: Reprove Theorem 4.2 with a valid, non-vacuous lossy-soundness bound and repair the dependent Corollary 3 and Theorem 4.6 bullet 2 reductions, or withdraw those printed QROM claims and establish EU-CMA security through a valid computational `SelfTargetSIS` / QROM Fiat–Shamir-with-aborts reduction. Do not infer a universal distinct-challenge collision from domain cardinality alone.
+
+### Reproducing
+
+```sh
+python3 -B sign-22/reproduce_thm42_lossy_pigeonhole.py
+```
+
+The pure-stdlib witness audits `params_tables.h` and `params.h` across all 16 submitted `Rhyme-SHAKE` and `Rhyme-SM3` trees (and `sign-22-spec.md` when present) and recomputes the exact printed exponents (`+8,297.82` to `+38,099.66`) directly from the shipped $(B_1,B_2)$ values. It performs no scaled-collision search and asserts no universal pigeonhole or forgery claim.

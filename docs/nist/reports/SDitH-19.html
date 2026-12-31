@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngcc.dev: SDitH-19</title>
+<link rel="icon" type="image/png" href="../../assets/mag-glass.png">
+<link rel="stylesheet" href="../../assets/style.css?v=5b6c3f23">
+<link rel="stylesheet" href="../style.css?v=b626c6ab">
+</head>
+<body class="nist-site">
+<header class="site-header">
+<a class="brand" href="../index.html"><img class="brand-icon" src="../../assets/mag-glass.png" alt="" width="28" height="28">ngcc.dev / NIST signatures</a>
+<nav><a href="../index.html">Home</a><a href="../on-ramp.html">Security Findings</a><a href="../classification.html">Classification</a><a href="../reproduction.html">Reproduction</a><a href="https://csrc.nist.gov/Projects/pqc-dig-sig/round-3-additional-signatures">Official NIST On-Ramp Round 3</a></nav>
+</header>
+<main>
+<p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-19</code></p>
+
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr><tr><th>Status</th><td><span class="issue-status status-probable">Probable</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference/Optimized ILP32 bundled-Keccak builds, all 12 main/alternative sets (target support unconfirmed)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Initial custom wasm32 runs reported one-signature 512 MiB suffix forgery on main cat1_fast/cat3_fast; supported-target status and independent cat3 runtime remain unconfirmed</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance (root cause, initial custom-runtime wasm32 execution, and remediation analysis); Freeman Slaughter, with AI assistance (independent discovery and x32 code-generation analysis)</td></tr><tr><th>Updated</th><td><time datetime="2026-12-31">2026-12-31</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-19</code><br><small>source: <code>nist/SDitH/reproduce_sdith_19.py</code> · SHA-256 <code class="digest">0ac0e70b<wbr>18b2103f<wbr>225112ca<wbr>67d43883<wbr>2b523075<wbr>752bd16a<wbr>d9f33f23<wbr>939d4ff4</code></small><br><small>228 source digests and wasm32/x32 codegen checks; initial custom-runtime cat1_fast/cat3_fast main-set witness reported but not independently rerun; current independent-cat3/allocator-checked script syntax-checked only; target support unconfirmed</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+
+<h1 id="sdith-19-high-32-bit-shake-bitlength-wraps-at-512-mib-recommended-set-critical-impact-awaits-target-validation">SDitH-19 — High: 32-bit SHAKE BitLength wraps at 512 MiB; recommended-set Critical impact awaits target validation</h1>
+<h2 id="defect">Defect</h2>
+<p>Across all 24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code>
+directories, SDitH wraps its bundled eXtended Keccak Code Package (XKCP)
+sequential hash interface in
+<code>src/sdith_prng.c:165-213</code>.
+Every byte-to-bit length conversion shifts a 64-bit byte count left by 3 and
+passes the result directly as <code>BitLength</code> to <code>Keccak_HashUpdate</code> or
+<code>Keccak_HashSqueeze</code>, where <code>BitLength</code> is defined as target <code>size_t</code> in
+<code>lib/sha3/KeccakHash.h:31</code>:</p>
+<pre><code class="language-c">// lib/sha3/KeccakHash.h:31
+typedef size_t BitLength;
+
+// src/sdith_prng.c:165-172
+EXPORT void xof_seed_shake128(xof_ctx* xof, const void* in, uint64_t in_bytes) {
+  Keccak_HashInstance* const inst = (Keccak_HashInstance*)xof;
+  Keccak_HashUpdate(inst, in, in_bytes &lt;&lt; 3);
+}
+EXPORT void xof_seed_shake256(xof_ctx* xof, const void* in, uint64_t in_bytes) {
+  Keccak_HashInstance* const inst = (Keccak_HashInstance*)xof;
+  Keccak_HashUpdate(inst, in, in_bytes &lt;&lt; 3);
+}
+</code></pre>
+<p>The same unchunked <code>&lt;&lt; 3</code> conversion into <code>BitLength</code> appears in the six sibling
+wrappers <code>xof_output_shake128</code>, <code>xof_output_shake256</code>,
+<code>xof_init_and_seed_shake128</code>, <code>xof_init_and_seed_shake256</code>,
+<code>xof_finalize_and_output_shake128</code>, and <code>xof_finalize_and_output_shake256</code> at
+<code>src/sdith_prng.c:185,189,196,201,207,212</code>.
+Both <code>Reference_Implementation</code>
+(<code>src/vole_parameters.c:46,88,130</code>)
+and <code>Optimized_Implementation</code>
+(<code>src/vole_parameters_avx2.c:46,88,130</code>)
+bind <code>vole_params-&gt;xof</code> to <code>xof_shake128</code> (Category I) and <code>xof_shake256</code>
+(Categories III and V).</p>
+<p>During both signing
+(<code>src/sdith_signature.c:470-477</code>)
+and verification
+(<code>src/sdith_signature.c:784-792</code>),
+<code>Hash_piop</code> absorbs the caller's entire message in a single <code>xof_seed</code> call
+without hashing <code>message_bytes</code> separately:</p>
+<pre><code class="language-c">par.vole_params.xof.xof_seed(&amp;verif_hash_piop_ctx, message, message_bytes);
+par.vole_params.xof.xof_finalize_and_output(&amp;verif_hash_piop_ctx, verif_hash_piop, 2 * par.lambda_bytes);
+VERIFY_OR_FAIL(memcmp(verif_hash_piop, sign.hash_piop, 2 * par.lambda_bytes) == 0, &quot;invalid hash_piop&quot;);
+</code></pre>
+<p>On any target ABI with 32-bit <code>size_t</code> (<code>sizeof(size_t) == 4</code>), <code>in_bytes &lt;&lt; 3</code>
+is evaluated in <code>uint64_t</code> and then truncated modulo <code>2^32</code> bits when converted
+to <code>BitLength</code>, wrapping every <code>2^29 = 536,870,912</code> bytes (512 MiB). Inside
+<code>lib/sha3/KeccakHash.c:38-41</code>,
+<code>Keccak_HashUpdate</code> divides that truncated <code>databitlen</code> by <code>8</code> and passes
+<code>databitlen / 8 = message_bytes mod 2^29</code> to <code>KeccakWidth1600_SpongeAbsorb</code>:</p>
+<ul>
+<li>Given a single valid signature <code>sig</code> on any message <code>M</code> of length
+  <code>0 &lt;= L &lt; 2^29</code>, an attacker without the secret key appends any chosen
+  <code>2^29</code>-byte suffix <code>X</code> to form <code>M' = M || X</code> of length <code>L + 2^29</code>.</li>
+<li>Because <code>((L + 2^29) &lt;&lt; 3) mod 2^32 == L &lt;&lt; 3</code>, <code>Keccak_HashUpdate</code> absorbs
+  only the initial <code>L</code> bytes (<code>M</code>) and ignores all <code>2^29</code> bytes of <code>X</code>, so
+  <code>verif_hash_piop</code> equals <code>sign.hash_piop</code> and <code>sdith_verify</code> returns <code>1</code>.</li>
+<li>In the NIST attached-signature wrapper
+  (<code>generator/sign.c:54-63</code>),
+  <code>*mlen = smlen - CRYPTO_BYTES = L + 2^29</code> is strictly below <code>2^32</code>, so
+  <code>memcpy(m, sm, *mlen)</code> at line <code>60</code> experiences no 32-bit <code>size_t</code> truncation:
+  <code>crypto_sign_open</code> copies all <code>L + 2^29</code> forged bytes of <code>M || X</code> into the
+  caller's output buffer <code>m</code>, sets <code>*mlen = L + 2^29</code>, receives <code>res == 1</code> from
+  <code>sdith_verify</code> at line <code>61</code>, and returns <code>0</code>.</li>
+</ul>
+<h3 id="target-boundary-and-supported-target-limitation">Target boundary and supported-target limitation</h3>
+<p>Legacy 32-bit register targets such as <code>i386</code> and 32-bit ARM (<code>-m32</code>) fail at
+compile time before reaching <code>xof_seed_shake*</code> because SDitH uses GCC/Clang
+<code>__uint128_t</code> unconditionally in
+<code>lib/aes/aes128_ctrle.h:68</code>,
+<code>src/sdith_prng_private.h:13</code>,
+and
+<code>src/vole_private.h:50,61,65</code>.
+WebAssembly <code>wasm32</code> and Linux x86-64 <code>x32</code> can instead combine 32-bit <code>size_t</code>
+with 16-byte <code>__uint128_t</code> storage. That storage size does <strong>not</strong> imply native
+128-bit instructions: the initial <code>wasm32</code> harness supplied custom compiler
+helpers and a freestanding runtime. The <code>x32</code> check is assembly generation only,
+not a linked or executed Optimized build. AArch64 ILP32 and MIPS <code>n32</code> were not
+built or run.</p>
+<p>The NIST call and the submission README do not name <code>wasm32</code>, <code>x32</code>, AArch64
+ILP32, or MIPS <code>n32</code> as supported SDitH targets. NIST's message-size requirement
+therefore establishes the relevance of the wrap <strong>if</strong> such an ILP32 target is
+supported; it does not itself establish that target-support premise. This is the
+material gap behind the interim <strong>High / Probable</strong> classification.</p>
+<p>For scale, NIST's minimum acceptability rules require support for messages up to
+<code>2^63</code> bits (<code>2^60</code> bytes; Call for Proposals §3, pp. 12–13). The <code>2^29</code>-byte
+(512 MiB = <code>2^32</code>-bit) wrap sits <code>2^31</code> times below that bound. Standard 64-bit
+LP64 builds (<code>sizeof(size_t) == 8</code>) wrap <code>BitLength</code> only at <code>2^61</code> bytes
+(<code>2^64</code> bits), above NIST's <code>2^60</code>-byte limit (though LP64 builds remain subject
+to the ~4 GiB bundled-XKCP <code>CVE-2022-37454</code> sponge bug in
+<a href="SDitH-18.html">SDitH-18</a>). Compare the sibling bundled-XKCP 32-bit <code>BitLength</code>
+finding in <a href="FAEST-9.html">FAEST-9</a>, whose target scope is separately
+assessed there.</p>
+<h2 id="evidence">Evidence</h2>
+<p><code>reproduce_sdith_19.py</code> directly checks <strong>228</strong> pinned SHA-256 file digests across
+all 24 <code>Reference_Implementation</code> and <code>Optimized_Implementation</code> directories,
+all eight <code>&lt;&lt; 3</code> shift sites, the signing/verification call path, <code>wasm32</code>
+assembly, and optional <code>i386</code> rejection and Optimized <code>x32</code> assembly. These
+source and code-generation checks establish the narrowing mechanism.</p>
+<p>The initial custom-runtime harness reported the following end-to-end results.
+They are labeled <strong>Probable</strong>, not independently confirmed: the memory-heavy
+witness was not rerun during counter-review and no standalone JSON result
+artifact was retained for independent inspection. “Unmodified” applies to the
+submitted core C files and <code>generator/sign.c</code>, not to the complete execution
+environment. The harness supplied custom freestanding headers, deterministic
+<code>randombytes</code>, bump-allocator <code>malloc</code>/<code>calloc</code>/<code>free</code>, memory/string/math shims,
+compiler helpers, and the Node.js host. In particular, <code>sizeof(__uint128_t) ==
+16</code> checks storage size only.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Initial custom-runtime target</th>
+<th>Reported result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wasm32</code> Reference <code>cat1_fast</code> (SHAKE128, recommended main hash-grinding set)</td>
+<td>Honest <code>M = "SDitH"</code> verified; appending <code>2^29</code> bytes to <code>(M \|\| sig)</code> was reported accepted by both <code>sdith_verify</code> and <code>crypto_sign_open</code>; +1-byte and <code>2^29 - 1</code>-byte suffix controls were rejected; same-length suffix substitution was reported accepted</td>
+</tr>
+<tr>
+<td><code>wasm32</code> Reference <code>cat3_fast</code> (SHAKE256, recommended main hash-grinding set)</td>
+<td>Honest verification and the appended-suffix forgery were reported accepted; negative controls were reported rejected</td>
+</tr>
+<tr>
+<td>Native LP64 Reference <code>cat1_fast</code> control</td>
+<td>The same appended-suffix and same-length substitutions were reported rejected</td>
+</tr>
+<tr>
+<td>Temporary chunked-update repaired <code>wasm32</code> controls</td>
+<td>Honest messages were reported accepted and the forgery/substitution cases rejected</td>
+</tr>
+</tbody>
+</table></div>
+<p>The initial <code>cat3_fast</code> run reused <code>cat1_fast</code> core objects after comparing 27
+core files byte-for-byte and used the <code>cat3_fast</code> generator/API files. The script
+now builds the <code>cat3_fast</code> core independently and adds allocator overflow,
+bounds, and high-water checks; <strong>that packaging correction has not been rerun</strong>.
+No alternative cipher-grinding set, linked Optimized <code>x32</code> binary, AArch64 ILP32
+target, or MIPS <code>n32</code> target was executed.</p>
+<h2 id="classification-and-limits">Classification and limits</h2>
+<p><strong>High / Probable / Implementation</strong> under the classification policy:</p>
+<ul>
+<li><strong>Mechanism versus deployment:</strong> the modulo-<code>2^29</code>-byte aliasing mechanism is
+  source-confirmed. The initial custom-runtime witness supplies strong support
+  for a one-signature forgery path, but supported-target inclusion and an
+  independently packaged <code>cat3_fast</code> runtime witness remain unchecked. That is a
+  well-supported path with a material gap (High / Probable), not an unqualified
+  confirmed break of every submitted build.</li>
+<li><strong>Recommended versus alternative sets:</strong> specification Table 4 identifies the
+  hash-grinding sets, including <code>cat1_fast</code> and <code>cat3_fast</code>, as <strong>main
+  instances</strong>; Table 5 identifies the cipher-grinding sets as <strong>alternative
+  instances</strong>. Only the two main sets were reported in the initial runtime
+  witness. If a supported recommended-main-set target and independent runtime
+  witness are validated, the rating can be upgraded to Critical for that scope.
+  A demonstrated break confined to alternative sets would remain High.</li>
+<li><strong>Remaining coverage:</strong> the other sets are source-pinned, not runtime-confirmed.
+  Optimized <code>x32</code> evidence is code generation only. Standard LP64 builds do not
+  wrap at 512 MiB. The separate bundled-XKCP issue remains SDitH-18.</li>
+</ul>
+<h2 id="remediation">Remediation</h2>
+<p><strong>Why hashing a fixed-width <code>message_bytes</code> length field alone is insufficient:</strong>
+merely absorbing <code>uint64_t message_bytes</code> into <code>Hash_piop</code> does <strong>not</strong> prevent
+EUF-CMA forgery on <code>&gt;= 512 MiB</code> messages. Whenever an honest signer on a 32-bit
+<code>size_t</code> target signs a message <code>M || X_1</code> of length <code>L + 2^29</code>
+(<code>0 &lt;= L &lt; 2^29</code>), <code>BitLength</code> truncation causes <code>Keccak_HashUpdate</code> to ignore
+<code>X_1</code> completely; an attacker can replace <code>X_1</code> with any <code>2^29</code>-byte <code>X_2 != X_1</code>
+of <strong>identical</strong> <code>message_bytes = L + 2^29</code> and pass any length-prefixed or
+length-suffixed transcript check whenever the truncated hash input collides;
+the initial custom-runtime harness reported this same-length substitution case.</p>
+<p>A complete fix requires all three local changes:</p>
+<ol>
+<li><strong>Chunk <code>Keccak_HashUpdate</code> and <code>Keccak_HashSqueeze</code> calls in <code>src/sdith_prng.c</code>:</strong>
+   absorb and squeeze in blocks of at most <code>(~(BitLength)0) &gt;&gt; 3</code> (<code>0x1fffffff</code>
+   bytes on 32-bit <code>BitLength</code>), or call the byte-oriented
+   <code>KeccakWidth1600_SpongeAbsorb</code> / <code>KeccakWidth1600_SpongeSqueeze</code> interface
+   directly:</li>
+</ol>
+<pre><code class="language-c">static void keccak_update_bytes_chunked(Keccak_HashInstance* inst, const void* in, uint64_t in_bytes) {
+  const uint8_t* ptr = (const uint8_t*)in;
+  const uint64_t max_chunk = (uint64_t)((~(BitLength)0) &gt;&gt; 3);
+  while (in_bytes &gt; max_chunk) {
+    Keccak_HashUpdate(inst, ptr, (BitLength)max_chunk &lt;&lt; 3);
+    ptr += (size_t)max_chunk;
+    in_bytes -= max_chunk;
+  }
+  Keccak_HashUpdate(inst, ptr, (BitLength)in_bytes &lt;&lt; 3);
+}
+</code></pre>
+<ol start="2">
+<li><strong>Guard 64-bit lengths against <code>SIZE_MAX</code> on 32-bit targets:</strong> in
+   <code>generator/sign.c</code>, reject <code>mlen &gt; SIZE_MAX - CRYPTO_BYTES</code> in <code>crypto_sign</code>
+   and <code>(smlen - CRYPTO_BYTES) &gt; SIZE_MAX</code> in <code>crypto_sign_open</code> before <code>memcpy</code>,
+   and reject <code>message_bytes &gt; SIZE_MAX</code> at the <code>sdith_sign</code> / <code>sdith_verify</code>
+   entry points when <code>sizeof(size_t) &lt; sizeof(uint64_t)</code>.</li>
+<li><strong>Patch <code>CVE-2022-37454</code> in <code>lib/sha3/KeccakSponge.inc</code> and
+   <code>lib/sha3/KeccakSpongetimes4.inc</code> (<a href="SDitH-18.html">SDitH-18</a>):</strong> compare
+   <code>dataByteLen - i &gt; rateInBytes - instance-&gt;byteIOIndex</code> via subtraction before
+   casting <code>partialBlock</code> to <code>unsigned int</code>.</li>
+</ol>
+<h2 id="reproduction">Reproduction</h2>
+<pre><code class="language-sh">python3 SDitH/reproduce_sdith_19.py
+</code></pre>
+<p>Requires Python 3 on a 64-bit host, <code>clang</code> with <code>--target=wasm32</code> support,
+<code>wasm-ld</code>, Node.js (<code>node</code>) able to allocate a 1.25 GiB <code>WebAssembly.Memory</code>,
+and a host 64-bit C compiler (<code>gcc</code> or <code>cc</code>) for the LP64 control; exits <code>77</code>
+(<code>SKIP</code>) if any prerequisite is unavailable. All compilation and temporary
+repairs run in a temporary directory and leave <code>submission/</code> untouched. The
+custom runtime is test scaffolding, not evidence that NIST or the submitters
+support <code>wasm32</code> or <code>x32</code>; a PASS from this script does not by itself change
+the report's Probable status.</p>
+<h2 id="harness-reproduction">Harness reproduction</h2>
+<p>From the <code>ngcc-harness</code> checkout, run the pinned source script through the harness-side dispatcher:</p>
+<pre><code class="language-sh">python3 nist/reproduce.py SDitH-19
+</code></pre>
+</main>
+<footer class="site-footer">
+<p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>
+</footer>
+</body>
+</html>

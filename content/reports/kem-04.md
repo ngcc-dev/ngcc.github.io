@@ -173,7 +173,7 @@ Credit: Bhabani Sankar Das ([@007bsd](https://github.com/007bsd)), with AI assis
 Date: 2026-12-06
 Original source: [GitHub issue #110](https://github.com/ngcc-dev/ngcc-harness/issues/110)
 
-Both `sm3_xof` wrappers discard the status of the contest's `pseudoXOF` (`src/scheme/bag_piglet.c:16–19`, `src/common/ccakem.c:16–19`). The helper returns without writing its output when one of its fixed-size allocations fails (`auxfunc.c:486–497`). BAG-Piglet's own allocations abort on failure (`bag_piglet.c:50–54, 167–170`), and `kem_keygen`, `kem_enc` and `kem_dec` return 0 (`src/kat/KEM_AlgorithmInstance.c:40, 51, 62`).
+Both `sm3_xof` wrappers discard the status of the contest's `pseudoXOF` (`src/scheme/bag_piglet.c:16–19`, `src/common/ccakem.c:16–19`). The helper returns without writing its output when one of its fixed-size allocations fails (`auxfunc.c:486–497`). BAG-Piglet's own allocations abort on failure (`bag_piglet.c:50–54, 167–170`), and `kem_keygen`, `kem_enc` and `kem_dec` return 0 (`src/kat/KEM_AlgorithmInstance.c:40, 51, 62`). (An exception in `src/rbc/rbc_vec.c:49–54`, where `rbc_vec_get_rank` returns `0` on `calloc` failure instead of aborting, is recorded in `kem-04-13`.)
 
 Algorithm 1 (physical p. 6) derives `h` from `shake256(ρ)`, the secret `(x, y)` from `shake256(σ)` and the coins from `shake256(θ)`. The code expands `pk_seed` (ρ) into the heap buffer `output` and then overwrites it with the secret expansion: `sk_seed` in key generation (`bag_piglet.c:62, 77`) and the coin in encryption (`:171, 193`). If the second expansion fails, `output` keeps `XOF(ρ)`, and ρ is the first field of `pk`:
 
@@ -317,3 +317,65 @@ sh kem-04/reproduce_support_sampler_bias.sh
 ```
 
 The script verifies byte-identity of `src/ffi/ffi_vec.c` and `src/scheme/bag_piglet.c` and the cited lines across all eight trees, then compiles and runs all eight unmodified trees (`-O3 -mpclmul`) alongside four patched reference controls in a temporary directory, checking zero elimination, 2x index-periodic bias, end-to-end keygen zero counts, XOF offset-0 reuse (including even-`n` pivot-parity prediction of `k = 0`), and unrejected byte-modulo pivot bias. It takes about 17 seconds.
+
+## kem-04-12: Lemmas 3.1 and 3.2 state passive IND-CPA bounds without decapsulation queries or DFR, Section 3.1 inverts the classical-to-quantum implication, and Lemma 3.2 is vacuous at BAG-Piglet-128's 80-bit quantum target
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: BAG-Piglet specification (kem-04-spec.pdf §2.2 printed p. 9 / PDF p. 10 and §3.1 printed pp. 13–14 / PDF pp. 14–15); all four parameter sets (IND-CCA2 omission and inverted QROM implication), with numerical Lemma 3.2 vacuity on BAG-Piglet-128 at Q = 2^80
+Discovery: Moderate
+Exploitation: Proof gap only; no new cryptanalytic attack demonstrated beyond kem-04-2 and kem-04-3
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #566](https://github.com/ngcc-dev/ngcc-harness/issues/566)
+
+Section 3.1 of `kem-04-spec.pdf` (printed pp. 13–14 / PDF pp. 14–15) is the exact sibling of `kem-03-10` and exhibits the same four specification proof defects when claiming `IND-CCA2` security for `BAG-Piglet.KEM` in the ROM and QROM via `SFO[PKE, G, H, len_salt]` (`[10]`):
+
+1. **Passive `IND-CPA` bounds in place of `IND-CCA2` (Lemmas 3.1 and 3.2, PDF pp. 14–15):** Both Lemma 3.1 (ROM) and Lemma 3.2 (QROM) copy passive `IND_{n_c,n_u}-CPA` bounds from `[10]`, omitting decapsulation-oracle queries `q_D`, decapsulation simulation, and the decryption-failure rate `delta(n_u)` (which is `2^-82.2` on coded `bag_piglet128`, `kem-04-4`), while mismatching Algorithm 2's `K(ξ, ct')` rejection key (`kem-04-2`) and `ccakem.c`'s KDF framing (`kem-04-6`), yet asserting *"Apparently, by the above lemma, BAG-Piglet.KEM ... is an IND-CCA2 secure key encapsulation mechanism."* Lemma 3.2 also copy-pastes *"in the random oracle model"* and leaves `eCO.Ext` undefined.
+2. **Inverted classical-to-quantum implication (§3.1, PDF p. 15):** Under *"IND-CCA Security for BAG-Piglet.KEM under QROM"*, §3.1 states *"Since classical computers are special cases of quantum computers, the aforementioned reduction naturally holds in the quantum model. Therefore, we provide no additional reduction proof in this section."* Quantum security implies classical security, not vice versa.
+3. **Vacuous Lemma 3.2 QROM bound on `bag_piglet128` at `Q = 2^80`:** Across `bag_piglet{128,256,384,512}` (`src/scheme/parameters.h`), nominal plaintext bit lengths are `k·m = 141, 316, 412, 524` bits, reduced by `kem-04-9`'s 5-bit `message_random2` mask to `136, 311, 407, 519` effective bits. At NGCC's 80-bit quantum target (`t = 1, q_G = 0, d = q_H = Q = 2^80`), Lemma 3.2's additive term `4 sqrt(d t (q_H + q_G) / |M|)` on `bag_piglet128` evaluates to **`2^{+11.5} ≈ 2,896.3 > 1`** nominally (vacuous above `Q = 2^{68.5}`) and **`2^{+14.0} = 16,384 > 1`** under `kem-04-9`'s effective `2^136` plaintext space (vacuous above `Q = 2^{66.0}`). On `bag_piglet256/384/512`, that term at `d = q_H = 2^{128, 192, 256}` is `2^-28.0 / 2^-12.0 / 2^-4.0` (`2^-25.5 / 2^-9.5 / 2^-1.5` with `kem-04-9`), though `IND-CCA2` decapsulation simulation is omitted at every level.
+4. **Zero denominator in §2.2 DFR formula (printed p. 9 / PDF p. 10):** Prints `(q^j - q^j)` in the denominator of the augmented Gabidulin DFR product.
+
+Rated `High / Proof gap / Design` under `security/REPORT_CLASSIFICATION.md:109–114,178–194`: the candidate-specific Lemma 3.2 bound becomes vacuous at `Q = 2^80` (and earlier under `kem-04-9`'s effective plaintext space), below the evaluation ceiling, even though no concrete attack follows.
+
+Fix: Replace Lemmas 3.1 and 3.2 with explicit `IND-CCA2` FO/SFO reductions in the ROM and QROM that bind the received ciphertext (`kem-04-2`) and include `q_D` and `delta(n_u)` (`kem-04-4`), supply a post-quantum PKE reduction in §3.1, enlarge `|M|` (and fix `kem-04-9`) so `bag_piglet128` remains `< 1` at `Q = 2^80`, and correct `(q^j - q^j)` in §2.2.
+
+### Reproducing
+
+```sh
+python3 kem-04/reproduce_lemma31_32_cca_qrom_gap.py
+```
+
+The standalone script checks all eight Reference and Optimized `parameters.h` and `ffi_vec.c` trees (and verifies PDF/Markdown anchors when present), evaluates nominal and `kem-04-9`-adjusted Lemma 3.2 bounds across all four sets, and verifies the classical-vs-quantum implication counterexample (< 1 second).
+
+## kem-04-13: rbc_vec_get_rank returns 0 on calloc failure, silently breaking rank checks across key generation, encapsulation, and decapsulation
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: BAG-Piglet-128, -256, -384 and -512; all eight Reference_Implementation and Optimized_Implementation trees (byte-identical src/rbc/rbc_vec.c and src/ffi/ffi_vec.c)
+Discovery: Moderate
+Exploitation: A single candidate-owned fixed-size calloc failure (88–3,120 B) inside rbc_vec_get_rank makes kem_keygen return 0 with a mismatched (pk, sk) key pair (rt_match = 0), kem_enc return 0 with a ciphertext implicitly rejected by kem_dec (rt_match = 0), or kem_dec return 0 with the implicit-rejection key K(xi, check_ct) on an honest ciphertext; persistent OOM in the rank-sampling while loops reads past the 4,096-byte XOF buffer and faults (SIGSEGV); no secret key or session key is recoverable from public data
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University, with AI assistance
+Date: 2026-12-31
+Original source: [GitHub issue #569](https://github.com/ngcc-dev/ngcc-harness/issues/569)
+
+Across all eight Reference and Optimized trees, `rbc_vec_get_rank` (`src/rbc/rbc_vec.c:49–54`, byte-identical across all trees) is the sole candidate-owned allocation site that lacks an `abort()`/`exit(EXIT_FAILURE)` guard (compare `kem-04-7`), returning `0` whenever `calloc((size_t)size * words, sizeof(uint64_t))` (`88`–`3,120` B) returns `NULL` and thereby conflating out-of-memory with mathematical rank `0`. Its callers in `src/ffi/ffi_vec.c` — `ffi_vec_set_random_full_rank_using_shake` (`:165–179`), `ffi_vec_set_g_using_shake` (`:181–204`), and `ffi_vec_recover_part_error_support` (`:206–220`) — never distinguish OOM from rank `0`:
+
+- **`kem_keygen` (`src/scheme/bag_piglet.c:64,79`):** A single failed `calloc` shifts the local XOF chunk counter `count` while generating `g` or the secret support, writing a public key `pk` that no longer matches the master seed stored in `sk` (while secret `(x, y)` are still expanded from secret `sk_seed`), and returns `0` (`rt_match = 0`).
+- **`kem_enc` (`bag_piglet.c:174,196`):** A single failed `calloc` shifts `count` for `g` or encryption support sampling and returns `0` with a ciphertext implicitly rejected by `kem_dec` (`rt_match = 0`), while `ss` remains blinded by fresh secret `(m, θ)`.
+- **`kem_dec` (`bag_piglet.c:358`, `src/common/augabidulin.c:99`):** A single failed `calloc` corrupts `g` or drops an independent error-tail basis vector, causing FO re-encryption mismatch and returning `0` with the secret implicit-rejection key `K(ξ, check_ct)` (`ss_dec != ss_enc`).
+- **Persistent OOM:** In `ffi_vec_set_random_full_rank_using_shake` and `ffi_vec_set_g_using_shake`, `while (rank != rank_max)` increments `count` without bound whenever `rbc_vec_get_rank` keeps returning `0`, reading past the 4,096-byte XOF buffer until the process faults with `SIGSEGV`.
+
+Because no outsider can recover any secret key or shared secret from public data (`Q1 = No` under the allocation-failure rule), severity is Low.
+
+Fix: Make `rbc_vec_get_rank` report allocation failure distinctly from rank `0` (for example returning `-1` through `rbc_vspace_get_rank` and `ffi_vec_get_rank` and propagating an error out of `kem_keygen`, `kem_enc`, and `kem_dec`), and bound `count * chunk_size` in `ffi_vec_set_random_full_rank_using_shake` and `ffi_vec_set_g_using_shake` against the caller's XOF buffer size.
+
+### Reproducing
+
+```sh
+sh kem-04/reproduce_rank_calloc_fail_open.sh
+```
+
+The standalone witness checks byte-identity across all eight Reference and Optimized trees, compiles unmodified Reference and Optimized `bag_piglet128` in a temporary directory with `-Wl,--wrap=calloc`, and verifies single-site OOM fail-open behavior across `kem_keygen`, `kem_enc`, and `kem_dec` plus persistent-OOM `SIGSEGV` against unfaulted controls (< 2 seconds).

@@ -120,3 +120,36 @@ sh kem-27/reproduce_keygen_alloc_failure.sh
 ```
 
 The witness checks the cited lines and builds the six trees with GCC and Clang at the Makefiles' flags, with `malloc` wrapped to fail the key generation's last sample-sized request. It recovers `f` from `pk` and runs unfaulted controls. It takes about 30 seconds.
+
+## kem-27-5: Theorem 3.3's QROM proof swaps E_F and max_r in Game G_3, and even its unproven delta_ac term misses quantum targets on NTRE-256 and NTRE-512
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: NTRE-128, NTRE-256 and NTRE-512 specification (§3.3.2 Theorem 3.3 and Game G_3, physical pp. 30–33 / printed pp. 28–31; Table 1, p. 9) across all 12 Reference, Optimized and `Others/` implementation trees
+Discovery: Moderate
+Exploitation: None; repairing Game G_3 via a union bound over M_2 makes Theorem 3.3's QROM bound vacuous (>= 32 > 1) at q_H = 1, q_D = 0 on NTRE-256 and NTRE-512 and 2^-26.96 > 2^-80 at q_H = 2^80 on NTRE-128, while even the unproven printed 16(q_H + 1)sqrt(delta_ac) term misses NGCC quantum targets on NTRE-256 and NTRE-512; no chosen-ciphertext attack is demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #551](https://github.com/ngcc-dev/ngcc-harness/issues/551)
+
+Section 3.3.2 Theorem 3.3 of `kem-27-spec.pdf` (physical pp. 30–36 / printed pp. 28–34) states the QROM IND-CCA2 security bound for NTRE's bespoke `FOAC'[PKE', F, H]` transform (Figure 1, physical p. 11 / printed p. 9, implemented across all 12 Reference, Optimized and `Others/` trees with $|\mathcal{M}_1| = 2^{320}, 2^{648}, 2^{1152}$ and $|\mathcal{M}_2| = 2^{328}, 2^{648}, 2^{1152}$, masking $m_2 = r \oplus F(m_1)$ for $r \in \mathcal{M}_2$ and checking $m_1 = m_1'$ and $c = c'$):
+
+$$\mathsf{Adv}^{\mathrm{IND\text{-}CCA2}}_{\mathsf{KEM}}(\mathcal{A}) \le 4(q_F + q_H + 1)^{1.5}\sqrt{\mathsf{Adv}^{\mathrm{OW\text{-}CPA}}_{\mathsf{PKE}'}(\mathcal{B})} + 16(q_H + 1)\sqrt{\delta_{ac}} + \frac{8 q_D}{\sqrt{|\mathcal{M}_1|}} + \Delta.$$
+
+In Game $G_3$ (physical pp. 32–33 / printed pp. 30–31), applying Lemma 3.7 (Lookup Lemma) for a fixed $(\mathsf{pk}, \mathsf{sk}, F)$ bounds the transition error by $16(q_H + 1)\sqrt{\max_{r \in \mathcal{M}_2} |\Theta_r| / |\mathcal{M}_1 \times \mathcal{R}|}$. After proving only the pointwise expectation $\mathbb{E}_F[|\Theta_r| / |\mathcal{M}_1 \times \mathcal{R}|] \le \delta(\mathsf{pk}, \mathsf{sk})$ for each fixed $r$, the proof illegitimately swaps $\mathbb{E}_F$ and $\max_{r \in \mathcal{M}_2}$, writing $\mathbb{E}_F[\max_{r \in \mathcal{M}_2} |\Theta_r| / |\mathcal{M}_1 \times \mathcal{R}|] \le \delta(\mathsf{pk}, \mathsf{sk})$ (reversing $\mathbb{E}[\max_r X_r] \ge \max_r \mathbb{E}[X_r]$). In a concrete toy oracle counterexample with $|\mathcal{M}_1| = 1$ and $|\mathcal{M}_2| = 243$ where $\mathsf{PKE}'$ fails iff $m_2 = 0$ ($\delta = 1/|\mathcal{M}_2|$), choosing $r = F(0)$ gives $\mathbb{E}_F[\max_{r \in \mathcal{M}_2} X_r] = 1$ versus $\max_{r \in \mathcal{M}_2} \mathbb{E}_F[X_r] = 1/|\mathcal{M}_2|$; full enumeration at $|\mathcal{M}_1| = 4, |\mathcal{M}_2| = 8$ ($4,096$ functions $F$) gives $\mathbb{E}[\max_r X_r] = 3.297\,\delta$; and on `NTRE-128` ($|\mathcal{M}_1| = 2^{320} < |\mathcal{M}_2| = 2^{328}$), failing on a single $m_2^*$ forces $\max_r X_r \ge 256\,\delta$ for every $F$.
+
+At the submitted parameters (exact Lemma 2.1 $\delta_{ac} = 2^{-549.91}, 2^{-369.84}, 2^{-297.54}$, matching Table 1's $2^{-549}, 2^{-370}, 2^{-298}$):
+
+- **Valid union bound over $\mathcal{M}_2$:** Replacing the invalid swap with $\mathbb{E}_F[\max_{r \in \mathcal{M}_2} X_r] \le \min(1, |\mathcal{M}_2|\delta_{ac})$ makes the Game $G_3$ QROM term $16(q_H + 1)\sqrt{\min(1, |\mathcal{M}_2|\delta_{ac})}$ strictly vacuous (**`>= 32 > 1`**) even at `q_H = 1, q_D = 0` on both `NTRE-256` ($2^{648 - 369.84} = 2^{+278.16}$) and `NTRE-512` ($2^{1152 - 297.54} = 2^{+854.46}$), and degrades `NTRE-128` ($2^{328 - 549.91} = 2^{-221.91}$) to **`2^-26.96 > 2^-80` at `q_H = 2^80`** (`2^-42.96` at `q_H = 2^64`, reaching `1` at `q_H = 2^106.96`, below Table 1's `118`-bit quantum claim).
+- **Shortfall of even the unproven printed $\delta_{ac}$ term:** Even granting Theorem 3.3's unproven $16(q_H + 1)\sqrt{\delta_{ac}}$ term, it misses NGCC's quantum targets (`2^-128` at `NTRE-256`, `2^-256` at `NTRE-512`) within `2^64..2^80` queries: **`2^-144 > 2^-256` already at `q_H = 1`** on `NTRE-512` (`2^-81` at `q_H = 2^64`, `2^-65` at `q_H = 2^80`, vacuous `>= 1` at `q_H = 2^145` vs Table 1's `513`-bit quantum claim) and **`2^-117 > 2^-128` at `q_H = 2^64`** (`2^-101` at `q_H = 2^80`, vacuous `>= 1` at `q_H = 2^181` vs `259`-bit claim) on `NTRE-256`. No chosen-ciphertext attack is demonstrated.
+
+Fix: Replace the invalid $\mathbb{E}_F[\max_r]$ swap in Game $G_3$ with a sound QROM reduction (e.g., worst-case/high-probability tail control across $\mathcal{M}_2$ or standard implicit-rejection FO without an auxiliary confirmation seed $r \in \mathcal{M}_2$), and adjust `NTRE-256` and `NTRE-512` parameters so the proven QROM correctness term meets the claimed quantum security levels.
+
+### Reproducing
+
+```sh
+python3 -B kem-27/reproduce_foac_qrom_thm33_gap.py
+```
+
+The pure-stdlib witness audits `params.h` and `KEM_AlgorithmInstance.c` across all 12 NTRE trees (and `kem-27-spec.md` when present), verifies the toy (`|M_1|=1, |M_2|=243`) and full-enumeration (`|M_1|=4, |M_2|=8`) counterexamples alongside the fixed-`r` clean control, recomputes exact Lemma 2.1 $\delta_{ac}$ values, and verifies both the union-bound vacuity and the unproven printed term's quantum-target shortfalls in under a second.

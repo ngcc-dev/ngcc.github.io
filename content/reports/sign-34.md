@@ -427,3 +427,41 @@ sh sign-34/reproduce_table4_cs_norm_budget.sh
 ```
 
 The standalone witness checks the common `c_s` assignment and Reference/Optimized file equality within each parameter set, verifies the relevant specification passages (including the qualitative Gaussian wording and §5.2's non-reduction parameter methodology), and evaluates the external continuous chi-square benchmark and `C_s p / Q_s` ratios for 512, 1024, and 2048. It prints `BENCHMARK-ONLY`, not a theorem certificate. It evaluates no actual `Sample` pair, computes no lower or upper bound on the actual `p_Sample,beta` minimum, and establishes no theorem coverage, attack, sufficient repair, or final bit-security conclusion.
+
+## sign-34-14: Clang compiles `fpr_q62_clamp01` into secret-dependent conditional branches across all reference and optimized builds
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: YuanYang.DSA-512, -1024 and -2048 reference (`-O2`, `-O3`) and optimized (`-O2`, `-O3`, and shipped `-Ofast -march=native -flto`) builds under Clang 21.1.8 (all six trees); GCC 15.2 (`-O2`, `-O3`, `-Ofast`) compiles the helper branchlessly
+Discovery: Moderate
+Exploitation: Local branch traces on secret trapdoor Gaussian sampler centers (`hat1` and `c1_prime`) inside `ring_samp` -> `theta_div_q62` -> `fpr_q62_clamp01` across all six Clang-built trees; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2026-12-31
+Original source: [GitHub issue #556](https://github.com/ngcc-dev/ngcc-harness/issues/556)
+
+Every signing attempt invokes `ring_samp` (`sign.c:142` Ref, `:136` Opt-512, `:112` Opt-1024/2048) twice — first on `hat1` (`sign.c:402` Ref, `:374` Opt-512, `:350` Opt-1024/2048) and then on `c1_prime` (`sign.c:503` Ref, `:390` Opt-512, `:366` Opt-1024/2048) — to sample discrete Gaussian lattice points around secret centers derived from `(f, g, F, G)` and the secret perturbation. For each coefficient, `ring_samp` calls `theta_div_q62(center[u])` (`sign.c:116` Ref, `:115` Opt-512, `:91` Opt-1024/2048), which clamps the raw fixed-point ratio `delta` into `[0, 1]` via `fpr_q62_clamp01(fpr_q62 x)` (`fpr.h:622` Ref-512, `:625` Ref-1024/2048; `:675` Opt-512, `:674` Opt-1024/2048) before passing the probability into the Bernoulli/exponential rejection path (`sampler.c`, `sign_ntt_avx2.c`). Compounded by `sign-34-8` (missing range reduction in `fpr_cos_2pi_q62`), `delta` takes values both below `0` and above `1` during honest signing.
+
+`fpr_q62_clamp01` is written with `if (x.v <= 0)` and `if (x.v > YUANYANG_FPR_Q62_ONE_RAW)` statements and exhibits the exact compiler mirror of `sign-34-12` (where GCC branched on `fpr_to_q63` and `berexp` while Clang was branchless):
+
+- **Clang 21.1.8 (affected across all `6 / 6` trees):** At `-O2` (shipped Reference / harness optimization level) and `-O3`, Clang inlines `fpr_q62_clamp01` into `ring_samp` with **2 conditional jumps** (`test %rax,%rax; jg` and `cmp %rbx,%rax; jl`) across all six Reference and Optimized trees (`yuanyang-512`, `-1024`, `-2048`). Even at the shipped Optimized flags (`-Ofast -march=native -flto -fomit-frame-pointer -DYUANYANG_HAVE_AVX2_IMPL=1`, tested under Valgrind with `-march=x86-64-v3`), Clang retains **1 conditional jump** (`jl` on `x.v < 0`, converting only the upper clamp to `cmov`) across all three Optimized trees.
+- **GCC 15.2.0 (unaffected):** Across `-O2`, `-O3`, and shipped Optimized `-Ofast -fopenmp -march=native -flto`, GCC if-converts both bounds to `cmp; cmovg` with **`0` conditional jumps** in all six trees.
+
+Under Valgrind 3.26 Memcheck on `yuanyang-512` tainting only `(f, g, F, G)` in `sk` (`0` errors on untainted controls across Reference and Optimized builds):
+
+- Reference Clang 21.1.8 `-O2`: **`4` `fpr_q62_clamp01` contexts** (`2` jumps × `2` `ring_samp` call sites, `2,048` branch events).
+- Optimized Clang 21.1.8 `-Ofast -march=x86-64-v3 -flto`: **`2` `fpr_q62_clamp01` contexts** (`1` `jl` jump × `2` call sites, `1,024` branch events).
+- Reference GCC 15.2 `-O2` (and Optimized GCC `-Ofast -flto`): **`0` `fpr_q62_clamp01` contexts**.
+- Patched Reference Clang 21.1.8 `-O2` (arithmetic sign-shift masks guarded by `__asm__ __volatile__("" : "+r"(...))`): **`0` `fpr_q62_clamp01` contexts**, producing byte-identical verifying 561-byte signatures.
+
+YuanYang.DSA makes no constant-time claim, no physical timing measurement or key recovery has been demonstrated, and the fix is local to `fpr_q62_clamp01`, keeping severity Low.
+
+Fix: Replace the `if (x.v <= 0)` and `if (x.v > YUANYANG_FPR_Q62_ONE_RAW)` checks in `fpr_q62_clamp01` (`fpr.h`) with arithmetic sign-mask clamping guarded by a compiler optimization barrier so Clang cannot lower either bound into a conditional branch.
+
+### Reproducing
+
+```sh
+sh sign-34/reproduce_clang_fpr_clamp01_branch.sh
+```
+
+The standalone witness verifies `fpr_q62_clamp01` and the `theta_div_q62` -> `ring_samp` call chain across all six trees, checks `objdump -d -l` disassembly across all six Reference and Optimized trees under Clang (`-O2`, `-O3`, and Optimized `-Ofast -march=x86-64-v3` plus full `-flto`) and GCC (`-O2`, `-O3`, `-Ofast`), and runs Valgrind Memcheck on `yuanyang-512` confirming `0` untainted errors, `4` `fpr_q62_clamp01` contexts on Reference Clang `-O2`, `2` on Optimized Clang `-Ofast -flto`, `0` on Reference GCC `-O2`, and `0` on the mask-barrier-patched Reference Clang `-O2` build (with byte-identical verifying 561-byte signatures). It takes about 5 seconds.

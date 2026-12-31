@@ -16,7 +16,7 @@
 <main>
 <p class="crumb"><a href="../on-ramp.html">NIST Signature On-Ramp (Round 3)</a> › <code>SDitH-17</code></p>
 
-<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized implementations across all 12 parameter sets (odd-tau verifier on 8 sets, bundled Keccak, and Optimized AVX2)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Deterministic C11 pointer-alignment UB across three GGM, Keccak, and AVX2 sites trips -fsanitize=alignment on honest sign/verify; ordinary x86-64 Release builds run without fault</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Freeman Slaughter; 24-directory audit, B_ptr row-0 misalignment check, Release-build controls, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-17</code><br><small>source: <code>nist/SDitH/reproduce_sdith_17.py</code> · SHA-256 <code class="digest">fc12d2c5<wbr>9d8008b8<wbr>5315e97b<wbr>f854c4b1<wbr>0576cd8b<wbr>b14fcd61<wbr>59df5609<wbr>fa83dcf9</code></small><br><small>24-directory source and 12-set alignment-offset checks, plus Reference/Optimized -fsanitize=alignment runs across all 3 sites with memcpy-repaired and Release controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
+<table class="meta issue-meta"><tr><th>Severity</th><td><span class="sev sev-info">Info</span></td></tr><tr><th>Status</th><td><span class="issue-status status-confirmed">Confirmed</span></td></tr><tr><th>Layer</th><td>implementation</td></tr><tr><th>Affected</th><td>Reference and Optimized builds across all 12 sets (odd-tau verifier on 8 sets, bundled Keccak, and Optimized AVX2)</td></tr><tr><th>Discovery</th><td>Moderate</td></tr><tr><th>Exploitation</th><td>Deterministic C11 pointer-alignment UB across three GGM, Keccak, and AVX2 sites trips -fsanitize=alignment on honest sign/verify; ordinary x86-64 Release builds run without fault</td></tr><tr><th>Remediation</th><td>Local</td></tr><tr><th>Credit</th><td>Pratyush Balaji (@PratyushBalaji, upstream sdith/sdith#9 and PR #10 for Sites 1 and 3); Freeman Slaughter (independent discovery of all three sites including Site 2 Keccak); 24-directory audit, B_ptr row-0 misalignment check, Release-build controls, and clean-checkout reproduction by Markku-Juhani O. Saarinen <a href="mailto:markku-juhani.saarinen@tuni.fi">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr><tr><th>Updated</th><td><time datetime="2026-12-14">2026-12-14</time></td></tr><tr><th>Reproduction</th><td>harness runner: <code>python3 nist/reproduce.py SDitH-17</code><br><small>source: <code>nist/SDitH/reproduce_sdith_17.py</code> · SHA-256 <code class="digest">fc12d2c5<wbr>9d8008b8<wbr>5315e97b<wbr>f854c4b1<wbr>0576cd8b<wbr>b14fcd61<wbr>59df5609<wbr>fa83dcf9</code></small><br><small>24-directory source and 12-set alignment-offset checks, plus Reference/Optimized -fsanitize=alignment runs across all 3 sites with memcpy-repaired and Release controls</small></td></tr><tr><th>NIST files</th><td><a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/SDitH_specifications.pdf">specification PDF</a> · <a href="https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/sdith3_submission_package.zip">submission ZIP</a></td></tr></table>
 
 <h1 id="sdith-17-informational-misaligned-word-pointer-casts-in-ggm-verification-keccak-absorption-and-avx2-consistency-checks-trip-alignment-ubsan">SDitH-17 — Informational: Misaligned word-pointer casts in GGM verification, Keccak absorption, and AVX2 consistency checks trip alignment UBSan</h1>
 <h2 id="defect">Defect</h2>
@@ -26,7 +26,11 @@ three distinct sites — two in first-party SDitH <code>src/</code> code and one
 XKCP <code>lib/sha3/</code> code — across all 24 <code>Reference_Implementation</code> and
 <code>Optimized_Implementation</code> directories (byte-identical first-party and <code>opt64</code>
 files across all 24 directories, and byte-identical AVX2 files across all 12
-<code>Optimized_Implementation</code> directories):</p>
+<code>Optimized_Implementation</code> directories). Sites 1 and 3 were reported upstream on
+3 December 2026 by Pratyush Balaji (<code>@PratyushBalaji</code>) in
+<a href="https://github.com/sdith/sdith/issues/9">sdith/sdith#9</a> and
+<a href="https://github.com/sdith/sdith/pull/10">PR #10</a>; Freeman Slaughter
+independently reported all three sites including Site 2 (bundled XKCP Keccak):</p>
 <ol>
 <li>
 <p><strong>Odd-<code>tau</code> <code>verif_delta0</code> misalignment (<code>src/sdith_signature.c:528-529, 585-586</code> -&gt; <code>src/ggm.c:124</code>, first-party):</strong>
@@ -179,17 +183,21 @@ and confirms:</p>
   trap in our tests only under <code>-fsanitize=alignment</code>; a hardware <code>SIGBUS</code>
   fault would require a strict-alignment target outside tested x86-64 builds.</li>
 </ul>
-<p><strong>Remediation:</strong></p>
+<h2 id="proposed-fixes">Proposed fixes</h2>
+<p>Upstream <a href="https://github.com/sdith/sdith/pull/10">PR #10</a> by Pratyush Balaji
+addresses the two first-party sites (Sites 1 and 3) while leaving the bundled
+XKCP sponge absorption site (Site 2) unaddressed:</p>
 <ol>
-<li>Align <code>verif_delta0</code> to 8 bytes via <code>COMP_SPACE_MAP_ALIGNED</code> and
-   <code>TMP_SPACE_MAP_ALIGNED</code> at <code>src/sdith_signature.c:529, 586</code> (matching
-   <code>src/vole_private.h:155-156</code>).</li>
-<li>Replace the four scalar pointer-cast loads at
-   <code>src/matrix_vector_products_f2_avx2.c:145-146, 159-160</code> with <code>memcpy</code> into
-   local <code>uint64_t</code> / <code>uint32_t</code> variables (compilers lower fixed-size <code>memcpy</code>
-   to single x86-64 loads with zero overhead).</li>
-<li>In upstream XKCP <code>lib/sha3/opt64/KeccakP-1600-opt64.c</code> (both
-   <code>KeccakP1600_AddLanes</code> and <code>KeccakF1600_FastLoop_Absorb</code>) and
+<li><strong>Site 1 (covered by upstream PR #10):</strong> Align <code>verif_delta0</code> to 8 bytes via
+   <code>COMP_SPACE_MAP_ALIGNED</code> and <code>TMP_SPACE_MAP_ALIGNED</code> at
+   <code>src/sdith_signature.c:529, 586</code> (matching <code>src/vole_private.h:155-156</code>).</li>
+<li><strong>Site 3 (covered by upstream PR #10):</strong> Replace the four scalar
+   pointer-cast loads at <code>src/matrix_vector_products_f2_avx2.c:145-146, 159-160</code>
+   with <code>memcpy</code> into local <code>uint64_t</code> / <code>uint32_t</code> variables (compilers lower
+   fixed-size <code>memcpy</code> to single x86-64 loads with zero overhead).</li>
+<li><strong>Site 2 (not covered by upstream PR #10):</strong> In bundled XKCP
+   <code>lib/sha3/opt64/KeccakP-1600-opt64.c</code> (both <code>KeccakP1600_AddLanes</code> and
+   <code>KeccakF1600_FastLoop_Absorb</code>) and
    <code>lib/sha3/avx2/KeccakP-1600-times4-SIMD256.c:117,197</code>, load unaligned input
    lanes via <code>memcpy</code> (or disable <code>KeccakF1600_FastLoop_supported</code> when
    <code>NO_MISALIGNED_ACCESSES</code> is active).</li>
