@@ -217,3 +217,63 @@ python3 kem-16/reproduce_thm8_3qcsd_reduction_gap.py
 ```
 
 The standalone script checks all 12 Reference, Optimized, and Additional `parameters.h` files (and verifies PDF/Markdown anchors when present), confirms `1,000/1,000` QC destruction and `H P` vs `H P^-1` syndrome preservation on a toy `3-QCSD` instance, and verifies `967 mod 3 = 1` at `HARE-512` and the `28.17`–`61.43`-bit `Pr(B)` factors (< 1 second).
+
+## kem-16-8: Decapsulation re-expands static secret dk_pke via variable-time vect_generate_random_support1 across all twelve trees
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: All twelve submitted HARE trees (`{Reference,Optimized}_Implementation/HARE-{128,256,384,512}/kr` and `Additional_Implementation/HARE-{128,256,384,512}/kr-arm-sve`), via `_shared/hare_core/{ref,x86_64/avx256,aarch64/sve}/vector.c`; runtime verification covers x86-64 Reference and Optimized AVX2 builds while ARM SVE is verified by source audit
+Discovery: Trivial
+Exploitation: Key-dependent XOF block-refill rate (`20.07%`–`74.48%` analytical probability of `>= 1` extra `xof_get_bytes` call) and secret-dependent rejection and duplicate-check branches on the long-term secret seed `dk_pke` during every `kem_dec` call regardless of ciphertext validity; no key-recovery attack demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #594](https://github.com/ngcc-dev/ngcc-harness/issues/594)
+
+On every decapsulation, `kem_dec` calls `crypto_kem_dec_status` (`_shared/hare_core/common/kem.c:194`) -> `hqc_pke_decrypt` (`_shared/hare_core/ref/hqc.c:185`) -> `hqc_dk_pke_from_string` (`_shared/hare_core/ref/parsing.c:53–56`), which re-expands the static secret vector `y` from the stored seed `dk_pke = sk + PUBLIC_KEY_BYTES` via `vect_sample_fixed_weight1` -> `vect_generate_random_support1`. Across all three backends — `_shared/hare_core/ref/vector.c:66–95` (4 Reference trees), `_shared/hare_core/x86_64/avx256/vector.c:71–100` (4 Optimized x86 trees), and `_shared/hare_core/aarch64/sve/vector.c:42–68` (4 Additional ARM SVE trees, audited in source because ARM SVE binaries cannot execute on an x86-64 host) — `vect_generate_random_support1` buffers exactly `3 * weight` random bytes per `xof_get_bytes` call and loops with a secret-dependent rejection branch (`while (support[i] >= UTILS_REJECTION_THRESHOLD)`) and duplicate retry (`if (support[k] == support[i]) inc = 0; i += inc;`).
+
+Because a single buffer holds exactly `w` 24-bit draws, even one threshold rejection or duplicate index forces a second `xof_get_bytes` squeeze. Exact analytical probabilities of `>= 1` extra `xof_get_bytes` refill on `dk_pke` are `20.07%` (`HARE-128`, `N = 20,899, w = 79`), `24.96%` (`HARE-256`, `N = 52,379, w = 131`), `74.48%` (`HARE-384`, `N = 104,869, w = 193`), and `74.16%` (`HARE-512`, `N = 173,981, w = 259`). Live 32-key link-wrapped runs across x86 Reference (`gcc -O2`, all 4 levels) and Optimized (`gcc -O3 -mavx2 -mpclmul`) confirm `[1..2]` `xof_get_bytes` calls across keys versus `[1..1]` or `[2..2]` (`spread = 0`) across 16 calls under a fixed secret key. (Under `-DHARE_SYMMETRIC_MODE_B`, each `xof_get_bytes` call additionally re-allocates and re-hashes the prefix in `symmetric_api_pkc.c:110–142`, amplifying refill latency, whereas the rejection branches and variable squeeze count in `vector.c` persist across all symmetric modes.) End-to-end `HARE-128` `kem_dec` under Valgrind Memcheck (tainting only `dk_pke`) reports `0` untainted control errors versus `1,733` (`Reference`, `gcc -O2`) and `17,818` (`Optimized`, `gcc -O3 -mavx2 -mpclmul`) errors hitting `vect_generate_random_support1`.
+
+Distinct from `kem-16-6` (`set_bit_u8_buf` in Optimized GCC `-O3`) and sibling to `kem-33-1` and `kem-23-9`, this finding is rated Medium under `REPORT_CLASSIFICATION.md`'s Moderate remediation floor: replacing `vect_generate_random_support1` with `vect_generate_random_support2` would alter the key distribution and break KATs, so remediation requires either changing the serialized `sk` format to cache expanded `y` or implementing an unbiased fixed-work constant-time fixed-weight sampler across all three backends (`ref`, `avx256`, `sve`).
+
+Fix: Store the expanded secret support or vector `y` in `sk` at key generation (updating `SECRET_KEY_BYTES`), or sample `y` with a fixed over-draw XOF budget and constant-time masked rejection/deduplication across `ref`, `x86_64/avx256`, and `aarch64/sve`.
+
+### Reproducing
+
+```sh
+sh kem-16/reproduce_dec_support_regen_timing.sh
+```
+
+The standalone witness audits all 12 trees (`ref`, `x86_64/avx256`, and source-only `aarch64/sve`), computes the exact `20.07%`–`74.48%` analytical refill rates, checks `objdump -dr` on `vect_generate_random_support1`, verifies live 32-key `[1..2]` `xof_get_bytes` refill variance (versus `0` spread under fixed `sk`) across Reference `HARE-128..512` and Optimized AVX2 `HARE-128/384`, and runs end-to-end `HARE-128` `kem_dec` Valgrind Memcheck on Reference and Optimized builds against `0`-error untainted controls.
+
+## kem-16-9: Clang lowers masked Reed-Solomon erasure and error locator helpers into secret-dependent branches on tested x86-64 builds; ARM SVE remains source-audited only
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Confirmed on the 8 x86 Reference/Optimized HARE trees under Clang `-O3` (6/8 at `-O2`; x86 Reference and Optimized `HARE-128` `-O2` stay branchless), via `_shared/hare_core/{ref,x86_64/avx256}/reed_solomon.c`. The 4 Additional ARM SVE trees share the same source-level `erasures[pos]` and `update_mask` operands but are **not compiled-confirmed**; generic AArch64 branch counts are not operand-specific evidence. Valgrind covers Reference trees always and Optimized AVX2 trees when supported
+Discovery: Moderate
+Exploitation: Secret-dependent conditional branches (and at `HARE-512` Reference Clang `-O3`, `cmove` pointer selection) on Reed–Solomon erasure indicators and Berlekamp–Massey discrepancy/degree update masks during `kem_dec`; no timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #614](https://github.com/ngcc-dev/ngcc-harness/issues/614)
+
+All three HARE Reed–Solomon decoder backends (`_shared/hare_core/{ref,x86_64/avx256,aarch64/sve}/reed_solomon.c`) share identical C masking helpers (`ct_mask_u16`, `ct_select_u16`, `ct_nonzero_u16`, `ct_lt_u16`) used inside `compute_erasure_locator` and `compute_error_locator` during `kem_dec` (`crypto_kem_dec_status -> hqc_pke_decrypt -> code_decode -> reed_solomon_decode`). Their header comment (`reed_solomon.c:19–29`) documents best-effort source-level constant-time masking while noting that C compilers may still transform masks in target-dependent ways. In submitted CMake builds (`cmake/HareCompilerOptions.cmake`), Optimized x86 and Additional ARM SVE targets default to `-O3` while Reference targets default to `-O2`.
+
+Under host x86-64 Clang 21.1.8, LLVM recognizes the two-valued `{0x0000, 0xFFFF}` masks returned by `ct_mask_u16` and lowers masked updates in `compute_erasure_locator` and `compute_error_locator` into conditional jumps (plus `cmove` pointer selection at `HARE-512` Reference `-O3`):
+
+- **x86-64 Reference and Optimized builds (`8` trees, isolated `reed_solomon_decode` Valgrind Memcheck vs `0` untainted errors):** Clang `-O3` reports `46` (`HARE-128` Ref/Opt, `48` with higher error weight), `179` (`HARE-256` Ref/Opt), `177` (`HARE-384` Ref/Opt), `848`–`1,546` (`HARE-512` Ref), and `325` (`HARE-512` Opt) errors; Clang `-O2` reports `0` on `HARE-128` Ref/Opt and `172`–`522` across `HARE-256`, `-384`, and `-512` Ref/Opt. End-to-end `HARE-128` Reference `kem_dec` at Clang `-O3` (tainting only `dk_pke`) flags `reed_solomon.c` (`5,094` total errors vs `0` untainted).
+- **Additional AArch64 SVE trees (`4`, source/operand audit only):** `aarch64/sve/reed_solomon.c` contains the same explicit `ct_nonzero_u16((uint16_t)erasures[pos])` and `update_mask = ct_mask_u16(update)` data flows, with at least five `ct_select_u16(update_mask, ...)` uses, across all four `HARE-{128,256,384,512}/kr-arm-sve` instances. The earlier generic `cbz`/`cbnz`/`tbz`/`tbnz` assembly count did not establish that those branches depend on these operands (and could include public loop/null checks), so no compiled ARM confirmation or `12/12` / `10/12` total is claimed.
+- **GCC and barrier-patched controls:** In the standalone witness's four Reference GCC `-O3` Valgrind runs, HARE-128/-256/-512 report `0` errors; HARE-384 reports at most `3` algebraic-cancellation loop-bound shadow hits rather than a claimed universal GCC guarantee. Adding `__asm__ volatile("" : "+r"(m))` to `ct_mask_u16`, `ct_nonzero_u16`, and `ct_lt_u16` reduces `HARE-512` Reference Clang `-O2` and `-O3` Valgrind errors to `0`. No all-compiler/all-tree branchless claim is made.
+
+Because remediation is a local 3-helper compiler barrier and no timing attack or key recovery is demonstrated, severity is Low.
+
+Fix: Materialize the return values of `ct_mask_u16`, `ct_nonzero_u16`, and `ct_lt_u16` through an explicit compiler value barrier (`__asm__ volatile("" : "+r"(m));` under GCC/Clang) in `_shared/hare_core/{ref,x86_64/avx256,aarch64/sve}/reed_solomon.c`.
+
+### Reproducing
+
+```sh
+sh kem-16/reproduce_clang_rs_locator_branch.sh
+```
+
+The standalone witness audits all 12 trees across the three RS backends, including explicit `erasures[pos]` and `update_mask` source operands. It runs isolated `reed_solomon_decode` Valgrind Memcheck across `HARE-{128,256,384,512}` Reference (and Optimized AVX2 only when supported) under host x86-64 Clang `-O2`/`-O3` against untainted, Reference GCC `-O3`, and 3-helper value-barrier controls, and verifies end-to-end `HARE-128` Reference `kem_dec` at Clang `-O3`. Its final output distinguishes the actual x86 scope from the source-only ARM scope; it performs no AArch64 compilation and makes no compiled ARM claim.

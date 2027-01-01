@@ -419,3 +419,29 @@ sh sign-27/reproduce_broadwell_field_carries.sh
 ```
 
 The script checks the broadwell build configuration and exact header lines, then compiles standalone C drivers directly with `gcc -O3 -std=c11 -funroll-loops -DNDEBUG` to verify the Level 1 and Level 5 `*_mul_small` `+R^{-1}` errors and the Level 1 internal `ec_curve_to_basis_2f_from_hint` divergence against both Reference and fold-from-0 patched broadwell controls (together with `sign-27-14`). It requires x86_64 with BMI2/ADX and runs in about 9 seconds.
+
+## sign-27-16: Bundled system-RNG signing targets double-clear `tmp` and `low` when OS randomness fails
+
+Severity: Low
+Status: Probable
+Layer: Implementation
+Affected: The bundled normal `sqisign_*` / `sqisign_*_nistapi` library targets linked to `sqisign_common_sys` (`-DRANDOMBYTES_SYSTEM`) in all eight Reference and Optimized SQIsignTriangle trees (and `SIG_AlgorithmInstance.c:47–51` if provisional `drng.c` is replaced by a fallible RNG); in the ICCS KAT executable (`KAT_SIG.c` + `SIG_AlgorithmInstance.c` + `drng.c`), `SIG_AlgorithmInstance.c` defines a strong `randombytes()` override forwarding to `get_random_number(&drng_algorithm, x, xlen * 8)` ahead of `sqisign_common_test`'s `randombytes_ctrdrbg.c`
+Discovery: Moderate
+Exploitation: If `randombytes` returns nonzero during signing (from `randombytes_system.c:411–418` in the normal `sqisign_common_sys` targets, or from a fallible `get_random_number` behind `SIG_AlgorithmInstance.c:50`), the error path through `ibz_rand_interval_bits` clears `tmp` and `low` once before `goto err` and again at `err`, invoking undefined behavior with a plausible crash/double-free consequence; no OS failure or resulting crash was reproduced, and no forgery or key recovery is claimed
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #602](https://github.com/ngcc-dev/ngcc-harness/issues/602)
+
+In the ICCS wrapper executable (`KAT_SIG.c` + `SIG_AlgorithmInstance.c` + `drng.c`), `SIG_AlgorithmInstance.c:47–51` defines a strong `randombytes()` symbol forwarding directly to `get_random_number(&drng_algorithm, x, xlen * 8)`, taking link precedence over `sqisign_*_test_nistapi` / `sqisign_common_test`'s `randombytes_ctrdrbg.c` (`RANDOMBYTES_C`). Meanwhile, the bundled `src/CMakeLists.txt` and `src/common/ref/CMakeLists.txt` also build the normal `sqisign_*` and `sqisign_*_nistapi` library targets linked to `sqisign_common_sys` (`-DRANDOMBYTES_SYSTEM`), whereas `sqisign_*_test` and `sqisign_*_test_nistapi` link `sqisign_common_test`. Neither the ICCS KAT executable's `drng.c` setup nor `sqisign_common_test`'s zero-returning CTR-DRBG makes the `randombytes` failure path unreachable in the normal submitted system-RNG targets (and through `SIG_AlgorithmInstance.c:50`, a fallible replacement for provisional `drng.c` would likewise propagate a nonzero status).
+
+In the normal target, `randombytes_system.c:411–418` returns the OS status. The signing route reaches `ibz_rand_interval` through `sqisign.c` → `signature/ref/lvlx/sign.c` → `id2iso/ref/lvlx/dim2id2iso.c` → `quaternion/ref/generic/qlapoti.c`. `intbig.c:454–458` propagates a nonzero RNG status to `err`; `ibz_rand_interval_bits` then executes `mpz_clear(tmp); mpz_clear(low);` at `:565–566`, branches to `err` at `:567–568`, and clears both again at `:572–573`. This is a source-confirmed duplicate-clear error path, but `Status: Probable` because no actual OS RNG failure was injected and no resulting crash was observed. The separate sampling-offset observation in #602 has no demonstrated security or interoperability effect and is not part of this finding.
+
+Fix: Clear `tmp` and `low` exactly once on every exit, and check/propagate `ibz_rand_interval_bits` and downstream return values instead of continuing after an RNG failure.
+
+### Reproducing
+
+```sh
+python3 -B sign-27/reproduce_system_rng_double_clear.py
+```
+
+The stdlib-only source witness checks `SIG_AlgorithmInstance.c`, `randombytes_system.c`, `randombytes_ctrdrbg.c`, the signing call path, and both duplicate clears across all eight trees (plus the distinct normal/system and test/CTR-DRBG CMake targets when `CMakeLists.txt` files are present). It does not inject an OS RNG failure or claim a reproduced crash.

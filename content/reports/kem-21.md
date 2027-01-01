@@ -224,3 +224,69 @@ python3 -B kem-21/reproduce_biased_e8_dfr_coupling.py
 ```
 
 The `scipy`-free pure-stdlib witness audits `viper.c` across all 22 trees (and `kem-21-spec.md` when present), verifies the `+1/2` mean at shifts `{2,3,5,6,8}` (`Delta = {4,8,32,64,256}`), compiles an ephemeral C probe against unmodified Reference builds to measure ratios `1.148, 1.389, 1.875, 1.296, 2.198` and the clean pair-root control, checks the deterministic analytical refutation and its disjoint-coefficient/conditional-symmetry `1/4` justification, and computes 24-draw single-block estimates with exact-convolution calibration tolerance `0.05` bits (observed difference `+0.0409`). Its final modeled range is computed dynamically rather than hardcoded.
+
+## kem-21-9: Candidate malloc OOM fallback in ds_xof silently drops the 14-byte domain-separation label
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: MAMBA-Viper-128, -192, -256, -384 and -512; all 10 Reference_Implementation and Optimized_Implementation trees under `Implementations/` (plus all 10 byte-identical copies under `API_PKC/API_PKC/Implementations/`; the 2 `API_PKC/Native_Implementation` trees use `fips202.c` without `viper_api_hash.c` and are unaffected)
+Discovery: Trivial
+Exploitation: If candidate-owned fixed-size `malloc(14 + inlen)` fails inside `ds_xof()` (622 B for `pk` and 750 B for `ct` at `MAMBA-Viper-128`, rising to 3,214 B and 3,470 B respectively at `-512`), `kem_keygen`, `kem_enc`, or `kem_dec` returns 0 after computing an unlabeled `pseudoXOF` digest without the 14-byte `"Viper-shake256"` prefix, producing an unusable `sk.hpk` or mismatched session keys (`ss_enc != ss_dec`); no secret-key, shared-secret, or forgery recovery from public data is demonstrated, although `sk.hpk` itself is a digest of the public `pk`
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #581](https://github.com/ngcc-dev/ngcc-harness/issues/581)
+
+Across all 10 Reference and Optimized trees under `Implementations/` (plus the 10 byte-identical `API_PKC/API_PKC/Implementations/` copies; Optimized `viper_api_hash.c` carries the identical lines `6–19` and forwards its `x4` wrappers at `:25–28` to `shake128`/`shake256` → `ds_xof`), `ds_xof` (`viper_api_hash.c:6–19`) prepends a 14-byte domain-separation label (`"Viper-shake128"` or `"Viper-shake256"`) using a 256-byte stack buffer, falling back to a **candidate-owned** heap allocation `buf = (unsigned char *)malloc((size_t)total);` (`:12`) whenever `total = 14 + inlen > 256` (`inlen > 242`, triggered on `pk` in `kem_keygen`/`kem_enc` and `ct` in `kem_enc`/`kem_dec`: `622` B and `750` B at `MAMBA-Viper-128`, rising to `3,214` B and `3,470` B respectively at `-512`, including the 14-byte label). When `buf == NULL`, line 13 executes an explicit fail-open fallback:
+
+```c
+if (!buf) { pseudoXOF(outlen * 8ULL, in, inlen * 8ULL, out); return; }
+```
+
+silently dropping the 14-byte domain-separation prefix while `kem_keygen`, `kem_enc`, and `kem_dec` return `0`.
+
+Complementing `kem-21-6` (which covers ignored allocation failures inside contest `auxfunc.c:pseudoXOF`), live builds of Reference (`gcc -O2`, `clang -O2`) and Optimized (`gcc -O3 -march=x86-64 -mavx2`) `MAMBA-Viper-128` failing only candidate `malloc(622)` or `malloc(750)` (while `pseudoXOF` itself succeeds) confirm: in `kem_keygen`, `ds_xof(pk)` OOM returns `0` and stores unlabeled `pseudoXOF(pk)` in `sk.hpk`, causing every subsequent unfaulted `kem_enc`/`kem_dec` pair to disagree (`agree = 0`); in `kem_enc`, `ds_xof(pk)` or `ds_xof(ct)` OOM returns `0` while unfaulted `kem_dec` disagrees (`agree = 0`). No secret-key, shared-secret, or forgery recovery from public data is demonstrated (`Q1 = No` for those assets), so severity is Low. This is not an assertion that every faulted value is secret: the unlabeled `sk.hpk` is computable from the public `pk`. Live fault injection covers `kem_keygen` and `kem_enc`; the `kem_dec` path is established by source inspection.
+
+Fix: Avoid heap allocation in `ds_xof` (size `stack_buf` to `14 + VIPER_PUBLICKEYBYTES` / `14 + VIPER_CIPHERTEXTBYTES`, or absorb `label` and `in` incrementally into a streaming XOF), or return an error status from `ds_xof` and propagate nonzero failure out of `kem_keygen`, `kem_enc`, and `kem_dec` instead of hashing `in` without its domain label.
+
+### Reproducing
+
+```sh
+sh kem-21/reproduce_ds_xof_malloc_oom_drop_label.sh
+```
+
+The standalone witness verifies `viper_api_hash.c:6–19` across all 10 Reference and Optimized `Implementations/` trees (+10 `API_PKC` copies and 2 unaffected `Native_Implementation` trees), compiles Reference (`gcc -O2`, `clang -O2`) and Optimized (`gcc -O3 -mavx2`) `MAMBA-Viper-128` with `-Wl,--wrap=malloc`, and tests single-site candidate `malloc(622)` and `malloc(750)` failures across `kem_keygen` and `kem_enc` (~3.1 seconds).
+
+## kem-21-10: viper_sample_secret indexes a 32-byte lookup table by secret nibbles at MAMBA-Viper-128
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: MAMBA-Viper-128 (`VIPER_LEVEL == 128`, `eta == 2`); all 6 active `VIPER_LEVEL == 128` trees/configurations (2 Reference `MAMBA-Viper-128` and 2 Optimized `MAMBA-Viper-128` across `Implementations/` and `API_PKC/API_PKC/Implementations/`, plus 2 `API_PKC/Native_Implementation` builds at `VIPER_LEVEL=128`; all 22 `viper.c` copies share the code, while `MAMBA-Viper-192/256/384/512` use `eta` in `{3, 1}` and execute the arithmetic branch)
+Discovery: Trivial
+Exploitation: Secret-indexed memory loads into 32-byte `uint16_t cbd2_lut[16]` during `kem_keygen`, `kem_enc`, and `kem_dec` FO re-encryption (512 Valgrind Memcheck address-taint errors per `viper_sample_secret` call across GCC and Clang Reference and Optimized AVX2 builds); 1-in-4 64-B cache-line straddle under 16-B stack/`.rodata` alignment and intra-line bank/offset leakage under 32-B-aligned GCC `-O3 -mavx2` stack frames; no timing measurement or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; initial constant-time review note by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #588](https://github.com/ngcc-dev/ngcc-harness/issues/588)
+
+Section 1 of `kem-21-spec.pdf` (physical p. 4, *"All implementations are structurally constant-time"*) and §§6.5.1, 8.10 (pp. 20, 27) claim constant-time execution without secret-dependent memory indexing. Across all 22 `viper.c` copies (`11` byte-identical Reference-style copies at `viper.c:422–434` and `11` byte-identical Optimized/AVX-style copies at `viper.c:465–477`), `viper_sample_secret` samples centered-binomial secrets for `eta == 2u` (`VIPER_LEVEL == 128` exclusively across all 22 `viper_params.h` files; `192/256` set `eta = 3` and `384/512` set `eta = 1`, taking the arithmetic bit-extraction loop) via a 32-byte table lookup:
+
+```c
+uint16_t cbd2_lut[16] = {0, 1, 1, 2, VIPER_QMASK, 0, 0, 1, VIPER_QMASK, 0, 0, 1, VIPER_Q - 2, VIPER_QMASK, VIPER_QMASK, 0};
+...
+s[i][j] = cbd2_lut[nibble];
+```
+
+Disassembly (`objdump -d`) on `MAMBA-Viper-128` confirms that every tested x86-64 compiler and optimization level emits explicit secret-indexed `movzwl (..., %reg, 2)` memory loads (`2` loads under GCC 15.2 `-O2`, `-O3`, and `-O3 -march=x86-64 -mavx2`; `4` under Clang 21.1.8 `-O2`/`-O3` and `8` under Clang `-O3 -march=x86-64 -mavx2`). Under 16-byte stack alignment (scalar GCC `-O2`/`-O3`) or 16-byte `.rodata` alignment (Clang), the 32-byte array straddles two 64-byte cache lines `1 / 4` (`25%`) of the time, whereas under GCC `-O3 -march=x86-64 -mavx2` (`viper_sample_secret.part.0`), `%rsp` is 32-byte aligned (`0%` cross-cache-line straddle, leaving sub-cache-line bank/VIPT/Valgrind address leakage).
+
+Valgrind 3.26.0 Memcheck on `MAMBA-Viper-128` reports `512` `Use of uninitialised value of size 8` errors (`VIPER_K * VIPER_N = 2 * 256`) in `viper_sample_secret` during `kem_keygen` and `kem_dec` FO re-encryption across Reference GCC `-O2` (`2` contexts), Optimized GCC `-O3 -mavx2` (`2` contexts), and Optimized Clang `-O3 -mavx2` (`16` contexts), versus `0` on untainted controls and `0` `cbd2_lut` address errors on a 5-line SWAR arithmetic CBD2 patch (`((nibble & 1) + ((nibble >> 1) & 1)) - (((nibble >> 2) & 1) + ((nibble >> 3) & 1))` mod `q`, KAT-identical).
+
+Fix: Replace `cbd2_lut[nibble]` in `viper_sample_secret` (`viper.c`) across all 22 copies with branchless bitwise arithmetic `(uint16_t)((((int)(nibble & 1u) + (int)((nibble >> 1) & 1u)) - ((int)((nibble >> 2) & 1u) + (int)((nibble >> 3) & 1u))) & VIPER_QMASK)`.
+
+### Reproducing
+
+```sh
+sh kem-21/reproduce_cbd2_lut_secret_index.sh
+```
+
+The standalone witness checks all 22 `viper.c` and `viper_params.h` copies (and `kem-21-spec.md` when present), verifies `movzwl` indexed loads in GCC and Clang (`-O2`, `-O3`, `-O3 -mavx2`) disassembly against a SWAR-patched control, and runs Valgrind Memcheck on Reference and Optimized `MAMBA-Viper-128` `kem_keygen` and `kem_dec` FO re-encryption (~5.8 seconds).

@@ -184,6 +184,85 @@ grep -n 'poly_basemul_add(&amp;p_c' kem-28/Implementations/Reference_Implementat
 <pre><code class="language-sh">sh kem-28/reproduce_2592_basemul_branch.sh
 </code></pre>
 <p>The witness audits all nine submitted trees, disassembles <code>poly_basemul_asm</code> via <code>objdump -d</code> (<code>4</code> <code>vptest</code>+<code>jne</code> branches in unmodified <code>2592</code> vs <code>0</code> in branchless-patched <code>2592</code> and Optimized <code>1296</code>), runs 100 honest <code>kem_keygen</code>/<code>kem_enc</code>/<code>kem_dec</code> (+ <code>ct = 0</code>) trials via <code>-Wl,--wrap=poly_basemul_asm</code> (<code>2,150/10,800 = 19.91%</code> out-of-center <code>kem_keygen</code> blocks, range <code>13–30/108</code>, all <code>2,358</code> offending coefficients in <code>finv</code> <code>c2</code>, <code>0</code> from <code>p_s</code> in <code>kem_enc</code>, <code>21,600/21,600</code> in <code>kem_dec</code>, byte-identical KAT digest <code>c89f4c287d93368e</code> against patched <code>2592</code>), and when <code>valgrind</code> is present confirms <code>0</code> untainted, <code>216</code> <code>kem_dec(ct=0)</code>, and <code>108</code> <code>keygen_basemul</code> errors at the exact four <code>jne</code> addresses versus <code>0</code> on patched <code>2592</code> and <code>1296</code> controls. About 3 seconds.</p>
+<h2 class="issue-heading" id="kem-28-8-bespoke-oaep-qrom-theorems-15-and-16-nest-dfms22-theorem-19-inside-adaptive-o2h-with-leading-additive-loss-exceeding-1-at-q-15025-on-oaep-ntru-648-and-below-264-on-all-three-sets">kem-28-8: Bespoke `OAEP†` QROM Theorems 15 and 16 nest DFMS22 Theorem 19 inside Adaptive O2H, with leading additive loss exceeding 1 at `q = 15,025` on `OAEP-NTRU-648` and below `2^64` on all three sets</h2>
+
+<div class="table-wrap"><table class="meta issue-meta">
+<tr><th>Severity</th><td><span class="sev sev-high">High</span></td></tr>
+<tr><th>Scope</th><td>design</td></tr>
+<tr><th>Status</th><td><span class="issue-status status-proof-gap">Proof gap</span></td></tr>
+<tr><th>Affected</th><td>OAEP-NTRU specification §3.3.2, §4.3 (Theorems 15–17, physical/printed pp. 25–26), and Appendix A.2–A.3 (pp. 40–48) across all three parameter sets (<code>OAEP-NTRU-648</code>, <code>OAEP-NTRU-1296</code>, and <code>OAEP-NTRU-2592</code>)</td></tr>
+<tr><th>Discovery</th><td>Moderate</td></tr>
+<tr><th>Exploitation</th><td>No chosen-ciphertext attack on OAEP-NTRU is demonstrated; however, the submission supplies no classical ROM CCA proof, and the leading additive QROM-loss term in its sole <code>IND-CCA</code> and <code>PR-CCA</code> theorems (Theorems 15 and 16) crosses 1 between <code>q = 15,024</code> and <code>15,025</code> (<code>2^13.875</code>, even for <code>q_d = 15,023</code> classical decapsulation queries with <code>q_G = q_H = 0</code>) on <code>OAEP-NTRU-648</code>, at <code>2^29.875</code> on <code>-1296</code>, and at <code>2^61.875 &lt; 2^64</code> on <code>-2592</code> (all below NGCC's <code>2^80</code> ceiling), making the complete printed bounds vacuous at those points; Theorem 17 (<code>ROB-CCA</code>) crosses 1 at <code>2^39.553 &lt; 2^80</code> on <code>-648</code>, and Appendix A proves <code>|sigma| = lambda</code> rather than the implemented <code>|sigma| = 2*lambda</code> (whose isolated adjusted leading term still crosses 1 below <code>2^64</code> on <code>-648</code> and <code>-1296</code>)</td></tr>
+<tr><th>Credit</th><td>Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; <code>|sigma| = lambda</code> versus <code>2*lambda</code> specification/code mismatch and re-derivation audit by Markku-Juhani O. Saarinen <a href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;">&#109;&#97;&#114;&#107;&#107;&#117;&#45;&#106;&#117;&#104;&#97;&#110;&#105;&#46;&#115;&#97;&#97;&#114;&#105;&#110;&#101;&#110;&#64;&#116;&#117;&#110;&#105;&#46;&#102;&#105;</a>, with AI assistance</td></tr>
+<tr><th>Date</th><td>2027-01-01</td></tr>
+</table></div>
+<p>Original source: <a href="https://github.com/ngcc-dev/ngcc-harness/issues/637">GitHub issue #637</a></p>
+<p>Unlike standard Fujisaki–Okamoto KEMs, OAEP-NTRU builds <code>IND-CCA</code>, <code>PR-CCA</code> (anonymity), and <code>ROB-CCA</code> security from a bespoke <code>OAEP†</code> transform over an almost injective function (<code>ATIF</code>) and semi-generalized one-time pad (<code>SOTP</code>) (<code>kem-28-spec.pdf</code>, 48 physical/printed pages, <code>PDF page == printed page</code>, §3.3.2 p. 20 and §4.3 pp. 25–26). <strong>No classical ROM CCA proof is supplied anywhere in the specification:</strong> §4 (p. 23) and §4.3 rely exclusively on QROM Theorems 15, 16, and 17. Four candidate-specific proof defects leave all three parameter sets (<code>OAEP-NTRU-648</code> at <code>lambda = 128</code>, <code>128 / 80</code> target; <code>-1296</code> at <code>lambda = 256</code>, <code>256 / 128</code>; <code>-2592</code> at <code>lambda = 512</code>, <code>512 / 256</code>) without a non-vacuous CCA security bound within NGCC's <code>2^80</code> query budget (or even <code>2^64</code> queries):</p>
+<ol>
+<li><strong>Double square-root nesting in Theorems 15 and 16 (<code>q^2 / 2^(lambda/4)</code> fourth-root collapse, pp. 25–26, 42–46):</strong> Theorems 15 (<code>IND-CCA</code>, p. 25) and 16 (<code>PR-CCA</code>, p. 26) state, for <code>q = q_G + q_H + q_d + 2</code>:</li>
+</ol>
+<p><code>text
+   Adv^{IND-CCA / PR-CCA}_{KEM}(A) &lt;= ... + 4 q sqrt( 300 q^3 / 2^lambda + 16 sqrt(2) q^2 / 2^(lambda/2) ) + 6 sqrt(q) / 2^(kappa/4) + eta.</code></p>
+<p>In Appendix A.2 (pp. 41–46), <code>H</code> is modeled with <code>2*lambda</code>-bit output <code>(K, sigma)</code> (<code>|sigma| = lambda</code>, preimage multiplicity <code>Gamma(f) = 2^lambda</code> over <code>|Y| = 2^(2*lambda)</code>). Game hops <code>G_{3.1} -&gt; G_{3.2}</code> and <code>G_{3.2} -&gt; G_{3.3}</code> (p. 44) apply DFMS22 Theorem 19 (<code>[17]</code>, Lemma 25 on p. 43) to commute <code>eRO.E</code> and <code>eRO.RO</code>, already incurring <code>8 sqrt(2) q^2 sqrt(Gamma / |Y|) = 8 sqrt(2) q^2 / 2^(lambda/2)</code> per hop (<code>16 sqrt(2) q^2 / 2^(lambda/2)</code> total), alongside <code>300 q^3 / 2^lambda</code> from Lemma 24 (<code>G_{3.4}</code>, p. 45). Hop <code>G_2 -&gt; G_3</code> (p. 42 Eq. 2, p. 46) then wraps <code>Pr[Ext]</code> inside Lemma 23's Adaptive O2H <code>2 q'_H sqrt(.) &lt;= 4 q sqrt(.)</code>, taking a <strong>second square root</strong> to produce leading additive term <strong><code>16 * 2^(1/4) * q^2 / 2^(lambda/4)</code></strong> (plus <code>4 sqrt(300) q^(5/2) / 2^(lambda/2)</code>). Ironically, §3.5 (p. 22) explicitly widened <code>n &gt; 4*lambda</code> (<code>648, 1296, 2592</code>) to protect <code>6 sqrt(q) / 2^(kappa/4)</code> against a fourth-root exponent loss while overlooking <code>2^(lambda/4)</code> in Theorems 15 and 16.
+2. <strong>Leading-term vacuity below <code>2^64</code> on all three sets (and at <code>15,023</code> classical decapsulation queries on <code>-648</code>):</strong> Solving <code>16 * 2^(1/4) * q^2 / 2^(lambda/4) = 1</code> gives the leading-term crossing <code>q* = 2^(lambda/8 - 17/8)</code>:
+   - <strong><code>OAEP-NTRU-648</code> (<code>lambda = 128</code>):</strong> the leading term is <code>0.999974</code> at <code>q = 15,024</code> and <code>1.000107</code> at <strong><code>q = 15,025</code> (<code>2^13.875</code>)</strong>. Because <code>q = q_G + q_H + q_d + 2</code>, <strong><code>q_d = 15,023</code> purely classical decapsulation queries with <code>q_G = q_H = 0</code></strong> make that term, and therefore the complete printed bound, exceed <code>1</code> at <code>q = 15,025</code>. This does not assert an exact first crossing of the complete bound, whose other advantage terms are not evaluated here. The computed additive QROM loss is <code>5.69 * 10^30</code> at <code>q = 2^64</code>; the separate <code>300 q^3</code> branch crosses <code>1</code> at <code>q = 2^23.154</code>.
+   - <strong><code>OAEP-NTRU-1296</code> (<code>lambda = 256</code>):</strong> the leading term crosses at <strong><code>q = 2^29.875</code></strong>; computed additive QROM loss is <code>3.51 * 10^20</code> at <code>q = 2^64</code>, and the separate <code>300 q^3</code> branch crosses at <code>2^48.754</code>.
+   - <strong><code>OAEP-NTRU-2592</code> (<code>lambda = 512</code>):</strong> the leading term crosses at <strong><code>q = 2^61.875 &lt; 2^64</code></strong>; computed additive QROM loss is <code>19.03 &gt; 1</code> at <code>q = 2^64</code>, and the separate <code>300 q^3</code> branch crosses at <code>2^99.954 &lt; 2^256</code>.
+3. <strong>Appendix A.3 <code>8 sqrt(2)</code> vs Theorem 16 <code>16 sqrt(2)</code> mismatch and Theorem 17 (<code>ROB-CCA</code>) sub-target crossing (pp. 26, 47):</strong> In Appendix A.3 (<code>G'_1</code>, p. 47), the <code>PR-CCA</code> proof displays <code>8 sqrt(2) q^2 / 2^(lambda/2)</code> inside the radicand (dropping one <code>8 sqrt(2)</code> hop), whereas Theorem 16 (p. 26) prints <code>16 sqrt(2) q^2 / 2^(lambda/2)</code> (even <code>8 sqrt(2)</code> crosses <code>1</code> at <code>2^14.125</code>, <code>2^30.125</code>, and <code>2^62.125 &lt; 2^64</code>). Separately, Theorem 17 (<code>ROB-CCA</code>, p. 26) bounds robustness by <code>648 (q_H + 1)^3 / 2^lambda</code>, crossing <code>1</code> at <strong><code>q_H = 2^39.553 &lt; 2^80</code></strong> on <code>-648</code>, <strong><code>2^82.220 &lt; 2^128</code></strong> on <code>-1296</code>, and <strong><code>2^167.553 &lt; 2^256</code></strong> on <code>-2592</code>.
+4. <strong>Unproved <code>|sigma| = 2*lambda</code> confirmation tag in Algorithms 8/10 and C <code>params.h</code>:</strong> While §3.3.2 (p. 20) and Appendix A (pp. 41–48) prove <code>|sigma| = lambda</code> (<code>H -&gt; {0,1}^(2*lambda)</code>), Algorithms 8 &amp; 10 (p. 9) and all nine submitted <code>params.h</code> / <code>symmetric.c</code> trees implement <code>|sigma| = 2*lambda</code> (<code>NTRUOAEP_SYMBYTES = 32, 64, 128</code> bytes = <code>256, 512, 1024</code> bits, <code>KeyConfirmation_BYTES = 64, 96, 192</code>). The actual total <code>H</code> outputs are <code>512 / 768 / 1536</code> bits (<code>4lambda / 3lambda / 3lambda</code>), with shared-secret suffixes of <code>256 / 256 / 512</code> bits (<code>2lambda / lambda / lambda</code>). For Appendix A's <code>f(x, y1|y2) = y1</code>, this gives <code>Gamma(f) = Gamma'(f) = 2^|K|</code> and hence <code>Gamma / |Y| = 2^(-2*lambda)</code> on all three sets. The resulting <strong>isolated adjusted DFMS leading term</strong> <code>16 * 2^(1/4) * q^2 / 2^(lambda/2)</code> crosses <code>1</code> at <strong><code>2^29.875 &lt; 2^64</code></strong> on <code>-648</code>, <strong><code>2^61.875 &lt; 2^64</code></strong> on <code>-1296</code>, and <strong><code>2^125.875 &lt; 2^256</code></strong> on <code>-2592</code>. That term alone is sufficient to make a corrected bound vacuous at those points; this is not a claim to have recomputed every other proof term into a complete code-level bound.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Parameter set</th>
+<th style="text-align: right;"><code>lambda</code></th>
+<th style="text-align: center;">Target <code>(C / Q)</code></th>
+<th style="text-align: center;">Leading-term <code>log_2 q*</code> (min int <code>q</code>)</th>
+<th style="text-align: right;">Additive QROM loss at <code>q = 2^64</code></th>
+<th style="text-align: right;"><code>300 q^3</code> branch <code>log_2 q*</code></th>
+<th style="text-align: right;">Thm. 17 <code>ROB-CCA</code> <code>log_2 q_H*</code></th>
+<th style="text-align: right;">Adjusted isolated <code>|sigma| = 2*lambda</code> leading-term <code>log_2 q*</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OAEP-NTRU-648</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: center;"><code>128 / 80</code></td>
+<td style="text-align: center;"><strong><code>13.875</code> (<code>15,025</code>)</strong></td>
+<td style="text-align: right;"><code>5.69e+30</code></td>
+<td style="text-align: right;"><code>23.154</code></td>
+<td style="text-align: right;"><strong><code>39.553</code> (<code>&lt; 80</code>)</strong></td>
+<td style="text-align: right;"><strong><code>29.875</code> (<code>&lt; 64</code>)</strong></td>
+</tr>
+<tr>
+<td><code>OAEP-NTRU-1296</code></td>
+<td style="text-align: right;">256</td>
+<td style="text-align: center;"><code>256 / 128</code></td>
+<td style="text-align: center;"><strong><code>29.875</code> (<code>9.85e+08</code>)</strong></td>
+<td style="text-align: right;"><code>3.51e+20</code></td>
+<td style="text-align: right;"><code>48.754</code></td>
+<td style="text-align: right;"><strong><code>82.220</code> (<code>&lt; 128</code>)</strong></td>
+<td style="text-align: right;"><strong><code>61.875</code> (<code>&lt; 64</code>)</strong></td>
+</tr>
+<tr>
+<td><code>OAEP-NTRU-2592</code></td>
+<td style="text-align: right;">512</td>
+<td style="text-align: center;"><code>512 / 256</code></td>
+<td style="text-align: center;"><strong><code>61.875</code> (<code>&lt; 2^64</code>)</strong></td>
+<td style="text-align: right;"><code>1.90e+01</code></td>
+<td style="text-align: right;"><code>99.954</code></td>
+<td style="text-align: right;"><strong><code>167.553</code> (<code>&lt; 2^256</code>)</strong></td>
+<td style="text-align: right;"><strong><code>125.875</code> (<code>&lt; 2^256</code>)</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>Rated <code>High / Proof gap / Design</code> under <code>security/REPORT_CLASSIFICATION.md:109–114</code> (matching <code>kem-27-5</code> and <code>kex-05-20</code>). No chosen-ciphertext attack is demonstrated.</p>
+<p>Fix: Replace the nested Adaptive-O2H-over-DFMS22 <code>OAEP†</code> reduction with a non-nested QROM extraction argument (such as a direct compressed-oracle / measure-and-reprogram reduction aligned with the implemented <code>|sigma| = 2*lambda</code> tag width, or a standard <code>FO^not_perp</code> transform) whose additive QROM error remains <code>&lt;&lt; 1</code> up to <code>2^80</code> queries (and up to each set's <code>2^80 / 2^128 / 2^256</code> quantum target), reconcile Appendix A.3 with Theorem 16, and tighten Theorem 17's <code>ROB-CCA</code> collision bound for <code>|sigma| = 2*lambda</code>.</p>
+<h3 id="reproducing_7">Reproducing</h3>
+<p>Commands below run in a checkout of the <a href="https://github.com/ngcc-dev/ngcc-harness">ngcc-harness repository</a> with the candidate built (see its README).</p>
+<pre><code class="language-sh">python3 kem-28/reproduce_oaep_dagger_qrom_thm15_16_gap.py
+</code></pre>
+<p>The stdlib-only Python witness audits <code>NTRUOAEP_SYMBYTES</code>, <code>NTRUOAEP_SSBYTES</code>, and <code>KeyConfirmation_BYTES</code> across all nine submitted <code>params.h</code> and <code>symmetric.c</code> trees, verifies Theorems 15–17 and Appendix A.3 anchors when <code>kem-28-spec.md</code> or <code>kem-28-spec.pdf</code> is present, checks the <code>q = 15,024 / 15,025</code> leading-term values on <code>OAEP-NTRU-648</code>, and recomputes the printed and isolated adjusted crossover exponents across all three parameter sets without claiming a complete corrected bound or a chosen-ciphertext attack.</p>
 </main>
 <footer class="site-footer">
 <p>Maintained by: <a href="mailto:markku-juhani.saarinen@tuni.fi">markku-juhani.saarinen@tuni.fi</a></p>

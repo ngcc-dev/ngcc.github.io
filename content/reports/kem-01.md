@@ -263,3 +263,36 @@ sh kem-01/reproduce_gen_a_refill_drop.sh
 ```
 
 The script checks both defective branches across all twelve trees by source, runs the 1,000-seed `USE_NICCS_API` sweep and official 10-KAT check on reference and AVX2 (confirming Ref/AVX2 byte identity), verifies unmodified reference `gen_a.c` under `-DUSE_SM3`, and tests 200-session full KEM cross-interoperability against an Algorithm-11-fixed peer at all three levels. The AVX2 portion is skipped if the CPU lacks AVX2, BMI2, POPCNT, or AES-NI.
+
+## kem-01-10: `kdf_init` discards the propagating `init_random_number` allocation failure across all twelve trees, expanding matrix `A` from a zeroed DRBG context
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All twelve submitted Aigis-Enc+ trees (`Reference_Implementation`, `Optimized_Implementation/avx2`, `Additional_Implementation/neon`, and `Additional_Implementation/aarch64` across `Aigis-Enc+-I`, `-II`, and `-III`; all twelve audited by source, Reference and AVX2 `Aigis-Enc+-I` executed on x86-64)
+Discovery: Trivial
+Exploitation: If the propagating `seed_material` allocation inside contest `drng.c` fails during `kdf_init`, `kem_keygen` returns 0 with a broken key pair whose `pk` embeds true `rho` while `b` was computed under a zeroed `DRNG_ctx` (`ss_enc != ss_dec`), `kem_enc` returns 0 with a ciphertext that honest `kem_dec` does not match, and `kem_dec` returns 0 without reporting the FO re-encryption fault; no secret-key, message, shared-secret, or forgery recovery from public data is demonstrated (`Q1 = No` for those assets)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; AVX2, NEON, and AArch64 twelve-tree scope audit by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #600](https://github.com/ngcc-dev/ngcc-harness/issues/600)
+
+Auditing all twelve submitted Aigis-Enc+ `Makefile`s shows that every tree — not only the three `Reference_Implementation` trees reported in issue #600, but also all nine `Optimized_Implementation/avx2`, `Additional_Implementation/neon`, and `Additional_Implementation/aarch64` trees — compiles its official ICCS KAT target (`KAT_KEM.c`) with `-DUSE_NICCS_API`. Under `USE_NICCS_API`, `kdf_init(kdfstate *state, const uint8_t *input, int inlen)` in `hashkdf.c` (`:91–93` in Reference and AArch64; `:150–152` in AVX2; `:149–151` in NEON) is declared `void` and discards the integer return status of `init_random_number(state, input, inlen)` during public matrix `A` expansion (`gen_a.c:50` in Reference and AArch64; `genmatrix.c:139` in AVX2 and NEON).
+
+Inside contest `drng.c`, `SM3_DRNG_Instantiate` zeroes `*state` (`V = 0`, `C = 0`, `reseed_counter = 0`) before allocating `seed_material` with `malloc(MAX_INT(nonce_len_bytes, SEEDLEN))`. On the matrix-`A` `kdf_init` path this is `55`, `55`, or `65` bytes at levels I, II, and III (the level-III `SEED_BYTES + 1 = 65` input exceeds `SEEDLEN = 55`). If that allocation returns `NULL`, `init_random_number` returns `DRNG_MEMORY_ALLOCATION_FAILED` (`-2`), which `kdf_init` drops; subsequent `kdf_squeezeblocks` calls squeeze matrix rows from the all-zero `DRNG_ctx` regardless of `rho`. Separate `SM3_df` allocation return statuses are themselves ignored and `SM3_DRNG_Instantiate` can return success after those failures; the registered witness targets only the first, propagating `seed_material` failure and does not test every `SM3_df` allocation.
+
+Separating the 12-tree source audit from x86-64 runtime execution, building unmodified `Reference_Implementation/Aigis-Enc+-I` and `Optimized_Implementation/avx2/Aigis-Enc+-I` with `-Wl,--wrap=malloc` failing the first `kdf_init` allocation confirms in both trees:
+- **`kem_keygen`:** `init_random_number` returns `-2`, `kem_keygen` returns `0` with `pk` carrying the true random `rho` while `A[0][0]` was expanded from the zeroed `DRNG_ctx`, and every subsequent honest `kem_enc` / `kem_dec` round trip disagrees (`agree = 0`).
+- **`kem_enc`:** `kem_enc` returns `0` encrypting fresh `m` under the faulted matrix while `kem_dec` derives a different key (`agree = 0`).
+- **`kem_dec`:** `kem_dec` returns `0` without propagating the FO re-encryption fault (re-encryption mismatches `ct` with `fail = 1`, though `kem-01-1`'s `cmov(buf, buf2, ...)` defect leaves `ss` unreplaced unless `kem-01-1` is fixed).
+
+This complements `kem-01-5` (which covers unchecked `pseudohash`/`pseudoXOF` wrappers `Hash2` and `kdf128`/`256`/`512` in `hashkdf.c`). Here the tested failure is the propagating `seed_material` allocation inside contest `drng.c`, secret `(s, e)` and `m` are still sampled from unfaulted calls, and no secret-key/message/shared-secret/forgery recovery from public data is demonstrated (`Q1 = No` for those assets), so severity is Low.
+
+Fix: Change `kdf_init` and `gen_a` / `genmatrix` to return an `int` error code, propagate nonzero statuses from `init_random_number` out of `kem_keygen`, `kem_enc`, and `kem_dec`, and zeroize outputs on failure (or expand `A` with an internal stack-only XOF without heap allocation).
+
+### Reproducing
+
+```sh
+sh kem-01/reproduce_kdf_init_oom_fail_open.sh
+```
+
+The standalone witness audits `-DUSE_NICCS_API` in `Makefile` (when present) and `#ifdef USE_NICCS_API` / `void kdf_init` in `hashkdf.c` alongside `gen_a.c`/`genmatrix.c` call sites across all 12 submitted Reference, AVX2, NEON, and AArch64 trees by source, then builds and executes `Reference_Implementation/Aigis-Enc+-I` (plus `Optimized_Implementation/avx2/Aigis-Enc+-I` when the host CPU supports AVX2, BMI2, POPCNT, and AES-NI) under link-time `malloc` fault injection across `kem_keygen`, `kem_enc`, and `kem_dec` against an unfaulted control. The injected failure is the first, propagating `seed_material` allocation only; ignored `SM3_df` failures and the other levels/architectures are not executed.

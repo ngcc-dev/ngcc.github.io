@@ -492,3 +492,82 @@ python3 -B sign-07/reproduce_thm32_amgm_reversal.py
 ```
 
 The pure-stdlib witness audits `params.h` (`M0[]`) and `sampling.c` across all six Reference and Optimized CS trees (and `sign-07-spec.md` when present), computes the exact 1D Centered Multinomial PMFs $f_0, f_1, f_2$, confirms strict AM–GM reversal across 100% of nonzero interior points at all three levels alongside the $r = 0$ equality control, and verifies `2^64 / M0[i]` against product-of-maxima RHS upper bounds across all chunk iterations, without claiming exact suprema or acceptance overhead, in under a second.
+
+## sign-07-17: `SampleSign` performs secret-indexed lookups into up to 201.6 KiB of Centered Multinomial tables and early-exits `CheckNormPoly` per secret coefficient
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: CS-128, CS-256 and CS-512; all six Reference and Optimized implementations (`sampling.c` and `bits-hints.c` are byte-identical across all six)
+Discovery: Trivial
+Exploitation: Secret-indexed reads across `43.7`–`201.6` KiB (`700`–`3,227` aggregate 64-byte-line equivalents from `ceil(total_bytes/64)`, not measured physical cache-line footprints) of `.rodata`/`.data` Centered Multinomial tables (`fre_0*`, `fre_1*`, `fre_2*`, `bytelen`) and per-coefficient early-exit branches in `CheckNormPoly` and `bitlength`/`Approx` execute on both rejected and accepted signing attempts (including unpublished partial chunk sums and never-published `z_2`); no physical timing/cache measurement or key recovery is demonstrated; rated Medium under the remediation-burden floor
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) for the prior SampleSign table and early-return triage in sign-07/constant_time.md; Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University for the compiled-code and Valgrind reproduction
+Date: 2027-01-01
+Original source: [GitHub issue #608](https://github.com/ngcc-dev/ngcc-harness/issues/608)
+
+Across all six Reference and Optimized trees (`{Reference,Optimized}_Implementation/CS-{128,256,512}`), `sampling.c` (SHA-256 prefix `bfd6abad31099e2a`) and `bits-hints.c` (`ec4f0b82d400a707`) are byte-identical. During every signing call (`CS_Sign` at `cs.c:120`), `SampleSign` (`sampling.c:859–973`) executes `N ∈ {6, 15, 20}` sequential chunk iterations (`i = 0 .. N - 1`), accumulating `y ± c^{(i)} · s` across `1 + l + k` polynomials and indexing precomputed lookup tables directly by secret magnitudes `ri = |y[j + 1].coeffs[u] ∓ t.coeffs[u]|` and `|y[j + 1].coeffs[u]|` (`sampling.c:889–896`, `908–915`, `927–934`), followed by `bitlength`/`Approx` (`sampling.c:815–857`), which early-returns on the highest nonzero byte of 128-bit intermediate products and indexes `static int bytelen[256]` (`1,024` B):
+
+| Parameter set | `fre_0` + `fre_0_coe` | `fre_1` + `fre_1_coe` | `fre_2` + `fre_2_coe` | `bytelen` | Total secret-indexed tables |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `CS-128` | `936` + `117` B | `22,240` + `2,780` B | `15,704` + `1,963` B | `1,024` B | **`44,764` B (`43.7` KiB, `700` aggregate line-equivalents)** |
+| `CS-256` | `2,232` + `279` B | `43,088` + `5,386` B | `20,560` + `2,570` B | `1,024` B | **`75,139` B (`73.4` KiB, `1,175` aggregate line-equivalents)** |
+| `CS-512` | `2,096` + `262` B | **`102,352`** + `12,794` B | **`78,176`** + `9,772` B | `1,024` B | **`206,476` B (`201.6` KiB, `3,227` aggregate line-equivalents)** |
+
+The line-equivalent figures are only `ceil(sum of symbol sizes / 64)`; the witness does not use symbol addresses or alignment to measure physical cache-line footprints.
+
+These secret-dependent accesses leak secret state on **both rejected and accepted** signing attempts:
+1. For chunks `i < N - 1`, `y[j + 1]` holds unpublished partial chunk sums even when the overall attempt succeeds.
+2. Even on the final chunk `i = N - 1` of an accepted signature, `SampleSign` indexes `fre_1[ri]` / `fre_1_coe[ri]` both before and after adding `c^{(N-1)} s_1[j]` (exposing `|c^{(N-1)} s_1[j]|` alongside public `z_1`), and for `j = l .. l + k - 1` (`fre_2`, `78,176` B at `CS-512`), `z_2 = y_2 ± c · e` is **never published in the signature** (only coarse hints are encoded at `cs.c:126–130`).
+3. Before each table pass, `CheckNormPoly` (`bits-hints.c:57–76`, called at `sampling.c:885, 904, 923`) returns `1` at the first coefficient exceeding `bnd`. Its comment claiming per-coefficient overflow probability is independent of secret data was copied from uniform-mask Dilithium and does not hold for CS's non-uniform Centered Multinomial mask `y`, where coordinate rejection probability depends on `|c^{(i)} s[j][u]|`. (`AddorSubPoly` at `ntt.c:205` and `sampling.c:966` also branch on the unpublished bimodal chunk bit `bit = rho[0] & 1`.)
+
+`sign-07-spec.pdf` explicitly claims good side-channel resistance, and this all-compiler `SampleSign` leakage is distinct from `sign-07-15` (Clang-only `MultiplyPoly` sign branch). Under Valgrind 3.26.0 Memcheck on `CS-128`, untainted controls report `0` errors across all builds, whereas tainting secret `s` in `SampleSign` reports `64,512` errors (including 8-byte secret-indexed `fre_1`/`fre_2` loads, `CheckNormPoly`, and `bitlength`) identically across GCC 15.2.0 (`-O2`, `-O3`) and Clang 21.1.8 (`-O2`, `-O3`), and full public-API `sig_sign` (`sig_verify == 0`) reports `69,916` (GCC `-O2`) and `76,309` (Clang `-O2`) errors.
+
+**Correction to issue #608's distribution model and suggested fix:** Issue #608 mischaracterizes `fre_1` and `fre_2` as discrete Gaussian tables and proposes replacing them with Falcon's `expm_p63` Gaussian polynomial approximation. In reality, CS samples from the **Centered Multinomial distribution** `CM(a_p, b_p)` (`D_{a_p,b_p}`, `sign-07-spec.pdf` §2.3–§3.2), and `fre_0`/`fre_1`/`fre_2` tabulate exact scaled combinatorial Centered Multinomial probabilities `2^{fre_p_coe[x]} · Pr[D_{a_p,b_p} = x]`, whose tails diverge from `exp(-c x^2)` and are coupled to Theorem 3.2's `M0[i]` rejection constants (`p_i <= 1`). At `CS-512`, the two `uint64_t` `fre_1`/`fre_2` arrays contain `22,566` entries (`45,132` across all four arrays including the two byte `*_coe` arrays). A full, non-early-rejected pass has `20 × 5 × 512 = 51,200` `fre_1` and `20 × 6 × 512 = 61,440` `fre_2` coefficient visits, with three lookups per visit: `153,600` lookups to each `fre_1`/`fre_1_coe` array and `184,320` to each `fre_2`/`fre_2_coe` array. Naive independent full scans of just the two `fre` arrays would visit `3,766,333,440` elements; including the `*_coe` arrays raises this to `7,532,666,880` individual element visits. Early returns can reduce actual work, but the full-pass total still supports the billions-scale remediation concern. True constant-time remediation therefore requires either a constant-time multinomial/binomial sampler redesign or a verified constant-time piecewise polynomial/rational approximation to Centered Multinomial `log_2` PMF ratios (with re-verified `M0[i]` bounds and regenerated KATs), together with branchless full-polynomial `CheckNormPoly` accumulation and CLZ-based `Approx`, placing this on the Medium remediation-burden floor.
+
+Fix: Replace the `fre_0*`, `fre_1*`, `fre_2*` table lookups and `bytelen`-based `bitlength`/`Approx` in `SampleSign` with either a constant-time linear sweep (where feasible) or a constant-time Centered Multinomial ratio approximation / sampler redesign with re-verified `M0[i]` bounds, accumulate `CheckNormPoly` branchlessly across all `n` coefficients, and mask the `bit` sign flips in `AddorSubPoly` and `sampling.c:966`.
+
+### Reproducing
+
+```sh
+sh sign-07/reproduce_samplesign_cdt_checknorm_sidechannel.sh
+```
+
+The standalone shell witness verifies byte-identity of `sampling.c` and `bits-hints.c` across all six Reference and Optimized trees, checks four sampled CS-128 `fre_1` ratios against Centered Multinomial `CM(a_1, b_1)` at relative error `< 1e-15` plus a separate Gaussian-tail divergence check (not every table/level), checks exact `nm -S` table byte sizes (`44,764` / `75,139` / `206,476` B across `CS-128`/`256`/`512`), and runs Valgrind Memcheck on isolated `CheckNormPoly`, `SampleSign` (`0` clean vs `64,512` tainted across GCC and host x86-64 Clang `-O2`/`-O3`), and full `CS-128` `sig_sign` (`sig_verify == 0`). It takes about 3 seconds.
+
+## sign-07-18: Unchecked `init_random_number` OOM in `sampling.c` enables single-fault `sig_verify` universal forgery and `sig_keygen` full signing-key recovery
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: CS-128, CS-256 and CS-512; all six Reference and Optimized implementations (`sampling.c`, `cs.c` and `symmetric.h` are byte-identical across all six)
+Discovery: Moderate
+Exploitation: A single `init_random_number` allocation failure on `SampleInBall` inside `sig_verify` zeroes the DRNG state and accepts a 0-key universal forgery computed from `pk` alone on any chosen message (`sig_verify == 0`); persistent/targeted allocation failure across `ExpandS` in `sig_keygen` deterministically zeroes `(s, e)` expansion so anyone recovers the complete signing key from `pk = (rho_0, t_1)` alone and produces universal unfaulted forgeries (`sig_verify == 0`); capped at Medium because the failing fixed-size allocation is in contest helper `drng.c`
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University (unchecked init_random_number OOM sites in sampling.c); Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance (sig_verify single-fault universal forgery and sig_keygen persistent-OOM full signing-key recovery)
+Date: 2027-01-01
+Original source: [GitHub issue #625](https://github.com/ngcc-dev/ngcc-harness/issues/625)
+
+In all six Reference and Optimized CS trees (`{Reference,Optimized}_Implementation/CS-{128,256,512}`), `symmetric.h:14–15` aliases `H_Init` and `G_Init` directly to contest `init_random_number` (`drng.c`), and `sampling.c` discards their return codes at all four internal XOF/sampler initialization sites:
+
+1. `SampleInBall` (`sampling.c:19`, `H_Init(&state, rho, HBYTES);`), invoked by both `CS_Sign` (`cs.c:118`) and **`CS_Verify` (`cs.c:169`)**;
+2. `RejNTTPoly` (`sampling.c:172`, `G_Init(&state, rho, SEEDBYTES + 2);`), invoked `k · l` times by `ExpandA` (`sampling.c:284`) in `CS_KeyGen`, `CS_Sign`, and `CS_Verify`;
+3. `RejBoundedPoly` (`sampling.c:252`, `H_Init(&state, rho, SEEDBYTES + 2);`), invoked `l + k` times by `ExpandS` (`sampling.c:294, 297`) in `CS_KeyGen` (`cs.c:35`); and
+4. `SampleSign` (`sampling.c:871`, `H_Init(&state, rho, HBYTES + 2);`), invoked in `CS_Sign` (`cs.c:120`).
+
+When `SM3_DRNG_Instantiate` (`drng.c:238–263`) fails its fixed-size `55`-byte `seed_material = malloc(...)` at line `244`, it has already executed `memset(drng, 0, sizeof(*drng))` (`:243`) and returns `DRNG_MEMORY_ALLOCATION_FAILED`, which `sampling.c` ignores before squeezing deterministic stream bytes from the all-zero `DRNG_ctx = {0}` via non-allocating `get_random_number`.
+
+Issue #625 tested only single-call `ExpandA[0][0]`, single-call `ExpandS[0]`, and `sig_sign`, rating the defect `Low`. Extending the analysis to `CS_Verify` and full `ExpandS` establishes **two independent public-data (`Q1 = Yes`) breaks** across all parameter sets, upgrading severity from `Low` to **Medium**:
+
+1. **0-key single-fault universal forgery in `sig_verify` (`CS_Verify`, `cs.c:169`).** In `CS_Verify`, `ExpandA(A, rho)` executes `k · l` `init_random_number` calls (`9` at `CS-128`, `9` at `CS-256`, `30` at `CS-512`), and call `k · l + 1` is `SampleInBall(&cp, coordinates, cwave)`. When that single `55`-byte `malloc` fails, `SampleInBall` expands the all-zero `DRNG_ctx` into a fixed, publicly precomputable challenge polynomial `c_0` **completely independent of `cwave`**. Against any completely unfaulted honest public key `pk` (with zero access to `sk` and zero observed signatures) and **any chosen message `M`**, setting `z = 0` (`z_0 = 0, z_1 = 0, h = 0`) makes `CS_Verify` compute `cp = z_0 - c_0 = -c_0` (`cs.c:170`) and `w_0 = A z_1 - z_0 (t_1 · 2^\beta) = 0` (`cs.c:182–187`). Precomputing `w_1 = HighBitsVector(ExchangeModulus(0, -c_0))` (`cs.c:188–191`), `cp_par = CheckParityPoly(-c_0)`, and `cwave = H(H(H(pk) || M) || w1Encode(w_1) || SimpleBitPack(cp_par))` (`cs.c:173–197`) and encoding `forged_sig` via `sigEncode(forged_sig, cwave, 0)` (`sigEncode == 0`) satisfies both `mu == cwave` (`cs.c:198`) and the final `CheckNormVector` bound (`cs.c:206`), so `sig_verify` returns `0` (valid)!
+2. **Complete signing-key recovery from `pk` alone under `ExpandS` OOM in `sig_keygen` (`cs.c:35`).** `CS_KeyGen` publishes `rho_0` verbatim inside `pk = (rho_0, t_1)` (`cs.c:46`). If OOM persists across `ExpandS`'s `l + k` `RejBoundedPoly` calls (`calls k · l + 1 .. k · l + l + k`, i.e., `6` calls at `CS-128`/`CS-256`, `11` at `CS-512`), `sig_keygen` returns `0` with every secret `(s[i], e[j])` polynomial sampled from `DRNG_ctx = {0}`. From **public `pk` alone**, an attacker decodes `rho_0`, expands `A_0 = ExpandA(rho_0)` and `(s_0, e_0)` from `DRNG_ctx = {0}` (matching `t_1` in `pk`), packs `sk_rec`, and signs arbitrary messages accepted by **completely unfaulted honest `sig_verify` (`rc == 0`)**.
+
+Live C verification with `-Wl,--wrap=init_random_number,--wrap=malloc` across `Reference_Implementation/CS-128` (GCC 15.2.0 and Clang 21.1.8 `-O2`), `Optimized_Implementation/CS-128` (GCC `-O2`), and `Reference_Implementation/CS-256` (GCC `-O2`) confirmed both attacks (`unfaulted_v = 1`, `single_oom_v = 0` with `ooms = 1` on `sig_verify`; `kg_rc = 0`, `t1_match = 1`, `sign_rc = 0`, `unfaulted_verify = 0` on `sig_keygen`). Under the repository's allocation-failure classification rules, public-data forgery/key-recovery (`Q1 = Yes`) triggered through a fixed-size allocation inside contest provisional helper `drng.c` (`Q2 = contest helper`) is capped at **Medium** (distinct from `sign-07-12`, which covers `auxfunc.c:pseudoXOF` OOM in `H()` and candidate `malloc` NULL dereferences in `cs.c:74, 157`).
+
+Fix: Change `SampleInBall`, `RejNTTPoly`, `ExpandA`, `RejBoundedPoly`, `ExpandS`, and `SampleSign` to check every `H_Init` / `G_Init` (`init_random_number`) return value, zeroize partial outputs on failure, and propagate a non-zero error code out of `CS_KeyGen`/`sig_keygen` and `CS_Sign`/`sig_sign` (and `false` / non-zero out of `CS_Verify`/`sig_verify`).
+
+### Reproducing
+
+```sh
+sh sign-07/reproduce_sampling_rng_oom_forgery_keyrec.sh
+```
+
+The standalone shell witness audits `sampling.c`, `cs.c`, and `symmetric.h` across all six Reference and Optimized trees and runs live linker-wrapped OOM verification on `Reference_Implementation/CS-128` (GCC and host x86-64 Clang), `Optimized_Implementation/CS-128`, and `Reference_Implementation/CS-256`, demonstrating both single-fault 0-key `sig_verify` universal forgery against an unfaulted honest keypair and `ExpandS`-OOM full signing-key recovery from `pk` alone verified by unfaulted `sig_verify`. It takes under 2 seconds.

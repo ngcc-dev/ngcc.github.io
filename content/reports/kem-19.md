@@ -375,3 +375,94 @@ NGCC_LONG=1 sh kem-19/reproduce_t2_onesided_dfr.sh
 ```
 
 The witness audits the shared source across all 24 trees, checks the L1/L2 versus L3 regression, and finds screened, fixed-valid-key L2 counterexamples in unmodified Reference SHAKE and SM3 builds, printing the first counterexample's test seeds. `NGCC_LONG=1` increases the screening budget; it does not turn that screening into a rate measurement. The script also prints explicitly labeled exploratory conditional-independence models. It does not certify joint DFRs, Lore-128 failures, public failure-finding cost, or Theorem 4.4 impact.
+
+## kem-19-14: poly_encode_msg and BCH parity encoding branch on every secret message bit during encapsulation and FO re-encryption
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Lore-L1 to -L4, SHAKE and SM3; all 24 Reference_Implementation, Optimized_Implementation/AVX, and Optimized_Implementation/NEON trees by source (x86-64 GCC 15.2 and Clang 21.1.8 disassembly on Reference/AVX2 Lore-SHAKE-L1/L2; Valgrind Memcheck on Reference Lore-SHAKE-L1/L2 only; L3/L4, SM3, and NEON compiled/runtime behavior is not measured here)
+Discovery: Trivial
+Exploitation: Local branch trace on every secret message and BCH codeword bit in `kem_enc` and during `kem_dec` FO re-encryption (128 unit branch hits on `Lore-SHAKE-L1` and 512 on `Lore-SHAKE-L2`, plus end-to-end `crypto_kem_dec` hits); no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; initial L2 constant-time review note by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #605](https://github.com/ngcc-dev/ngcc-harness/issues/605)
+
+Across all 24 submitted Reference, AVX2, and NEON trees (`Lore-{SHAKE,SM3}` × `L1..L4`), `poly_encode_msg` (`poly.c:594–627` in `Lore-SHAKE-L1/L2`, identical normalized body across all 24 trees) and `solve_parity` (`bch_codec.c:343–372`, identical normalized body across all 24 trees) branch directly on secret message bits during encapsulation and during `kem_dec` Fujisaki–Okamoto re-encryption (`indcpa.c:509` ← `kem.c:205`):
+
+- **`Lore-L1` repetition encoding (`poly.c:600–607`):** Extracts `int bit = (msg[i] & (1 << j)) ? 1 : 0;` and branches `LORE_K_VEC = 4` times per bit via `if (bit) r->coeffs[(i * 8 + j) * LORE_K_VEC + k] = (int16_t)val;`.
+- **`Lore-L2/L3/L4` BCH encoding (`bch_codec.c:356–362`, `poly.c:618–624`):** `encode_bch` → `solve_parity` branches on every message bit via `if (get_bit(data, pos)) row_xor(...)`, and `poly_encode_msg` then branches on every codeword bit via `if (codeword[i] & (1 << j)) r->coeffs[8 * i + j] = (int16_t)val;`.
+
+On x86-64 Reference (`-O2`, `-O3 -fomit-frame-pointer`) and AVX2 (`-O3 -fomit-frame-pointer -mavx2 -DLORE_USE_AVX2_SHAKE`) Lore-SHAKE-L1/L2, disassembly confirms conditional jumps in `poly_encode_msg` under both GCC 15.2 (`4`/`5` `jcc` at `-O2`, `9`/`11` at `-O3` and AVX2 `-O3 -mavx2` on `L1`/`L2`) and Clang 21.1.8 (`15`/`16` at `-O2`, `16`/`17` at `-O3` and AVX2 `-O3 -mavx2`); the 8 NEON trees are ARM targets covered only by the 24-tree source audit. Valgrind 3.26.0 Memcheck on Reference Lore-SHAKE-L1/L2 confirms `128` (`L1`) and `512` (`L2`) errors on isolated `poly_encode_msg` (`msg` tainted) versus `0` on untainted and branchless bitmask-patched unit controls, plus separate live `poly_encode_msg` branch reports in unpatched end-to-end `crypto_kem_dec` (`sk` tainted). The patched unit outputs match on L1/L2, but no full KAT suite, L3/L4 runtime, AVX2 Valgrind run, or `solve_parity`-specific dynamic attribution was performed. No timing channel or key recovery is demonstrated, hence Low.
+
+Fix: Replace the per-bit branches in `poly_encode_msg` (`poly.c`) and `solve_parity` (`bch_codec.c`) across all 24 trees with full-width bitmasks (`uint32_t mask = 0U - ((byte >> j) & 1U);` guarded by a compiler value barrier before `(int16_t)(val & (int32_t)mask)`, and masked `ecc_words[w] ^= row[w] & bmask`).
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_poly_encode_msg_branch.sh
+```
+
+The standalone witness audits `poly_encode_msg` and `solve_parity` across all 24 Reference, AVX2, and NEON trees by source, verifies x86-64 GCC and Clang `poly_encode_msg` disassembly on Reference (`-O2`, `-O3`) and AVX2 (`-O3 -mavx2`) Lore-SHAKE-L1/L2, and runs Valgrind Memcheck only on Reference Lore-SHAKE-L1/L2 isolated `poly_encode_msg` (vs untainted and bitmask-patched unit controls) and unpatched end-to-end `crypto_kem_dec`. It does not establish L3/L4 or NEON compiled behavior, AVX2 Valgrind coverage, full-KAT equivalence, or a separate dynamic `solve_parity` error count (~3.1 seconds).
+
+## kem-19-15: Pre-BCH poly_decode_msg_crt branches on secret decrypted CRT coefficients across L2–L4 under GCC and L3–L4 under Clang
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Lore-L2, Lore-L3, and Lore-L4, SHAKE and SM3; all 18 L2–L4 Reference_Implementation, Optimized_Implementation/AVX, and Optimized_Implementation/NEON trees by source. x86-64 disassembly covers Reference/AVX2 L1–L4 under GCC and Clang; Valgrind covers Reference L1–L3 only (Clang lowers Lore-L2 pre-BCH CRT to branchless `cmov` with 0 pre-BCH errors, and all 6 Lore-L1 trees use branchless arithmetic masks). L4 runtime and all NEON behavior remain unmeasured.
+Discovery: Moderate
+Exploitation: Local branch trace on secret-key-derived decrypted CRT coefficients `R_crt = cv - s^T cu` during `kem_dec` prior to `decode_bch` and FO validation (5 pre-BCH Valgrind Memcheck contexts on `Lore-SHAKE-L2` GCC `-O2` vs 0 on Clang `-O2`/`-O3`; 18 GCC and 3 Clang pre-BCH contexts on `Lore-SHAKE-L3`); no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #606](https://github.com/ngcc-dev/ngcc-harness/issues/606)
+Follow-up source: [GitHub issue #630](https://github.com/ngcc-dev/ngcc-harness/issues/630) (AArch64 constant-divisor report; folded into this entry's remediation note, not independently reproduced here)
+
+Distinct from `kem-19-3` (`decode_bch` in `bch_codec.c`), `poly_decode_msg_crt` (`poly.c:486–586` in `Lore-SHAKE-L2`, sharing one identical normalized function body across all 24 Reference, AVX2, and NEON trees) reduces and centers the secret decrypted CRT polynomial `R_crt = cv - s^T cu` (`indcpa.c:579` ← `kem.c:198`) before `decode_bch` and before FO re-encryption. While the 6 `Lore-L1` (`#if LORE_LEVEL == 1`) trees center `a_q`, `a_t`, and `h` with arithmetic shifts and masks (`0` secret branches under GCC and Clang), the 18 `Lore-L2/L3/L4` (`#else`) trees execute explicit range-centering conditionals `if (a_q > LORE_Q / 2) a_q -= LORE_Q; else if (a_q < -LORE_Q / 2) a_q += LORE_Q;` (and analogous `if`/`else if` branches on `a_t`, `h`, `val < 0`, and `d0 > TQ_HALF`, `poly.c:548–567`).
+
+Disassembly (`objdump -d`) across Reference (`-O2`, `-O3`) and AVX2 (`-O3 -mavx2`) `Lore-SHAKE-L1..L4`, together with Valgrind 3.26.0 Memcheck on Reference Lore-SHAKE-L1/L2/L3 only, establish the following x86-64 compiler matrix (correcting `#606` on Clang `L2`; the 8 NEON trees are ARM targets covered only by the shared-source audit). L4 has disassembly coverage but no Valgrind run, and AVX2 has no Valgrind run:
+
+- **`Lore-L1` (`6` trees):** `2–3` fixed-loop `jcc` instructions in the tested disassembly and `0` Valgrind errors on Reference builds under both GCC 15.2 and Clang 21.1.8.
+- **`Lore-L2` (`LORE_T == 2`, `6` trees):** **GCC 15.2 Reference `-O2`/`-O3` and AVX2 `-O3 -mavx2` emit `10` conditional jumps**, with **`5` pre-BCH `poly_decode_msg_crt` Valgrind contexts on Reference GCC `-O2`**. **Clang 21.1.8 Reference `-O2`/`-O3` and AVX2 `-O3 -mavx2` lower all `L2` pre-BCH CRT conditionals to branchless `cmov` instructions** (its `4` `jcc` instructions are solely `ensure_bch_init`, the fixed `i < 512` loop exit, and two post-BCH `num_err` checks), yielding **`0` pre-BCH contexts on Reference Clang `-O2`/`-O3`**.
+- **`Lore-L3` and `Lore-L4` (`LORE_T == 4`, `12` trees):** both compilers emit secret-dependent pre-BCH conditional branches in the tested disassembly. Reference L3 Valgrind reports `18` pre-BCH contexts under GCC `-O2` (`23` `jcc` in disassembly) and `3` under Clang `-O2` (`7` `jcc` = `3` pre-BCH CRT branches + `4` boilerplate). L4 is disassembly-only here; no L4 or AVX2 Valgrind result is claimed.
+
+Fix: Replace the `L2–L4` range-centering and distance conditionals in `poly_decode_msg_crt` (`poly.c`) with branchless arithmetic sign masks, **and** replace the C remainder operators (`% LORE_Q`, `% LORE_T`, and `% TQ` across `L1–L4`) with division-free Barrett / multiply-shift modular reduction (`barrett_reduce` modulo `257`, bitwise masking modulo `LORE_T` in `{2, 4}`, and masked conditional subtraction/addition modulo `TQ`) rather than `x %= m`, so that removing the `L2–L4` branches does not leave `% 257` or `% 514` lowering to variable-latency division. Local `gcc -Os` `idiv` evidence is reproduced on L2; issue #630's AArch64 GCC `sdiv` report on the NEON targets is an external follow-up and was not reproduced by this x86-64 witness.
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_poly_decode_msg_crt_branch.sh
+```
+
+The standalone witness audits `poly_decode_msg_crt` across all 24 Reference, AVX2, and NEON trees by source and verifies x86-64 GCC and Clang disassembly across Reference (`-O2`, `-O3`) and AVX2 (`-O3 -mavx2`) Lore-SHAKE-L1..L4, plus Reference GCC `-Os` on L2/L3 controls. Valgrind Memcheck is limited to Reference L1/L2/L3: it confirms GCC L2/L3 and Clang L3 pre-BCH CRT branches, Clang L2 branchless `cmov` (`0` pre-BCH contexts), and division-free Barrett + arithmetic-mask controls on L2/L3 (`0` pre-BCH contexts and identical deterministic decoded messages). It does not run L4 or AVX2 Valgrind, any NEON/AArch64 binary, or a full KAT suite (~2.8 seconds).
+
+## kem-19-16: lore_poly_pack_q_split and overflow-bit packing branch on secret coefficients in pack_sk and invalid-ciphertext FO re-encryption
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Lore-L1 to -L4, SHAKE and SM3; all 24 Reference_Implementation, Optimized_Implementation/AVX, and Optimized_Implementation/NEON trees by source (x86-64 GCC 15.2 and Clang 21.1.8 disassembly on Reference/AVX2 Lore-SHAKE-L2; Valgrind Memcheck on Reference Lore-SHAKE-L2 only; all other levels, backends, and NEON trees are source-audited only)
+Discovery: Moderate
+Exploitation: Local branch trace leaking positions and counts of NTT coefficients in `{255, 256}` for long-term secret `s_crt_ntt` during `kem_keygen` (`pack_sk`) and for secret-key-derived unpublished re-encryption `cmp` during `kem_dec` FO re-encryption on invalid/chosen ciphertexts; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; initial FO re-encryption constant-time review note by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #620](https://github.com/ngcc-dev/ngcc-harness/issues/620)
+
+Across all 24 submitted Reference, AVX2, and NEON trees, `lore_poly_pack_q_split` (`poly.c:861–889` in `Lore-SHAKE-L1/L2`, `:860–888` in SM3, `:859–887` in `Lore-SHAKE-L3/L4`) branches on `if (coeff < 255)`, `if ((total_overflow_bits % 8) == 0)`, and `if (coeff == 256)`, returning the escape count `bits_written`. Its callers `pack_sk` (`indcpa.c:133–175` in `Lore-SHAKE-L2`) and `pack_ciphertext_ntt` (`indcpa.c:227–252`) then execute a variable-trip loop `for (size_t k = 0; k < bits_written; k++)` and branch on `if ((temp_overflow_buf[k / 8] >> (k % 8)) & 1)`.
+
+Under the public-output classification rule, `pack_pk_ntt` (`indcpa.c:25–67` in `kem_keygen`) and `pack_ciphertext_ntt` during `kem_enc` serialize directly returned public outputs `(pk, ct)`, whose wire bytes openly publish every `0xFF` escape position and overflow bit, and are **not** secret leaks. Two paths genuinely operate on unpublished secret polynomials:
+
+1. **`kem_keygen` → `pack_sk` (`indcpa.c:153–162`):** Packs the long-term secret key `s_crt_ntt->vec[i].q_poly` (`s` in NTT domain modulo `257`), forming the key-generation packing counterpart to `kem-19-7` (`unpack_sk`).
+2. **`kem_dec` FO re-encryption → `pack_ciphertext_ntt` (`kem.c:205` → `indcpa.c:240–252`):** On valid ciphertexts, regenerated `cmp == ct` matches the public input ciphertext. On **invalid / chosen** ciphertexts whose decrypted `mu'` depends on `sk` (all invalid ciphertexts at `L1`, and invalid ciphertexts within BCH decoding radius `t` [`num_err >= 0`] at `L2–L4`), internal `cmp` (`cu_ntt`) depends on `sk`, is rejected by `verify(ct, cmp, ...)`, and is never output, so the packing branches leak `{255, 256}` coefficient counts and positions of `cmp`. (End-to-end `sk` taint from `kem_dec` entry is laundered earlier by `sample_fixed_weight`, `kem-19-6`.)
+
+Disassembly on x86-64 Reference (`-O2`, `-O3`) and AVX2 (`-O3 -mavx2`) `Lore-SHAKE-L2` confirms `5` (GCC 15.2) and `4`/`6` (Clang 21.1.8 `-O2`/`-O3`) conditional jumps in `lore_poly_pack_q_split`. Valgrind Memcheck on Reference `Lore-SHAKE-L2` confirms `516` errors (`2` contexts) in isolated `lore_poly_pack_q_split`, `1,030` (`2` contexts) in secret-only `kem_keygen` `pack_sk`, and `1,030` (`2` contexts) in invalid-ciphertext `kem_dec` FO `pack_ciphertext_ntt`, versus `0` on untainted and wire-compatible masked-prefix-count controls. The keygen wrapper separates the four call sites into two public `pack_pk_ntt` calls followed by two secret `pack_sk` calls (`indcpa.c:410–411`): a synthetic public-call taint control also reports `1,030` errors but is not a secret finding; the earlier aggregate `2,060` must not be attributed to `pack_sk` alone. The invalid-ciphertext driver now asserts one BCH decode with `0 <= num_err <= LORE_BCH_T` under the actual decapsulation key; the second-key message-dependence control may return `num_err = -1`.
+
+Fix: Pack `q_poly` coefficients without secret-dependent branches using either a wire-compatible masked prefix count (`ge255 = (254 - coeff) >> 31`, `eq256 = (255 - coeff) >> 31`, fixed-bound masked bit deposits into `overflow_buf` and `overflow_buf_all`) or fixed 9-bit coefficient packing (updating wire sizes and KATs).
+
+### Reproducing
+
+```sh
+sh kem-19/reproduce_poly_pack_q_split_branch.sh
+```
+
+The standalone witness audits `lore_poly_pack_q_split`, `pack_sk`, and `pack_ciphertext_ntt` across all 24 Reference, AVX2, and NEON trees by source, verifies x86-64 GCC and Clang disassembly on Reference and AVX2 `Lore-SHAKE-L2`, and runs Valgrind Memcheck only on Reference `Lore-SHAKE-L2`: isolated `lore_poly_pack_q_split` (vs untainted and wire-compatible masked controls), call-site-separated public/private `kem_keygen` packing, and invalid-ciphertext `kem_dec` FO re-encryption with an explicit BCH-radius assertion (~3.1 seconds). It does not dynamically execute the other levels, backends, or NEON trees.

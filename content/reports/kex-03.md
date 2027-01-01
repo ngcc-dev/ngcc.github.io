@@ -967,3 +967,66 @@ sh kex-03/reproduce_zen_pke_qinv_sidechannel.sh
 ```
 
 The standalone shell witness audits all 24 ZEN-backed CreTAKE instances (12 Reference + 12 Optimized) and all six embedded `ZEN_{128,256,512}` trees (including parity with standalone `kem-41` when present), checks Reference `base_inv` `qinv` loads (`1/1/1`) and Optimized `poly.o` `vpgatherdd` counts (`2/4/2`) under GCC (and x86-64 Clang when available), runs Valgrind Memcheck on unit `pke_dec` (`0` clean vs exact `128/256/512` tainted errors plus line/message checks) and `pke_keygen_derand` (`0` clean vs `>= 100` tainted errors plus `base_inv` / `poly_baseinv_ntt` or `_mm256_i32gather_epi32` site checks, observing `132/134/131` on the witness seed) across Reference trees (and AVX2 Optimized trees when the host CPU supports AVX2) under GCC (and x86-64 Clang when available), and verifies full public-API `CreTAKE-K2K-ZEN128` under GCC (Reference, plus AVX2 Optimized when supported: `ctrl=0` with `eq=1` and `kg_calls=2`, `pass2_skb=128` at `pke.c:186`/`:250`, and `pass1_ska>=100` hitting `qinv`/gather, observing `131` on the witness seed). The separate verification-seed audit run (`133/131/133` total errors with `2/2/2` Ref and `2/4/2` Opt `qinv` contexts) is not re-executed by this script. It takes about 10 seconds.
+
+## kex-03-31: `KEX_AlgorithmInstance.c` discards `pseudohash(..., seed_kg)` allocation failure across 38 of 50 trees during ephemeral key generation
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: 38 of 50 submitted CreTAKE `KEX_AlgorithmInstance.c` trees — all 14 `CreTAKE-K2K-*`, 12 `CreTAKE-S2K-*`, and 12 `CreTAKE-S2S-*` trees across `Reference_Implementation` and `Optimized_Implementation` (`76` call sites total; all 50 trees audited by source, Reference `K2K-PLAC128`, `K2K-ZEN128`, `S2K-BiT128-PLAC128`, and `S2S-BiT128-ePLAC128` executed on x86-64); the 12 `CreTAKE-K2S-*` trees do not derive `seed_kg` and are unaffected
+Discovery: Trivial
+Exploitation: If one fixed-size allocation inside contest `auxfunc.c:pseudohash` fails while deriving `seed_kg = G(r, sk_i)`, `kex_generate_pass1_msg_a` silently returns 0 with an ephemeral public key generated from uninitialized stack residue, causing silent session-key disagreement (`ssa != ssb` with `rc = (0, 1, 0, 0)`) in `K2K`/`S2K` (even when both `pass1` and `derive_ss_a` fail) or `kex_derive_ss_a` rejection (`-1`) in `S2S`; no public-data key recovery is demonstrated (`Q1 = No` on the reviewed paths)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #607](https://github.com/ngcc-dev/ngcc-harness/issues/607)
+
+In CreTAKE's `K2K`, `S2K`, and `S2S` protocol frameworks, the initiator derives its ephemeral key-generation seed `seed_kg` via `pseudohash(SEED_BYTES * 8, buf, SEED_BYTES + SKI_LEN, seed_kg)` twice per handshake — once in `kex_generate_pass1_msg_a` (`Init`) to build `tpk` for `m1`, and once in `kex_derive_ss_a` (`Der_init`) to regenerate `(tpk, tsk)` from stored `(r, ska)` (`KEX_AlgorithmInstance.c:127, 188` in `CreTAKE-K2K-PLAC128`; `:124, 204` in `CreTAKE-S2K-BiT128-PLAC128`; `:118, 191` in `CreTAKE-S2S-BiT128-ePLAC128`). Auditing all 50 submitted `KEX_AlgorithmInstance.c` files confirms that **all 38 `K2K`, `S2K`, and `S2S` trees (`76` call sites)** discard the `int` return code of contest `auxfunc.c:pseudohash`, whereas all **12 `CreTAKE-K2S-*` trees** make zero `seed_kg` calls and are unaffected.
+
+When either fixed-size internal allocation in `auxfunc.c:pseudohash` fails, `pseudohash` returns `MEMORY_ALLOCATION_FAILED` (`-2`) without writing `seed_kg`, so `twokem_keygen2_withseed`, `PKE_KeyGen`, or `pke_keygen_derand` expands an ephemeral key pair from uninitialized stack bytes. Separating the 50-tree source audit from x86-64 runtime execution across `Reference_Implementation` `CreTAKE-K2K-PLAC128`, `CreTAKE-K2K-ZEN128`, `CreTAKE-S2K-BiT128-PLAC128`, and `CreTAKE-S2S-BiT128-ePLAC128`:
+- In `K2K-PLAC128`, `K2K-ZEN128`, and `S2K-BiT128-PLAC128`, failing `pseudohash(..., seed_kg)` in `kex_generate_pass1_msg_a` — or in **both** `kex_generate_pass1_msg_a` and `kex_derive_ss_a` — returns `rc = (0, 1, 0, 0)` with silent session-key mismatch (`ssa != ssb`, `agree = 0`), because `seed_kg` in the two separate stack frames holds distinct stack residue.
+- In `S2S-BiT128-ePLAC128`, failing `pseudohash(..., seed_kg)` in `kex_generate_pass1_msg_a` silently returns `r1 = 0` and transmits a stack-seeded `tpk`, after which `kex_derive_ss_a` regenerates the true `tpk` and rejects the responder's signature over `tpk || ct_tilde` (`da = -1`, `agree = 0`).
+
+This is distinct from `kex-03-16` (`derive_session_key` `pseudoXOF` OOM leaving `stb` all-zero, Medium), `kex-03-17` (embedded BiT `pseudoXOF` OOM, Medium), and `kex-03-23` (embedded PolarLAC `symmetric.c` `pseudoXOF` OOM, Low). Because no key recovery from the stack residue using public data was demonstrated (`Q1 = No` on the reviewed paths) and the failing `malloc` is fixed-size inside contest `auxfunc.c`, severity is Low.
+
+Fix: Check `if (pseudohash(SEED_BYTES * 8, ..., seed_kg) != 0)` at both `kex_generate_pass1_msg_a` and `kex_derive_ss_a` across all 38 `K2K`, `S2K`, and `S2S` `KEX_AlgorithmInstance.c` files, zeroize `seed_kg`, `buf`/`buf2`, and `sta`, and return a negative error code.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_keygen_pseudohash_oom.sh
+```
+
+The standalone witness audits all 50 `KEX_AlgorithmInstance.c` files (`38` affected `K2K`/`S2K`/`S2S` trees with `76` unchecked `seed_kg` calls versus `12` unaffected `K2S` trees) by source, then builds and executes Reference `CreTAKE-K2K-PLAC128`, `CreTAKE-K2K-ZEN128`, `CreTAKE-S2K-BiT128-PLAC128`, and `CreTAKE-S2S-BiT128-ePLAC128` on x86-64 under `malloc` fault injection against unfaulted controls.
+
+## kex-03-32: Ten of fourteen `twokem.c` trees discard `pseudoXOF` allocation failure and all fourteen `K2K` wrappers discard `twokem_enc` return codes
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 14 `CreTAKE-K2K-*` trees (`7 Reference_Implementation` + `7 Optimized_Implementation`): 10 of 14 `twokem.c` files (`K2K-PLAC128`, `K2K-ZEN128`, `K2K-PLAC256`, `K2K-ZEN256`, `K2K-ZEN512` in Reference and Optimized, `30` unchecked `pseudoXOF` sites) discard `pseudoXOF` OOM directly, and all 14 of 14 `K2K` `KEX_AlgorithmInstance.c` files discard `twokem_enc`'s return code in `kex_generate_pass2_msg_b` (all 14 audited by source; Reference `K2K-PLAC128`, `K2K-ZEN128`, and `K2K-PLAC512` executed on x86-64)
+Discovery: Trivial
+Exploitation: If one fixed-size allocation inside contest `auxfunc.c:pseudoXOF` fails in `twokem.c`, `twokem_enc` site 1 encrypts an uninitialized stack plaintext under uninitialized stack coins, `twokem_enc` site 2 and `twokem_dec` site 3 hash uninitialized stack `k_i` into one side's session key (`rc = (0, 1, 0, 0)`, `ssa != ssb`), and even on the 4 `PLAC512`/`PLAC512Star` trees where `twokem_enc` returns `-1`, `kex_generate_pass2_msg_b` ignores `-1` and returns `1` ("finished") with `ssa != ssb`; no public-data key recovery is demonstrated (`Q1 = No` on the reviewed paths)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #624](https://github.com/ngcc-dev/ngcc-harness/issues/624)
+
+CreTAKE's `K2K` combiners (`twokem.c`) invoke contest `auxfunc.c:pseudoXOF` at three sites per instance (`2` in `twokem_enc` and `1` in `twokem_dec`). Auditing all 14 submitted `twokem.c` files and all 14 `K2K` `KEX_AlgorithmInstance.c` files reveals two coupled error-handling omissions:
+
+1. **Unchecked `pseudoXOF` in `10 / 14` `twokem.c` trees (`30` call sites):** Reference and Optimized `CreTAKE-K2K-PLAC128` (`twokem.c:90, 101, 133`), `K2K-ZEN128` (`:88, 100, 132`), `K2K-PLAC256` (`:87, 98, 130`), `K2K-ZEN256` (`:84, 96, 128`), and `K2K-ZEN512` (`:84, 96, 128`) discard `pseudoXOF`'s integer return status at all three sites (`buf2 = m || seed_enc` and `ss = k_i` in `twokem_enc`; `ss = k_i` in `twokem_dec`). The remaining `4 / 14` files (`CreTAKE-K2K-PLAC512` `:107, 155, 164` and `K2K-PLAC512Star` `:108, 156, 165` in Reference and Optimized) check `if (pseudoXOF(...) != 0) return -1;`.
+2. **Unchecked `twokem_enc` in `14 / 14` `K2K` `KEX_AlgorithmInstance.c` trees:** Every `K2K` `kex_generate_pass2_msg_b` wrapper invokes `twokem_enc(pka, pka_len_bytes, tpk, TPK_LEN, k_i, &l_ss, ct_i, &l_ct);` (`KEX_AlgorithmInstance.c:159` in `K2K-PLAC128`) without testing its return value, immediately deriving `stb` from `ct_i` and `k_i` and returning `1` ("key exchange is finished").
+
+Separating the 14-tree source audit from x86-64 runtime verification on Reference `CreTAKE-K2K-PLAC128`, `CreTAKE-K2K-ZEN128`, and `CreTAKE-K2K-PLAC512`:
+- On `K2K-PLAC128` and `K2K-ZEN128`, failing `pseudoXOF` (`rc = -2`) at `twokem_enc` site 1 (`buf2`) encrypts uninitialized stack `m` under uninitialized stack `seed_enc` (`rc = (0, 1, 0, 0)`, session key diverging from the unfaulted control), while failing `twokem_enc` site 2 or `twokem_dec` site 3 leaves `k_i` unwritten on one side and completes with `rc = (0, 1, 0, 0)` and `ssa != ssb` (`agree = 0`).
+- On `K2K-PLAC512`, failing `pseudoXOF` inside `twokem_enc` makes `twokem_enc` properly return `-1`, yet `kex_generate_pass2_msg_b` discards `-1` and returns `1` with `*m2_len_bytes = 0` and uninitialized `k_i` (`da = 0, db = 0, agree = 0`, because `kex_derive_ss_a` also casts `mb_len_bytes` to `(void)` and reads fixed `C_I_LEN` bytes from the caller's `m2` buffer).
+
+Distinct from `kex-03-16`, `kex-03-23`, and `kex-03-31`. Because no recovery of uninitialized private stack residue or session keys from public wire messages was demonstrated (`Q1 = No` on the reviewed paths) and the failing allocations are fixed-size inside contest `auxfunc.c`, severity is Low.
+
+Fix: Check every `pseudoXOF` and `pseudohash` return value in the 10 unchecked `twokem.c` files, and check the return value of `twokem_enc` (as well as `kem_dec`) in `kex_generate_pass2_msg_b` across all 14 `K2K` `KEX_AlgorithmInstance.c` files before deriving `stb`.
+
+### Reproducing
+
+```sh
+sh kex-03/reproduce_twokem_xof_enc_oom.sh
+```
+
+The standalone witness audits all 14 `twokem.c` files (`10` unchecked with `30` sites vs `4` checked `PLAC512*` files) and all 14 `K2K` `KEX_AlgorithmInstance.c` files (`14/14` unchecked `twokem_enc` calls) by source, then builds and runs Reference `CreTAKE-K2K-PLAC128`, `CreTAKE-K2K-ZEN128`, and `CreTAKE-K2K-PLAC512` on x86-64 under `malloc` fault injection.

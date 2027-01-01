@@ -476,3 +476,73 @@ python3 -B sign-22/reproduce_thm42_lossy_pigeonhole.py
 ```
 
 The pure-stdlib witness audits `params_tables.h` and `params.h` across all 16 submitted `Rhyme-SHAKE` and `Rhyme-SM3` trees (and `sign-22-spec.md` when present) and recomputes the exact printed exponents (`+8,297.82` to `+38,099.66`) directly from the shipped $(B_1,B_2)$ values. It performs no scaled-collision search and asserts no universal pigeonhole or forgery claim.
+
+## sign-22-17: `Sample_Z` performs secret-indexed `exp_lut` table lookups (3.2–7.4 KiB) and early-breaks its `V[t]` scan, exposing `y_1` and `v` on accepted signatures
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: Rhyme-SM3 and Rhyme-SHAKE, all four levels (128, 256, 384 and 512), Reference and Optimized implementations (all 16 trees)
+Discovery: Trivial
+Exploitation: Secret-indexed reads across `3,168`–`7,448` B (`50`–`117` aggregate 64-byte-line equivalents from `ceil(bytes/64)`, not measured physical cache-line footprints) of `exp_lut` by `|y_1[i]|` and `|y_1[i] + V[t]|` and per-coefficient early-break loop iterations in `Sample_Z` whose trip count directly equals the secret offset index of `v[i] = z_1[i] - y_1[i]` on every accepted signature (unmasking `y_1` and exposing `z_bottom = y_bottom + s_tail * v`); no physical timing/cache measurement or key recovery is demonstrated; rated Medium under the remediation-burden floor
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) for the prior Sample_Z table and early-exit triage in sign-22/constant_time.md; Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University for the issue report, with NGCC source audit across 16 trees and representative compiled-code/Valgrind reproduction
+Date: 2027-01-01
+Original source: [GitHub issue #609](https://github.com/ngcc-dev/ngcc-harness/issues/609)
+
+Across all 16 submitted Rhyme trees (`{Reference,Optimized}_Implementation × Rhyme-{SM3,SHAKE}-{128,256,384,512}`), the eight `Rhyme-SM3` trees share byte-identical `src/sampler.c` (SHA-256 prefix `e341e1ff99092645`, `Sample_Z` at lines `318–369`) and the eight `Rhyme-SHAKE` trees share byte-identical `src/sampler.c` (`3a169c0fb374d7c1`, identical `Sample_Z` at lines `342–393`). Invoked on every signing iteration from `crypto_sign_signature` (`src/sign.c:381` in the audited Reference SM3-128 layout), `Sample_Z` tabulates `static uint64_t exp_lut[RHYME_YMAX + 1]` in `.bss`, spanning `50` to `117` aggregate 64-byte-line equivalents (`ceil(bytes/64)`, not measured physical footprints) across the eight parameter sets (`include/params_tables.h`):
+
+| Parameter set | `N` | `vl` (`RHYME_VLEN_0` / `RHYME_VLEN_1`) | `RHYME_YMAX` | `exp_lut` bytes | Aggregate 64-byte-line equivalents |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `Rhyme-SM3-128` | `256` | `13` / `14` | `395` | `3,168` B | `50` |
+| `Rhyme-SHAKE-128` | `256` | `13` / `14` | `401` | `3,216` B | `51` |
+| `Rhyme-SM3-256` | `512` | `13` / `14` | `595` | `4,768` B | `75` |
+| `Rhyme-SHAKE-256` | `512` | `15` / `14` | `612` | `4,904` B | `77` |
+| `Rhyme-SM3-384` | `512` | `15` / `14` | `613` | `4,912` B | `77` |
+| `Rhyme-SHAKE-384` | `512` | `15` / `14` | `619` | `4,960` B | `78` |
+| `Rhyme-SM3-512` | `1,024` | `15` / `14` | `917` | `7,344` B | `115` |
+| `Rhyme-SHAKE-512` | `1,024` | `15` / `14` | `930` | `7,448` B | `117` |
+
+For every coefficient `i = 0 .. N - 1`, `Sample_Z` indexes `rho_y = exp_lut[ay]` by the secret mask magnitude `ay = |y_1[i]|`, then loops `t = 0 .. vl - 1` over candidate offsets `vv = V[t]`, skips out-of-range candidates via `if (zc > B0 || zc < -B0) continue;`, indexes `rho_z = exp_lut[azc]` by `azc = |y_1[i] + V[t]|`, and immediately terminates the scan via `if (T < cum) { z1->coeffs[i] = (int32_t)zc; v->coeffs[i] = vv; accepted = 1; break; }` (aborting the entire polynomial early at `if (!accepted) return 0;`). On an **accepted** signature, `z_1` is transmitted publicly while `y_1` and `v` must remain secret; because the inner loop exits at the exact accepted index `t`, its trip count `t + 1` directly equals the index of `v[i] = z_1[i] - y_1[i]` in the public table `V`, unmasking `y_1[i]` and exposing the secret multiplier `v` in `z_bottom = y_bottom + s_tail * v` (`src/sign.c:381, 386–394` in Reference SM3-128).
+
+Symbol inspection (`nm -S`) confirms `.bss` `exp_lut` sizes from `3,168` B (`Rhyme-SM3-128`) to `7,448` B (`Rhyme-SHAKE-512`), and Valgrind 3.26.0 Memcheck on `Rhyme-SM3-128` confirms `0` errors on untainted controls versus `1,894` errors on isolated `Sample_Z` (tainting only `y_1` after warming `exp_lut`) across all four compiler/flag builds (`gcc` 15.2.0 `-O2`/`-O3` and Clang 21.1.8 `-O2`/`-O3`), plus `Sample_Z` table-index and branch frames in full public-API `sig_sign` (`sig_verify == 0`).
+
+**Caveat on issue #609's suggested fix:** Issue #609 suggests replacing `exp_lut[ay]` and `exp_lut[azc]` with direct online calls to `exp_neg_q62`. However, `exp_neg_q62` (`src/sampler.c:285–292` in SM3, `:309–316` in SHAKE) is **not constant-time**: it executes two 128-bit unsigned divisions (`((unsigned __int128)num << 62) / S` and `t / LN2_Q62`, lowering to variable-time `__udivti3` / hardware `div`), an early return `if (m >= 63) return 0;`, and a secret-dependent shift `(e_q63 >> 1) >> m`. Making `Sample_Z` constant-time across all 16 trees requires replacing `exp_neg_q62`'s 128-bit divisions with precomputed fixed-point reciprocal multiplications for `1 / SY2X2` and `1 / LN2_Q62`, branchless shift clamping, full-polynomial rejection accumulation, and unconditional evaluation across all `vl = 13..15` `V[t]` candidates plus one baseline `rho_y` evaluation if both table lookups are removed (`1 + vl = 14..16` exponential evaluations per coefficient). Candidate-only work is `N × vl = 3,328..15,360` evaluations; baseline plus candidates is `N × (1 + vl) = 3,584..16,384` evaluations per signing attempt across `N = 256..1,024`, with masked `V[t]` selection—a Moderate rewrite that sets severity to Medium under the remediation-burden floor (distinct from `sign-22-14`, `sign-22-15`, and `sign-22-18`).
+
+Fix: Eliminate `exp_lut` and `exp_neg_q62`'s 128-bit divisions in `src/sampler.c` by computing `exp(-x^2 / (2\sigma_y^2))` online via fixed-point reciprocal multiplications, branchless range/shift masking, and constant-time `expm_p63` polynomial evaluation for one baseline plus all `vl` candidates per coefficient, selecting `(z_1[i], v[i])` with arithmetic masks without early `break` or early `return 0`.
+
+### Reproducing
+
+```sh
+sh sign-22/reproduce_sample_z_explut_sidechannel.sh
+```
+
+The standalone shell witness audits `src/sampler.c` and `include/params_tables.h` across all 16 Reference and Optimized SM3/SHAKE trees, including per-level `RHYME_N`, `RHYME_YMAX`, and `RHYME_VLEN_0/1` assertions. Representative builds verify compiled `nm -S` `.bss` `exp_lut` sizes on Rhyme-SM3-128 and Rhyme-SHAKE-512 (`3,168` B and `7,448` B) and `__udivti3` emission from `exp_neg_q62`; Valgrind Memcheck runs isolated `Sample_Z` (`clean=0`, `taint=1,894` across GCC and host x86-64 Clang `-O2`/`-O3`) and full `Rhyme-SM3-128` `sig_sign` (`sig_verify == 0`). It does not dynamically execute all 16 trees and takes about 5 seconds.
+
+## sign-22-18: `zp_fwd` emits hardware `idiv`/`div` (plus Clang fast-path branches) on secret signing operands and `sign.c:352` branches per NTT slot
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Rhyme-SM3 and Rhyme-SHAKE, all four levels (128, 256, 384 and 512), Reference and Optimized implementations (all 16 trees by source); compiled disassembly covers the four level-128 trees under both GCC and Clang at `-O2` and `-O3`, and Valgrind covers Rhyme-SM3-128 only
+Discovery: Trivial
+Exploitation: Variable-latency x86-64 hardware `idiv`/`div` instructions (plus secret-dependent 32/64-bit divisor-range conditional branches under Clang `-O2`/`-O3`) execute in `zp_fwd` (`src/sign.c:152–160`) on long-term secret `2 * B.row_small` and `s_tail`, secret Gaussian masks `X`, and secret rejection offsets `v`, alongside per-slot `while (t >= p) t -= p;` branches at `src/sign.c:352` (and `zp_add_lift` at `:171–179`) on every signature; no physical timing channel or key recovery is demonstrated
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) for the prior zp_fwd idiv and sign.c:352 loop triage in sign-22/constant_time.md; Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University for the issue report, with NGCC source audit across 16 trees and representative level-128 GCC/Clang disassembly plus Rhyme-SM3-128 Valgrind reproduction
+Date: 2027-01-01
+Original source: [GitHub issue #623](https://github.com/ngcc-dev/ngcc-harness/issues/623)
+
+Across all 16 submitted Rhyme trees (`{Reference,Optimized}_Implementation × Rhyme-{SM3,SHAKE}-{128,256,384,512}`), the eight `Rhyme-SM3` trees share byte-identical `src/sign.c` (SHA-256 prefix `fda8855d719d35dd`) and the eight `Rhyme-SHAKE` trees share byte-identical `src/sign.c` (`d7cd70d72bf4ccc7`, differing only on line `:334` `SampleGauss` vs `SampleGaussE`). None of the 16 candidate `Makefile`s enables `-flto` (`-O3` in Reference, `-O3 -march=native` in Optimized; `-O2` / `-O2 -mavx2` in the uniform evaluation harness). Because `zpntt_prime()` is defined across a translation-unit boundary in `src/zpntt.c:28` (returning `P = kg_prime(0) = 2147473409 = 0x7fffa801`), the modulus `p` is runtime-opaque inside `src/sign.c`, producing two secret-dependent signing-time arithmetic leaks distinct from `sign-22-14`, `sign-22-15`, and `sign-22-17`:
+
+1. **Hardware `idiv`/`div` (and Clang fast-path branches) in `zp_fwd` (`src/sign.c:152–160`).** `zp_fwd` computes `int64_t v = a->coeffs[i] % (int64_t)p; if (v < 0) v += p;` on four secret inputs during every `crypto_sign_signature` call: `2 * B.row_small[r][cidx]` (`:305`, long-term short secret basis), `s_tail[r]` (`:307`, long-term secret vector), `X[cidx - 1]` (`:343`, per-attempt secret Gaussian masks), and `v` (`:389`, secret rejection-sampler offset). Both x86-64 GCC 15.2.0 and Clang 21.1.8 emit hardware division instructions in `sign.o` in the 16 tested builds comprising four level-128 `{SM3,SHAKE} × {Ref,Opt}` trees × `{GCC,Clang}` × `{-O2,-O3}` (`4` `idiv` under GCC `-O2` and `-O3`; `16` `idiv`/`div` under Clang `-O2`; `80` `idiv`/`div` under Clang `-O3`). The other twelve level trees are covered by the source audit, not by these compiled builds. In addition, Clang's x86-64 64-bit signed remainder lowering emits a runtime range-test branch (`(dividend | divisor) >> 32 == 0`, `shr $0x20; je`) selecting between 32-bit `div` and 64-bit `idiv`, creating secret-dependent conditional jumps inside `zp_fwd` itself.
+2. **Data-dependent modular subtraction loop at `src/sign.c:352` (and centered lift at `:171–179`).** Inside the mod-`p` NTT inner product `t = \sum_{cidx=1}^{D\_SOLVE-1} zpntt_mont_mul(Bhat[r][cidx-1][j], Xhat[cidx-1][j])`, line `:352` reduces `t` via `while (t >= p) t -= p;`, executing a secret-dependent number of iterations per NTT slot (`2` conditional jumps in `sign.o` under GCC `-O2`/`-O3`, `1` under Clang `-O2`/`-O3`), while `zp_add_lift` (`:171–179`) conditionally subtracts `p` via `if (v > p / 2) v -= p;` on secret `y_rest` and `z_rest`.
+
+Under Valgrind 3.26.0 Memcheck on `Rhyme-SM3-128` `sig_sign` (tainting `sk + CRYPTO_PUBLICKEYBYTES` after warming `zpntt_init`), untainted controls report `0` errors, while all four GCC/Clang `-O2`/`-O3` builds hit `sign.c:352` and Clang `-O2`/`-O3` additionally reports conditional-branch contexts at `sign.c:154–155` (`38` frames at Clang `-O3`). Exposing `ZPNTT_P = 2147473409u` as a compile-time constant (or Barrett/Montgomery reduction) and replacing `if (v < 0) v += p;`, `if (v > p / 2) v -= p;`, and `while (t >= p) t -= p;` with fixed-count arithmetic bit-masks protected by compiler value barriers eliminates 100% of `idiv`/`div` instructions in `sign.o` and 100% of top-frame Valgrind hits at those sites under both GCC `-O3` and Clang `-O3` while emitting byte-identical verifying signatures (`rc = 0, vrc = 0`), confirming a local repair (`Low`).
+
+Fix: Expose `ZPNTT_P = 2147473409u` as a compile-time constant (or use division-free Barrett/Montgomery reduction) in `zp_fwd` (`src/sign.c:152–160`), and replace `while (t >= p) t -= p;` (`src/sign.c:352`) and `if (v > p / 2) v -= p;` (`zp_add_lift`, `:176`) with fixed-count branchless masked subtractions protected by compiler value barriers across all 16 trees.
+
+### Reproducing
+
+```sh
+sh sign-22/reproduce_zp_fwd_div_sign_branch.sh
+```
+
+The standalone shell witness audits `src/sign.c` (including the `zp_fwd(vhat, &v)` call at line 389), `src/zpntt.c`, and `Makefile`s (when present) across all 16 trees. It verifies `idiv`/`div` and `sign.c:352` conditional jumps (plus Clang's `shr $0x20` fast-path branches) in 16 `sign.o` builds covering only the four level-128 `{SM3,SHAKE} × {Ref,Opt}` representatives × two compilers × two optimization levels, runs Valgrind Memcheck on `Rhyme-SM3-128` `sig_sign` across GCC and host x86-64 Clang `-O2`/`-O3`, and verifies a local compile-time-`P` + masked-subtraction control (`0` `idiv`/`div`, `0` patched-site top-frame hits, byte-identical verifying signatures). The other twelve trees are source-audited only. It takes about 6 seconds.

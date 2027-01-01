@@ -620,3 +620,36 @@ python3 kex-05/reproduce_lemma47_rigidity_dfr_gap.py
 ```
 
 The standalone witness checks `WEAVER_TAGBYTES`, `WEAVER_SSBYTES`, `verify()`, and the actual `H(m || c)` tag / `H(m)` key calls in all six `LoomKEX` trees, plus Definition 4.11 P1 and Theorem 4.13's `N_s`/unscaled-`epsilon` wording when the specification is present. It evaluates `delta(1-1/|K|)/|T|` against Lemma 4.7's zero, confirms exact and Monte Carlo agreement (`15/512` versus claimed `0`) on a scaled tagged KEM, illustrates multi-session accumulation without claiming an exact Loom pair count, and verifies a `delta = 0` clean control.
+
+## kex-05-22: `loom/symmetric-iccs.c` discards `pseudoXOF` allocation failures across 69 non-`prf` handshake sites in all six trees
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All six submitted LoomKEX trees (`Reference_Implementation` and `Optimized_Implementation` across `LoomKEX-128`, `-256`, and `-512`, default ICCS/SM3 build; all six audited by source, Reference `LoomKEX-128` executed on x86-64)
+Discovery: Trivial
+Exploitation: Across the 69 non-`prf` `pseudoXOF` calls in a 4-pass handshake, failing site 1 (`weaver_iccs_expand_keypair_seeds` in Pass 1) completes the handshake using unexposed private `SM3_DRNG_Generate` stack residue for `noiseseed`, while failing any of the remaining 68 sites (`iccs_xof_squeeze` matrix expansion and `weaver_iccs_hash_kr` KEM tag / MAC / key derivation) goes unreported at the wrapper call and aborts authentication at Pass 3 (`-3`), Pass 4 (`-11`), or `kex_derive_ss_a`; no public-data recovery is demonstrated (`Q1 = No` on the reviewed paths)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; exhaustive 69-site handshake sweep and Pass-1 stack-taint audit by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #601](https://github.com/ngcc-dev/ngcc-harness/issues/601)
+
+All six submitted Reference and Optimized `LoomKEX-{128,256,512}` trees share a byte-identical `loom/symmetric-iccs.c` active in the default ICCS/SM3 build (`#ifndef LOOM_USE_SHAKE` in `loom/symmetric.h:9–50`). In addition to `weaver_iccs_prf` (`symmetric-iccs.c:55–62`, already filed as `kex-05-15` at Medium), three `void` wrappers in `loom/symmetric-iccs.c` call contest `auxfunc.c:pseudoXOF` without checking its `int` return code:
+- `iccs_xof_squeeze` (`symmetric-iccs.c:32–35`, called via `weaver_iccs_xof_squeezeblocks` during matrix `A` expansion);
+- `weaver_iccs_expand_keypair_seeds` (`:45–48`, expanding `publicseed || noiseseed` in `kem/indcpa.c:281`);
+- `weaver_iccs_hash_kr` (`:50–53`, computing `Weaver-CPAF` tags/keys in `kem/kem_cpaf.c` and PRF/MAC digests in `loom/prf_mac.c`).
+
+Separating the 6-tree source audit from x86-64 runtime verification on `Reference_Implementation/LoomKEX-128`, a complete 4-pass handshake makes `84` `pseudoXOF` calls (`0` in `kex_init_a`/`kex_init_b`, `15` in `weaver_iccs_prf`, and `69` across the three wrappers above). Failing `malloc` inside `auxfunc.c:pseudoXOF` at each of the `69` non-`prf` sites in turn shows:
+- **Site `1` (`weaver_iccs_expand_keypair_seeds` in `kex_generate_pass1_msg_a`):** `pseudoXOF` returns `-2` without writing `uint8_t buf[64]` (`publicseed || noiseseed`), yet `kex_generate_pass1_msg_a` returns `0` and the full 4-pass handshake completes (`rc = (0, 0, 0, 1, 0, 0)`, `ssa == ssb`) under an ephemeral key pair derived from internal stack temporaries left by `SM3_DRNG_Generate` (`randombytes(coins)`). Scanning `m1..m4`, `pka`, `pkb`, and the stepped `drng_algorithm` state found no `noiseseed` (`buf[32..63]`) exposure in the tested transcript (`noiseseed_public_leak = 0`, `Q1 = No` on that path); this is not a proof for every possible stack layout or execution.
+- **Sites `2 .. 69` (`68 / 69` sites across `iccs_xof_squeeze` and `weaver_iccs_hash_kr`):** Pass-1 and Pass-2 faults silently return `0` from the faulted pass instead of surfacing an OOM error, and all `68` sites subsequently abort authentication at Pass 3 (`-3`), Pass 4 (`-11`), or `kex_derive_ss_a` (`-11`) when rigid KEM tag or MAC verification mismatches.
+
+Distinct from `kex-05-12` (`drng.c` `xof256_init` OOM in Shuttle, Medium) and `kex-05-15` (`weaver_iccs_prf` OOM producing a rank-1 `epk` recoverable from `msg1`, Medium). Because no public-data recovery was demonstrated across the tested sites (`Q1 = No` on the reviewed paths) and the failing allocations are fixed-size inside contest `auxfunc.c`, severity is Low.
+
+Fix: Change `iccs_xof_squeeze`, `weaver_iccs_xof_squeezeblocks`, `weaver_iccs_expand_keypair_seeds`, and `weaver_iccs_hash_kr` (alongside `weaver_iccs_prf`) to return `int`, propagate nonzero `pseudoXOF` statuses through `kem/` and `loom/`, and clear stack buffers on failure.
+
+### Reproducing
+
+```sh
+sh kex-05/reproduce_iccs_xof_oom_unchecked.sh
+```
+
+The standalone witness verifies byte-identity of `loom/symmetric-iccs.c` and all unchecked `pseudoXOF` wrappers across all six Reference and Optimized trees by source, then builds `Reference_Implementation/LoomKEX-128` (via space-free symlinks) and runs an exhaustive 69-site non-`prf` `pseudoXOF` OOM sweep verifying site 1's unexposed stack-residue completion and all 68 authentication aborts against an unfaulted control.

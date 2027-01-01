@@ -418,3 +418,35 @@ sh kem-41/reproduce_m4_simpledecoding_f2.sh
 ```
 
 The script checks all six Cortex-M4 `pke.c` files, compiles and runs unmodified `ref/pke.c` (x3), unmodified `m4/pke.c` (x3, with portable C shims for the ARM assembly kernels) and 1-line fixed controls against the reference on exact wrap counts `k = 0, 1, 2, 3`, and computes the exact single-wrap honest DFR for all three levels. It takes about 26 seconds.
+
+## kem-41-14: `KEM_AlgorithmInstance.c` discards `pseudohash` and `pseudoXOF` error codes across all 24 trees
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 24 submitted ZEN `KEM_AlgorithmInstance.c` trees (3 `Reference_Implementation` + 21 `Optimized_Implementation` across `x86AVX2`, `ARMv7`, `ARMv8`, `ARM CortexM-3`, `ARM CortexM-4` `m4/` and `ref/`, and `FPGA` `ZEN_swift_*`; all 24 audited by source, Reference `ZEN_128`/`ZEN_512` and `x86AVX2/ZEN_128` executed on x86-64)
+Discovery: Trivial
+Exploitation: If one fixed-size allocation inside contest `auxfunc.c` fails during the FO wrapper's hash/XOF calls, back-to-back `kem_enc` returns 0 with the previous recipient's shared secret while honest `kem_dec` implicitly rejects (`ss_enc != ss_dec`), and at `ZEN_512` `kem_keygen` stores unwritten `H(pk)` (`agree = 0`) while invalid-ciphertext `kem_dec` returns stack residue instead of the implicit-rejection key; no outside-observer valid-session-key recovery from public data is demonstrated (`Q1 = No` on the reviewed paths)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #591](https://github.com/ngcc-dev/ngcc-harness/issues/591)
+
+Contest `auxfunc.c` exposes an explicit integer error contract (`pseudohash` and `pseudoXOF` return `MEMORY_ALLOCATION_FAILED = -2` without writing their output buffer when an internal `malloc` fails), and checking those return codes in the Fujisaki–Okamoto KEM wrapper is candidate-owned logic in `KEM_AlgorithmInstance.c`. Auditing all 24 submitted `KEM_AlgorithmInstance.c` files (`3` Reference + `21` Optimized across `x86AVX2`, `ARMv7`, `ARMv8`, `ARM CortexM-3`, `ARM CortexM-4` `m4/` and `ref/`, and `FPGA` `ZEN_swift_*`) confirms **80 unchecked call sites** (`0` return-code checks across all 24 files):
+- **All 24 trees (`ZEN_128`, `ZEN_256`, `ZEN_512`):** discard `pseudohash(..., buf, ..., kr)` in `kem_enc` (Reference `ZEN_128:126`, `ZEN_256:125`, `ZEN_512:122`; `x86AVX2` `:119, 121, 120`; `ARMv7` `:126, 125, 122`; `ARMv8` `:114`; `CortexM-3` `:111`; `CortexM-4` `:112`; `FPGA` `:103` at `128`) and in `kem_dec` (Reference `:156, 155, 151`; `x86AVX2` `:147, 149, 148`).
+- **All 8 `ZEN_512` trees:** additionally discard `pseudohash(ZEN_SYM_LEN_BYTES * 8, pk, ...)` in `kem_keygen_derand`, `kem_keygen`, and `kem_enc` (Reference `ZEN_512:73, 95, 120`; `x86AVX2` `:71, 93, 118`) and `pseudoXOF(ZEN_SYM_LEN_BYTES * 8, zc, ..., ssp)` for the implicit-rejection key in `kem_dec` (Reference `ZEN_512:156`; `x86AVX2` `:153`). (`ZEN_128` and `ZEN_256` use non-allocating `sm3hash` for `H(pk)` and `ssp`.)
+
+Separating the 24-tree source audit from x86-64 runtime verification, building `Reference_Implementation/ZEN_128`, `Reference_Implementation/ZEN_512`, and `Optimized_Implementation/x86AVX2/ZEN_128` with `-Wl,--wrap=malloc` confirms:
+- Back-to-back `kem_enc` (encapsulating to recipient 1, then failing `pseudohash(..., kr)` on recipient 2): `pseudohash` returns `-2` and `kem_enc` returns `0` with recipient 1's stale stack `kr` (`prev_match = 1`), while recipient 2's honest `kem_dec` hashes fresh `(m_2, H(pk_2))` and implicitly rejects (`honest_dec_agree = 0`).
+- On `ZEN_512`, failing `pseudohash(pk)` in `kem_keygen` returns `0` with stale `H(pk)` in `sk` (`agree = 0`), and failing `pseudoXOF(ssp)` in `kem_dec` on a corrupted ciphertext returns `0` with uninitialized stack residue instead of the pseudorandom rejection key.
+
+This finding is distinct from `kem-41-2` (Medium, where `symmetric.c:zen_pseudoXOF` OOM during PKE key generation samples `(f, g)` from stale public-key stack bytes recoverable via `h * f = g`). In `KEM_AlgorithmInstance.c`, no faulted-output attack against honest parties from public data was demonstrated (`Q1 = No` on the reviewed paths, fixed-size `auxfunc.c` allocations), so severity is Low.
+
+Fix: Check the return value of every `pseudohash` and `pseudoXOF` call in `KEM_AlgorithmInstance.c` across all 24 trees, zeroize `kr`, `buf`, `ssp`, and caller outputs on nonzero status, and return a negative error code.
+
+### Reproducing
+
+```sh
+sh kem-41/reproduce_wrapper_hash_xof_oom.sh
+```
+
+The standalone witness audits all 24 `KEM_AlgorithmInstance.c` files (confirming all 80 unchecked `pseudohash`/`pseudoXOF` calls and 0 checks) by source, then builds and executes `Reference_Implementation/ZEN_128`, `Reference_Implementation/ZEN_512`, and (when the host CPU supports AVX2) `Optimized_Implementation/x86AVX2/ZEN_128` under link-time `malloc` fault injection.

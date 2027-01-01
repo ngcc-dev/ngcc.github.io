@@ -298,3 +298,35 @@ sh kem-12/reproduce_clang_fo_select_sidechannel.sh
 ```
 
 The standalone witness verifies byte-identity of `api.c` and the shipped flags across all 6 English trees (and all 6 `中文资料` copies when present), inspects `objdump -d` across the 6 English Reference and Optimized trees under GCC and Clang, and runs public `kem_dec` Valgrind Memcheck only on Reference CTL-257-512 and CTL-769-1024 against clean, GCC, and barrier-patched controls. It does not claim Optimized, CTL-3329-2048, Chinese-copy, or all-12-tree runtime coverage.
+
+## kem-12-11: Section 6.1 cites a non-existent Theorem 3, leaves weakly-spread gamma uninstantiated, and states an explicit-rejection QROM bound vacuous below 2^64 and 2^80
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: CTL specification (kem-12-spec.pdf §6.1, printed p. 45 / PDF p. 48) across CTL_128 (CTL-257-512), CTL_256 (CTL-769-1024), and CTL_512 (CTL-3329-2048); all 12 submitted C api.c trees implement implicit rejection rather than Algorithm 6's explicit rejection
+Discovery: Moderate
+Exploitation: Proof gap in the specification's IND-CCA QROM argument; even at Table 1's own claimed decryption failure rates (`2^-196`, `2^-308`, `2^-426.1`), Theorem 2's explicit-rejection term `24 q_T^2 sqrt(delta)` (`q_T = 2(q_D + q_H)`) reaches `>= 1` at `Q = q_D + q_H = 2^45.71 < 2^64` (`CTL_128`) and `2^73.71 < 2^80` (`CTL_256`), while submitted C implementations use implicit rejection and no new attack beyond `kem-12-7` follows
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #641](https://github.com/ngcc-dev/ngcc-harness/issues/641)
+
+Section 6.1 of `kem-12-spec.pdf` (printed p. 45 / PDF p. 48) leaves CTL's IND-CCA QROM proof incomplete and mismatched with the submitted KEM in three independent respects:
+
+1. **Dangling `Theorem 3` reference:** Section 6.1 states verbatim that *"Theorem 3 gives the concrete-security statement of its IND-CCA security. Theorem 2 is adapted from [22], while these results were first proposed in [23] and [24]."* Across all 58 physical PDF pages, only `Theorem 1` (printed p. 43 / PDF p. 46) and `Theorem 2` (printed p. 45 / PDF p. 48) exist; `Theorem 3` is never stated or proved.
+2. **Uninstantiated and colliding weakly-spread parameter `gamma`:** Theorem 2 bounds IND-CCA advantage in the QROM by `2 q_T sqrt(Adv_Pi^IND-CPA(A')) + 24 q_T^2 sqrt(delta) + 24 sqrt(q_T^3 q_D) * 2^-gamma/4` with `q_T = 2(q_D + q_H)`, assuming the underlying PKE is `gamma`-weakly spread. Because `Theorem 3` was omitted, the spreadness parameter `gamma` is never computed or lower-bounded anywhere in the specification, and its symbol collides directly with CTL's noise-balancing constant `gamma = sigma_e / sigma_s = sqrt((k^2 - 1)/3)` (`74.48`, `222.28`, `383.94`, printed as `74.18`, `222.00`, `383.86` in §3.4 Table 1, Algorithms 1/2/4, and §6.3).
+3. **Explicit-rejection `24 q_T^2 sqrt(delta)` QROM bound vacuous below `2^64` and `2^80`:** Algorithm 6 (`CTL.KEM.Decapsulate`, printed p. 40 / PDF p. 43) specifies explicit rejection (`bot` on re-encryption mismatch), and Theorem 2 accordingly quotes DFMS22's `[24]` explicit-rejection `FO^bot` failure term `24 q_T^2 sqrt(delta) = 96 Q^2 sqrt(delta)` (`Q = q_D + q_H`), which requires `delta << Q^-4` rather than `Q^-2`. Even at Table 1's own claimed DFRs (independent of `kem-12-7`'s C `&` parity-lift bug), `96 Q^2 sqrt(delta)` reaches `1` at `Q* = 2^45.7075 < 2^64` (`q_T* = 2^46.7075 < 2^64`, evaluating to `2^36.585 ≈ 1.03 × 10^11` at `Q = 2^64` even for pure classical decapsulation queries `q_D` with `q_H = 0`) on `CTL_128` (`delta = 2^-196`), at `Q* = 2^73.7075 < 2^80` (`q_T* = 2^74.7075 < 2^80`, evaluating to `6,144 = 2^12.585` at `Q = 2^80`) on `CTL_256` (`delta = 2^-308`), and at `Q* = 2^103.2325 < 2^256` on `CTL_512` (`delta = 2^-426.1`).
+
+By contrast, all 12 submitted C trees (`api.c` across English and `中文资料` Reference and Optimized `CTL-257-512`, `CTL-769-1024`, and `CTL-3329-2048`) implement implicit rejection via `make_kdf_seed_bad` and `m_alt`. A hypothetical matching implicit-rejection `O(Q sqrt(delta))` QROM bound would keep Table 1's intended DFR terms `<< 1` through `2^80` (`4 Q sqrt(delta) = 2^-16` on `CTL_128` and `2^-72` on `CTL_256`), but no such complete implicit-rejection proof is supplied; this numerical comparison is not a replacement proof. The actual implemented C DFR collapse on `CTL-257-512` and `CTL-769-1024` is separately tracked at `High` in `kem-12-7`.
+
+The entry is `High / Proof gap / Design` under `security/REPORT_CLASSIFICATION.md:103–114`: the normative Algorithm 6/Theorem 2 explicit-rejection argument is candidate-specific and becomes vacuous below the applicable query budgets, while no attack is claimed. The submitted C's implicit-rejection mismatch, dangling `Theorem 3`, and uninstantiated/colliding `gamma` are additional conformance/proof defects; they do not lower the severity of the printed below-target bound.
+
+Fix: Align Algorithm 6 and §6.1 with the implicit-rejection KEM implemented in `api.c`, state an implicit-rejection QROM reduction matching the multi-oracle KDF construction, rename and explicitly lower-bound the PKE spreadness parameter separately from the noise ratio `gamma`, and supply or remove the cited `Theorem 3`.
+
+### Reproducing
+
+```sh
+python3 kem-12/reproduce_sec61_qrom_explicit_reject_gap.py
+```
+
+The dependency-free script verifies implicit rejection across all 6 English (and, when present, 6 `中文资料`) `api.c` trees, checks §6.1's dangling `Theorem 3` citation, colliding `gamma` notation, and Theorem 2 formula in `kem-12-spec.md`/`kem-12-spec.pdf` when present, and verifies the exact `24 q_T^2 sqrt(delta)` crossover exponents (`2^45.7075`, `2^73.7075`, `2^103.2325`).

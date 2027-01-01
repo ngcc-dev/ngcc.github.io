@@ -259,3 +259,33 @@ sh kem-13/reproduce_dkem512_octuple_pinning_lead.sh
 ```
 
 The standalone witness checks Reference and Optimized sources, compiles unmodified Reference `DKEM-512`, verifies the genuine key's NTT-to-`CBD(3)` inversion and a natural odd-slot accumulator wrap, prints the floating discrete-convolution wrap estimate, and runs the exact-integer-DP/blinded solver on one selected key and slot. It reports narrow-band `≥214` survivors and the wide-band signed result plus raw-versus-deduplicated sign-blind union with completeness flags. It performs no multi-slot campaign, Core-SVP calculation, or aggregate offline-cost estimate.
+
+## kem-13-9: `DKE_CCA_enc_derand` discards `dke_xof` allocation failure across all twelve trees, encrypting under uninitialized stack coins
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All twelve submitted DKEM trees (`Reference_Implementation`, `Optimized_Implementation`, `Additional_Implementation/AArch64_NEON`, and `Additional_Implementation/Cortex-M4` across `DKEM-128`, `-256`, and `-512`; all twelve audited by source, Reference `DKEM-128` and `DKEM-512` executed on x86-64)
+Discovery: Trivial
+Exploitation: If one fixed-size allocation inside contest `auxfunc.c:pseudoXOF` fails during `DKE_CCA_enc_derand`, `kem_enc` returns 0 encrypting fresh secret `m` under uninitialized stack coins `r` while honest `kem_dec` implicitly rejects (`ss_enc != ss_dec`), and `kem_dec` FO re-encryption on a valid ciphertext falsely triggers implicit rejection with return code 0; no public-data key recovery is demonstrated (`Q1 = No` on the reviewed paths)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; Additional AArch64_NEON and Cortex-M4 twelve-tree scope audit by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #613](https://github.com/ngcc-dev/ngcc-harness/issues/613)
+
+Across all twelve submitted `Implementations/` trees (`Reference_Implementation`, `Optimized_Implementation`, `Additional_Implementation/AArch64_NEON`, and `Additional_Implementation/Cortex-M4` for `DKEM-128`, `-256`, and `-512`, expanding issue #613's 6-tree claim to include all 6 Additional trees), `dkecca.c` is byte-identical. In the default `DKE_HASH == 0` SM3/ICCS build, `dke_xof` (`dke_hash.c:18–23`) returns the `int` status of contest `auxfunc.c:pseudoXOF` (`MEMORY_ALLOCATION_FAILED = -2` when either fixed-size buffer allocation fails without writing `output`), yet `DKE_CCA_enc_derand` (`dkecca.c:63–64`) discards `dke_xof`'s return value and passes the uninitialized stack array `uint8_t r[DKE_SEEDBYTES + DKE_N / 8]` (`:53`) directly into `DKE_CPA_enc_derand(ct, cpa_ss, pk, r)` (`:67`). Both `kem_enc` (via `DKE_CCA_enc_derand`) and `kem_dec` (via FO re-encryption at `dkecca.c:103`) reach this call at all three security levels (`128`, `256`, and `512`).
+
+Separating the all-12-tree source audit from x86-64 runtime verification, building `Reference_Implementation/DKEM-128` and `Reference_Implementation/DKEM-512` with `-Wl,--wrap=malloc,--wrap=dke_xof` confirms at both levels:
+- **`kem_enc` fault:** `dke_xof` returns `-2`, `kem_enc` still returns `0` (`ct` varies with `0x00` vs `0xA5` stack contents in `r` while `ss_enc = KDF(cpa_ss)` uses fresh secret `coins`), and unfaulted `kem_dec` re-expands the true `r` and implicitly rejects (`rcd = 0`, `agree = 0`).
+- **`kem_dec` FO re-encryption fault:** on an honest valid ciphertext, `dke_xof` returns `-2` during re-encryption, `ctA != ct`, and `kem_dec` returns `0` with the implicit-rejection key instead of the shared secret (`agree = 0`).
+
+This finding complements `kem-13-5` (`dke_kem_kdf` at `DKEM-512` and `dke_hash_g` in `kem_keygen`). Unlike `ADKEX` (`kex-01-9`, where the initiator KEX wrapper left a public seed on the stack overlapping `r`), standalone `kem-13` review did not demonstrate public-data stack overlap or key recovery and keeps `coins` secret on the reviewed paths (`Q1 = No`, fixed-size contest `auxfunc.c` allocation), so severity is Low.
+
+Fix: Change `DKE_CCA_enc_derand` and `DKE_CCA_dec` to return `int`, check `if (dke_xof(...) != 0)` at `dkecca.c:63`, zeroize local buffers, and propagate nonzero error codes through `kem_enc` and `kem_dec`.
+
+### Reproducing
+
+```sh
+sh kem-13/reproduce_enc_derand_xof_oom.sh
+```
+
+The standalone witness verifies byte-identity of `dkecca.c` and the unchecked `int dke_xof` call at `dkecca.c:63` across all 12 Reference, Optimized, AArch64_NEON, and Cortex-M4 trees by source, then builds and executes `Reference_Implementation/DKEM-128` and `Reference_Implementation/DKEM-512` on x86-64 under `malloc` fault injection in `kem_enc` (checking stack dependence and `agree = 0`) and `kem_dec` FO re-encryption against unfaulted controls.

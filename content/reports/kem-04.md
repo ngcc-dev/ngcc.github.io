@@ -379,3 +379,61 @@ sh kem-04/reproduce_rank_calloc_fail_open.sh
 ```
 
 The standalone witness checks byte-identity across all eight Reference and Optimized trees, compiles unmodified Reference and Optimized `bag_piglet128` in a temporary directory with `-Wl,--wrap=calloc`, and verifies single-site OOM fail-open behavior across `kem_keygen`, `kem_enc`, and `kem_dec` plus persistent-OOM `SIGSEGV` against unfaulted controls (< 2 seconds).
+
+## kem-04-14: Field reduction branches on secret upper limbs in shipped -mpclmul builds, and portable field multiplication branches per secret bit
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: BAG-Piglet-128, -256, -384 and -512; all eight Reference_Implementation and Optimized_Implementation trees (byte-identical `src/rbc/rbc_elt.c`, and `CMakeLists.txt` when present)
+Discovery: Trivial
+Exploitation: Local branch trace during `kem_dec` across both build modes (46,029 GCC and 35,100 Clang Valgrind Memcheck errors in `rbc_elt_reduce` at shipped CMake `-O3 -mpclmul` on `bag_piglet128`, and 710,887 errors across `rbc_elt_mul` and `rbc_elt_reduce` in non-PCLMUL `-O2` builds); no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; initial constant-time review note on `rbc_elt_reduce` by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #593](https://github.com/ngcc-dev/ngcc-harness/issues/593)
+
+All eight submitted trees (`{Reference,Optimized}_Implementation/bag_piglet{128,256,384,512}`) share byte-identical `src/rbc/rbc_elt.c`, `Makefile`, and `CMakeLists.txt`. On x86/x86-64, all eight candidate `CMakeLists.txt` files compile at `-O3` and automatically enable `-mpclmul` (`RBC_USE_PCLMUL == 1`), whereas the `#else` portable fallback (`RBC_USE_PCLMUL == 0`) is compiled by the evaluation harness (`gcc -O2` without `-mpclmul`) and on non-x86 CMake targets. Both build modes execute secret-dependent branches during `kem_dec`:
+
+- **Shipped x86-64 CMake `-O3 -mpclmul` builds (`RBC_USE_PCLMUL == 1`, all `8 / 8` Reference and Optimized trees):** Although `_mm_clmulepi64_si128` eliminates the `rbc_elt_mul` bit loop, `rbc_elt_mul` (`rbc_elt.c:208`), `rbc_elt_sqr` (`:235`), and `rbc_elt_inv` call `rbc_elt_reduce(o, tmp)` (`:126–167`), whose unbounded `for (;;)` loop tests `if (high_nonzero == 0) break;` (`:148`), exiting early after `0`, `1`, or `2` passes according to the upper bits of secret unreduced products. End-to-end `bag_piglet128` `kem_dec` (`sk` tainted) at `-O3 -mpclmul` reports `46,029` Valgrind Memcheck errors (`59` contexts) under GCC 15.2 and `35,100` errors (`87` contexts) under Clang 21.1.8 at `rbc_elt.c:148` versus `0` untainted.
+- **Non-`-mpclmul` builds (`RBC_USE_PCLMUL == 0`, harness `-O2` and non-x86 targets):** `rbc_elt_mul(o, e1, e2)` (`:190–205`) additionally branches on every bit `0 .. RBC_FIELD_M - 1` of `e1` (`if ((e1[i / 64] >> (i % 64)) & 1U)` at `:191`, compiled to `bt; jae` by GCC and Clang), and `src/scheme/bag_piglet.c:119,361` passes secret `x[0]` directly as `e1` (plus secret `r2`/`m` in FO re-encryption), yielding `710,887` Valgrind errors (`55` contexts) in GCC `-O2` `kem_dec` versus `0` untainted. (`rbc_elt_inv:240` also branches on `if (rbc_elt_is_zero(e))`.)
+
+`kem-04-spec.pdf` makes no constant-time claim, no physical timing channel is measured, x86-64 already ships `-mpclmul`, and making `rbc_elt_reduce` fixed-pass alongside masked `#else` multiplication is a local ~12-line repair with zero KAT change, hence Low.
+
+Fix: Replace `for (;;)` and `if (high_nonzero == 0) break;` in `rbc_elt_reduce` (`src/rbc/rbc_elt.c:135–160`) with a fixed 2-iteration loop, mask `e2[j]` in the `#else` branch of `rbc_elt_mul` (`:190–205`) via `uint64_t mask = 0ULL - bit;` behind a compiler value barrier, and remove the zero-check early return from `rbc_elt_inv`.
+
+### Reproducing
+
+```sh
+sh kem-04/reproduce_rbc_elt_reduce_mul_branch.sh
+```
+
+The standalone witness checks byte-identity of `src/rbc/rbc_elt.c` (and `CMakeLists.txt` / `Makefile` when present) across all eight Reference and Optimized trees, inspects GCC and Clang disassembly at both `-O2` and `-O3 -mpclmul` against a fixed-2-pass + masked control, and runs Valgrind Memcheck on end-to-end `bag_piglet128` `kem_dec` (~4 seconds).
+
+## kem-04-15: rbc_vec_get_rank performs variable-time binary Gaussian elimination on secret support and decrypted error vectors
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: BAG-Piglet-128, -256, -384 and -512; all eight Reference_Implementation and Optimized_Implementation trees (byte-identical `src/rbc/rbc_vec.c`, `src/ffi/ffi_vec.c`, `src/scheme/bag_piglet.c`, and `src/common/augabidulin.c`)
+Discovery: Moderate
+Exploitation: Local branch and instruction-count leakage (5.82x Callgrind `Ir` variation in `rbc_vec_get_rank` across accepted full-rank vectors on `bag_piglet128`, plus ~30 non-rejecting incremental rank tests on decrypted `error_suffix` during `kem_dec`); no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #615](https://github.com/ngcc-dev/ngcc-harness/issues/615)
+
+Across all eight Reference and Optimized trees, `rbc_vec_get_rank(v, size)` (`src/rbc/rbc_vec.c:49–94`, reached via `ffi_vec_get_rank` → `rbc_vspace_get_rank`) performs binary Gaussian elimination with outer loop `for (int32_t col = RBC_FIELD_M - 1; col >= 0 && rank < size; --col)` (`:63`), scanning rows with `while (pivot < size && ... == 0) ++pivot;` (`:65`), skipping zero columns (`if (pivot == size) continue;` at `:69`), conditionally swapping rows (`if (pivot != rank)` at `:73`), and conditionally XORing rows (`if (r != rank && bit)` at `:82`). While `ffi_vec_set_g_using_shake` (`src/ffi/ffi_vec.c:189`) runs on public `pk_seed`, two callers operate on secret data:
+
+1. **`ffi_vec_set_random_full_rank_using_shake` (`src/ffi/ffi_vec.c:175`):** Invoked on long-term secret support `support_total_1` in `bag_piglet_pke_keygen` (`src/scheme/bag_piglet.c:79`) during `kem_keygen` **and re-executed from static `master_seed` on every `kem_dec`** (`src/common/ccakem.c:130`), and also invoked on secret encryption support `support_total_2` in `bag_piglet_pke_encrypt` (`bag_piglet.c:196`) during `kem_enc` **and `kem_dec` FO re-encryption** (`ccakem.c:134`). Because the outer loop terminates as soon as `rank == size`, **even immediately accepted full-rank (`rank == 4`) vectors** execute between `4` and `47` column iterations depending on where the accepted basis pivots lie: across `2,000` calls on `bag_piglet128`, Callgrind measures `748,470 Ir` (pivots in columns `46..43`) versus `4,356,470 Ir` (pivots in columns `3..0`), a **`5.82x` instruction-count ratio across accepted full-rank inputs** (`5.63x–5.73x` over full-program 10k-call harnesses) at both `-O2` and shipped CMake `-O3 -mpclmul`.
+2. **`ffi_vec_recover_part_error_support` (`src/ffi/ffi_vec.c:213`, called from `augabidulin_code_decode` at `src/common/augabidulin.c:99` during `kem_dec`):** Involves no rejection/discard loop at all, executing ~30 incremental rank checks on coordinates of the decrypted secret `error_suffix` (`v + x·u`) and branching on `if (ffi_vec_get_rank(o, count + 1) == current_rank + 1)`. (Tainting `sk` at the `kem_dec` boundary is laundered earlier by `uchar_array_to_ffi_vec` at `ffi_vec.c:61`; re-tainting `word` at `augabidulin_code_decode` under `-O3 -mpclmul` produces `45,101` Valgrind Memcheck errors across `102` contexts hitting `rbc_vec_get_rank` and `ffi_vec_recover_part_error_support`, while isolated `rbc_vec_get_rank` reports `94` errors under GCC `-O2` and Clang `-O2` vs `0` untainted.)
+
+A corrected fixed-sweep (`col = RBC_FIELD_M - 1 .. 0` without `&& rank < size`) masked Gaussian-elimination control gives `1.00x` Callgrind `Ir` variation and `0` Valgrind errors in the tested isolated microbenchmark. The witness also checks original-versus-patched rank equality on 65,536 exhaustive two-row vectors, 10,000 deterministic multi-row vectors, and an explicit full-rank early-termination case, plus byte-identical `pk`/`sk`/`ct`/`ss` outputs for one deterministic `bag_piglet128` API transcript. This is not a proof of constant-time compilation or of zero KAT change on every parameter set. The outer greedy basis-insertion branch in `ffi_vec_recover_part_error_support` remains unrepaired and is not covered by the masked-control claim, hence Low.
+
+Fix: Sweep all `RBC_FIELD_M` bit columns unconditionally in `rbc_vec_get_rank` (`src/rbc/rbc_vec.c:63–90`) using full-width bitmasks for pivot extraction, a saved rank row, masked two-row swapping with a clamped/full-rank-safe selection, and row elimination. Separately replace the greedy rank-growth branch in `ffi_vec_recover_part_error_support` (`src/ffi/ffi_vec.c:211–218`) with masked basis insertion; the current witness does not implement or validate that outer repair.
+
+### Reproducing
+
+```sh
+sh kem-04/reproduce_rbc_vec_get_rank_sidechannel.sh
+```
+
+The standalone witness checks byte-identity of `rbc_vec.c` and its callers across all eight Reference and Optimized trees, compares Callgrind `Ir` across two accepted full-rank `bag_piglet128` vectors at `-O2` and `-O3 -mpclmul` against a corrected fixed-sweep masked control, and checks original/patched rank equivalence plus one deterministic API transcript. It runs Valgrind Memcheck on isolated `rbc_vec_get_rank` (GCC and Clang `-O2`) and end-to-end `kem_dec` (`-O3 -mpclmul`). The patched control covers only `rbc_vec_get_rank`, not the outer greedy basis-insertion loop (~3.5 seconds).

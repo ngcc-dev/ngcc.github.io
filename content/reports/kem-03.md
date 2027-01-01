@@ -266,3 +266,63 @@ python3 kem-03/reproduce_lemma31_32_cca_qrom_gap.py
 ```
 
 The standalone script checks all four `loong_parameters.h` headers (and verifies the PDF/Markdown anchors when present), evaluates Lemma 3.2's QROM bound and vacuity thresholds across all four sets, and checks the classical-vs-quantum implication counterexample (< 1 second).
+
+## kem-03-11: Field multiplication and modular reduction branch on secret bits and limbs during decapsulation
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: BAG-Loong-128, -256, -384 and -512; all four Reference_Implementation trees (byte-identical `lib/rbc-{47,67,83,97}/rbc_elt.c`; `Optimized_Implementation` and `Additional_Implementation` are empty)
+Discovery: Trivial
+Exploitation: Local branch trace on secret binary-field operands during key generation, encapsulation, and decapsulation (594,091 Valgrind Memcheck errors across 45 contexts in `Loong-Block-ms-128` GCC `-O2` `kem_dec`); no physical timing channel or side-channel key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; initial constant-time review note by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #598](https://github.com/ngcc-dev/ngcc-harness/issues/598)
+
+Across all four submitted reference trees (`Reference_Implementation/Loong-Block-ms-{128,256,384,512}`; `Optimized_Implementation` and `Additional_Implementation` are empty, no PCLMUL path is supplied, and all four candidate `Makefile`s specify `CFLAGS ?= -std=c99 -O2`), `lib/rbc-{47,67,83,97}/rbc_elt.c` is byte-identical. `rbc_elt_mul(o, a, b)` (`rbc_elt.c:173–209`) branches on every coefficient bit of `a` (`if (rbc_elt_get_coefficient(a, i) != 0)` at `:186`), calls `xor_shifted(product, b, i)` (`:21–42`), which skips zero limbs of `b` via `if (limb == 0 || out_word >= RBC_PRODUCT_WORDS) continue;` (`:32`), and reduces `product` bit-by-bit via `if (raw_get_bit(product, (unsigned int)d) != 0)` (`:192–201`); `rbc_elt_inv` (`:241–263`) also checks `if (rbc_elt_is_zero(a))` (`:249`).
+
+During decapsulation (`src/loong_kem.c:217–218` → `pke_decrypt_internal` in `src/loong_pke.c:1003–1014`), `matrix_mul(c1x, c1, LOONG_N2, LOONG_N, x, LOONG_N1)` passes public ciphertext `c1` as `a` and long-term secret `x` as `b`, leaking `x` through `xor_shifted`'s `limb == 0` check and the modular reduction's `raw_get_bit(product, d)` branches on `c1 * x`. Downstream in `augabidulin_code_decode`, `qpoly_set_interpolate_zero`, `qpoly_evaluate`, and `gabidulin_code_decode_with_annihilator` (as well as `kem_keygen` and FO re-encryption `matrix_mul`), secret values also occupy `a`, reaching `:186`.
+
+Disassembly (`objdump -d`) at shipped `-std=c99 -O2` across all four trees confirms conditional jumps in `rbc_elt_mul`/`xor_shifted` (`12` under GCC 15.2, `11` under Clang 21.1.8) and `rbc_elt_inv` (`5` under GCC, `4` under Clang). Under Valgrind 3.26.0 Memcheck, isolated `rbc_elt_mul` on `Loong-Block-ms-128` reports `114` errors (`3` GCC / `4` Clang contexts when both operands are tainted; `67` errors / `2` contexts when only `b` is tainted) versus `0` on untainted and branchless-masked controls, and end-to-end `kem_dec` (`sk + LOONG_SK_X_OFFSET` tainted) reports `594,091` errors across `45` contexts under GCC `-O2` versus `0` untainted (under Clang `-O2`, `rbc_elt_set_coefficient` at `:149` branches during `logical_vec_decode` and launders Memcheck taint before `matrix_mul`, while `qpoly_evaluate` launders taint before the `31` `rbc_elt_inv` calls in `kem_dec`). `kem-03-spec.pdf` makes no constant-time claim, no physical timing channel is measured, and the repair is local, hence Low.
+
+Fix: Replace the bit, zero-limb, and reduction branches in `rbc_elt_mul` and `xor_shifted` with carry-less multiplication or full-width masked word operations (`uint64_t mask = 0ULL - bit;` guarded by a compiler value barrier) and branchless word-level polynomial reduction, and remove the zero-check branch from `rbc_elt_inv`.
+
+### Reproducing
+
+```sh
+sh kem-03/reproduce_rbc_elt_mul_reduce_branch.sh
+```
+
+The standalone witness verifies byte-identity of `rbc_elt.c` across all four reference trees (and empty `Optimized_Implementation`/`Additional_Implementation`), checks GCC and Clang `-O2` disassembly across all four parameter sets, and runs Valgrind Memcheck on isolated `rbc_elt_mul` (GCC, Clang, untainted, and branchless-masked controls) and end-to-end `Loong-Block-ms-128` `kem_dec` (~4 seconds).
+
+## kem-03-12: Support and linear-combination samplers execute secret-indexed accesses, hardware division, retry loops, and bit branches
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: BAG-Loong-128, -256, -384 and -512; all four Reference_Implementation trees (byte-identical `src/loong_pke.c`)
+Discovery: Trivial
+Exploitation: Source-confirmed secret-indexed accesses plus local divider-latency and branch traces during one-shot `kem_keygen`, `kem_enc`, and per-ciphertext `kem_dec` FO re-encryption (4,190–4,685 Valgrind Memcheck errors on `Loong-Block-ms-128`); static `sk` stores pre-expanded `x` and is not re-sampled during `kem_dec`, and no physical timing channel or recovery is demonstrated. The dynamic logs are not line-specific for `occupied[pos]` / `out[pos]`, so those indexed accesses remain source-confirmed rather than independently runtime-attributed
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; initial constant-time review note by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #599](https://github.com/ngcc-dev/ngcc-harness/issues/599)
+
+Across all four submitted reference trees (`Reference_Implementation/Loong-Block-ms-{128,256,384,512}`), `src/loong_pke.c` is byte-identical. During key generation (`loong_pke_keygen_derandomized`, `:758–767`), encapsulation, and `kem_dec` Fujisaki–Okamoto re-encryption (`loong_pke_encrypt_derandomized`, `:882–896`), `sample_from_support` (`:466–528`) and its helpers `read_position` (`:420–437`) and `random_combination` (`:439–464`) operate on secret XOF output:
+
+- **Hardware unsigned division (`loong_pke.c:435`):** `read_position` reduces a 16-bit secret word via `*position = x % size;` where `size` varies across runtime callers (`LOONG_PKE_XS_SIZE`, `LOONG_PKE_C1_SIZE`, `LOONG_PKE_C2_SIZE`), compiling to variable-latency hardware `div` instructions at shipped `-std=c99 -O2` across all four trees (`1` `div` per tree under GCC 15.2; `5, 1, 1, 1` `div` instructions under Clang 21.1.8).
+- **Secret-indexed loads/stores and collision-retry loop (`:491–517`):** `sample_from_support` loops `while (!placed && attempts < LOONG_PKE_POSITION_ATTEMPTS)` (`:491`), indexes `occupied[pos]` (`42–131` B) and `out[pos]` (`336–2,096` B) at `:502–504`, and branches on `if (occupied[i] != 0 || ...)` (`:516`).
+- **Per-bit mask branches (`:459`):** `random_combination` branches on every secret combination bit via `if (((mask[i / 8U] >> (i % 8U)) & 1U) != 0)`. (Although the support subspaces themselves are fixed public pools due to `kem-03-3`, the placement positions `pos` and linear-combination masks remain secret.)
+
+Valgrind 3.26.0 Memcheck on `Loong-Block-ms-128` confirms both `Use of uninitialised value` and `Conditional jump` errors somewhere in `loong_pke.c` (`4,190` errors / `11` contexts in `kem_keygen` with `keygen_seed` tainted; `4,685` / `15` under GCC `-O2` and `4,670` / `69` under Clang `-O2` in `kem_dec` FO re-encryption with `theta` tainted; `0` on untainted controls). The witness does not filter those dynamic records to lines `:502–504`; accordingly, `occupied[pos]` and `out[pos]` are explicit source-audit findings, not separately line-attributed Valgrind results.
+
+Unlike BRQC (`kem-07-9`), BRA (`kem-06-10`), and C-Multi-UR-AG (`kem-10-8`) — which store only a secret seed and re-sample static `(x, y)` on every `kem_dec` — BAG-Loong stores pre-expanded `x_bytes` directly in `sk` (`src/loong_pke.c:790`, decoded via `logical_vec_decode` in `pke_decrypt_internal`), so `kem_dec` runs `sample_from_support` only on per-ciphertext FO re-encryption randomness `theta = G(ID(pk), m', salt)`. Combined with the absence of a constant-time claim in `kem-03-spec.pdf` and no measured timing channel, this matches `kem-19-6` and is rated Low.
+
+Fix: Replace `x % size` with rejection sampling over a power-of-two mask or constant-time Barrett multiplication, place pivot coordinates via a fixed-pass oblivious scan or constant-time sorting network instead of secret-indexed `occupied[pos]` / `out[pos]` accesses, and mask linear combinations in `random_combination` with `uint64_t m = 0ULL - bit;`.
+
+### Reproducing
+
+```sh
+sh kem-03/reproduce_support_comb_sampler_sidechannel.sh
+```
+
+The standalone witness checks byte-identity of `src/loong_pke.c` and pre-expanded `sk` storage across all four reference trees, verifies hardware `div` instructions in `loong_pke.o` across all four sets under GCC and Clang `-O2`, and runs Valgrind Memcheck on `Loong-Block-ms-128` `kem_keygen` and `kem_dec` FO re-encryption against untainted controls. Its dynamic checks establish `loong_pke.c` taint/branch reports but are not line-specific for `occupied[pos]` / `out[pos]`; those two indexed accesses are checked only in the source audit (~4 seconds).

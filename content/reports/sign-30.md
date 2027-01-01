@@ -151,3 +151,35 @@ sed -n '173,188p' "$d/params.h"; sed -n '44,66p' "$d/trine.c"
 ```
 
 This is a source witness.
+
+## sign-30-7: `pmod_mat_rref_core_vartime`, `rnd_inv_matrix`, and `corank1_cal_vartime` execute secret-dependent pivoting, swaps, zero-skips, and rejection loops in keygen and signing
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: All 12 TRINE Reference and byte-identical Optimized trees (`{Reference,Optimized}_Implementation/TRINE-{128,256,512}-{ShortSig,balanced}`) across both normal SHA3 and ICCS builds
+Discovery: Trivial
+Exploitation: Variable-time pivot searches, conditional row swaps, zero-factor skips, field-zero branches, and invertibility/corank-1 rejection loops execute on long-term secret `n × n` matrices `A, B, C` (`n ∈ {22, 40, 81}`) during `sig_keygen` and on both re-expanded `A_i^{-1}` and unopened per-round commitment vectors `round_a` during `sig_sign`; no physical timing/cache measurement or key recovery is demonstrated; rated Medium under the remediation-burden floor
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi> (with AI assistance) for the prior *_vartime elimination and rejection-loop triage in sign-30/constant_time.md; Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University for the 12-tree compiled-code and Valgrind reproduction
+Date: 2027-01-01
+Original source: [GitHub issue #592](https://github.com/ngcc-dev/ngcc-harness/issues/592)
+
+Across all 12 submitted TRINE trees (`{Reference,Optimized}_Implementation/TRINE-{128,256,512}-{ShortSig,balanced}`), each `Optimized_Implementation` tree is file-for-file byte-identical to its `Reference_Implementation` tree, and all 12 trees share identical `matrixelim.c` (SHA-256 prefix `7c49911226066379`), `util.c`, `corank1.c`, `canonical.c`, `trine_expand.c`, `trine.c`, and `field.c` (differing only in `#define PARAMS` in `params.h`). `sign-30-spec.pdf` makes no constant-time claim, and the authors explicitly named the linear-algebra and commitment stack `*_vartime`. Both key generation and signing rely throughout on secret-dependent control flow over `GF(4093)`:
+
+1. **Variable-time Gaussian elimination core (`matrixelim.c:33–88`).** `pmod_mat_rref_core_vartime` scans `for (int r = pivot_row; r < n; r++) if (A[r * n + col] != 0) { pivot = r; break; }` (`:45–53`), skips rank-deficient columns via `if (pivot < 0) continue;` (`:55–56`), short-circuits `swap_rows` when `if (r1 == r2) return;` (`:12–13`), and skips zero row multipliers via `if (factor == 0) continue;` (`:73–74`).
+2. **Long-term secret matrix sampling & re-expansion in `sig_keygen` and `sig_sign` (`trine.c:218–230, 414–421`, `trine_expand.c:159–216`, `util.c:103–138`).** `crypto_sign_keypair` samples `3 · TRINE_X` invertible `n × n` matrices `A_i, B_i, C_i` (`3` matrices in `balanced` where `X = 1`; `12` in `ShortSig` where `X = 4`; `n ∈ {22, 40, 81}`) via `trine_expand_secret_matrix_pair_vartime` -> `rnd_inv_matrix` -> `pmod_mat_is_invertible_vartime` -> `pmod_mat_rref_core_vartime`. Because `sk` stores only the `secret_seed`, every `crypto_sign` (`sig_sign`) call re-expands and explicitly inverts `A_{challenge}` via `pmod_mat_inv_vartime` -> `pmod_mat_rref_core_vartime` for each distinct non-base challenge index (`challenge < TRINE_X`) across the `TRINE_K` non-base rounds (`K ∈ {36, 76, 149}` in `ShortSig`; `{52, 104, 211}` in `balanced`).
+3. **Unopened per-round commitments in `sig_sign` (`trine.c:373–379`, `corank1.c:20–54`, `canonical.c:153–362`, `field.c:47–90`).** Across all `TRINE_r` rounds (`r ∈ {61, 116, 232}` in `ShortSig`; `{138, 271, 534}` in `balanced`), `trine_derive_round_commitment_vartime` invokes `corank1_cal_vartime` (looping until `pmod_mat_rank_vartime(phi_u, n) == n - 1`) and `canonical_form_vartime` (`canonical_build_uvw_vartime` + `canonical_diagonal_normalize_vartime` -> `pmod_mat_rref_core_vartime` and `GF_batch_inv` / `GF_inv_checked`, which branch on zero checks `if (a == 0)` / `if (in[i] == 0)` at `field.c:49, 65, 72` before `a^{TRINE_q - 2}`). For all `TRINE_K` non-base challenge rounds, `round_seed` is **never opened** in the signature; instead `response = A_{challenge}^{-1} · round_a` is published (`trine.c:426`), so leaking `round_a` alongside public `response` directly yields linear equations in the long-term secret matrix `A_{challenge}`.
+
+Disassembly (`objdump -d` on `TRINE-128-ShortSig` ICCS objects) confirms `84` / `176` conditional jumps in `matrixelim.o` and `19` / `13` in `field.o` under GCC 15.2.0 `-O2` / `-O3` (`73` / `73` and `15` / `9` under Clang 21.1.8 `-O2` / `-O3`). Under Valgrind 3.26.0 Memcheck (`TRINE-128-ShortSig`, `-O3`), untainted controls report `0` errors on both paths, whereas tainting `secret_seed` in `trine_expand_secret_matrix_pair_vartime` reports `1,452` errors (GCC and Clang `-O3`), and tainting an unopened `round_seed` across `corank1_cal_vartime` + `canonical_form_vartime` reports `466,876` (GCC `-O3`) and `467,684` (Clang `-O3`) errors across `matrixelim.c`, `corank1.c`, `util.c`, `canonical.c`, and `field.c`.
+
+Note on issue #592's remediation remark: `pmod_mat_syst_ct` (`matrixmod.c:217`) is uncalled leftover MEDS code (referenced only by dead `util.c:solve`) whose `pmod_mat_row_echelon_ct` helper still early-returns `-1` when a column lacks a pivot rather than advancing columns for general rank, corank-1 kernel extraction, or canonical-form normalization. Replacing variable-time `n × n` (`n ∈ {22, 40, 81}`) `GF(4093)` RREF, matrix inversion, rank/kernel extraction, and `GF_batch_inv` across keygen and all `r` signing rounds in all 12 trees requires full `O(n^3)` masked matrix sweeps with no existing constant-time Optimized path, placing this finding at Medium under the remediation-burden floor (matching `sign-32-11` and `kem-38-15`).
+
+Fix: Replace `pmod_mat_rref_core_vartime`, `pmod_mat_rank_vartime`, `pmod_mat_is_invertible_vartime`, `pmod_mat_inv_vartime`, `canonical_build_uvw_vartime`, and `GF_inv_checked` / `GF_batch_inv` across all 12 trees with constant-time masked `O(n^3)` `GF(4093)` Gaussian elimination (scanning all candidate pivot rows and all elimination rows with arithmetic masks) and branchless `a^{4091}` / masked zero indicators, and bound or mask rejection sampling so per-draw timing does not leak accepted matrix or `round_a` structure.
+
+### Reproducing
+
+```sh
+sh sign-30/reproduce_rref_inv_matrix_sidechannel.sh
+```
+
+The standalone shell witness verifies file-for-file byte-identity between `Reference_Implementation` and `Optimized_Implementation` and identical core `.c` sources across all 12 TRINE trees (plus `0` live callers of `pmod_mat_syst_ct`), checks conditional-jump counts in `matrixelim.o` and `field.o` under GCC and host x86-64 Clang (`-O2`, `-O3`), and runs Valgrind Memcheck on `TRINE-128-ShortSig` `trine_expand_secret_matrix_pair_vartime` (`clean=0`, `taint=1,452` GCC/Clang `-O3`) and the unopened round-commitment path `corank1_cal_vartime` + `canonical_form_vartime` (`clean=0`, `taint=466,876` GCC / `467,684` Clang `-O3`). It takes about 4 seconds.

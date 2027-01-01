@@ -293,3 +293,82 @@ python3 -B sign-11/reproduce_adrs_table_errata.py
 ```
 
 The script checks `sign-11/sign-11-spec.pdf` pp. 26–27, 33–34 and 45 via `pdftotext` for both Table 1.1 and Table 1.2 errata and the `ADRS.getLayerAddress()` call sites in Algorithms 12 and 13, simulates both operations to verify the 36-byte output, the `>= 2^24` layer-1+ indices and the `1 − 2^{−(h − h_0 − 40)}` layer-0 failure rates, and verifies `SPX_OFFSET_COUNTER 24`, `SPX_ADDR_BYTES 32`, and `merkle_tree_heights[SPX_D]` across all 16 shipped C trees. It takes under 1 second.
+
+## sign-11-13: Candidate-owned `malloc` failure in `pors_build_tree` signs `0^SPX_N`, enabling confirmed `O(1)` SUF-CMA forgery and a Lead for expected `2^64..2^68` fresh-message EUF-CMA work
+
+Severity: High
+Status: Lead
+Layer: Implementation
+Affected: All 16 submitted FlexTree trees (`Reference_Implementation` and `Optimized_Implementation` across `Flextree-160f`, `-160s`, `-256f`, `-256s`, `-384f`, `-384s`, `-512f`, and `-512s`; all 16 audited by source, Reference and Optimized `Flextree-160f` executed on x86-64)
+Discovery: Trivial
+Exploitation: If one candidate-owned fixed-size `malloc` (`188.8 KB` to `54.9 MB`) inside `pors_build_tree` fails during `sig_sign`, signing returns 0 with a valid hypertree authentication of the all-zero PORS root `0^SPX_N`: the raw OOM signature already verifies (`sig_verify == 0`) whenever `auth_len(R, m, 0) > SPX_PORS_FP_MAX_AUTH_NODES`, and setting true `ctr` at `sn[SPX_N .. SPX_N + 3] = 0xFFFFFFFF` produces an immediate `O(1)` second valid signature when that paired raw signature also verifies (confirmed SUF-CMA / sEUF-CMA break). The same faulted signature enables an analytical fresh-message leaf-collision route with expected `2^64..2^68 < 2^80` offline hashes per target message under the ideal-XOF collision model; only a 12-bit reduced-domain graft is executed live, so the full-height EUF-CMA cost remains a Lead, not a demonstrated full-scale break
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; raw-OOM verification, PORS counter offset correction, and analytical fresh-message EUF-CMA leaf-collision route by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #583](https://github.com/ngcc-dev/ngcc-harness/issues/583)
+
+Across all 16 submitted Reference and Optimized FlexTree trees, `pors_build_tree` allocates the full PORS+FP Merkle tree via a **candidate-owned** heap allocation `tree = (unsigned char *)malloc(total_nodes * (size_t)SPX_N);` (`pors_fp.c:441` in Reference; `:607` in Optimized; fixed-size per parameter set from `188,820` bytes at `Flextree-160f` up to `54,946,624` bytes ≈ `52.4 MiB` per signature at `Flextree-512s`) and returns `-1` on `NULL`. Instead of propagating that error, `pors_fp_sign` (`pors_fp.c:706–711` Reference; `:946–951` Optimized) is `void` and executes:
+
+```c
+if (pors_build_tree(pk, auth_values, secret_values, indices,
+                    auth_nodes, auth_len, ctx, fors_addr) != 0) {
+    memset(sig, 0, SPX_PORS_FP_BYTES);
+    memset(pk, 0, SPX_N);
+    return;
+}
+```
+
+`crypto_sign_signature` (`sign.c:141–171`) then signs `root = 0^SPX_N` under the layer-0 WOTS+C key and all `SPX_D` hypertree layers, and `sig_sign` returns `0`. Meanwhile, the verifier's `pors_fp_pk_from_sig` (`pors_fp.c:731–749` Reference; `:971–989` Optimized) contains three silent zero-root fallbacks (`memset(pk, 0, SPX_N); return;`) whenever `ctr == UINT32_MAX`, `auth_len > SPX_PORS_FP_MAX_AUTH_NODES`, or `pors_compute_root_from_sig != 0`. Three consequences follow:
+
+1. **Raw unedited OOM signatures already verify (`sig_verify == 0`):** Because `pors_fp_sign` zeroes `sig[0 .. SPX_PORS_FP_BYTES - 1]` (`ctr = 0`) and random `(R, m, ctr = 0)` index sets satisfy `auth_len > SPX_PORS_FP_MAX_AUTH_NODES` with probability `> 99.9%`, unfaulted `sig_verify` reconstructs `pk = 0^SPX_N` at `pors_fp.c:738–741` / `:978–981` and accepts the raw OOM signature as-is (`5/5` paired trials on each of Reference and Optimized `Flextree-160f` in the registered witness).
+2. **True `ctr` byte offset correction and `O(1)` public SUF-CMA / sEUF-CMA break:** Issue #583 miscalculated the PORS counter offset as placing `ctr` after the `SPX_PORS_FP_K * SPX_N` secret values. In fact, `ull_to_bytes(sig, COUNTER_SIZE, ctr)` (`pors_fp.c:701` Ref; `:942` Opt) and `bytes_to_ull(sig, COUNTER_SIZE)` (`:731` / `:971`) store `ctr` at the **first 4 bytes** of the PORS signature, **`sn[SPX_N .. SPX_N + 3]`**. Setting `sn[SPX_N .. SPX_N + 3] = 0xFFFFFFFF` (`(uint32_t)-1`) triggers `ctr == UINT32_MAX` unconditionally (`100%` of messages) without reading the remaining `SPX_PORS_FP_BYTES - 4` PORS bytes, letting any observer forge `2^(8 * (SPX_PORS_FP_BYTES - 4))` distinct valid signatures on the signed message in `O(1)` work. The witness counts a second signature only when the **same trial's** raw OOM signature also verifies (`5/5` paired raw and mutated signatures on each of Reference and Optimized `Flextree-160f`); a mutation accepted after a raw rejection would be only a first valid signature and is not counted as SUF-CMA break evidence.
+3. **Lead — analytical fresh-message EUF-CMA leaf-collision route with expected `2^64..2^68 < 2^80` offline hashes per target message:** Because `pors_fp_pk_from_sig` with `sn[SPX_N .. SPX_N + 3] = 0xFFFFFFFF` outputs `0^SPX_N` **independently of `mhash'`**, one OOM signature at hypertree leaf `(tree, idx_leaf)` exposes a reusable hypertree authentication of `0^SPX_N`. For any never-signed chosen message `M'`, an attacker can grind `R'` offline until `hash_message(R', pk, M')` lands on the same `SPX_FULL_HEIGHT`-bit `(tree, idx_leaf)` and splice `R' || 0xFFFFFFFF || 0^(SPX_PORS_FP_BYTES - 4) || sig_oom[SPX_N + SPX_PORS_FP_BYTES ..]`. The registered witness executes this graft end-to-end only after masking the leaf address to a **12-bit reduced domain** (`239` trials, `verify = 0`, with an unfaulted negative control rejecting `-1`). Under an ideal-XOF collision model, the expected work per target fresh message is `2^SPX_FULL_HEIGHT`, giving **`2^64` (384f), `2^66` (512f/512s), `2^67` (160f/160s/256s/384s), and `2^68` (256f)**. These are analytical expected costs, not full-height runtime measurements or a one-time total per-`pk` cost; the full-height EUF-CMA route therefore remains `Lead`.
+
+Unlike contest-helper OOMs (`sign-11-9` at Low; `sign-11-11` capped at Medium by `auxfunc.c`), the failing allocation here is candidate-owned. Raw-OOM acceptance and the paired second-signature SUF-CMA break are confirmed. The full-height fresh-message route requires both the fixed-size OOM precondition and the ideal-XOF cost model, so it is not presented as an unfaulted EUF-CMA break; `High / Lead` records the lasting potential `pk` compromise without promoting the analytical cost to a confirmed primary break.
+
+Fix: Change `pors_fp_sign` and `pors_fp_pk_from_sig` to return `int` error codes (never substituting `0^SPX_N` on `pors_build_tree` OOM, `ctr == UINT32_MAX`, or `auth_len > SPX_PORS_FP_MAX_AUTH_NODES`), and abort `crypto_sign_signature` / reject `crypto_sign_verify` whenever PORS signing or root reconstruction returns nonzero.
+
+### Reproducing
+
+```sh
+sh sign-11/reproduce_pors_build_tree_oom_forgery.sh
+```
+
+The standalone witness audits `pors_build_tree`, the `0^SPX_N` fallbacks, and `SPX_FULL_HEIGHT` (`64..68 < 80`) across all 16 Reference and Optimized trees by source, then builds Reference `Flextree-160f` (and Optimized AVX2 `Flextree-160f` when AVX2 is available) to verify paired raw OOM acceptance and second-signature SUF-CMA forgery via `sn[SPX_N .. SPX_N + 3] = 0xFFFFFFFF` (`5/5` each). It also executes fresh-message leaf-collision grafting only on a 12-bit reduced leaf domain against an unfaulted negative control; the full-height `2^64..2^68` figures are ideal-XOF expected-cost analysis and remain a Lead.
+
+## sign-11-14: Reference `wots_pk_from_sig` zeroes `SPX_PK_BYTES` instead of `SPX_WOTS_BYTES`, hashing 480–6,400 uninitialized or stale stack bytes on malformed counters
+
+Severity: Low
+Status: Confirmed
+Layer: Implementation
+Affected: All 8 `Reference_Implementation` FlexTree trees (`Flextree-160f`, `-160s`, `-256f`, `-256s`, `-384f`, `-384s`, `-512f`, and `-512s`, `wots.c:100`; all 8 audited by source, `Flextree-160f` executed on x86-64); all 8 `Optimized_Implementation` trees (`wots.c:135`) already zero `SPX_WOTS_BYTES` and are unaffected
+Discovery: Trivial
+Exploitation: Supplying a signature with an invalid nonzero WOTS+C counter makes Reference `sig_verify` hash 480 to 6,400 trailing stack bytes (`SPX_WOTS_BYTES - SPX_PK_BYTES`) into `thash` and `compute_root` before observed rejection with `-1`; these bytes are uninitialized on first use and can be stale but initialized on later hypertree layers. Honest signatures never enter the branch, and the witness demonstrates no forgery or stack disclosure
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #584](https://github.com/ngcc-dev/ngcc-harness/issues/584)
+
+During verification (`crypto_sign_verify` in `sign.c:186, 248–252`), `wots_pk_from_sig(wots_pk, sig, root, &ctx, wots_addr, counter)` populates the stack array `unsigned char wots_pk[SPX_WOTS_BYTES]` (`SPX_WOTS_LEN * SPX_N = 520` to `6,528` bytes across the eight parameter sets), reused across hypertree layers, before `thash(leaf, wots_pk, SPX_WOTS_LEN, &ctx, wots_pk_addr)` hashes all `SPX_WOTS_BYTES` bytes into the subtree leaf. Across all eight `Reference_Implementation` trees (`wots.c:99–101`), when the WOTS+C counter fails checksum or trailing-zero validation, `wots_pk_from_sig` zeroes only `SPX_PK_BYTES` (`2 * SPX_N = 40` to `128` bytes):
+
+```c
+if ((csum != WANTED_CHECKSUM) || (((digest[SPX_N-1]) & (mask)) != 0)) {
+    memset(pk, 0, SPX_PK_BYTES);
+}
+```
+
+This leaves the trailing `SPX_WOTS_BYTES - SPX_PK_BYTES` bytes of `wots_pk` uncleared: uninitialized on first use and potentially stale but initialized on later layers (`480` bytes in `160s`, `760` in `160f`, `1,280` in `256s`, `1,984` in `256f`, `3,600` in `384f`, `4,416` in `384s`, `6,336` in `512s`, and `6,400` in `512f`). All eight `Optimized_Implementation` trees (`wots.c:134–136`) instead execute `memset(pk, 0, SPX_WOTS_BYTES);` and are unaffected.
+
+Separating the 16-tree source audit from x86-64 runtime verification on Reference and Optimized `Flextree-160f` (`SPX_PK_BYTES = 40`, `SPX_WOTS_BYTES = 800`):
+- Honest signatures satisfy `csum == WANTED_CHECKSUM` and trailing-zero bits, never enter the `memset` branch, and verify (`0`) identically under `0xAA` and `0x55` stack poisoning (`0` stack-dependent bytes).
+- Flipping the layer-0 WOTS+C counter to an invalid nonzero value makes `sig_verify` reject (`-1`) while Reference passes `40` zero bytes followed by `760` stack-dependent uninitialized bytes (`760/760` differing between `0xAA` and `0x55`) into `thash`, whereas Optimized passes `0/760` uninitialized bytes. Valgrind Memcheck (`--track-origins=yes`) flags the uninitialized stack allocation in Reference and reports `0` errors on the Optimized control.
+
+The layer-0 witness observes `sig_verify == -1` and demonstrates no forgery or memory disclosure; it does not prove a universal preimage-resistance assertion for every malformed counter (Low).
+
+Fix: Replace `memset(pk, 0, SPX_PK_BYTES);` with `memset(pk, 0, SPX_WOTS_BYTES);` at `wots.c:100` across all eight `Reference_Implementation` trees (or have `wots_pk_from_sig` return `-1` so `crypto_sign_verify` aborts immediately on an invalid WOTS+C counter).
+
+### Reproducing
+
+```sh
+sh sign-11/reproduce_ref_wots_pk_stack_uninit.sh
+```
+
+The standalone witness checks all eight Reference `wots.c:100` (`SPX_PK_BYTES`) and eight Optimized `wots.c:135` (`SPX_WOTS_BYTES`) trees by source, mutates the layer-0 counter, verifies `760/760` vs `0/760` first-use stack-poisoned `wots_pk` bytes entering `thash` on Reference and Optimized `Flextree-160f`, and confirms the stack-origin uninitialized read under Valgrind Memcheck when `valgrind` is installed. Later-layer stale-byte behavior is source-derived, not separately executed.

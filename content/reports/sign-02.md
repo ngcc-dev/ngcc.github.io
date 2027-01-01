@@ -324,3 +324,41 @@ sh sign-02/reproduce_avx2_keygen_s1_tables.sh
 ```
 
 The standalone shell witness audits all three `sign-02` AVX2 trees (plus the three `sign-02` Reference trees and six embedded `kex-03` BiT copies as negative scope controls), verifies `rej_s1_vals` and `rej_s1_cnt` references in `poly.o` across GCC and x86-64 Clang (`-O2`, `-O3`, `-Os`) plus GCC `-O3 -flto`, and runs Valgrind Memcheck on both direct `polyvec_sample_S1_avx` (`clean=0`, `taint=1,051/2,062/4,119` GCC/Clang and `1,051` `-flto`) and full `bit_sig_keygen` (`clean=0`, `taint=1,025/2,063/4,095` GCC/Clang, tainting only `secret_seed` while keeping `seed_A` defined). It takes about 9 seconds.
+
+## sign-02-11: With GCC, `unpack_bits` compiles `b0` sign extension into a conditional jump on every unpacked secret sign bit during signing
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: Four of six `sign-02` trees (`Reference_Implementation/BiT-{256,512}/packing.c` and `Optimized_Implementation/BiT-{256,512}-avx2/packing.c`) when compiled with GCC (`-O2`, `-O3`, and shipped `-O3 -flto`); host x86-64 Clang 21.1.8 and both `BiT-128` trees (`Reference_Implementation/BiT-128` and `Optimized_Implementation/BiT-128-avx2`) are unaffected
+Discovery: Moderate
+Exploitation: Under GCC `-O2`, `-O3`, and `-O3 -flto`, a local branch-trace observer learns all `1,536` (`BiT-256`) or `3,072` (`BiT-512`) sign bits of the secret key component `b_0` during `unpack_sk` at the start of every `sig_sign` call; no physical timing measurement or key recovery is demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #621](https://github.com/ngcc-dev/ngcc-harness/issues/621)
+
+In four of the six `sign-02` trees — `Reference_Implementation/BiT-256/packing.c` (SHA-256 prefix `07651d74f4e7d1b9`, lines `51–55`), `Reference_Implementation/BiT-512/packing.c` (`4f91944d9a44ac8c`, lines `63–67`), `Optimized_Implementation/BiT-256-avx2/packing.c` (`fd1af5129e1aba1e`, lines `54–58`), and `Optimized_Implementation/BiT-512-avx2/packing.c` (`9a7bb2fe257ed935`, lines `63–67`) — `unpack_bits` sign-extends unpacked `bits`-wide coefficients with an explicit conditional statement:
+
+```c
+if (sign_extend && (v & (1U << (bits - 1)))) {
+    coeffs[i] = (int32_t)(v | ~mask);
+} else {
+    coeffs[i] = (int32_t)v;
+}
+```
+
+At the start of every `bit_sig_sign` (`sig_sign`) invocation (`sign.c:93` in `BiT-256` Reference), `unpack_sk` calls `unpack_poly_b0` (`packing.c:73` in `BiT-256` Ref, `:85` in `BiT-512` Ref, `:76` in `BiT-256-avx2`, `:85` in `BiT-512-avx2`), which invokes `unpack_bits(r->coeffs, a, BIT_N, BIT_POLY_B0_BITS, 1)` (`BIT_POLY_B0_BITS = 6`) across all `BIT_K = 6` secret polynomials of `b_0` (`6 × 256 = 1,536` coefficients in `BiT-256`; `6 × 512 = 3,072` coefficients in `BiT-512`). Under x86-64 GCC 15.2.0 (`-O2`, `-O3`, and the AVX2 Makefile's shipped `-O3 -march=x86-64 -mavx2 -flto -fomit-frame-pointer`), GCC lowers this sign-extension check into a per-coefficient conditional jump (`test $0x20, %al; je` around `or $0xffffffc0, %eax` when specialized at `-O3`/`-O3 -flto`, and `test; je` inside `unpack_bits.constprop.0` at `-O2`) directly on the MSB of every secret `b_0` coefficient.
+
+By contrast, both `BiT-128` trees (`Reference_Implementation/BiT-128/packing.c` and `Optimized_Implementation/BiT-128-avx2/packing.c`) omit `unpack_bits` and sign-extend `b_0` via branchless arithmetic shifts (`(int16_t)(t0 << 12) >> 12`), and x86-64 Clang 21.1.8 (`-O2` and `-O3`) lowers `unpack_bits` branchlessly across all six trees (`0` conditional jumps at the sign-extension lines). Consistent with `sign-02-9`, the same `BiT-256` and `BiT-512` `unpack_bits` implementation is also embedded in `24 / 50` CreTAKE (`kex-03`) instances (`12 / 25` Reference and `12 / 25` Optimized `{K2S,S2K,S2S} × {PLAC,ZEN} × {256,512}` trees under `Common/primitives/sig/BiT-{256,512}/packing.c`, where the Optimized files are byte-identical to `sign-02` AVX2). This embedded `24 / 50` count is a source-only cross-reference; the standalone witness does not compile or execute the CreTAKE instances. `sign-02-spec.pdf` claims that BiT facilitates a constant-time implementation and stronger side-channel protection. Because remediation is a single-line local arithmetic mask or shift (matching `BiT-128` and `sign-07-15`) and no physical timing measurement or key recovery is demonstrated, severity is Low.
+
+Line-mapped disassembly (`objdump -d -l`) confirms conditional jumps at `packing.c:51/63/54/63` across all four `BiT-256`/`BiT-512` trees under GCC `-O2` (`2` `jcc`) and `-O3` (`3` `jcc`, plus `test $0x20` retained in the full `-O3 -flto` `BiT-256-avx2` binary) versus `0` under Clang 21.1.8 `-O2`/`-O3`. Under Valgrind 3.26.0 Memcheck with only the packed `b_0` tail of `sk` marked undefined (`BIT_K * BIT_POLY_B0_BYTES` bytes), isolated `unpack_sk` reports `0` errors on untainted controls, `0` on `BiT-128` Reference under GCC `-O2`, and `0` across all `BiT-256`/`BiT-512` Clang `-O2`/`-O3` builds, versus exact `1,536` errors on `BiT-256` Reference (`-O2`) and `BiT-256-avx2` (`-O3 -flto`) and exact `3,072` errors on `BiT-512` Reference (`-O2`) and `BiT-512-avx2` (`-O3`) under GCC. Full public-API `sig_sign` on `BiT-256` Reference and `BiT-256-avx2` (`-O3 -flto`) with `b_0`-only taint likewise hits `packing.c` under GCC (`0` under Clang, `sig_verify == 0`), and a local branchless sign-mask control with a compiler value barrier reduces `packing.c` hits to `0` under GCC `-O3 -flto` with identical unpacked `b_0` coefficients.
+
+Fix: Replace the `if (sign_extend && (v & (1U << (bits - 1))))` branch in `unpack_bits` across `BiT-256` and `BiT-512` (`packing.c`, and embedded copies) with a constant-time arithmetic shift or bit-mask protected by a compiler value barrier (`uint32_t smask = 0U - ((v >> (bits - 1)) & (uint32_t)(sign_extend != 0));` followed by `coeffs[i] = (int32_t)(v | (smask & ~mask));`).
+
+### Reproducing
+
+```sh
+sh sign-02/reproduce_gcc_unpack_bits_signext_branch.sh
+```
+
+The standalone shell witness audits `packing.c` across all six `sign-02` trees, verifies `objdump -d -l` sign-extension conditional jumps across `BiT-256`/`BiT-512` Reference and AVX2 under GCC (`-O2`, `-O3`, and `-O3 -flto`) versus `0` under host x86-64 Clang (`-O2`, `-O3`), and runs Valgrind Memcheck on isolated `unpack_sk` (`BiT-128=0`, `BiT-256=1,536`, `BiT-512=3,072` under GCC vs `0` under Clang and `0` on the branchless patch) and full `BiT-256` `sig_sign` (`sig_verify == 0`). It takes about 7 seconds.

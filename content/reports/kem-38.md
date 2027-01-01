@@ -434,3 +434,66 @@ NGCC_LONG=1 sh kem-38/reproduce_rs_row_max_oob_crash.sh
 ```
 
 The witness checks Reference/Optimized source identity and the missing clamp, builds Reference UVW-KEM-256 at the shipped flags and with `-O2 -fsanitize=bounds`, and checks patched and Reference sibling controls using the correct API lengths. `NGCC_LONG=1` adds the Reference UVW-KEM-512 control. It does not execute Optimized targets, instrument exact row-max trajectories, or prove the previously claimed ASan/compiler mechanism.
+
+## kem-38-15: Key generation and decapsulation index secret D_perm directly and run variable-pivot Gaussian elimination in KEM_AlgorithmInstance.c
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: All six submitted UVW-KEM trees (`{Reference,Optimized}_Implementation/UVW-KEM-{128,256,512}/src/KEM_AlgorithmInstance.c`, where `src/` and `include/` are byte-identical between Reference and Optimized at each level) across both `kem_keygen` and `kem_dec`
+Discovery: Trivial
+Exploitation: Secret-indexed memory reads/writes across `860`–`3,412`-column matrices and vectors via `D_perm`, value-dependent pivot searches, row swaps, and zero-factor skips in `gf_mat_inverse` (`215×215` to `853×853`) and `systematic_gaussian_elimination` (`430×860` to `1,706×3,412`), plus variable-time private-seed DRNG loops and early-exit `memcmp` on the reachable `kem_keygen` and successful decapsulation paths; earlier PKE, list-decoding, or rank failures return before the later operations, and no standalone timing/cache key-recovery PoC is demonstrated (independently, `kem-38-8` recovers equivalent keys from `pk` and `kem-38-3` recovers shared secrets via stateful list-decoder timing)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #611](https://github.com/ngcc-dev/ngcc-harness/issues/611)
+
+Distinct from `kem-38-13` (scoped to `src/gf_math.c` lookup-table inversion and zero-scalar skip, whose `Fix:` left `KEM_AlgorithmInstance.c` open), all six submitted `KEM_AlgorithmInstance.c` trees execute direct secret-dependent memory addressing and control flow throughout both key generation and decapsulation (`UVW-KEM-128 / -256 / -512` line numbers):
+
+1. **Secret-indexed `D_perm` accesses (`5` sites per tree):** `kem_keygen` permutes `k × n` columns via `G_tmp[r * n + temp_sk->D_perm[c]]` (`:253–254 / :249–250 / :250–251`); on decapsulations reaching `uvw_pke_dec`, it repeats that `k × n` column gather (`:1179–1180 / :1176–1177 / :1187–1188`), scatters unmasked ciphertext coordinates via `y[temp_sk->D_perm[i]] = gf_mul(ct->c1[i], inv_d)` (`:1200–1202 / :1197–1199 / :1208–1210`), and, on the later successful path, branches/gathers `v_left[old_col]` vs `v_right[old_col - half_n]` on `old_col < half_n` (`:1336–1337 / :1370–1371 / :1370–1371`); and `derive_pk_from_seeds` (called at `kem_dec:406` only after successful PKE decryption because `sk` stores only `35 / 35 / 67` seed/counter bytes without `pk`) performs the `k × n` `D_perm` column gather a second time on that path (`:1784–1785 / :1796–1797 / :1796–1797`).
+2. **Variable-pivot Gaussian elimination (`2` routines):** `gf_mat_inverse` (called in `uvw_pke_dec` on `215×215 / 427×427 / 853×853` secret `GU_I1`) runs `while (pivot < k && tmp_A[pivot * k + i] == 0)` (`:1040 / :1037 / :1046`), `if (pivot != i)` row swaps (`:1048 / :1045 / :1054`), and `if (factor != 0)` zero skips (`:1093 / :1090 / :1099`); `systematic_gaussian_elimination` (`430×860 / 854×1,708 / 1,706×3,412`, called in both `kem_keygen:263` and the successful `kem_dec -> derive_pk_from_seeds:1791` path) executes the same variable-pivot search (`:1398 / :1432 / :1432`), swap (`:1412 / :1446 / :1446`), and zero-factor skip (`:1441 / :1475 / :1475`).
+3. **Secret-seed DRNG rejection loops and early-exit comparisons:** on the paths reaching them, `kem_keygen` and `kem_dec` expand private seeds via variable-trip rejection/Fisher–Yates loops (`generate_random_matrix:528`, `get_rand_range_batched:604`, `generate_permutation:629`, `generate_nonzero_random_array:656`, `sample_error_vector:918,928`), and the later successful FO path in `kem_dec` compares `d_prime`, `pke_ct_prime.c1`, and `c2_prime` with early-exit `memcmp` (`:436, :475–476` in `-128`). PKE failure (`:393–395`), list-decode failure (`:1220–1221`), and `num_I < k1` (`:1243`) return before the later inversion/comparison sites.
+
+The registered Valgrind witness runs `UVW-KEM-128` `kem_keygen` under GCC and Clang `-O2`, and the remaining honest `rc = 0` `kem_dec` path under GCC `-O2` with the 35-byte `sk` tainted. For speed, the decapsulation wrapper replays the captured `r2` result instead of rerunning `uvw_rs_list_decode`; it therefore covers the remaining `KEM_AlgorithmInstance.c` path, **not unmodified end-to-end list decoding**. Clean controls report `0` errors, while the witness requires and reports substantial tainted keygen/decapsulation errors at the cited `D_perm` and Gaussian-elimination sites. No GCC/Clang `-O3` or full-matrix decapsulation claim is made for this registered witness. Upgraded from the reporter's Low to Medium under `REPORT_CLASSIFICATION.md`'s Moderate remediation floor: hardening `D_perm` across `860`–`3,412` columns, two full-matrix `GF(q)` Gaussian eliminations, and secret-seed sampling requires oblivious Beneš/sorting permutation networks, full-scan masked-pivot elimination, and fixed-schedule samplers (matching `kem-17-5` and `sign-32-10`).
+
+Fix: Replace direct `D_perm` indexing with an oblivious Beneš permutation network, rewrite `gf_mat_inverse` and `systematic_gaussian_elimination` using fixed full-column masked pivot scans and unconditionally masked row updates, cache `pk` (or avoid re-deriving `T` from private seeds on every `kem_dec`), replace rejection/shuffle samplers with constant-time equivalents, and replace `memcmp` on FO tags/ciphertexts with constant-time byte accumulation.
+
+### Reproducing
+
+```sh
+sh kem-38/reproduce_keygen_dperm_gauss_sidechannel.sh
+```
+
+The standalone witness verifies `src/`/`include/` byte-identity, the `35 / 35 / 67`-byte secret-key sizes, and all `D_perm` and Gaussian-elimination sites across all 6 Reference and Optimized trees, checks `UVW-KEM-128` disassembly, and runs Valgrind Memcheck on `kem_keygen` (GCC and host x86-64 Clang `-O2`) and the remaining honest `rc = 0` `kem_dec` path (GCC `-O2`, 35-byte `sk` taint, captured-`r2` decoder replay) against `0`-error untainted controls. It does not claim unmodified full list decoding or `-O3` decapsulation coverage.
+
+## kem-38-16: Decapsulation invokes variable-time Guruswami-Sudan Reed-Solomon list decoding on secret-unmasked y_diff
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: All six submitted UVW-KEM trees (`{Reference,Optimized}_Implementation/UVW-KEM-{128,256,512}/src/list_decoding.c`, called from `uvw_pke_dec` in `src/KEM_AlgorithmInstance.c`)
+Discovery: Trivial
+Exploitation: Massive secret-dependent control-flow, memory-access, and instruction-count divergence inside `uvw_rs_list_decode` (`3.157B`–`3.673B` Callgrind `Ir`, `+515.9M Ir` / `+16.34%` spread, and `> 1.08M` `gf_mul` call spread even across valid 1-attempt `rc = 0` ciphertexts under a fixed secret key) on `y_diff`, which is unmasked by the long-term secret monomial transform `(D_perm, D_coeffs)` and carries secret plaintext coins `(r_2, e_1 - e_2)`; no new attack beyond `kem-38-2` and `kem-38-3` demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #617](https://github.com/ngcc-dev/ngcc-harness/issues/617)
+
+In `uvw_pke_dec` (`KEM_AlgorithmInstance.c:1198–1220` in `UVW-KEM-128`, `:1195–1217` in `-256`, `:1206–1228` in `-512`), decapsulation first unmasks the public ciphertext `ct->c1` using the long-term secret monomial matrix `D^-1` (`y[temp_sk->D_perm[i]] = gf_mul(ct->c1[i], gf_inv(temp_sk->D_coeffs[i]))`), forms `y_diff[i] = gf_sub(c11[i], c12[i])`, and invokes `uvw_rs_list_decode(y_diff, support_set, r2)` (`src/list_decoding.c`). Every coordinate of `y_diff` is therefore secret: on honest ciphertexts `y_diff = r_2 G_RS + (e_1 - e_2)` depends directly on the encapsulated message's secret ephemeral coins `(r_2, e_1, e_2)`, and on chosen ciphertexts `y_diff` is a secret linear projection exposing hidden twin column pairs and scaling ratios `(D_perm, D_coeffs)`. (In end-to-end `sk`-only Valgrind runs such as `kem-38-13` and `kem-38-15`, Memcheck resets loads from defined arrays via tainted indices to `DEFINED` at `:1200–1202`, stripping V-bits before `list_decoding.c` is entered even though `y_diff` is cryptographically secret.)
+
+Across all six Reference and Optimized trees (`src/list_decoding.c` is byte-identical between Reference and Optimized at each level), both stages of Guruswami–Sudan decoding execute pervasive secret-dependent branches, dynamic loop bounds, and heap allocations:
+
+- **Sparse Koetter bivariate interpolation (`uvw_rs_list_decode`, `hasse_derivative_fast`, `recompute_row_max_x`, `copy_poly`):** tracks per-row nonzero degrees `row_max_x[0..POLY_Y_SIZE-1]`, skips zero coefficients (`if (coeff == 0) continue;`, `if (deltas[h] == 0) continue;`, `if (min_lod_idx == -1) continue;`), branches on `h != min_lod_idx` and `row_max_h != row_max_min`, and scans backward with `while (x >= 0 && coeffs[row][x] == 0) x--;`.
+- **Recursive Roth–Ruckenstein DFS root-finding (`rr_dfs`, `find_roots_at_zero`, `shift_and_update_poly`):** counts roots `if (eval == 0) roots[count++] = y;`, recurses `for (int i = 0; i < root_num; i++)` up to depth `RS_K` (`215 / 427 / 853`) with per-node `alloc_poly()` heap allocations and early `cand_count >= MAX_LIST_SIZE` exits, and shifts polynomials by variable valuation `h`.
+
+In a separate full audit run on `UVW-KEM-128` (not produced by the default registered witness), tainting all `430` coordinates of `y_diff` in `uvw_rs_list_decode` produced `7,007,307`–`44,824,417` Valgrind Memcheck errors (`17`–`55` contexts under GCC `-O2`/`-O3`, `43`–`68` under Clang `-O2`/`-O3`, vs `0` untainted), and Callgrind (`--toggle-collect=uvw_rs_list_decode`) across 6 genuine honest (`rc = 0`, 1-attempt, 0-retry) decapsulations under one fixed `(pk, sk)` pair varied from `3,156,714,856` to `3,672,609,758 Ir` (`+515,894,902 Ir` / `+16.34%` spread; `> 1.08M`–`8.11M` `gf_mul` call spread).
+
+While `kem-38-2` (`High / Design`) covers the macroscopic `-2` vs `-1` status and 1,000-retry failure oracle (`~49.3 s` vs `0.81 s`) and `kem-38-3` (`High / Side-channel`) covers stateful uninitialized-`r2` retry reactions on malformed ciphertexts, this entry closes the lower-level `src/list_decoding.c` constant-time audit item on succeeding 1-attempt (`rc = 0`) decapsulations. Upgraded from the reporter's Low to Medium under `REPORT_CLASSIFICATION.md`: eliminating secret-dependent control flow in bivariate Koetter interpolation (`POLY_X_SIZE = 1,300..5,200`) and recursive depth-`215..853` Roth–Ruckenstein root-finding requires a non-local algorithmic redesign (dense fixed-degree masked sweeps and bounded oblivious root-expansion tables — or, as noted in `kem-38-2`, lacks any known competitive constant-time decoder).
+
+Fix: Replace sparse `row_max_x`-bounded Koetter loops and zero-coefficient skips with fixed-bound dense masked polynomial updates, and replace variable-branching recursive `rr_dfs` / `shift_and_update_poly` with a fixed-schedule bounded-width masked root-finding pass (alongside fixing the `kem-38-2` retry-bound oracle).
+
+### Reproducing
+
+```sh
+sh kem-38/reproduce_dec_rs_list_decode_sidechannel.sh
+```
+
+To stay fast (`< 15 s`) without running multi-minute Callgrind in default mode, the standalone witness audits all 6 Reference and Optimized trees (`D^-1` unmasking into `y_diff` and all six `list_decoding.c` helpers), checks GCC `-O2` `objdump -d` of `uvw_rs_list_decode`, measures live `gf_mul` call-count and `rdtsc` cycle spread inside `uvw_rs_list_decode` across 4 genuine honest (`rc = 0`) ciphertexts under a fixed `(pk, sk)` pair, and runs parallel Valgrind Memcheck on `UVW-KEM-128` `uvw_rs_list_decode` under GCC and host x86-64 Clang `-O3`, tainting only the final 2 `y_diff` coordinates (4 bytes) vs a `0`-error untainted control. The separate full-coordinate/compiler-matrix and six-ciphertext Callgrind figures above are not outputs of this default script.

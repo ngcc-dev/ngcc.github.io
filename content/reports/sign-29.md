@@ -362,3 +362,35 @@ python3 -B sign-29/reproduce_thm1_proof_gaps.py
 ```
 
 The script inspects the submitted Tins trees present under `sign-29/Implementations/` (all three Reference trees, plus the Optimized and Additional trees when present), verifies exact parameter sets (`τN = 49,152 / 98,304 / 192,512`, GGM depth `D = 16 / 17 / 18`), checks the `G_3/G_4` dilemma and exact `1 − 2^{-2λ}` distinguisher (plus an exact 8-bit toy oracle enumeration), simulates `BAVC.Open` to verify `unrevealed_internal = |revealed| + τ − 1` and the illustrative omitted `Encrypt-λ` GGM hybrid factors (`+4.00` to `+4.17` bits), and checks Eq. (6)'s `ctr`-grinding gap and Eq. (2) at `q_s = 2^{80}`. It uses only the Python 3 standard library and takes under 1 second.
+
+## sign-29-15: `SIG_TINS*.c` and `bavc_commit.c` discard `init_random_number` allocation failures across all nine trees, enabling 0-signature keyless forgery from `pk` alone
+
+Severity: Medium
+Status: Confirmed
+Layer: Implementation
+Affected: All nine submitted Tins trees (`Reference_Implementation`, `Optimized_Implementation`, and `Additional_Implementation` across `Tins128`, `Tins256`, and `Tins512`, `72` unchecked call sites total; all nine audited by source, Reference `Tins256`, Optimized `Tins256_opt`, and Additional `Tins256_add` executed on x86-64)
+Discovery: Trivial
+Exploitation: If one fixed-size allocation inside contest `drng.c` fails when `sig_keygen` initializes `sk_expander`, `sig_keygen` returns 0 with non-zero random seed bytes in `pk` and `sk` while secret witness `(alpha_0, beta_0)` was drawn from the public all-zero `DRNG_ctx`, enabling **0-signature keyless universal forgery from `pk` alone** accepted by unfaulted `sig_verify`; `init_random_number` failures in `sig_sign` and `bavc_commit.c` likewise proceed on zeroed `DRNG_ctx` state (`Q1 = Yes`, capped at Medium by contest `drng.c`)
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; Optimized and Additional nine-tree scope expansion and 0-signature `pk`-only keyless forgery by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #612](https://github.com/ngcc-dev/ngcc-harness/issues/612)
+
+Expanding issue #612's 3-tree `Reference_Implementation` report to **all nine submitted Tins trees** (`Reference_Implementation/Tins{128,256,512}`, `Optimized_Implementation/Tins{128,256,512}_opt`, and `Additional_Implementation/Tins{128,256,512}_add`), every tree contains `8` unchecked `init_random_number(...)` calls (`72` unchecked sites across the 9 trees, `0` return-code checks):
+- **`SIG_TINS*.c` (`5` calls per tree):** `pk_expander` and `sk_expander` in `sig_keygen` (`:60–61` in Ref/Opt `Tins128`; `:61–62` in `Tins128_add`; `:57–58` in all six `Tins256*` and `Tins512*` trees), `pk_expander` and `sk_expander` in `sig_sign` (`:170–171` in Ref/Opt `Tins128`; `:148–149` in `Tins128_add`; `:167–168` in all six `Tins256*` and `Tins512*` trees), and `pk_expander` in `sig_verify` (`:380` in Ref/Opt `Tins128` and all `Tins256*`; `:357` in `Tins128_add`; `:391` in all `Tins512*`).
+- **`bavc_commit.c` (`3` calls per tree):** `seed_expander[e][i]` in `CommitPoly` and `bavc_rec`, plus `cp_expander` in `ExpandChallengePoint` (`:342, 491, 582` in Ref/Opt `Tins128`; `:387, 551, 650` in `Tins128_add`; `:339, 485, 573` in Ref/Opt `Tins256`; `:413, 574, 670` in `Tins256_add`; `:361, 507, 596` in Ref/Opt `Tins512`; `:422, 586, 679` in `Tins512_add`).
+
+When `init_random_number(&sk_expander, sk, SK_SEEDLEN)` (call #2 in `sig_keygen`) fails its fixed-size `seed_material` allocation inside contest `drng.c:244` (`55` bytes at `Tins128`/`256`, `64` bytes at `Tins512`), `SM3_DRNG_Instantiate` zeroes `sk_expander` and returns `-2`. Because `sig_keygen` discards `-2`, it samples the secret witness `(alpha_0, beta_0)` from the public all-zero `DRNG_ctx`, solves `v[N_TUPLE - 1]` against the honestly expanded `(u, v[0 .. N_TUPLE - 2])` from `pk[0 .. PK_SEEDLEN - 1]`, packs `v[N_TUPLE - 1]` into `pk + PK_SEEDLEN`, and returns `0` (while both `pk` and `sk` still carry non-zero random seed prefixes). In `sig_sign`, unchecked `init_random_number` failures in `SIG_TINS*.c` (`sk_expander`, returning `0` with an unverified signature) or `bavc_commit.c` (`seed_expander` / `cp_expander`, reusing deterministic zero-context streams) likewise fail open.
+
+Separating the 9-tree source audit from live x86-64 builds across all three implementation families (`Reference_Implementation/Tins256`, `Optimized_Implementation/Tins256_opt`, and `Additional_Implementation/Tins256_add`), failing `sk_expander` in `sig_keygen` (`irn_rc = -2`, `rc_keygen = 0`) and wiping `sk` immediately afterwards confirms **0-signature keyless universal forgery from `pk` alone**: from public `pk` and an all-zero `DRNG_ctx`, the attacker reconstructs `(alpha_0, beta_0)` (verified against the NSBC public-key relation, which fails with `-2` on unfaulted keys), signs an arbitrary chosen message, and **completely unfaulted `sig_verify` accepts the forgery (`0`) across all three Reference, Optimized, and Additional builds**.
+
+This defect is distinct from `sign-29-1` (HVZK algebraic recovery requiring `1` observed signature, whereas here `0` signatures are needed), `sign-29-2` (unfaulted protocol dependency on the external `drng.c` stream), and `sign-29-13` (candidate `calloc`/`malloc` OOM in `bavc_commit.c` yielding invalid signatures). Because `Q1 = Yes` while every failing allocation is fixed-size inside contest `drng.c`, severity is capped at Medium.
+
+Fix: Check the `int` return value of every `init_random_number` call across `SIG_TINS*.c` and `bavc_commit.c` in all nine trees, propagate nonzero errors out of `sig_keygen`, `sig_sign`, and `sig_verify`, and clear output buffers on failure (or replace the external DRBG expanders with a specified stack-only XOF per `sign-29-2`).
+
+### Reproducing
+
+```sh
+sh sign-29/reproduce_keygen_rng_oom_fixed_key.sh
+```
+
+The standalone witness audits all 72 unchecked `init_random_number` sites (`0` checks) across all nine Reference, Optimized, and Additional `SIG_TINS*.c` and `bavc_commit.c` trees by source, then builds and executes `Reference_Implementation/Tins256`, `Optimized_Implementation/Tins256_opt` (when AVX2 is supported), and `Additional_Implementation/Tins256_add` on x86-64 to confirm 0-signature keyless universal forgery from `pk` alone under `sk_expander` OOM against unfaulted controls.

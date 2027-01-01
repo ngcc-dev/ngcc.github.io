@@ -304,3 +304,31 @@ sh kem-40/reproduce_clang_blindmessage_branch.sh
 ```
 
 Unlike the separate 48-build audit matrix above, the faster registered standalone witness script runs a representative subset: it verifies byte-identical `kem.c` and `CC ?= gcc` across all six Reference and Optimized trees, checks Reference `yuanyang-512` `kem.c:125` disassembly under Clang (`-O2/-O3/-Ofast/-Os`, plus `-Ofast -fopenmp=libgomp` when supported) vs GCC `-O2`, and runs Valgrind Memcheck at Clang `-O2` across Reference `yuanyang-512/-1024/-2048` (`256 / 512 / 1,024` hits at `kem.c:125` out of `417 / 833 / 1,666` total errors in `dec_honest`, with `128 / 256 / 512` from `kem-40-2` and `33 / 65 / 130` from provisional contest `drng.c:182`, plus `256` hits in `kem_enc` and `dec_tampered` on `yuanyang-512`) against untainted (`0` errors), GCC `-O2` (`0` at `kem.c:125`, `161` total), and value-barrier-patched Clang `-O2` (`0` at `kem.c:125`, `161` total) controls on Reference `yuanyang-512`.
+
+## kem-40-13: Key generation executes hardware idiv and variable-trip Euclidean branches on accepted secret polynomials in poly_inv_xn1_q and mod_inv
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: yuanyang-512, -1024 and -2048; all six Reference_Implementation and Optimized_Implementation trees (byte-identical `kem-keygen.c` and `poly_inv_ntt.c`)
+Discovery: Trivial
+Exploitation: One-shot local divider-latency and branch trace on accepted secret key polynomial `f`'s partial-NTT slot residues during `kem_keygen` (2 `idiv` at GCC `-O2`, 12 `idiv` at shipped GCC `-Ofast -fopenmp`, 8 `idiv` under Clang `-O2`/`-Ofast`; 5,192 GCC `-Ofast -fopenmp` and 12,349 Clang `-O2` Valgrind Memcheck errors on accepted `f` in `yuanyang-512`); no timing measurement or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; initial constant-time review note by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #618](https://github.com/ngcc-dev/ngcc-harness/issues/618)
+
+Across all six Reference and Optimized trees (`yuanyang-{512,1024,2048}`), `kem-keygen.c` and `poly_inv_ntt.c` are byte-identical. During `kem_keygen`, `public_key_from_pair` (`kem-keygen.c:44`) calls `poly_inv_xn1_q(f_inv, tmp, YUANYANG_D)` on the **accepted** secret key polynomial `f` to compute `h = g * f^-1 mod (X^d + 1, q)`. After partial NTT decomposition into `M = 64, 64, 256` blocks of degree `s = ONLYS = 8, 16, 8`, `pointwise_inv_full` (`poly_inv_ntt.c:501–517`) inverts each block modulo `x^s - root_j` via variable-degree polynomial extended GCD (`poly_inv_mod_xs_root:249–302` → `poly_divrem:150–177` → `poly_deg:142–148`, plus zero-coefficient skips in `poly_mul_mod_xs_root:202,205`) and scalar extended-Euclidean `mod_inv` (`poly_inv_ntt.c:110–139`), whose `for (;;)` loop executes `q = m / a;` (`:120`), `q = a / m;` (`:126`), and early breaks on `m == 0` / `a == 0`.
+
+Disassembly (`objdump -d`) of `poly_inv_ntt.o` across all three parameter sets (`yuanyang-512`, `-1024`, `-2048`) confirms variable-latency signed hardware division in every build: `2` `idiv` instructions at harness `gcc -O2`, `12` `idiv` instructions at the candidate `Makefile` flags `gcc -std=c99 -Ofast -fopenmp` (where `mod_inv` is inlined into `poly_divrem`, `poly_inv_mod_xs_root`, and `partial_intt_inplace`), and `8` `idiv` instructions under Clang 21.1.8 (`-O2` and `-Ofast`). Valgrind 3.26.0 Memcheck on `yuanyang-512` reports `466` errors (`2` contexts) in isolated `mod_inv` and `5,192` (`9` contexts, `gcc -Ofast -fopenmp`) / `12,349` (`10` contexts, `clang -O2`) errors when tainting an **accepted** invertible secret `f` during live `kem_keygen`, versus `0` on untainted controls.
+
+Because `YUANYANG_Q` is prime at all three levels (`2689`, `4481`, and `7681`), replacing `mod_inv` with fixed-exponent Fermat inversion `a^(YUANYANG_Q - 2) mod YUANYANG_Q` using branchless Barrett reduction eliminates `idiv` instructions and `mod_inv` Valgrind errors (`0` `idiv`, `0` errors) in the tested isolated `mod_inv`/`poly_inv_ntt.o` control, with matching deterministic unit outputs. Replacing the degree-`8`/`16` block GCD with fixed-iteration constant-time `divsteps` remains a recommendation only: no `divsteps` implementation, full-keygen constant-time control, or KAT-preservation test was performed. Combined with one-shot `kem_keygen` exposure, severity is Low (matching `kem-12-3`).
+
+Fix: Replace extended-Euclidean `mod_inv` (`poly_inv_ntt.c:110–139`) with fixed-exponent Fermat inversion `a^(YUANYANG_Q - 2) mod YUANYANG_Q` using branchless Barrett reduction (and fix `kem-40-11`'s unreduced `[q, q + 5]` input), and replace variable-degree `poly_inv_mod_xs_root` (`:249–302`) with fixed-iteration constant-time polynomial `divsteps` over degree `s = ONLYS` (`8` or `16`).
+
+### Reproducing
+
+```sh
+sh kem-40/reproduce_keygen_mod_inv_idiv_branch.sh
+```
+
+The standalone witness checks byte-identity of `poly_inv_ntt.c` and `kem-keygen.c` and prime `YUANYANG_Q` across all six Reference and Optimized trees, verifies `idiv` instruction counts across `yuanyang-512/-1024/-2048` under GCC (`-O2`, `-Ofast -fopenmp`) and Clang (`-O2`, `-Ofast`) against a Fermat `mod_inv` control (`0` `idiv`), and runs Valgrind Memcheck on isolated `mod_inv` and accepted secret `f` in live `yuanyang-512` `kem_keygen` (~3.9 seconds).

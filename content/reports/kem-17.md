@@ -132,18 +132,29 @@ Layer: Side-channel
 Affected: Reference and x86_64 implementations, all parameter sets
 Discovery: Moderate
 Exploitation: Local cache/control-flow observation; no full key recovery demonstrated
-Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Credit: Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance; runtime msg_matrix_mul verification by Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
 Date: 2026-09-23
+Follow-up source: [GitHub issue #610](https://github.com/ngcc-dev/ngcc-harness/issues/610)
 
 HEP-QC decapsulation regenerates private `y`, mixing matrix `t`, and column permutation `p` from the secret seed (`ref/PKE_HEP_QC.c:185-220`). The permutation indexes output memory by `P[old_col]` (`common/vector.c:498-503,477-485`). The code then inverts private `t` using a value-dependent pivot search and conditional row operations (`common/vector.c:369-408`). These addresses and branches disclose information about secret key material to a sufficiently close observer. No remote channel, complete key recovery, or shared-secret extraction is demonstrated.
 
 The same decapsulation key expansion also runs secret-seed rejection sampling, retry-until-invertible matrix generation, and a Fisher–Yates `x % bound` with hardware division in the reviewed GCC `-O2` build (`common/parsing.c:23-31`, `common/vector.c:64-76,343-357,416-423`). These are additional paths within this finding, not separate demonstrated key-recovery attacks.
 
-Constant-time fix (moderate, hence Medium): apply the secret permutation obliviously with a Beneš network, as Classic McEliece does, invert the mixing matrix with masked-pivot constant-time elimination, and replace the rejection sampling, the retry-until-invertible loop and the division-based Fisher–Yates shuffle with fixed-work constant-time equivalents. These are well-known techniques with moderate cost, although several components change.
+Follow-up runtime verification (2027-01-01, GH #610; cross-referenced in `kem-17-13`): At the end of `hep_qc_pke_decrypt` (`{ref,x86_64}/PKE_HEP_QC.c:220`, byte-identical across all `8 / 8` `ref` and `x86_64` `hep-qc-{1,3,5,7}` trees), `msg_matrix_mul(m, mt, t_inverse)` (`common/code.c:201–215`) multiplies the decoded intermediate vector `mt` by the secret inverse mixing matrix `t_inverse` using two nested secret-dependent branches: `if (vect_get_bit(m, row))` (`:207`) and `if (t_inverse[row][col] & 1u)` (`:209`). Disassembly confirms both nested branches under GCC 15.2 and Clang 21.1.8 (`-O2` and `-O3`). Isolated Valgrind Memcheck (tainting `mt` and `t_inverse`, vs `0` untainted errors) reports `8,320`, `18,624`, `33,024`, and `131,584` errors (`2` contexts: `code.c:207,209`) across `hep-qc-1`, `-3`, `-5`, and `-7` (`~54x`–`216x` isolated `rdtsc` cycle ratio between `HW(mt) = 0` and `HW(mt) = MSG_BIT`), and end-to-end `hep-qc-1` `hep_qc_pke_decrypt` under Callgrind (`--toggle-collect=msg_matrix_mul`) executes `2,195` vs `66,599 Ir` (`+64,404 Ir`) between `HW = 0` and `HW = 128` valid ciphertexts, whereas a 10-line branchless masked replacement drops Valgrind errors to `0`, flattens isolated cycles to `1.00x`, and gives constant `231,954 Ir` (`delta = 0`).
+
+Constant-time fix (moderate, hence Medium): apply the secret permutation obliviously with a Beneš network, as Classic McEliece does, invert the mixing matrix with masked-pivot constant-time elimination, make `msg_matrix_mul` (`common/code.c:201–215`) branchless with row/entry bitmasks, and replace the rejection sampling, the retry-until-invertible loop and the division-based Fisher–Yates shuffle with fixed-work constant-time equivalents. These are well-known techniques with moderate cost, although several components change.
 
 ### Reproducing
 
-The source-level witness is `ref/KEM_HEP_QC.c:165-212` → `ref/PKE_HEP_QC.c:185-220` → `common/vector.c:369-408,477-503` under `Implementations/Implementations/`; the x86_64 PKE source calls the same shared routines. See `constant_time.md` for the secret/public mapping. This is not a measured timing benchmark.
+The source-level witness for the permutation, matrix-inversion, and seed-expansion paths is `ref/KEM_HEP_QC.c:165-212` → `ref/PKE_HEP_QC.c:185-220` → `common/vector.c:369-408,477-503` under `Implementations/Implementations/`; the x86_64 PKE source calls the same shared routines. See `constant_time.md` for the secret/public mapping.
+
+For the `msg_matrix_mul` (`common/code.c:201–215`) runtime witness across all four parameter sets:
+
+```sh
+sh kem-17/reproduce_msg_matrix_mul_branch.sh
+```
+
+The standalone script verifies byte-identity across all `8 / 8` `ref` and `x86_64` trees, confirms nested conditional branches under GCC and host x86-64 Clang (`-O2`/`-O3`), checks exact Valgrind Memcheck counts (`8,320 / 18,624 / 33,024 / 131,584` -> `0` patched) across `hep-qc-{1,3,5,7}` and isolated `hep-qc-1` `rdtsc` ratios, and verifies the live `hep_qc_pke_decrypt` Callgrind `Ir` delta inside `msg_matrix_mul` (`+64,404` -> `0` patched).
 
 ## kem-17-6: Every seed expansion passes through a 208-bit XOF state
 
@@ -362,7 +373,7 @@ Timing measurements on `hep-qc-1` (`ref`) in the separate full audit run confirm
 - Standalone `code_encode_matrix()` (`20,000` iterations in the audit run): `HW = 0` vs `HW = 64` vs `HW = 128` took `0.036` vs `6.613` (`182.5x`) vs `14.918 us` (`411.8x`) at `GCC -O2`, and `0.040` vs `3.340` (`83.3x`) vs `7.598 us` (`189.5x`) at shipped CMake `GCC -O3`; the branchless masked scan flattened `-O3` to `12.845 / 12.853 / 12.920 us` (`1.0x`).
 - Full unmodified `hep_qc_pke_encrypt()` (fixed `pk` and `theta`, `HW = 0` vs `HW = 128`, `150` interleaved pairs in the audit run): `+35,178` cycles (`+0.54%`, `139/150 = 92.7%` wins) at `GCC -O2` and `+20,086` cycles (`+0.32%`, `118/150 = 78.7%` wins) at shipped CMake `GCC -O3`; patching only `code_encode_matrix()` eliminated the measured delta (`-748` cycles, `-0.01%`, `73/150 = 48.7%` wins).
 
-This finding is distinct from `kem-17-5` (source-only private-key re-expansion, permutation, and mixing-matrix inversion in `common/vector.c` and `common/parsing.c`). Although remediation is local, the repeatable local timing channel inside full unmodified `hep_qc_pke_encrypt` places this finding at Medium (upgraded from the reporter's conservative Low). Incidental audit note: in the separate audit run, `msg_matrix_mul()` (`common/code.c:201–215`, called in `hep_qc_pke_decrypt()` at `PKE_HEP_QC.c:220`) also branched on decrypted intermediate bits `mt` and `t_inverse` entries and contributed separately to full `kem_dec` timing variation even after `code_encode_matrix()` was patched.
+This finding is distinct from `kem-17-5` (source-only private-key re-expansion, permutation, and mixing-matrix inversion in `common/vector.c` and `common/parsing.c`). Although remediation is local, the repeatable local timing channel inside full unmodified `hep_qc_pke_encrypt` places this finding at Medium (upgraded from the reporter's conservative Low). Incidental audit note: in the separate audit run, `msg_matrix_mul()` (`common/code.c:201–215`, called in `hep_qc_pke_decrypt()` at `PKE_HEP_QC.c:220`) also branched on decrypted intermediate bits `mt` and `t_inverse` entries and contributed separately to full `kem_dec` timing variation even after `code_encode_matrix()` was patched (now verified by a dedicated runtime witness in `kem-17-5`, `kem-17/reproduce_msg_matrix_mul_branch.sh`).
 
 Fix: Replace the sparse `while (x)` / `__builtin_ctz` loop in `code_encode_matrix()` (`common/code.c:93–111`) with a constant-time scan over all `MSG_BIT` rows using a branchless mask `mask = -(uint64_t)((msg_bytes[row >> 3] >> (row & 7u)) & 1u)` (guarded against compiler loop unswitching) and `em[w] ^= G_mask[row][w] & mask`. Separately make `msg_matrix_mul()` (`common/code.c:201–215`) branchless.
 
@@ -372,4 +383,35 @@ Fix: Replace the sparse `while (x)` / `__builtin_ctz` loop in `code_encode_matri
 sh kem-17/reproduce_encode_matrix_timing.sh
 ```
 
-The standalone witness executes four checks: (A) source and parameter verification across all four parameter sets (`hep-qc-1/-3/-5/-7`) and byte-identical `ref`/`x86_64` trees (`common/code.c:93–111,201`, `PKE_HEP_QC.c:138,220`, `KEM_HEP_QC.c:132,202,207–209`, and `G_mask` row sizes `2,216–24,648` B / `2.16–24.07 KiB`); (B) `objdump` disassembly on representative `hep-qc-1` under `$CC` (default `gcc`) for `ref -O2`, `ref -O3`, `x86_64 -O3`, and the 10-line branchless masked `ref -O3` patch; (C) Valgrind Memcheck taint analysis on representative `hep-qc-1` (`ref`, `$CC -O2 -g`, `HW = 64`: `0` untainted vs `17,808` tainted at `code.c:101,105/106` vs `0` patched, with identical 4-pattern output); and (D) faster live timing on representative `hep-qc-1` (`ref -O2`, `ref -O3`, and patched `ref -O3`) using `8,000` standalone `code_encode_matrix()` iterations (`HW = 0, 64, 128`) and `150` interleaved full `hep_qc_pke_encrypt()` pairs (`HW = 0` vs `HW = 128`, with round-trip and ciphertext-hash controls; exact timings vary across runs and hosts, so the script checks directional/ratio thresholds). The `Clang 21.1.8 -O2/-O3` disassembly, the `20,000`-iteration standalone audit timing run cited above, and the `msg_matrix_mul()` `kem_dec` timing observation were established in separate audit runs and are not executed by this standalone witness.
+The standalone witness executes four checks: (A) source and parameter verification across all four parameter sets (`hep-qc-1/-3/-5/-7`) and byte-identical `ref`/`x86_64` trees (`common/code.c:93–111,201`, `PKE_HEP_QC.c:138,220`, `KEM_HEP_QC.c:132,202,207–209`, and `G_mask` row sizes `2,216–24,648` B / `2.16–24.07 KiB`); (B) `objdump` disassembly on representative `hep-qc-1` under `$CC` (default `gcc`) for `ref -O2`, `ref -O3`, `x86_64 -O3`, and the 10-line branchless masked `ref -O3` patch; (C) Valgrind Memcheck taint analysis on representative `hep-qc-1` (`ref`, `$CC -O2 -g`, `HW = 64`: `0` untainted vs `17,808` tainted at `code.c:101,105/106` vs `0` patched, with identical 4-pattern output); and (D) faster live timing on representative `hep-qc-1` (`ref -O2`, `ref -O3`, and patched `ref -O3`) using `8,000` standalone `code_encode_matrix()` iterations (`HW = 0, 64, 128`) and `150` interleaved full `hep_qc_pke_encrypt()` pairs (`HW = 0` vs `HW = 128`, with round-trip and ciphertext-hash controls; exact timings vary across runs and hosts, so the script checks directional/ratio thresholds). The `Clang 21.1.8 -O2/-O3` disassembly, the `20,000`-iteration standalone audit timing run cited above, and the `msg_matrix_mul()` `kem_dec` timing observation were established in separate audit runs and are not executed by this standalone witness (see `kem-17-5` and `kem-17/reproduce_msg_matrix_mul_branch.sh` for the standalone `msg_matrix_mul()` runtime witness).
+
+## kem-17-14: Clang lowers masked Reed-Solomon compute_z_poly and compute_error_values into secret-dependent branches
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: All eight submitted HEP-QC trees (`{ref,x86_64}/hep-qc-{1,3,5,7}`, byte-identical between `ref` and `x86_64` and sharing `common/reed_solomon.c`) when compiled with Clang (`-O2` and shipped CMake `-O3`); GCC 15.2 emits branchless code at these sites
+Discovery: Moderate
+Exploitation: Secret-dependent conditional jumps and dynamic instruction-count variation on the Reed–Solomon error-locator degree and error positions during `kem_dec`, contradicting `common/reed_solomon.c:3`'s constant-time claim; no wall-clock timing attack or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #616](https://github.com/ngcc-dev/ngcc-harness/issues/616)
+
+All eight submitted HEP-QC trees (`Implementations/Implementations/{ref,x86_64}/hep-qc-{1,3,5,7}`, where `ref/` and `x86_64/` are byte-identical) compile shared `common/reed_solomon.c` (`-O3` in shipped `CMakeLists.txt`, `-O2` in the harness `Makefile`), invoked on every decapsulation via `kem_dec` (`KEM_HEP_QC.c:194`) -> `hep_qc_pke_decrypt` (`PKE_HEP_QC.c:216`) -> `code_decode` (`common/code.c:46`) -> `reed_solomon_decode` (`common/reed_solomon.c:353`). Although `common/reed_solomon.c:3` declares `@brief Constant time implementation of Reed-Solomon codes` and the authors explicitly inserted `volatile uint16_t mask12__ = mask1 & mask2;` inside `compute_elp` (`:188`) to prevent compiler de-masking, they left the arithmetic masks in `compute_z_poly` (`mask = -((uint16_t)(i - degree - 1) >> 15);` at `:239,246`) and `compute_error_values` (`mask1 = (uint16_t)(-((int32_t)error[i]) >> 31);`, `mask1 = (uint16_t)(((int16_t)i - delta_real_value) >> 15);`, and `mask2 = ~((uint16_t)(-((int32_t)j ^ delta_counter) >> 31));` at `:282,306,314`) unguarded.
+
+Under host x86-64 Clang 21.1.8 at both `-O2` and `-O3`, LLVM lowers these masks into signed and zero-check conditional branches (`dec %ax; js` in `compute_z_poly` and `cmpb $0x0; jne`/`je` in `compute_error_values`) across all four parameter sets (`8 / 8` trees). In isolated `reed_solomon_decode` Valgrind Memcheck runs (tainting `cdw`, `0` untainted control errors across all builds):
+
+- **Clang `-O2` / `-O3`:** reports `1` / `93` (`hep-qc-1`), `114` / `114` (`hep-qc-3`), `545` / `181` (`hep-qc-5`), and `3,962` / `442` (`hep-qc-7`) secret-dependent errors in `common/reed_solomon.c`; on `hep-qc-5` Clang `-O3`, Callgrind `Ir` inside `reed_solomon_decode` increases by `+370 Ir` between `0` and `3` symbol errors. (In full `sk`-only Memcheck of `kem_dec`, earlier secret-dependent bit branches in `vect_permute_columns` at `common/vector.c:502–503` strip explicit Valgrind V-bits before `code_decode` is reached, even though the codeword entering `reed_solomon_decode` depends directly on secret `(y, p)` and `m`.)
+- **GCC 15.2.0 and value-barrier controls:** GCC `-O3` reports `0` Valgrind errors across all four levels, and GCC `-O2` reports `0` on `hep-qc-1/-3/-5` (on `hep-qc-7` GCC `-O2`, `6` Valgrind hits come from an algebraic-cancellation fixed 6-trip tail `(0x4e - degree) - (0x48 - degree) == 6` with `0` Callgrind `Ir` delta: `20,928,767` vs `20,928,767 Ir`). Guarding the mask assignments in `compute_z_poly` and `compute_error_values` with `__asm__ volatile("" : "+r"(mask))` reduces `hep-qc-5` Clang `-O2` and `-O3` Valgrind errors to `0` and Callgrind `Ir` delta to `0`.
+
+Because remediation is a local compiler value-barrier fix and no timing channel or key recovery is demonstrated, severity is Low.
+
+Fix: Add explicit compiler value barriers (`__asm__ volatile("" : "+r"(mask));` / `"+r"(mask1)` / `"+r"(mask2)`) immediately after the mask computations in `compute_z_poly` and `compute_error_values` in `common/reed_solomon.c`, matching the intent of `:188`.
+
+### Reproducing
+
+```sh
+sh kem-17/reproduce_clang_rs_zpoly_errval_branch.sh
+```
+
+The standalone witness verifies byte-identity across all `8 / 8` `ref` and `x86_64` trees and the `:188` `volatile` vs unguarded `:239–315` masks in `common/reed_solomon.c`, checks Clang `-O3` `objdump -d` across `hep-qc-{1,3,5,7}`, runs isolated `reed_solomon_decode` Valgrind Memcheck across all four parameter sets under host x86-64 Clang `-O2`/`-O3` against untainted and GCC `-O3` controls, and verifies Callgrind `Ir` deltas (`hep-qc-5` Clang `-O3` `+370` -> `0` barrier-patched; `hep-qc-7` GCC `-O2` `0`).

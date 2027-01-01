@@ -480,3 +480,63 @@ sh kem-33/reproduce_clang_rs_decode_branches.sh
 ```
 
 The standalone script executes a faster representative subset than the separate full-matrix / Callgrind audit runs above: it verifies source across all 12 trees (5 Reference + 7 Optimized), checks Clang `-O3` disassembly (`js` and `cmpb $0x0`/`jne`) on Reference `qube-128`, runs standalone Valgrind Memcheck and Callgrind `Ir` deltas (`nerr = 0, 1, 3`) on Reference `qube-128` (Clang `-O2`/`-O3`, reporting `d1 = +51, d3 = +154` on the witness's `-O3 -g` build, vs untainted and GCC `-O3` controls), runs end-to-end Reference `qube-128` `crypto_kem_dec` at Clang `-O3` (Valgrind + Callgrind `Ir` delta `+51/+154` on `1`/`3` flipped 48-byte RM blocks), and on x86-64 hosts with AVX2 and PCLMULQDQ additionally checks Optimized `qube-1` (`-O2`/`-O3`) and `qube-3/4/5` (`-O3`) disassembly and runs standalone Valgrind/Callgrind on Optimized `qube-1` (Clang `-O2`/`-O3` without `-flto`, vs untainted, GCC `-O3`, and Clang `-O3` three-line value-barrier controls). Reference `qube-192/256/384/512`, Optimized `qube-3` runtime, `-O3 -flto`, GCC `-O2`, and Clang `-O2` value-barrier runs were established in the separate full-matrix audit runs above.
+
+## kem-33-17: Clang lowers Reference vect_select into cmove pointer selection and single-buffer loads during FO implicit rejection
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: All five Reference implementations (`qube-128`, `qube-192`, `qube-256`, `qube-384`, `qube-512`, sharing byte-identical `src/ref/vector.c` and `src/common/kem.c`) when compiled with Clang (`-O2` and `-O3`); all seven Optimized AVX2 trees (`qube-1/3/4/5/6/7/8`) and GCC 15.2 builds are unaffected
+Discovery: Moderate
+Exploitation: Stack-address / cache-line side-channel leakage of the 1-bit Fujisaki–Okamoto ciphertext validity predicate (`mismatch`) during Reference `crypto_kem_dec` via `cmove` source-pointer selection followed by loads from only the chosen shared-secret buffer (`ss_prime` or `ss_fallback`); no timing/cache exploit or key recovery demonstrated, and `kem-33-spec.pdf` §4.2 (p. 25) disclaims side-channel countermeasures in the reference code
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #589](https://github.com/ngcc-dev/ngcc-harness/issues/589)
+
+All five Reference trees (`Reference_Implementation/qube-{128,192,256,384,512}`) share byte-identical `src/ref/vector.c` (LF SHA-256 `ea2cf9bb4066e034...`) and `src/common/kem.c` (`f61fb2b5c55d2418...`). At the end of `crypto_kem_dec` (`src/common/kem.c:174–175`), after comparing the received ciphertext against FO re-encryption via `mismatch = vect_compare(ct, ct_prime, CIPHERTEXT_BYTES);`, the reference code selects between `ss_prime` and the implicit-rejection key `ss_fallback` via `vect_select(ss, ss_prime, ss_fallback, SHARED_SECRET_BYTES, mismatch);` (`src/ref/vector.c:126–131`), written with a bytewise mask `mask = (uint8_t)(0U - (uint8_t)(select_b != 0)); out[i] = (a[i] & ~mask) | (b[i] & mask);`.
+
+Under host x86-64 Clang 21.1.8 at both `-O2` and `-O3`, `objdump -d` across all `5 / 5` Reference trees shows that LLVM folds the loop-invariant all-zeros/all-ones mask into `test` + `cmove` pointer selection between `a` (`ss_prime`) and `b` (`ss_fallback`), followed by single-source SIMD/scalar loads (`movups (%r11),%xmm0` and `mov (%r10,%r9,1),%r10`) that touch only the selected buffer in memory. By contrast:
+
+- **All `7 / 7` Optimized x86 trees (`qube-1/3/4/5` built by CMake plus `qube-6/7/8`) are unaffected:** `Optimized_Implementation/src/common/kem.c:260–263` omits `vect_select` and performs inline selection `K_prime[i] = (K_prime[i] & result) ^ (K_bar[i] & ~result);`, which both GCC and Clang (`-O3 -mavx2`) lower to branchless dual-load AVX2 `vpand`/`vpxor` blends.
+- **GCC 15.2 (`-O2` and `-O3`) and 1-line barrier controls:** GCC emits unconditional dual-buffer loads across all `5 / 5` Reference trees (`0` `vect_select` Valgrind contexts). Under end-to-end `crypto_kem_dec` Valgrind Memcheck (tainting `sk_pke` and `rho_k`, `0` untainted errors), Clang `-O2` and `-O3` report `Use of uninitialised value` inside `vect_select` (`src/ref/vector.c:129`) on both valid and tampered ciphertexts (`1`–`3` contexts across `qube-128..512` in the full audit run; `1` and `2` on `qube-128` and `qube-256` in the registered witness), dropping to `0` when `mask` is guarded by `__asm__ volatile("" : "+r"(mask));`.
+
+Note that `kem-33-spec.pdf` §4.2 (p. 25) explicitly disclaims side-channel countermeasures in the reference implementation. Consistent with sibling findings `kem-03-8`, `kem-12-10`, and `kem-41-9`, severity is Low.
+
+Fix: Materialize `mask` in `Reference_Implementation/qube-*/src/ref/vector.c:127` through an explicit compiler value barrier (`__asm__ volatile("" : "+r"(mask));`) before the selection loop.
+
+### Reproducing
+
+```sh
+sh kem-33/reproduce_clang_ref_vect_select_cmov.sh
+```
+
+The standalone witness verifies byte-identity across all 5 Reference trees and absence of `vect_select` across all 7 Optimized trees, inspects `objdump -d` across all 5 Reference trees under Clang `-O2`/`-O3` vs GCC `-O2`/`-O3` (plus Optimized `qube-1/3/4/5` AVX2 dual-load blends when AVX2 is available), and runs end-to-end `crypto_kem_dec` Valgrind Memcheck on Reference `qube-128` and `qube-256` (valid and tampered ciphertexts) against untainted, GCC `-O2`, and 1-line barrier-patched controls.
+
+## kem-33-18: Section 3.1 claims Theorem 3 is a tight QROM reduction while quoting JZM19's square-root-loss bound for an unsalted single-oracle KEM
+
+Severity: High
+Status: Proof gap
+Layer: Design
+Affected: QUBE specification (`kem-33-spec.pdf` §3.1 Theorem 3, pp. 19–20) across all five parameter sets (`QUBE-128`, `QUBE-192`, `QUBE-256`, `QUBE-384`, `QUBE-512`)
+Discovery: Trivial
+Exploitation: Proof gap / false tightness claim in the specification's QROM reduction statement; Theorem 3's printed `2 sqrt((q_F + 1) Adv + 2(q_F + 1)^2 / |M|) + 4 q_F sqrt(delta)` message-search term crosses `1` at `q_F = 2^62.50 < 2^64` and its published-DFR term crosses at `2^66.75 < 2^80` on `QUBE-128`, with analogous below-target message-term crossings on the other mapped NGCC tiers, and the theorem models unsalted single-oracle `KEM-I` rather than QUBE's salted `(G, H, J, sigma)` KEM; no cryptanalytic attack follows
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #640](https://github.com/ngcc-dev/ngcc-harness/issues/640)
+
+In `kem-33-spec.pdf` §3.1 (pp. 19–20), immediately before Theorem 3, the specification explicitly asserts: *"In addition, under the quantum random oracle model (QROM), [14] shows that the FO transform we employ enjoys the following tight reduction-based result."* Reference `[14]` (p. 27) is Jiang–Zhang–Ma, *"Tighter security proofs for generic key encapsulation mechanism in the quantum random oracle model"* (`IACR ePrint 2019/134`, `JZM19`), whose comparative title word *"Tighter"* (relative to earlier cubic/quartic QROM bounds) QUBE misstates as *"tight"*. Theorem 3 itself contradicts both the tightness claim and QUBE's specified transform:
+
+1. **Non-tight square-root QROM losses across all five sets:** Theorem 3 bounds IND-CCA advantage by `2 sqrt((q_F + 1) Adv_PKE^IND-CPA(B) + 2(q_F + 1)^2 / |M|) + 4 q_F sqrt(delta) + q_D / 2^lambda` (`|M| = 2^lambda`). The message-search term `2 sqrt(2(q_F + 1)^2 / 2^lambda)` alone reaches `1` at `q_F = 2^62.500 < 2^64` (`QUBE-128`), `2^94.500` (`QUBE-192`, which has no separate NGCC quantum-target mapping), `2^126.500 < 2^128` (`QUBE-256`), `2^190.500 < 2^192` (`QUBE-384`), and `2^254.500 < 2^256` (`QUBE-512`). At Table 7's published DFRs (`2^-137.5 .. 2^-520.6`, p. 16), `4 q_F sqrt(delta)` also crosses `1` on `QUBE-128` at `q_F = 2^66.750 < 2^80` (`9,742.0` at `q_F = 2^80`). These are direct calculations on the **printed KEM-I theorem**, not measured attacks on the different salted QUBE construction. No `q_F = 1` bit-security cap is inferred from Table 6: that table records QCSD attack-cost estimates, not a formal `Adv_PKE = 2^-OverallQuant.` advantage model.
+2. **Unsalted single-oracle `KEM-I` vs salted multi-oracle `QUBE.KEM` mismatch:** Theorem 3 states the bound for unsalted single-oracle `KEM-I = FO^{\not\perp}_m[PKE, F]`, whereas Figures 5–6 (pp. 9–10) and all five Reference implementations (`src/common/{kem.c,symmetric.c}`) define a salted multi-oracle transform using salt `sigma` (`SALT_BYTES = PARAM_SECURITY_BYTES`) and three domain-separated hashes `(H, G, J)` (`0x02`, `0x03`, `0x04`).
+
+Under `REPORT_CLASSIFICATION.md` and `NOTE_PROOF_BOUND_ONLY.md`, generic `JZM19` O2H square-root losses on properly sized `|M| = 2^lambda` and `delta <= 2^-137.5` are not filed when a candidate makes no stronger claim. Here, QUBE expressly relies on the printed theorem while calling it *"tight"* and applying an unsalted single-oracle KEM-I bound to a salted multi-oracle KEM. The candidate-specific printed message/DFR terms cross below the applicable query budgets, so the entry is `High / Proof gap / Design` under `REPORT_CLASSIFICATION.md:103–114`, not Low; no attack is inferred from the loose bound itself. This is distinct from `kem-33-14`'s Optimized C `H(pk)` truncation.
+
+Fix: Retract the *"tight reduction-based result"* claim in §3.1, explicitly account for the QROM O2H square-root loss when relating Table 6 to QROM IND-CCA security, and restate Theorem 3 (and classical Theorem 2) for QUBE's actual salted multi-oracle `(G, H, J, sigma)` construction.
+
+### Reproducing
+
+```sh
+python3 kem-33/reproduce_thm3_kem_i_qrom_tightness_claim.py
+```
+
+The dependency-free script verifies `PARAM_SECURITY`, `SALT_BYTES`, and multi-oracle `(H, G, J)` domain separation across all five Reference trees, checks §3.1's *"tight reduction-based result"* prose and Tables 6–7 in `kem-33-spec.md`/`kem-33-spec.pdf` when present, and verifies the printed theorem's message-term and DFR-term crossover exponents. It does not infer an advantage/bit-security cap from Table 6's attack-cost estimates.

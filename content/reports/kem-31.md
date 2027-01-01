@@ -425,3 +425,31 @@ sh kem-31/reproduce_kem_dec_implicit_reject_rc.sh
 ```
 
 The witness verifies byte-identity and lines `:27, :234, :265` of `KEM_AlgorithmInstance.c` across Reference and Optimized (and `kem-31-spec.md` when present), compiles Reference `NGCC-1` (`-O2`), Optimized `NGCC-1` (`-O3 -DNDEBUG -mbmi2 -madx` when BMI2/ADX are available), and a patched Reference control in a temporary directory, and verifies `rc = 0` on honest `ct` versus `rc = -1` with matching 32-byte deterministic fallback `ss` across both `:265` and `:234` (`rc = 0` in the patched control) in about 2.5 seconds.
+
+## kem-31-16: Decapsulation passes long-term secret-key scalars to variable-time GMP ibz_invmod and ibz_mod on every call
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: QIMEN-PIKE NGCC-1, NGCC-2 and NGCC-3; two shared implementation roots (`Implementations/Implementations` and `Implementations/Optimized_Implementation`) covering six Reference/Optimized × level configurations by source (byte-identical `pike_compressed.c`, `intbig.c`, and `KEM_AlgorithmInstance.c`; the registered disassembly and Valgrind witness executes `NGCC-1`)
+Discovery: Trivial
+Exploitation: Local branch, limb-count, and variable-step Lehmer/binary-extended-GCD execution trace on long-term static secret scalars `sk->{deg, alpha, beta, iota}` at the start of every `kem_dec` call prior to FO validation (2,361 GCC `-O2` and 2,360 Clang `-O2` Valgrind Memcheck errors across 347/345 contexts in the `NGCC-1` `decrypt:856–875` GMP preamble); no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University; initial constant-time review note by Markku-Juhani O. Saarinen <markku-juhani.saarinen@tuni.fi>, with AI assistance
+Date: 2027-01-01
+Original source: [GitHub issue #619](https://github.com/ngcc-dev/ngcc-harness/issues/619)
+
+Distinct from `kem-31-5` (`lucas_sequence`), `kem-31-11` (one-shot `kem_keygen` GMP, Medium), `kem-31-12` (`ibz_sqrt_mod_2e`), and `kem-31-13` (non-GMP `decrypt()` branches, Low), the two shared roots contain byte-identical `src/pike/ref/pikex_compressed/pike_compressed.c`, `src/intbig/ref/generic/intbig.c`, and `src/ngcc/common/KEM_AlgorithmInstance.c` across all six Reference/Optimized × `NGCC-{1,2,3}` configurations. Unconditionally at the start of every `kem_dec` (`KEM_AlgorithmInstance.c:227` → `decrypt()` at `pike_compressed.c:856–875`, prior to Fujisaki–Okamoto validation at `:245`), `decrypt()` loads the long-term static secret scalars `sk->{deg, alpha, beta, iota}` via `ibz_copy_digits` (`__gmpz_roinit_n`, normalizing top zero limbs), computes two modular inverses modulo `TORSION_PLUS_2POWER` (`2^162`, `2^260`, `2^514`) via `ibz_invmod` (`:862–863`), reduces products involving `deg * (A - deg) * iota` four times via `ibz_mod(&d, &d, &TORSION_D)` (`:867, 870, 872, 874`), and inverts `d` via `ibz_invmod(&d, &d, &TORSION_D)` (`:875`). In `intbig.c`, `ibz_mod` (`:317`) delegates directly to GMP `mpz_mod` and `ibz_invmod` (`:928`) delegates directly to GMP `mpz_invert` (variable-step Lehmer / binary extended GCD).
+
+Disassembly of `NGCC-1` `decrypt()` under GCC 15.2 and Clang 21.1.8 (`-O2`, `-O3`) confirms all `3` `ibz_invmod` and `5` `ibz_mod` calls, and Valgrind 3.26.0 Memcheck on `NGCC-1` `decrypt()` (`:856–875` on a decoded `sk`, tainting only `sk.{deg, alpha, beta, iota}`) reports `2,361` errors (`347` contexts) under GCC `-O2` and `2,360` errors (`345` contexts) under Clang `-O2` hitting `__gmpz_invert` ← `ibz_invmod` versus `0` untainted (`9,196` errors / `747` contexts including `227` direct `__gmpz_invert` frames in separate full end-to-end `NGCC-1` `kem_dec` runs).
+
+Inspection of `src/precomp/ref/NGCC_{1,2,3}/torsion_constants.c` shows that **`TORSION_D` is composite at `NGCC-1` (`180` bits, `2^(D-1) mod D != 1`) and `NGCC-3` (`831` bits = `13` 64-bit limbs, `2^(D-1) mod D != 1`)** (`283`-bit probable prime at `NGCC-2`). Consequently, Fermat inversion `a^(D-2) mod D` cannot be used, and QIMEN-PIKE ships no constant-time multi-limb modular backend: repairing `decrypt()` in place requires a fixed-iteration multi-limb composite Bernstein–Yang `divsteps` inverter (plus constant-time Barrett/Montgomery reduction modulo `TORSION_D` and bitwise Newton/Hensel inversion modulo `2^a`), while precomputing `(deg_alpha_inv, deg_beta_inv, d)` during key generation alters the serialized `sk` format and still requires constant-time inversion in `keygen`. Consistent with `kem-31-11` and the explicit GMP remediation-burden carve-out in `kem-31-13`, severity is Medium (upgraded from the reporter's Low).
+
+Fix: Replace the GMP `ibz_copy_digits`, `ibz_mod`, and `ibz_invmod` calls in `decrypt()` (`pike_compressed.c:856–875`) with fixed-width constant-time multi-limb arithmetic: bitwise Newton/Hensel inversion modulo `TORSION_PLUS_2POWER` (`2^a`), constant-time Barrett/Montgomery reduction modulo `TORSION_D`, and fixed-iteration composite Bernstein–Yang `divsteps` inversion modulo `TORSION_D`.
+
+### Reproducing
+
+```sh
+sh kem-31/reproduce_decrypt_gmp_invmod_sidechannel.sh
+```
+
+The standalone witness verifies byte-identity of the shared `pike_compressed.c`, `intbig.c`, and `KEM_AlgorithmInstance.c` files and checks `TORSION_D` bit-lengths and compositeness in both roots across all six Reference/Optimized × `NGCC-{1,2,3}` configurations, checks GCC and Clang (`-O2`, `-O3`) disassembly of `NGCC-1` `decrypt()`, and runs Valgrind Memcheck on the live `NGCC-1` `decrypt:856–875` GMP preamble under GCC and Clang `-O2` against untainted controls (~8.7 seconds).

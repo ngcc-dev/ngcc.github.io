@@ -214,3 +214,90 @@ NGCC_LONG=1 NGCC_JOBS=6 sh kem-23/reproduce_mito_tie_dfr.sh
 ```
 
 The witness checks the cited lines and pages, builds the submitted `reed_muller.c` of the three Mito-1 sets in a temporary directory, and runs exact ties through `reed_muller_decode`. It then recomputes Table 4.1, the every-message bounds and one message's bracket per set in exact integer arithmetic; about 10 seconds on two jobs. NGCC_LONG=1 adds a per-weight Monte Carlo of the submitted tie rule, about 4 minutes on six jobs.
+
+## kem-23-8: Clang lowers masked Reed-Solomon compute_z_poly and compute_error_values into secret-dependent branches
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: All 36/36 submitted Mito trees (`18` English Reference and Optimized `Mito-{1-128,1-256,1-512,1-E-128,1-E-256,1-E-512,2-E-128,2-E-256,2-E-512}` trees plus `18` byte-identical `中文资料` copies) when compiled with Clang (`-O2` and `-O3`); GCC 15.2 emits branchless code at these sites. Disassembly covers all 9 distinct parameter sets (`36 / 36` trees by byte-identity) while registered Valgrind runs cover a representative subset
+Discovery: Moderate
+Exploitation: Secret-dependent conditional jumps and instruction-count variation on the Reed–Solomon error-locator degree and error positions during `kem_dec`, directly contradicting `reed_solomon.c:3`'s constant-time header claim; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #585](https://github.com/ngcc-dev/ngcc-harness/issues/585)
+
+All 36 submitted Mito source trees (9 parameter sets × `{Reference_Implementation, Optimized_Implementation}` × English `Implementations/` and Chinese `中文资料/Implementations/`) share a byte-identical `reed_solomon.c` (LF SHA-256 `737f49ff45bd2062...`), whose header (`reed_solomon.c:3`) declares `@brief Constant time implementation of Reed-Solomon codes`. During `kem_dec`, `crypto_kem_dec` (`mito_kem.c:134`) -> `mito_pke_decrypt` (`mito_pke.c:147`) -> `code_decode` (`code.c:40`) invokes `reed_solomon_decode` (`reed_solomon.c:331`) on the secret-key-unmasked noisy codeword `v - u·y`, calling `compute_z_poly` (`mask = -((uint16_t)(i - degree - 1) >> 15);` at `:216,223`) and `compute_error_values` (`mask1 = (uint16_t)(-((int32_t)error[i]) >> 31);`, `mask1 = (uint16_t)(((int16_t)i - delta_real_value) >> 15);`, `mask2 = ~((uint16_t)(-((int32_t)j ^ delta_counter) >> 31));` at `:259,283,291`).
+
+Under host x86-64 Clang 21.1.8 (`-O2` and `-O3`), `objdump -d` across all 9 distinct parameter sets (covering all `36 / 36` byte-identical trees) confirms that LLVM folds `compute_z_poly`'s mask into signed branches (`dec %ax; js`) and `compute_error_values`'s `mask1` into zero-test branches (`cmpb $0x0; je`/`jne`). In isolated `reed_solomon_decode` Valgrind Memcheck runs across all 9 parameter sets in the full audit matrix (`0` untainted errors everywhere), GCC 15.2 `-O2` and `-O3` report `0` errors on `9 / 9` sets, whereas Clang `-O2` / `-O3` report `1`–`2,041` / `76`–`341` errors across `9 / 9` sets (`2 / 80` on `Mito-1-128`, `532 / 178` on `Mito-1-256`, `506 / 170` on `Mito-1-E-256`, `2,041 / 341` on `Mito-2-E-512`), with `Mito-1-256` Callgrind `Ir` rising by `+330`–`+339 Ir` between `0` and `3` symbol errors. End-to-end `Mito-1-256` `kem_dec` under Clang `-O2` (tainting only `dk_pke`) reports `57,257` errors (`32` contexts vs `0` untainted), directly hitting `compute_z_poly` and `compute_error_values`. Adding four inline-assembly value barriers (`__asm__ volatile("" : "+r"(mask))`) drops `Mito-1-256` Clang `-O2`/`-O3` Valgrind errors and Callgrind `Ir` delta to `0`.
+
+Because the repair is a 4-site local compiler value barrier and no timing attack or key recovery is demonstrated, severity is Low (sibling to `kem-33-16` and `kem-17-14`).
+
+Fix: Materialize the mask variables in `compute_z_poly` and `compute_error_values` through explicit compiler value barriers (`__asm__ volatile("" : "+r"(mask));`) across all `reed_solomon.c` trees.
+
+### Reproducing
+
+```sh
+sh kem-23/reproduce_clang_rs_zpoly_errval_branch.sh
+```
+
+The standalone witness verifies byte-identity of `reed_solomon.c` across all 18 English trees (and all 18 `中文资料` trees when present), inspects Clang `-O2` and `-O3` disassembly across all 9 parameter sets, runs isolated `reed_solomon_decode` Valgrind Memcheck on representative sets (`Mito-1-128`, `Mito-1-256`, `Mito-1-E-256`, `Mito-2-E-512`) against untainted, GCC `-O2`, and `Mito-1-256` 4-site value-barrier controls (including Callgrind `Ir` delta `+330` -> `0`), and verifies end-to-end `Mito-1-256` `kem_dec` at Clang `-O2`.
+
+## kem-23-9: Decapsulation re-expands static secret dk_pke and FO coins via variable-time vect_generate_random_support
+
+Severity: Medium
+Status: Confirmed
+Layer: Side-channel
+Affected: All 36/36 submitted Mito trees (`18` English Reference and Optimized trees plus `18` byte-identical `中文资料` copies, sharing byte-identical `vector.c`, `parsing.c`, `mito_pke.c`, and `mito_kem.c`); runtime verification covers a representative subset while 36-tree coverage is established by byte-identity
+Discovery: Trivial
+Exploitation: Secret-dependent rejection and duplicate-search branches plus key-dependent `xof_get_bytes` call counts on the long-term secret seed `dk_pke` (and three additional secret-derived `theta_prime` calls during FO re-encryption) on every `kem_dec` call under shipped GCC `-O2` and Clang; no key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #586](https://github.com/ngcc-dev/ngcc-harness/issues/586)
+
+All 36 submitted Mito source trees share byte-identical copies of `vector.c` (LF SHA-256 `6798d4ff0ce734ec...`), `parsing.c`, `mito_pke.c`, and `mito_kem.c`. On every decapsulation, `crypto_kem_dec` (`mito_kem.c:134`) calls `mito_pke_decrypt` (`mito_pke.c:134`) -> `mito_dk_pke_from_string` (`parsing.c:19`, reading `dk_pke = sk + PUBLIC_KEY_BYTES`) -> `vect_sample_fixed_weight` (`vector.c:141`) -> `vect_generate_random_support` (`vector.c:48–74`), and then invokes the same `vect_sample_fixed_weight` three more times on secret-derived `theta_prime` during Fujisaki–Okamoto re-encryption in `mito_pke_encrypt` (`mito_kem.c:142` -> `mito_pke.c:93–95`, contradicting `vector.c:131`'s comment that `vect_sample_fixed_weight` is used *"exclusively during key generation"*). Inside `vect_generate_random_support`, each iteration squeezes 3 bytes via `xof_get_bytes` (`:53`), branches on `if (candidate >= UTILS_REJECTION_THRESHOLD) continue;` (`:56`), and scans prior indices with an early-exit `if (candidate == support[j]) { is_position_available = 0; break; }` (`:62–66`).
+
+Disassembly (`objdump -dr`) under shipped `gcc -O2` confirms per-draw `xof_get_bytes` calls and conditional jumps on both the rejection threshold and duplicate scan. Across 32 distinct keys in live link-wrapped runs, `xof_get_bytes` call counts inside `mito_dk_pke_from_string` vary directly with `dk_pke` (`[87..89]` on `Mito-1-128`, `[141..145]` on `Mito-1-256`, `[136..138]` on `Mito-1-E-256`, `[142..144]` on `Mito-2-E-256`, and `[272..280]` on the `-512` sets in the full 9-set audit, versus `0` spread across 16 calls under a fixed `sk`), while total `kem_dec` `xof_get_bytes` calls vary further across ciphertexts via the 3 FO `mito_pke_encrypt` draws (`[550..555]` on `Mito-1-256`). End-to-end `Mito-1-256` `kem_dec` under Valgrind Memcheck (`gcc -O2`, tainting only `dk_pke`) reports `0` untainted control errors versus `50,453` errors hitting `vect_generate_random_support` (`vector.c:56,63`).
+
+Consistent with sibling findings `kem-33-1` and `kem-16-8`, this entry is rated Medium under `REPORT_CLASSIFICATION.md`'s Moderate remediation floor: caching expanded `y` in `sk` changes Mito's serialized secret-key format and sizes, and `mito_pke_encrypt` invokes the same sampler three times on secret-derived `theta_prime` during FO re-encryption (and encapsulation), requiring a constant-time fixed-weight sampler across modules.
+
+Fix: Replace `vect_generate_random_support` with a fixed-draw constant-time fixed-weight sampler (eliminating threshold-rejection loops, early-exit duplicate scans, and variable `xof_get_bytes` call counts in both `mito_dk_pke_from_string` and `mito_pke_encrypt`), or store expanded `y` in `sk` alongside a constant-time encryption sampler.
+
+### Reproducing
+
+```sh
+sh kem-23/reproduce_dec_support_regen_sidechannel.sh
+```
+
+The standalone witness verifies byte-identity of `vector.c`, `parsing.c`, `mito_pke.c`, and `mito_kem.c` across all 18 English trees (and 18 `中文资料` trees when present), inspects `gcc -O2` disassembly of `vect_generate_random_support`, measures live 32-key vs 16-ciphertext `xof_get_bytes` draw-count variance on representative sets (`Mito-1-128`, `Mito-1-256`, `Mito-1-E-256`, `Mito-2-E-256`), and runs end-to-end `Mito-1-256` `kem_dec` Valgrind Memcheck against a `0`-error untainted control.
+
+## kem-23-10: Reed-Muller find_peaks and Mito-E erasure decoding branch and index memory on secret-derived Hadamard bins
+
+Severity: Low
+Status: Confirmed
+Layer: Side-channel
+Affected: `find_peaks` (`reed_muller.c:139–165`) across all 36/36 English and byte-identical `中文资料` Reference and Optimized Mito trees, plus `reed_muller_decode`'s erasure branch (`reed_muller.c:242–244`) across all 24/36 `Mito-*-E-*` trees, under both GCC and Clang; runtime Valgrind verification covers representative sets
+Discovery: Trivial
+Exploitation: Secret-dependent conditional branches and secret-indexed memory reads/writes on per-ciphertext decoded Reed–Muller Hadamard transform bins during `kem_dec`, directly contradicting `reed_muller.c:3`'s constant-time header claim; no physical timing channel or key recovery demonstrated
+Credit: Kr0emer and Chen Peng (陈鹏), Hangzhou Institute of Technology, Xidian University
+Date: 2027-01-01
+Original source: [GitHub issue #587](https://github.com/ngcc-dev/ngcc-harness/issues/587)
+
+All 36 submitted Mito trees share a byte-identical `reed_muller.c` (LF SHA-256 `7b489ba9dde53b5c...`) whose file header (`reed_muller.c:3`) claims `@brief Constant time implementation of Reed-Muller code RM(1,7)`. During `kem_dec` (`crypto_kem_dec -> mito_pke_decrypt -> code_decode -> reed_muller_decode`), the Hadamard transform `transform[0..127]` of each block of `v - u·y` is passed to `find_peaks` (`:139–165`), and in all 24 `Mito-*-E-*` trees (`#ifndef MITO_1`, `12` English + `12` `中文资料`) `reed_muller_decode` additionally runs distance-threshold erasure marking (`:233–248`):
+
+- **`find_peaks` (`36 / 36` trees):** branches on `if (absolute > pro)` (`:147`) and `if (absolute > max)` (`:149`) across all 128 bins and performs two secret-indexed array reads `(*transform)[pos[0]]` and `(*transform)[pos[1]]` (`:162–163`) across the 256-byte `int16_t` `transform` buffer. Under GCC 15.2 `-O2`/`-O3`, both `:147` and `:149` compile to conditional jumps; under Clang 21.1.8 `-O2`/`-O3`, `:147` compiles to a conditional jump while `:149` lowers to `cmov`, preserving Valgrind V-bit taint on `pos[0..1]` and flagging explicit `Use of uninitialised value` indexed loads at `:162` (and `:163` on `Mito-*-E-*`).
+- **Mito-E erasure branch (`24 / 36` `Mito-*-E-*` trees):** branches on `if (d[1] - d[0] <= PARAM_ALPHA)` (`:242`) and executes a secret-indexed write `pos_array[cnt++] = i` (`:244`), which remains live in compiled code even though `code.c` subsequently discards `pos` (`kem-23-1`).
+
+In isolated `reed_muller_decode` Valgrind Memcheck runs (`0` untainted control errors), `Mito-1-256`, `Mito-1-E-256`, and `Mito-2-E-256` report `11,355` (`2` ctx), `10,923` (`3` ctx), and `10,923` (`3` ctx) errors under GCC `-O2` and `11,352` (`2` ctx), `11,004` (`4` ctx), and `11,004` (`4` ctx) under Clang `-O2`; end-to-end `Mito-1-E-256` `kem_dec` (tainting only `dk_pke`) hits `:147,:149,:242` under GCC `-O2` (`49,093` errors vs `0` untainted) and `:147,:162,:242` under Clang `-O2` (`52,621` errors).
+
+Distinct from `kem-23-1` (functional erasure discard) and `kem-23-7` (tie-rule DFR proof gap), this entry is calibrated to Low (downgraded from the reporter's Medium) under `REPORT_CLASSIFICATION.md`: it operates on per-ciphertext decoded codeword state rather than static `sk` directly, no timing channel or key recovery is demonstrated, and replacing `find_peaks` and `pos_array[cnt++] = i` with branchless running-maxima/sign masks and masked erasure output is a verified ~25-line local patch inside `reed_muller.c` (`0` Valgrind errors under GCC `-O2` and Clang `-O3` with identical output, matching Low precedents `kem-33-13`, `kem-37-9`, and `kex-09-12`).
+
+Fix: Track the top two magnitudes, indices, and signs in `find_peaks` with branchless comparison masks (avoiding `(*transform)[pos[0..1]]` indexed loads), and replace the `if (d[1] - d[0] <= PARAM_ALPHA)` / `pos_array[cnt++] = i` branch with a fixed-length erasure bitmap or masked scan.
+
+### Reproducing
+
+```sh
+sh kem-23/reproduce_rm_find_peaks_erasure_branch.sh
+```
+
+The standalone witness verifies byte-identity of `reed_muller.c` across all 18 English trees (and 18 `中文资料` trees when present), runs isolated `reed_muller_decode` Valgrind Memcheck on `Mito-1-256`, `Mito-1-E-256`, and `Mito-2-E-256` under GCC `-O2` and host x86-64 Clang `-O2` against untainted controls and a ~25-line constant-time masked patch (`0` errors under GCC `-O2` and Clang `-O3`), and verifies end-to-end `Mito-1-E-256` `kem_dec` under GCC `-O2` and Clang `-O2`.
